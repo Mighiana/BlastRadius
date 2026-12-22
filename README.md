@@ -14,9 +14,9 @@ policies and GitHub PR checks around the existing Python engine.
 [GitHub App](docs/github.md) · [Actions](docs/github-actions.md) ·
 [Readiness and launch blockers](docs/readiness.md)
 
-The [public Streamlit demo](https://blastradius.streamlit.app/) is the public
-interactive demo of the analyzer. The multi-user platform is currently in
-private beta.
+The [live demo](https://blastradius-hulf.onrender.com/demo) is the public
+interactive demo of the analyzer; no sign-in is needed, and the first load can
+take about a minute. The multi-user platform is currently in private beta.
 
 ## Quickstart
 
