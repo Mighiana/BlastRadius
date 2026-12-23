@@ -32,5 +32,5 @@ function AccountContent() {
   </section></>;
 }
 export default function Account() {
-  return <div className="container page"><PageHeading eyebrow="ACCOUNT" title="Your identity and sessions.">Review your account and revoke access from signed-in devices.</PageHeading><AuthGate><AccountContent /></AuthGate></div>;
+  return <div className="container page"><PageHeading title="Account">Your details and signed-in devices.</PageHeading><AuthGate><AccountContent /></AuthGate></div>;
 }

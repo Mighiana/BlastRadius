@@ -71,5 +71,5 @@ function SettingsContent() {
   </div> : <p className="notice">Create a workspace to manage settings.</p>}</>;
 }
 export default function Settings() {
-  return <div className="container page"><PageHeading eyebrow="SETTINGS" title="Define the review context.">Workspace metadata, project lifecycle and trusted policy.</PageHeading><AuthGate><SettingsContent /></AuthGate></div>;
+  return <div className="container page"><PageHeading title="Settings">Your workspace, projects and blocking rules.</PageHeading><AuthGate><SettingsContent /></AuthGate></div>;
 }

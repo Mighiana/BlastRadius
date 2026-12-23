@@ -7,7 +7,7 @@ from blastradius.parser.models import Risk
 from blastradius.security import remediation
 from blastradius.security.risk_score import score_band
 
-from tests.conftest import SAFE_DIR, VULNERABLE_DIR
+from tests.conftest import EXAMPLES, SAFE_DIR, VULNERABLE_DIR
 
 
 def test_safe_to_vulnerable_is_a_regression(safe_result, vulnerable_result):
@@ -129,3 +129,19 @@ def test_safe_config_needs_no_autofix():
     plan = remediation.generate_safer_config(SAFE_DIR)
     assert not plan.can_autofix
     assert plan.recommendations == []
+
+
+def test_public_bucket_advice_fixes_the_acl_first_and_names_no_role():
+    config = parse_directory(EXAMPLES / "scenarios" / "public_bucket" / "after")
+    advice = remediation.recommend(config, build_graph(config))
+    assert advice[0].resource == "aws_s3_bucket_acl.customer_data"
+    assert advice[0].recommended == 'acl = "private"'
+    hardening = next(item for item in advice if item.title.startswith("Optional hardening"))
+    assert "directly from the internet" in hardening.detail
+    assert "role" not in hardening.detail + hardening.current
+
+
+def test_role_based_exposure_still_names_the_role(vulnerable_config):
+    advice = remediation.recommend(vulnerable_config, build_graph(vulnerable_config))
+    hardening = next(item for item in advice if item.title.startswith("Optional hardening"))
+    assert "from an internet-exposed role" in hardening.detail

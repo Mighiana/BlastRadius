@@ -55,7 +55,7 @@ function FileEditor({ title, files, setFiles, disabled }: {
     finally { setReading(false); }
   }
   return <fieldset className="file-editor" disabled={disabled || reading}><legend>{title}</legend>
-    <label className="upload"><FileUp size={20} aria-hidden="true" /><span>{reading ? 'Reading files…' : 'Choose .tf files'}<small>Replaces this snapshot · up to 30 files</small></span>
+    <label className="upload"><FileUp size={20} aria-hidden="true" /><span>{reading ? 'Reading files…' : 'Choose .tf files'}<small>Up to 30 files</small></span>
       <input aria-label={`${title} Terraform files`} type="file" multiple accept=".tf" onChange={event => { void upload(event); }} /></label>
     {current && <><div className="file-toolbar"><label>{title} file<select value={current} onChange={e => setSelected(e.target.value)}>{names.map(name => <option key={name}>{name}</option>)}</select></label>
       <button type="button" className="icon-button" aria-label={`Remove ${current} from ${title}`} onClick={() => { const next = { ...files }; delete next[current]; setFiles(next); }}><X size={16} aria-hidden="true" /></button></div>
@@ -113,14 +113,12 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
     finally { setBusy(false); }
   }
   return <form className="panel analysis-form" onSubmit={event => { void submit(event); }}>
-    <div className="panel-heading"><div><p className="eyebrow">NEW COMPARISON</p><h2>What are you changing?</h2></div>
+    <div className="panel-heading"><div><h2>New check</h2></div>
       <div className="segmented" role="group" aria-label="Input format">
         <button type="button" disabled={busy} aria-pressed={mode === 'hcl'} onClick={() => { setMode('hcl'); setError(null); }}>HCL files</button>
         <button type="button" disabled={busy} aria-pressed={mode === 'plan'} onClick={() => { setMode('plan'); setError(null); }}>Plan JSON</button>
       </div></div>
-    <p className="muted">Source text is analyzed as data. No repository code, Terraform providers or commands are executed. Do not upload secrets.</p>
-    <p className="muted">New here? Load the example to see a real BLOCK result, or bring your own baseline and candidate .tf files. No AWS credentials or GitHub connection are required. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Loading example…' : 'Load the example (public SSH change)'}</button></p>
-    <p className="muted">Baseline is your current or reference configuration. Candidate is the proposed change. A baseline may already contain exposure.</p>
+    <p className="muted form-hint">Baseline is what you have now. Candidate is the change. Do not upload secrets. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Loading example…' : 'Load an example'}</button></p>
     <fieldset disabled={busy || reading} className="form-fields">
       <div className="form-grid"><label>Baseline label<input required maxLength={120} value={baseLabel} onChange={e => setBaseLabel(e.target.value)} /></label><label>Candidate label<input required maxLength={120} value={candidateLabel} onChange={e => setCandidateLabel(e.target.value)} /></label></div>
       {mode === 'hcl' ? <div className="form-grid"><FileEditor title="Baseline" files={before} setFiles={setBefore} disabled={busy} /><FileEditor title="Candidate" files={after} setFiles={setAfter} disabled={busy} /></div>
@@ -129,6 +127,6 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
           <p className="muted">The plan contains both prior and proposed state. Source patch generation is unavailable for plan input.</p></div>}
     </fieldset>
     <ErrorNotice error={error} />
-    <div className="submit-row"><span className="muted">1 MiB request · 300 resources per snapshot</span><button className="button primary" disabled={busy || reading} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
+    <div className="submit-row"><span className="muted">Up to 1 MiB and 300 resources per version</span><button className="button primary" disabled={busy || reading} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
   </form>;
 }

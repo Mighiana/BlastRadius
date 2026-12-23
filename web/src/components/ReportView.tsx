@@ -62,6 +62,7 @@ export function ReportView({ report, jobId }: { report: Report; jobId?: string }
   const kind = decisionKind(report.decision);
   const baseline = report.demo?.stage === 'safe';
   const pairs = baseline ? null : changePairs(report.responsible_changes);
+  const repeatsPairs = pairs?.some(pair => report.responsible_change?.includes(pair.before) && report.responsible_change.includes(pair.after)) || /^\d+ line\(s\) removed/.test(report.responsible_change ?? '');
   const recommendation = matchedRecommendation(report);
   function inspectPatch() {
     setPatchOpen(true);
@@ -76,9 +77,9 @@ export function ReportView({ report, jobId }: { report: Report; jobId?: string }
       {jumpLinks.map(([id, label]) => <a key={id} href={`#${id}`} onClick={event => { event.preventDefault(); jumpTo(id); }}>{label}</a>)}
     </nav>
     <section id="report-change" className={`panel cause-fix ${kind}`} aria-label="Responsible change">
-      <div className="cause-card"><p className="eyebrow">CAUSE</p><h2><GitBranch size={18} aria-hidden="true" />Responsible change</h2>
+      <div className="cause-card"><h2><GitBranch size={18} aria-hidden="true" />Responsible change</h2>
         {baseline ? <p>Baseline configuration — no candidate change yet.</p>
-          : pairs ? <>{report.responsible_change && <p className="change-summary">{report.responsible_change}</p>}<ChangeLines pairs={pairs} /></>
+          : pairs ? <>{!repeatsPairs && report.responsible_change && <p className="change-summary">{report.responsible_change}</p>}<ChangeLines pairs={pairs} /></>
             : <p>{report.responsible_change || 'Review the modeled changes and relationship evidence below.'}</p>}
       </div>
       {kind === 'block' ? <>
@@ -97,7 +98,7 @@ export function ReportView({ report, jobId }: { report: Report; jobId?: string }
       </> : <nav className="button-row" aria-label="Report actions"><a className="button secondary" href="#remediation">Review remediation</a><a className="button secondary" href="#report-export">Export</a></nav>}
     </section>
     <section id="report-graph" className="panel graph-panel">
-      <div className="panel-heading"><div><p className="eyebrow">FOLLOW THE CONNECTIONS</p><h2>One change. A different attack surface.</h2></div>
+      <div className="panel-heading"><div><h2>Attack path</h2></div>
         <div className="segmented" role="group" aria-label="Graph snapshot">
           <button aria-pressed={side === 'before'} onClick={() => setSide('before')}>Before</button>
           <button aria-pressed={side === 'after'} onClick={() => setSide('after')}>After</button>
@@ -107,7 +108,7 @@ export function ReportView({ report, jobId }: { report: Report; jobId?: string }
       <Graph key={`${side}-${report.demo?.stage ?? jobId}`} snapshot={report[side]} />
     </section>
     <div className="report-columns">
-      <section className="panel"><p className="eyebrow">WHAT CHANGED?</p><div className="panel-heading"><h2>Source changes</h2></div>
+      <section className="panel"><div className="panel-heading"><h2>Source changes</h2></div>
         {report.responsible_changes.map(change => <details key={change.file}>
           <summary>{change.file}</summary><pre className="diff"><code>{change.diff}</code></pre>
         </details>)}
@@ -121,7 +122,7 @@ export function ReportView({ report, jobId }: { report: Report; jobId?: string }
         <ul className="findings">{report.findings.map((finding, index) => <li key={index}><strong>{finding.label}</strong><p>{finding.detail}</p></li>)}</ul>
       </section>
     </div>
-    <section className="panel" id="remediation"><p className="eyebrow">HOW CAN I FIX IT?</p><h2>Review the remediation</h2>
+    <section className="panel" id="remediation"><h2>How to fix it</h2>
       <p className="muted">Proposed Terraform edits require review. Downloads do not change your infrastructure.</p>
       {report.demo?.remediation_kind === 'reviewed_fixture' && <div className="notice">{report.demo.note}</div>}
       {report.remediation.recommendations.map((item, i) => <details className="recommendation" key={`${item.resource}-${i}`}>
@@ -159,7 +160,7 @@ export function ReportView({ report, jobId }: { report: Report; jobId?: string }
       {modelNotes.length > 0 && <details><summary>Model limitations and notes ({modelNotes.length})</summary>{diagnosticList(modelNotes)}</details>}
       <details><summary>How the heuristic score was calculated</summary><div className="code-pair">{(['before', 'after'] as const).map(key => <div key={key}><h3>{key === 'before' ? 'Before' : 'After'}: {report[key].score}/100</h3><ul className="findings">{report[key].score_breakdown.map(item => <li key={item.finding}>{item.finding}: {item.points} points ({item.count})</li>)}</ul>{!report[key].score_breakdown.length && <p>No score penalties in this model.</p>}</div>)}</div><p className="muted">Scores start at 100 and subtract capped findings. The score is not a calibrated measure of real-world risk.</p></details>
     </section>
-    <section className="panel export-panel" id="report-export"><div><p className="eyebrow">TAKE THE EVIDENCE WITH YOU</p><h2>Export this analysis</h2></div>
+    <section className="panel export-panel" id="report-export"><div><h2>Export this analysis</h2></div>
       <div className="button-row">{(['json', 'markdown', 'sarif'] as const).map(format =>
         <button className="button secondary" key={format} disabled={exporting || (format === 'sarif' && !sarifAvailable)} aria-describedby={format === 'sarif' && !sarifAvailable ? 'sarif-restriction' : undefined} onClick={() => { void exportAs(format); }}><Download size={16} aria-hidden="true" />{format.toUpperCase()}</button>)}</div>
       {!sarifAvailable && <p className="notice" id="sarif-restriction">Saved SARIF exports require an operator-granted Pro, Team or Enterprise plan. JSON and Markdown are available on Free. Public demo SARIF remains available.</p>}

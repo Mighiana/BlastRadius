@@ -181,6 +181,30 @@ describe('ResultHero', () => {
     expect(screen.getByRole('group', { name: 'Heuristic score 100 to 100, change 0' })).toBeVisible();
   });
 
+  it('recommends the fix for the link that opened the path, even when its resource is not a step on it', () => {
+    const base = risky.new_critical_paths[0]!;
+    const edge = { ...risky.new_edges[0]!, source: 'INTERNET', target: 'aws_s3_bucket.customer_data', terraform_resource: 'aws_s3_bucket_acl.customer_data' };
+    const path = { ...base, nodes: ['INTERNET', 'aws_s3_bucket.customer_data'], labels: ['Internet', 'Customer Data'], edges: [edge] };
+    const advice = risky.remediation.recommendations[0]!;
+    const report = reportSchema.parse({
+      ...risky, new_edges: [edge], new_critical_paths: [path], new_attack_paths: [path],
+      remediation: { ...risky.remediation, recommendations: [
+        { ...advice, title: 'Optional hardening', resource: 'aws_s3_bucket.customer_data' },
+        { ...advice, title: 'Remove public access', resource: 'aws_s3_bucket_acl.customer_data' },
+      ] },
+    });
+    expect(matchedRecommendation(report)?.title).toBe('Remove public access');
+  });
+
+  it('names the edit of the comparison being shown next to the verdict', () => {
+    const { unmount } = renderHero(risky);
+    expect(screen.getByText('Cause').closest('p')).toHaveTextContent(/10\.0\.0\.0\/24.*0\.0\.0\.0\/0/);
+    unmount();
+    renderHero(remediated);
+    const fix = screen.getByText(/^(Fix applied|Change)$/).closest('p');
+    expect(fix).toHaveTextContent(/0\.0\.0\.0\/0.*10\.0\.0\.0\/24/);
+  });
+
   it('shows the recommended fix and opens the supported patch for inspection', async () => {
     const recommendation = matchedRecommendation(risky);
     expect(recommendation?.title).toBe('Restrict port 22 (SSH) on aws_security_group.web');

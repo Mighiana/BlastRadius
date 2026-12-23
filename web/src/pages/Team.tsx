@@ -62,5 +62,5 @@ function TeamContent() {
   return <><WorkspaceNav />{organization && canManage(organization.role) ? <Management org={organization} key={organization.id} /> : <p className="notice">Member management is available to workspace owners and admins.</p>}</>;
 }
 export default function Team() {
-  return <div className="container page"><PageHeading eyebrow="TEAM" title="The right access for each reviewer.">Manage roles, privately delivered invitations and workspace audit events.</PageHeading><AuthGate><TeamContent /></AuthGate></div>;
+  return <div className="container page"><PageHeading title="Team">People, roles and recent activity.</PageHeading><AuthGate><TeamContent /></AuthGate></div>;
 }

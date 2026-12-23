@@ -25,13 +25,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     <Link to="/demo" className="text-link">Try the public demo<ArrowRight size={16} aria-hidden="true" /></Link>
   </section>;
   if (session?.authenticated) return children;
-  return <section className="auth-card panel"><LockKeyhole size={32} aria-hidden="true" /><p className="eyebrow">YOUR INFRASTRUCTURE WORKSPACE</p><h2>Start with a clear picture.</h2>
-    <p>Create projects, compare Terraform changes, and keep the evidence in your analysis history.</p>
+  return <section className="auth-card panel"><LockKeyhole size={32} aria-hidden="true" /><h2>Sign in to your workspace</h2>
+    <p>Check your own Terraform and keep every result.</p>
     {session?.auth.mode === 'oidc' && session.auth.enabled && <a className="button primary" href="/api/auth/login">{signInLabel(session.auth)}<ArrowRight size={16} aria-hidden="true" /></a>}
     {session?.auth.mode === 'demo' && <><button className="button primary" disabled={busy} onClick={() => { void login(); }}>{busy ? 'Creating workspace…' : 'Create local demo workspace'}<ArrowRight size={16} aria-hidden="true" /></button>
       <p className="muted">Development mode. Each login creates a new isolated workspace; logging out loses access to this demo identity. Do not use sensitive data.</p></>}
     {session?.auth.mode === 'disabled' && <div className="notice">Workspace sign-in is not configured on this server. Public demos remain available. The operator can configure OIDC or enable local demo mode.</div>}
     <ErrorNotice error={loginError} />
-    <Link to="/demo" className="text-link">Try the public demo without signing in<ArrowRight size={16} aria-hidden="true" /></Link>
+    <Link to="/demo" className="text-link">Try the demo without signing in<ArrowRight size={16} aria-hidden="true" /></Link>
   </section>;
 }

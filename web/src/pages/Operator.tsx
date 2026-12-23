@@ -62,5 +62,5 @@ function OperatorContent() {
   </section>;
 }
 export default function Operator() {
-  return <div className="container page"><PageHeading eyebrow="PLATFORM OPERATIONS" title="Operator review.">Bounded activity and private beta review for server-authorized operators.</PageHeading><AuthGate><OperatorContent /></AuthGate></div>;
+  return <div className="container page"><PageHeading title="Operator review.">Bounded activity and private beta review for server-authorized operators.</PageHeading><AuthGate><OperatorContent /></AuthGate></div>;
 }

@@ -29,7 +29,7 @@ export function CodeBlock({ code, label }: { code: string; label: string }) {
 }
 
 export default function Guide() {
-  return <div className="container page guide"><PageHeading eyebrow="QUICK START" title="Three ways to run it.">Pick one. Each gives the same decision on the same Terraform change.</PageHeading>
+  return <div className="container page guide"><PageHeading title="Three ways to run it.">Pick one. Each gives the same decision on the same Terraform change.</PageHeading>
     <div className="guide-grid"><aside className="panel guide-nav"><span className="guide-nav-label">Ways to run</span><a href="#cli">Local CLI</a><a href="#github">Pull request check</a><a href="#workspace">Workspace upload</a><span className="guide-nav-label">Reference</span><a href="#model">What the model covers</a><a href="#privacy">Data handling</a></aside><div className="report-stack">
       <section className="panel" id="cli"><span className="eyebrow guide-kind"><Terminal size={14} aria-hidden="true" />LOCAL CLI · SOURCE STAYS ON YOUR MACHINE</span><h2>Local CLI</h2>
         <p className="muted">Python 3.11+ and Git, from a reviewed checkout of this repository.</p>

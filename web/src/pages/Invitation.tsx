@@ -26,7 +26,7 @@ export default function Invitation() {
       await refresh(); selectOrganization(result.organization_id);
     });
   }
-  return <div className="container page"><PageHeading eyebrow="WORKSPACE INVITATION" title="Join your team.">Invitations are single-use and require the verified email address they were sent to.</PageHeading><section className="panel">
+  return <div className="container page"><PageHeading title="Join your team">Invitations are single-use and require the verified email address they were sent to.</PageHeading><section className="panel">
     <ErrorNotice error={action.error} />
     {accepted ? <><h2>Invitation accepted</h2><Link className="button primary" to="/dashboard">Open workspace</Link></> : sessionError ? <ErrorNotice error={sessionError} retry={() => { void refresh(); }} /> : loading && !session ? <Loading>Checking your session…</Loading> : <>
       {!valid && <p className="notice">No valid invitation token was found. Reopen the original invitation link or request a new one.</p>}
