@@ -87,6 +87,14 @@ not graph nodes, so the resource types stay listed as outside path coverage.
 | Full administrator permissions | `Action *` on `Resource *` in IAM policies or `aws_iam_policy_document`, or an attached `AdministratorAccess` | REVIEW |
 | SSH/RDP open to the internet | inline ingress, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | REVIEW; BLOCK with `block_public_admin_ports` |
 
+A database counts as covered, so an ordinary change to it can be SAFE, only when its
+public access is known: `publicly_accessible` is `false` (or absent in HCL, where
+RDS defaults to `false`), or it is `true` and its port and all attached security groups are
+known. Variables, `null`, a value missing from a plan, unknown security groups on
+a public database, a private database whose security group is open to everyone, and
+Redshift clusters that do not write the setting still need review. This covers direct
+public access only: paths to a private database through a server are not modeled.
+
 `block_new_sensitive_exposure: false` changes the database block to a review.
 Standalone rules linked to a root security group also join its graph edges, so
 they can complete an attack path. With plan JSON these checks also cover

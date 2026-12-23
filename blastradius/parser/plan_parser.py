@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.coverage import SECURITY_ATTRIBUTES, config_diagnostics, safe_source
+from blastradius.parser.coverage import DATABASE_TYPES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source
 from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
 )
@@ -440,8 +440,12 @@ def _keep_for_exposure_checks(entry: Dict[str, Any], source: str, kept: List[Ter
     if resource_type not in EXPOSURE_TYPES + SUPPORTED_TYPES or not isinstance(values, dict):
         return
     name = entry.get("name") or ""
+    attributes = copy.deepcopy(values)
+    if resource_type in DATABASE_TYPES:
+        # Plans leave out values they do not know yet, so absent is not the default.
+        attributes.setdefault("publicly_accessible", None)
     kept.append(TerraformResource(
-        type=resource_type, name=name, attributes=copy.deepcopy(values), source_file=source,
+        type=resource_type, name=name, attributes=attributes, source_file=source,
         module_address="" if address == f"{resource_type}.{name}" else address,
     ))
 

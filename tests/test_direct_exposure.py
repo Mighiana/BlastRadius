@@ -153,6 +153,72 @@ def test_plan_database_is_found_in_root_and_modules(module):
     assert (f"{module}." if module else "") + "aws_db_instance.main" in decision.headline
 
 
+@pytest.mark.parametrize("change", [
+    lambda text: text.replace('"postgres"', '"postgres"\n  instance_class = "db.t3.small"'),
+    lambda text: text.replace("  publicly_accessible    = false\n", ""),
+])
+def test_ordinary_change_to_a_private_database_is_safe(tmp_path, change):
+    text = _database("false", PRIVATE)
+    diff = _hcl_diff(tmp_path, text, change(text))
+    assert diff.complete and decide(diff).decision is Decision.SAFE
+
+
+def test_closing_a_public_database_is_safe(tmp_path):
+    diff = _hcl_diff(tmp_path, _database("true", PUBLIC), _database("false", PRIVATE))
+    assert diff.score_delta > 0 and decide(diff).decision is Decision.SAFE
+
+
+@pytest.mark.parametrize("old, new", [
+    ("= false", "= var.public"),
+    ("= false", "= null"),
+    ("= false", "= true"),
+    ("= [aws_security_group.db.id]\n", "= [aws_security_group.db.id]\n}\nresource \"aws_db_instance\" \"b\" {\n  publicly_accessible = var.public\n"),
+])
+def test_unclear_or_public_database_setting_still_needs_review(tmp_path, old, new):
+    text = _database("false", PRIVATE)
+    diff = _hcl_diff(tmp_path, text, text.replace(old, new))
+    assert decide(diff).decision is Decision.REVIEW
+
+
+@pytest.mark.parametrize("old, new", [
+    ("[aws_security_group.db.id]", "[var.group_id]"),
+    ("[aws_security_group.db.id]", '["sg-123"]'),
+    ("[aws_security_group.db.id]", "[aws_security_group.db.id, var.group_id]"),
+    ('"postgres"', "var.postgres_engine"),
+    ('"postgres"', '"db2-se"'),
+    ('"postgres"', '"postgres"\n  port = var.port'),
+])
+def test_public_database_with_unknown_access_stays_incomplete(tmp_path, old, new):
+    text = _database("true", PRIVATE)
+    diff = _hcl_diff(tmp_path, text, text.replace(old, new))
+    assert not diff.complete and decide(diff).decision is Decision.REVIEW
+
+
+def test_opening_the_group_of_a_private_database_is_not_safe(tmp_path):
+    diff = _hcl_diff(tmp_path, _database("false", PRIVATE), _database("false", PUBLIC))
+    assert decide(diff).decision is Decision.REVIEW
+
+
+def test_unwritten_redshift_access_is_not_assumed_private(tmp_path):
+    text = 'resource "aws_redshift_cluster" "dw" {{\n  node_type = "{size}"\n{public}}}\n'
+    unknown = [text.format(size=size, public="") for size in ("ra3.large", "ra3.4xlarge")]
+    private = [text.format(size=size, public="  publicly_accessible = false\n") for size in ("ra3.large", "ra3.4xlarge")]
+    assert decide(_hcl_diff(tmp_path, *unknown)).decision is Decision.REVIEW
+    assert decide(_hcl_diff(tmp_path, *private)).decision is Decision.SAFE
+
+
+@pytest.mark.parametrize("values, expected", [
+    ({"publicly_accessible": False}, Decision.SAFE),
+    ({}, Decision.REVIEW),
+    ({"publicly_accessible": None}, Decision.REVIEW),
+])
+def test_plan_database_is_only_settled_by_a_known_value(values, expected):
+    def side(size, extra):
+        return [_entry("aws_db_instance", "main", {"id": "db", "engine": "postgres", "instance_class": size, **extra})]
+    diff = _plan_diff(side("db.t3.micro", {"publicly_accessible": False}), side("db.t3.small", values))
+    assert decide(diff).decision is expected
+
+
 # --- standalone security group rules ---------------------------------------
 
 @pytest.mark.parametrize("kind", STANDALONE_RULES)
