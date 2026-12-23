@@ -106,13 +106,13 @@ def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
                 )
             )
 
-    for finding in exposures.exposure_findings(config):
-        if finding.resource == finding.subject and finding.in_graph:
+    for exposure in exposures.exposure_findings(config):
+        if exposure.resource == exposure.subject and exposure.in_graph:
             continue  # the inline rule is already covered above
         recommendations.append(
             Recommendation(
-                title=finding.title, detail=finding.detail, current=finding.current,
-                recommended=finding.fix, severity=finding.severity, resource=finding.resource,
+                title=exposure.title, detail=exposure.detail, current=exposure.current,
+                recommended=exposure.fix, severity=exposure.severity, resource=exposure.resource,
             )
         )
 
