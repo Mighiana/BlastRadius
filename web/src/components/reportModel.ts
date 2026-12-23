@@ -71,3 +71,20 @@ export function matchedRecommendation(report: Report) {
 export function removedPath(report: Report): Path | undefined {
   return report.removed_critical_paths.find(path => path.reaches_sensitive) ?? report.removed_critical_paths[0] ?? report.removed_attack_paths[0];
 }
+
+/** The counts every report carries. Any other finding names one dangerous setting. */
+const CORE_FINDINGS = new Set(['New critical attack paths', 'Newly reachable sensitive resources', 'Newly internet-reachable resources', 'Security score delta']);
+export type Exposure = { title: string; detail: string; fix: string; severity: string; current: string | undefined };
+
+/** Settings the engine flags on their own, such as a database open to the internet. They need no attack path. */
+export function namedExposures(report: Report): Exposure[] {
+  return report.findings.filter(finding => finding.delta > 0 && !CORE_FINDINGS.has(finding.label)).map(finding => {
+    const split = finding.detail.lastIndexOf(' Fix: ');
+    return {
+      title: finding.label, severity: finding.severity,
+      detail: split < 0 ? finding.detail : finding.detail.slice(0, split),
+      fix: split < 0 ? '' : finding.detail.slice(split + ' Fix: '.length),
+      current: report.remediation.recommendations.find(item => item.title === finding.label)?.current,
+    };
+  });
+}

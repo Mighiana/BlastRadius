@@ -136,4 +136,48 @@ describe('PathWorkbench', () => {
     expect(within(change).getByText('Review the responsible change directly.')).toBeVisible();
     expect(within(change).queryByRole('button')).not.toBeInTheDocument();
   });
+
+  describe('settings that are dangerous without a path', () => {
+    const label = 'Database aws_db_instance.main is open to the whole internet';
+    const database = { label, delta: 1, severity: 'CRITICAL', detail: 'It has a public address and its security group allows 0.0.0.0/0 on port 5432. Fix: Set publicly_accessible = false and connect through a private network or VPN.' };
+    const core = [
+      { label: 'New critical attack paths', detail: 'No new internet-to-sensitive-data path', delta: 0, severity: 'NONE' },
+      { label: 'Security score delta', detail: 'Score dropped by 40 points', delta: 40, severity: 'MEDIUM' },
+    ];
+    const exposed: Report = {
+      ...risky, headline: `${label}. Opening a database to the internet is prohibited.`, findings: [...core, database],
+      new_critical_paths: [], new_attack_paths: [], new_edges: [], after: risky.before,
+    };
+
+    it('shows the problem and its fix instead of an empty path area', () => {
+      render(<PathWorkbench report={exposed} />);
+      expect(screen.getByRole('heading', { name: 'Why this was flagged' })).toBeVisible();
+      expect(screen.getByRole('heading', { name: label })).toBeVisible();
+      expect(screen.getByText('It has a public address and its security group allows 0.0.0.0/0 on port 5432.')).toBeVisible();
+      expect(screen.getByText('Set publicly_accessible = false and connect through a private network or VPN.')).toBeVisible();
+      expect(screen.getByText(/risk on its own.*not proof of exploitability/)).toBeVisible();
+      expect(screen.queryByText('No modeled attack path from the internet')).not.toBeInTheDocument();
+      expect(screen.queryByText(/^Modeled attack path:/)).not.toBeInTheDocument();
+    });
+    it('still says when the analysis is incomplete', () => {
+      render(<PathWorkbench report={{ ...exposed, analysis_complete: false }} />);
+      expect(screen.getByRole('alert')).toHaveTextContent('Analysis incomplete');
+      expect(screen.getByText(/paths may be missing/)).toBeVisible();
+    });
+    it('keeps the path map next to the problem when there is a path too', () => {
+      render(<PathWorkbench report={{ ...risky, findings: [...core, database] }} />);
+      expect(screen.getByRole('heading', { name: label })).toBeVisible();
+      expect(steps()).toHaveLength(6);
+    });
+    it('lists three problems and counts the rest', () => {
+      render(<PathWorkbench report={{ ...exposed, findings: [1, 2, 3, 4, 5].map(n => ({ ...database, label: `Problem ${n}` })) }} />);
+      expect(screen.getAllByRole('heading', { name: /^Problem/ })).toHaveLength(3);
+      expect(screen.getByText('+2 more under “What changed”')).toBeVisible();
+    });
+    it('does not present counts of zero as reasons for a review', () => {
+      render(<PathWorkbench report={{ ...exposed, decision: 'REVIEW REQUIRED', findings: core }} />);
+      expect(screen.getByText('Security score delta')).toBeVisible();
+      expect(screen.queryByText('New critical attack paths')).not.toBeInTheDocument();
+    });
+  });
 });

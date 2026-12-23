@@ -350,6 +350,39 @@ test('invalid input is actionable and never looks like a SAFE result', async ({ 
   await expect(page.getByLabel('Analysis decision')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('Traceback');
 });
+test('an open database shows the problem and its fix without an empty path area', async ({ page }) => {
+  const terraform = (cidr: string, open: boolean) => ({ name: 'main.tf', mimeType: 'text/plain', buffer: Buffer.from(`
+resource "aws_security_group" "db" {
+  name = "db"
+  ingress {
+    from_port   = 5432
+    to_port     = 5432
+    protocol    = "tcp"
+    cidr_blocks = ["${cidr}"]
+  }
+}
+resource "aws_db_instance" "main" {
+  engine                 = "postgres"
+  publicly_accessible    = ${open}
+  vpc_security_group_ids = [aws_security_group.db.id]
+}`) });
+  await page.goto('/dashboard');
+  await page.getByRole('button', { name: 'Create local demo workspace' }).click();
+  await page.getByLabel('Project name').fill('Open database');
+  await page.getByRole('button', { name: 'Create project', exact: true }).click();
+  await page.getByLabel('Baseline Terraform files').setInputFiles(terraform('10.0.0.0/8', false));
+  await page.getByLabel('Candidate Terraform files').setInputFiles(terraform('0.0.0.0/0', true));
+  await page.getByRole('button', { name: 'Analyze change' }).click();
+  const answer = page.getByLabel('Analysis decision');
+  await expect(answer.getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
+  await expect(answer.getByRole('heading', { name: 'Database aws_db_instance.main is open to the whole internet', exact: true })).toBeVisible();
+  await expect(answer.getByText(/^Set publicly_accessible = false/)).toBeVisible();
+  await expect(answer.getByText('No modeled attack path from the internet')).toHaveCount(0);
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 940 });
+    await contained(page);
+  }
+});
 test('required IAM remediation ends in SAFE', async ({ request }) => {
   const response = await request.get('/api/demo/broad_iam?stage=remediated');
   expect(response.ok()).toBe(true);
