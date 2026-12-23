@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ReportView } from './ReportView';
 import { risky, safe } from '../test/fixtures';
 import { validateFiles, validatePlan } from './AnalysisForm';
@@ -48,17 +48,27 @@ describe('report evidence and graph', () => {
     render(<ReportView report={safe} />);
     expect(screen.queryByText('Why this needs review')).not.toBeInTheDocument();
   });
-  it('renders mobile report navigation and scrolls to the selected section', async () => {
-    const scrollIntoView = vi.fn();
-    const originalScrollIntoView = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = scrollIntoView;
+  it('opens one section at a time below the workbench', async () => {
     const user = userEvent.setup();
     render(<ReportView report={risky} />);
-    const navigation = screen.getByRole('navigation', { name: 'Report sections' });
-    expect(within(navigation).getAllByRole('link')).toHaveLength(6);
-    await user.click(within(navigation).getByRole('link', { name: 'Fix' }));
-    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
-    Element.prototype.scrollIntoView = originalScrollIntoView;
+    const fix = screen.getByRole('button', { name: 'How to fix it' });
+    expect(fix).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('region', { name: 'How to fix it' })).not.toBeInTheDocument();
+    await user.click(fix);
+    expect(screen.getByRole('region', { name: 'How to fix it' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Coverage' }));
+    expect(fix).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('region', { name: 'Coverage' })).toBeVisible();
+  });
+  it('leads from a saved blocked analysis to the fix, but not from the public demo', async () => {
+    const { unmount } = render(<ReportView report={risky} />);
+    expect(screen.queryByRole('button', { name: 'See the fix' })).not.toBeInTheDocument();
+    unmount();
+    render(<ReportView report={risky} jobId="saved" />);
+    await userEvent.click(screen.getByRole('button', { name: /^Internet to Customer Data/ }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'See the fix' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'How to fix it' })).toBeVisible();
   });
   it('never renders or exports an incomplete result claiming SAFE', () => {
     render(<ReportView report={{ ...safe, analysis_complete: false }} />);
@@ -66,31 +76,29 @@ describe('report evidence and graph', () => {
     expect(screen.queryByText('SAFE TO MERGE')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'JSON' })).not.toBeInTheDocument();
   });
-  it('explains a demo baseline without implying that a candidate change exists', () => {
+  it('explains a demo baseline without implying that a candidate change exists', async () => {
     render(<ReportView report={{ ...safe, responsible_changes: [], demo: {
       scenario_id: 'public_ssh', stage: 'safe', remediation_kind: 'supported_patch', note: '',
     } }} />);
     expect(screen.getByLabelText('Responsible change')).toHaveTextContent('Baseline configuration — no candidate change yet.');
+    await userEvent.click(screen.getByRole('button', { name: 'What changed' }));
     expect(screen.getByText(/No HCL source changes to display/)).toBeVisible();
   });
-  it('shows the backend decision, heuristic labels, all nodes and disclosed evidence', async () => {
+  it('shows the backend decision, all modeled resources and disclosed evidence', async () => {
     const user = userEvent.setup();
     render(<ReportView report={risky} />);
     expect(screen.getByLabelText('Analysis decision')).toHaveTextContent('BLOCK CHANGE');
-    expect(screen.getByText(/Heuristic · not a risk probability/)).toBeVisible();
-    expect(screen.getByText('-65 points')).toBeVisible();
-    expect(screen.getByText('Bucket ACL changed.', { selector: 'p.change-summary' })).toBeVisible();
-    const path = screen.getByRole('list', { name: 'Attack path' });
-    expect(within(path).getByText('Internet')).toBeVisible();
-    expect(within(path).getByText('Customer Data')).toBeVisible();
-    const summary = screen.getAllByText('public access', { exact: true })[0]?.closest('summary');
-    expect(summary).not.toBeNull();
+    expect(screen.getByRole('group', { name: 'Heuristic score 100 to 35, change -65' })).toHaveTextContent('not a risk probability');
+    await user.click(screen.getByRole('button', { name: 'All resources' }));
+    const resources = within(screen.getByRole('region', { name: 'All resources' }));
+    const summary = resources.getByText('public access', { exact: true }).closest('summary');
     await user.click(summary!);
     expect(summary?.parentElement).toHaveAttribute('open');
-    expect(screen.getAllByText('acl = "public-read"')[0]).toBeVisible();
-    await user.click(screen.getByRole('button', { name: 'Before' }));
-    expect(screen.getByText('No modeled attack path from the internet')).toBeVisible();
-    expect(screen.queryByRole('list', { name: 'Attack path' })).not.toBeInTheDocument();
+    expect(resources.getByText('acl = "public-read"')).toBeVisible();
+    await user.selectOptions(resources.getByRole('combobox', { name: 'Resource' }), 'Customer Data · S3 bucket');
+    expect(resources.getByText(/marked sensitive/)).toBeVisible();
+    await user.click(resources.getByRole('button', { name: 'Baseline' }));
+    expect(resources.getByText(/No modeled relationships/)).toBeVisible();
   });
   it('escapes malicious resource names and never interprets report HTML', () => {
     const value = '<img src=x onerror=alert(1)>';
@@ -101,43 +109,26 @@ describe('report evidence and graph', () => {
   });
   it('does not infer score 100 from SAFE or claim no existing exposure', () => {
     render(<ReportView report={{ ...safe, score: { before: 85, after: 85, delta: 0 } }} />);
-    const hero = screen.getByLabelText('Analysis decision');
-    expect(within(hero).getByText('SAFE TO MERGE')).toBeVisible();
-    expect(screen.queryByText('NO NEW PATHS')).not.toBeInTheDocument();
-    const score = within(hero).getByRole('group', { name: 'Heuristic score 85 to 85, change 0' });
-    expect(score).toBeVisible();
+    const answer = screen.getByLabelText('Analysis decision');
+    expect(within(answer).getByText('SAFE TO MERGE')).toBeVisible();
+    const score = within(answer).getByRole('group', { name: 'Heuristic score 85 to 85, change 0' });
+    expect(score).toHaveClass('neutral');
     expect(screen.queryByText('100', { exact: true })).not.toBeInTheDocument();
-    expect(within(score).getAllByText('85', { exact: true })).toHaveLength(2);
-    expect(within(hero).getByText('No new modeled blocking findings detected.')).toBeVisible();
-    expect(within(hero).getByText('This does not prove the infrastructure is secure. Existing exposure and coverage gaps may remain.')).toBeVisible();
+    expect(within(answer).getByText('This does not prove the infrastructure is secure. Existing exposure and coverage gaps may remain.')).toBeVisible();
   });
-  it('disables persisted SARIF when stripped by the server entitlement gate', () => {
+  it('disables persisted SARIF when stripped by the server entitlement gate', async () => {
     render(<ReportView jobId="saved" report={{ ...risky, reports: { markdown: risky.reports.markdown } }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Export' }));
     expect(screen.getByRole('button', { name: 'SARIF' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'JSON' })).toBeEnabled();
     expect(screen.getByText(/Saved SARIF exports require/)).toBeInTheDocument();
   });
-  it('enables real SARIF for an entitled persisted report and public demo', () => {
+  it('enables real SARIF for an entitled persisted report and public demo', async () => {
     const { rerender } = render(<ReportView report={risky} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Export' }));
     expect(screen.getByRole('button', { name: 'SARIF' })).toBeEnabled();
     rerender(<ReportView report={risky} jobId="saved" />);
     expect(screen.getByRole('button', { name: 'SARIF' })).toBeEnabled();
-  });
-  it('inspects actual node evidence and bounds zoom with a reset', async () => {
-    Element.prototype.scrollTo = vi.fn();
-    Element.prototype.scrollBy = vi.fn();
-    render(<ReportView report={risky} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Inspect node Customer Data' }));
-    const inspector = screen.getByRole('region', { name: 'Selected node evidence' });
-    expect(within(inspector).getByText('acl = "public-read"')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Inspect node Customer Data' })).toHaveAttribute('aria-pressed', 'true');
-    await userEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    expect(screen.getByRole('list', { name: 'Attack path' })).toHaveStyle({ width: '120%' });
-    await userEvent.click(screen.getByRole('button', { name: 'Pan graph right' }));
-    expect(Element.prototype.scrollBy).toHaveBeenCalledWith({ left: 200 });
-    await userEvent.click(screen.getByRole('button', { name: 'Fit / reset' }));
-    expect(screen.getByRole('list', { name: 'Attack path' })).toHaveStyle({ width: '100%' });
-    expect(screen.getByRole('button', { name: 'Pan graph right' })).toBeDisabled();
   });
 });
 describe('upload guardrails', () => {
