@@ -348,7 +348,7 @@ def test_plan_expression_attribute_names_are_not_confused_with_plan_schema():
 
 
 @pytest.mark.parametrize("resource_type", [
-    "aws_db_instance", "aws_lambda_function",
+    "aws_redshift_cluster", "aws_lambda_function",
     "aws_vpc_security_group_ingress_rule",
 ])
 def test_unsupported_security_resources_require_review(tmp_path, resource_type):

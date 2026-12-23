@@ -3,6 +3,8 @@
 import json
 import re
 from functools import lru_cache
+from ipaddress import IPv4Network, IPv6Network, collapse_addresses, ip_network
+from typing import Iterable
 
 from blastradius.parser.expression import (
     ExpressionError,
@@ -161,3 +163,48 @@ def as_list(value: object) -> list:
     if value is None:
         return []
     return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
+# Address space that is never the public internet, and the part of IPv6 that is.
+_NOT_PUBLIC_V4 = tuple(map(IPv4Network, (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+    "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3",
+)))
+_PUBLIC_V6 = IPv6Network("2000::/3")
+# A rule this wide cannot be a list of known callers: as many public addresses as
+# an IPv4 /8, or an IPv6 /16 (networks are given a /19 at most, usually a /32).
+_BROAD_V4 = 2 ** 24
+_BROAD_V6 = 2 ** 112
+
+
+def broad_public_ranges(cidrs: Iterable[object]) -> list[str]:
+    """The merged ranges, per IP version, that together open much of the internet.
+
+    Ranges are merged first, so `0.0.0.0/1` plus `128.0.0.0/1` is `0.0.0.0/0`.
+    Empty when the ranges are narrow, private, or not valid CIDRs.
+    """
+    v4: list[IPv4Network] = []
+    v6: list[IPv6Network] = []
+    for cidr in cidrs:
+        try:
+            network = ip_network(cidr.strip(), strict=False) if isinstance(cidr, str) else None
+        except ValueError:
+            continue
+        if isinstance(network, IPv4Network):
+            v4.append(network)
+        elif isinstance(network, IPv6Network):
+            v6.append(network)
+    found: list[str] = []
+    merged_v4 = list(collapse_addresses(v4))
+    if sum(map(_public_v4_addresses, merged_v4)) >= _BROAD_V4:
+        found.extend(str(n) for n in merged_v4 if _public_v4_addresses(n))
+    merged_v6 = [n for n in collapse_addresses(v6) if n.overlaps(_PUBLIC_V6)]
+    if sum(min(n.num_addresses, _PUBLIC_V6.num_addresses) for n in merged_v6) >= _BROAD_V6:
+        found.extend(map(str, merged_v6))
+    return found
+
+
+def _public_v4_addresses(network: IPv4Network) -> int:
+    # CIDR ranges are nested or disjoint, so an overlap is always the smaller one.
+    reserved = sum(min(network.num_addresses, r.num_addresses) for r in _NOT_PUBLIC_V4 if network.overlaps(r))
+    return max(0, network.num_addresses - reserved)

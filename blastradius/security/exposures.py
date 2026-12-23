@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Iterable, List, Optional
 
+from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
 from blastradius.parser.values import as_list, parse_policy_document, policy_statements, references
 from blastradius.security import rules
@@ -21,9 +22,7 @@ PUBLIC_FUNCTION = "public_function"
 ADMIN_PERMISSIONS = "admin_permissions"
 PUBLIC_ADMIN_PORT = "public_admin_port"
 
-_DATABASE_TYPES = ("aws_db_instance", "aws_rds_cluster_instance", "aws_redshift_cluster")
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
-_ENGINE_PORTS = (("postgres", 5432), ("mysql", 3306), ("mariadb", 3306), ("oracle", 1521), ("sqlserver", 1433))
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
 _ATTACHMENT_TYPES = (
     "aws_iam_role_policy_attachment", "aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment",
@@ -65,7 +64,7 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
         if rule is not None and _linked_group(resource, groups) is None:
             findings.extend(_admin_port_findings(
                 TerraformResource("aws_security_group", "", {"ingress": [rule]}, module_address=resource.address), False))
-        elif resource.type in _DATABASE_TYPES:
+        elif resource.type in DATABASE_TYPES:
             findings.extend(_database_findings(resource, list(effective.values())))
         elif resource.type == "aws_lambda_function_url":
             findings.extend(_function_url_findings(resource))
@@ -143,6 +142,10 @@ def _linked_groups(value: object, groups: List[TerraformResource]) -> List[Terra
     return [g for g in groups if g.address in addresses or g.get("id") in identifiers]
 
 
+def _audience(ingress: rules.IngressFinding) -> str:
+    return "the whole internet" if ingress.covers_everyone else "a very large part of the internet"
+
+
 def _admin_port_findings(group: TerraformResource, in_graph: bool) -> List[ExposureFinding]:
     findings = []
     for ingress in rules.public_ingress_findings(group):
@@ -154,8 +157,9 @@ def _admin_port_findings(group: TerraformResource, in_graph: bool) -> List[Expos
         source = ingress.source or group.address
         findings.append(ExposureFinding(
             kind=PUBLIC_ADMIN_PORT,
-            title=f"{opened} is open to the whole internet on {source}",
-            detail=f"Anyone on the internet can try to log in ({ingress.cidr}).",
+            title=f"{opened} is open to {_audience(ingress)} on {source}",
+            detail=(f"Anyone on the internet can try to log in ({ingress.cidr})." if ingress.covers_everyone
+                    else f"Millions of unknown computers can try to log in ({ingress.cidr})."),
             current=ingress.evidence,
             fix="Allow only your office or VPN address range, or use SSM Session Manager.",
             severity=Risk.HIGH,
@@ -180,7 +184,7 @@ def _database_findings(database: TerraformResource, groups: List[TerraformResour
         and any(ingress.from_port <= port <= ingress.to_port for port in ports)
     ), None)
     if opened_by is not None:
-        title = f"Database {database.address} is open to the whole internet"
+        title = f"Database {database.address} is open to {_audience(opened_by)}"
         detail = f"It has a public address and its security group allows {opened_by.cidr} on {opened_by.port_label}."
     else:
         title = f"Database {database.address} is set to be publicly accessible"
@@ -201,7 +205,7 @@ def _database_ports(database: TerraformResource) -> tuple[int, ...]:
     if database.type == "aws_redshift_cluster":
         return (5439,)
     engine = str(database.get("engine") or "").lower()
-    return next(((number,) for name, number in _ENGINE_PORTS if name in engine), _DATABASE_PORTS)
+    return next(((number,) for name, number in DATABASE_ENGINE_PORTS if name in engine), _DATABASE_PORTS)
 
 
 # --- functions -------------------------------------------------------------

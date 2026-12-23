@@ -19,13 +19,15 @@ from __future__ import annotations
 import re
 from typing import Tuple
 
-from blastradius.security.rules import ADMIN_PORTS, PUBLIC_CIDRS
+from blastradius.parser.values import broad_public_ranges
+from blastradius.security.rules import ADMIN_PORTS
 
 DEFAULT_PUBLIC_CIDR = "0.0.0.0/0"
 DEFAULT_PRIVATE_CIDR = "10.0.0.0/24"
 
 _INGRESS_BLOCK_RE = re.compile(r"ingress\s*\{.*?\n\s*\}", re.DOTALL)
 _CIDR_LINE_RE = re.compile(r'(?P<indent>[ \t]*)cidr_blocks\s*=\s*\[[^\]]*\]')
+_CIDR_VALUE_RE = re.compile(r'"([0-9A-Fa-f.:]+/\d+)"')
 _PORT_RE = re.compile(r"(?:from|to)_port\s*=\s*(\d+)")
 _ACL_RE = re.compile(r'(?P<prefix>acl\s*=\s*)"(?P<acl>[a-z-]+)"')
 
@@ -41,7 +43,7 @@ def _reaches_admin_port(block: str) -> bool:
 
 
 def _is_public(block: str) -> bool:
-    return any(cidr in block for cidr in PUBLIC_CIDRS)
+    return bool(broad_public_ranges(_CIDR_VALUE_RE.findall(block)))
 
 
 def _rewrite_admin_ingress(source: str, new_cidr: str, target_public: bool) -> Tuple[str, int]:

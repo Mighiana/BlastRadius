@@ -73,6 +73,16 @@ Inline legacy bucket `policy` attributes and explicit ACL grant blocks are
 diagnosed rather than silently treated as modeled policy documents. The
 security model documents the deliberate broad IAM privilege compatibility.
 
+### Public ranges
+
+Ingress ranges are merged before they are judged, within a rule and across rules of
+one group with the same protocol and ports. Ingress counts as public when the
+merged ranges open at least 2^24 public IPv4 addresses (a /8) or 2^112 public IPv6
+addresses (a /16), so `["0.0.0.0/1", "128.0.0.0/1"]` is treated as `0.0.0.0/0`.
+Private, shared, loopback, link-local, multicast and reserved space is not counted.
+Smaller public ranges are not reported. Ranges split across rules with different
+ports are judged separately.
+
 ### Direct exposure checks
 
 These settings are named when a change introduces them, even without a complete
@@ -86,6 +96,14 @@ not graph nodes, so the resource types stay listed as outside path coverage.
 | Lambda URL without sign-in | `aws_lambda_function_url` with `authorization_type = "NONE"` | REVIEW |
 | Full administrator permissions | `Action *` on `Resource *` in IAM policies or `aws_iam_policy_document`, or an attached `AdministratorAccess` | REVIEW |
 | SSH/RDP open to the internet | inline ingress, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | REVIEW; BLOCK with `block_public_admin_ports` |
+
+A database counts as covered, so an ordinary change to it can be SAFE, only when its
+public access is known: `publicly_accessible` is `false` (or absent in HCL, where
+RDS defaults to `false`), or it is `true` and its port and all attached security groups are
+known. Variables, `null`, a value missing from a plan, unknown security groups on
+a public database, a private database whose security group is open to everyone, and
+Redshift clusters that do not write the setting still need review. This covers direct
+public access only: paths to a private database through a server are not modeled.
 
 `block_new_sensitive_exposure: false` changes the database block to a review.
 Standalone rules linked to a root security group also join its graph edges, so

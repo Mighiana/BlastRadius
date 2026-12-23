@@ -6,7 +6,7 @@ from ipaddress import ip_network
 import re
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.values import as_list, evaluate_policy_document, parse_policy_document, references
+from blastradius.parser.values import as_list, broad_public_ranges, evaluate_policy_document, parse_policy_document, references
 
 SECURITY_ATTRIBUTES = {
     "aws_security_group": ("ingress",),
@@ -68,6 +68,10 @@ INERT_TYPES = frozenset({
     "tls_private_key",
 })
 """Inert types have no edge in the reachability model, so ignoring them cannot change a result."""
+DATABASE_TYPES = ("aws_db_instance", "aws_rds_cluster_instance", "aws_redshift_cluster")
+DATABASE_ENGINE_PORTS = (
+    ("postgres", 5432), ("mysql", 3306), ("mariadb", 3306), ("oracle", 1521), ("sqlserver", 1433),
+)
 _LINK_ATTRIBUTES = {
     "aws_instance": ("vpc_security_group_ids", "security_groups", "iam_instance_profile"),
     "aws_iam_instance_profile": ("role",),
@@ -162,19 +166,59 @@ def policy_diagnostics(resource: TerraformResource, raw: object, attribute: str 
     return findings
 
 
+def _open_to_everyone(group: TerraformResource) -> bool:
+    return bool(broad_public_ranges(
+        cidr for rule in as_list(group.get("ingress")) if isinstance(rule, dict)
+        for name in ("cidr_blocks", "ipv6_cidr_blocks") for cidr in _strings(rule.get(name))
+    ))
+
+
+def _database_access_is_known(database: TerraformResource, groups: dict[str, TerraformResource]) -> bool:
+    """Whether the direct exposure check can fully answer "is this database public?".
+
+    A private database is settled unless its security group is open to everyone,
+    which leaves one setting between it and the internet. A public one is only
+    settled when its port and every attached security group are known too.
+    """
+    # Redshift's default changed between provider versions, so it must be written.
+    default = None if database.type == "aws_redshift_cluster" else False
+    public = str(database.get("publicly_accessible", default)).strip().lower()
+    attached = as_list(database.get("vpc_security_group_ids"))
+    if public != "true":
+        return public == "false" and not any(
+            ref in groups and _open_to_everyone(groups[ref]) for ref in references(attached))
+    port = database.get("port")
+    engine = str(database.get("engine") or "").lower()
+    port_known = (isinstance(port, int) and not isinstance(port, bool)) or port is None and (
+        database.type == "aws_redshift_cluster" or not _EXPRESSION.search(engine) and any(name in engine for name, _ in DATABASE_ENGINE_PORTS))
+    return port_known and bool(attached) and all(
+        refs and set(refs) <= groups.keys() for refs in map(references, attached))
+
+
+def _checked_database_types(config: ParsedConfig) -> set[str]:
+    groups = {r.address: r for r in config.of_type("aws_security_group")}
+    return {
+        kind for kind in DATABASE_TYPES
+        if (found := [r for r in config.exposure_resources if r.type == kind])
+        and all(_database_access_is_known(r, groups) for r in found)
+    }
+
+
 def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = list(config.diagnostics)
     addresses = Counter(r.address for r in config.resources)
+    checked_databases = _checked_database_types(config)
     for unsupported in config.unsupported:
-        message = (
-            f"Outside modeled coverage (no reachability effect): {unsupported}"
-            if unsupported in INERT_TYPES
-            else f"Outside modeled coverage: {unsupported}"
-        )
+        if unsupported in INERT_TYPES:
+            message = f"Outside modeled coverage (no reachability effect): {unsupported}"
+        elif unsupported in checked_databases:
+            message = f"Checked for direct public access only; paths through servers are not modeled: {unsupported}"
+        else:
+            message = f"Outside modeled coverage: {unsupported}"
         findings.append(Diagnostic(
             "UNSUPPORTED_RESOURCE",
             message,
-            blocks_analysis=unsupported not in INERT_TYPES,
+            blocks_analysis=unsupported not in INERT_TYPES and unsupported not in checked_databases,
         ))
     for resource in config.resources:
         if addresses[resource.address] > 1:

@@ -57,11 +57,11 @@ def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
                     title=f"Restrict {finding.port_label} on {sg.address}",
                     detail=(
                         f"The security group grants {scope} from {finding.cidr}, which means "
-                        "any host on the internet can attempt to connect. Limit the CIDR to "
+                        f"{'any host' if finding.covers_everyone else 'millions of hosts'} on the internet can attempt to connect. Limit the CIDR to "
                         "your corporate or VPC range, or place the instance behind a bastion "
                         "host / SSM Session Manager."
                     ),
-                    current=f'cidr_blocks = ["{finding.cidr}"]',
+                    current=f"cidr_blocks = {finding.cidr_list}",
                     recommended=f'cidr_blocks = ["{RECOMMENDED_ADMIN_CIDR}"]',
                     severity=finding.risk,
                     resource=sg.address,
