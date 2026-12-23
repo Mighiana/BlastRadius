@@ -89,7 +89,6 @@ details>code{display:block;padding-top:12px}
 .mobile-menu{display:none}
 .skip-link{position:fixed;z-index:100;left:12px;top:-80px;padding:12px;background:var(--brand);color:var(--brand);border-radius:5px}
 .skip-link:focus{top:10px}
-.story-arrow{align-self:center;color:var(--muted)}
 .ok-text{color:var(--ok)}
 .faq details{padding-block:4px}.faq p{font-size:0.9375rem;margin-top:8px}.faq summary{font-size:0.9375rem}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:26px}
@@ -357,7 +356,7 @@ progress::-webkit-progress-bar{background:var(--raised);border-radius:5px}progre
   .main-nav.is-open{display:flex;flex-direction:column;max-height:calc(100dvh - 65px);overflow-y:auto}
   body.nav-open{overflow:hidden;position:fixed;width:100%}
   
-  .main-nav>a,.main-nav>button{padding:13px;font-size:0.9375rem}.story-arrow{transform:rotate(90deg);justify-self:center}
+  .main-nav>a,.main-nav>button{padding:13px;font-size:0.9375rem}
   .section{padding-block:46px}
   .page{padding-top:40px}.page-heading{margin-bottom:25px}
   .lede{font-size:0.9375rem}
@@ -567,20 +566,10 @@ progress::-webkit-progress-bar{background:var(--raised);border-radius:5px}progre
 .story-step{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:14px 16px;min-width:0}
 
 .story-step.opened,.story-step.coverage-step,.story-stack{flex:1}
-.story-step.change{align-self:center}
 .story-stack{display:flex;flex-direction:column;gap:12px;min-width:0}
 .clear-step{padding:18px 16px}
-.story-arrow{align-self:center;flex-shrink:0;color:var(--muted)}
 .step-label{font-size:0.75rem;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin-bottom:10px}
 .step-label span{text-transform:none;letter-spacing:0;font-weight:500}
-.change-values{display:grid;gap:8px;max-width:340px}
-.change-values p{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font-size:0.9375rem}
-.change-values del{text-decoration:line-through;color:var(--muted);background:var(--raised);padding:4px 8px;border-radius:4px;overflow-wrap:anywhere}
-.change-values ins{text-decoration:none;font-weight:700;padding:4px 8px;border-radius:4px;border:1px solid var(--line);overflow-wrap:anywhere}
-.block .change-values ins{background:var(--danger-soft);color:var(--danger);border-color:var(--danger-line)}
-.safe .change-values ins{background:var(--ok-soft);color:var(--ok);border-color:var(--ok-line)}
-.review .change-values ins{background:var(--warn-soft);color:var(--warn);border-color:var(--warn-line)}
-.change-values small{font-size:0.75rem;color:var(--muted)}
 .hero-path{list-style:none;margin:0;padding:0;display:flex;align-items:stretch;min-width:0}
 .hero-path>li{display:flex;align-items:center;flex:1 1 0;min-width:0}
 .hero-node{flex:1;min-width:0;align-self:stretch;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:4px;padding:10px 6px;border:1px solid var(--line-strong);border-radius:7px;background:var(--raised)}
@@ -643,9 +632,6 @@ progress::-webkit-progress-bar{background:var(--raised);border-radius:5px}progre
 .fix-card .button-row{margin-top:12px}
 @media(max-width:1100px){
   .hero-story{flex-direction:column}
-  .story-arrow{transform:rotate(90deg)}
-  .change-values{max-width:none}
-  .story-step.change{align-self:stretch}
 }
 @media(max-width:900px){
   .cause-fix.block{flex-direction:column}
@@ -892,3 +878,30 @@ details[open]>summary:not(.evidence-item>summary)::after{transform:rotate(225deg
 .report-columns{align-items:start}
 .evidence-item>summary{padding-block:8px}
 fieldset .check-field+.check-field{margin-top:-8px}
+
+/* ---- verdict and cause first ---- */
+.landing-hero{padding-top:44px}
+.landing-intro{margin-bottom:32px}
+.landing-intro h1{font-size:clamp(2.5rem,4.6vw,3.875rem)}
+.stage-top{padding-block:12px}
+.stage-verdict{padding-block:15px}
+.stage-line{border-top:0}
+.demo-page{padding-top:32px}
+.demo-page .page-heading{margin-bottom:20px}
+.demo-page .page-heading h1{font-size:clamp(1.75rem,3vw,2.375rem)}
+.scenario{padding-block:13px}
+.scenario small{margin-top:2px}
+.demo-controls{padding:12px 22px}
+.steps{padding:0;flex-wrap:wrap}
+.steps li{font-size:.875rem}
+.steps li[aria-current=step]{font-weight:600}
+.steps li span{height:24px;width:24px}
+.cause-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:4px 0 12px;font-size:1rem}
+.cause-label{font-weight:650}
+.cause-line code{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:.9375rem;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.cause-line del{color:var(--muted)}
+.cause-line ins{text-decoration:none;font-weight:700;padding:2px 8px;border-radius:6px;background:var(--sunken);border:1px solid var(--line)}
+.block .cause-line ins{color:var(--danger);background:var(--danger-soft);border-color:var(--danger-line)}
+.safe .cause-line ins{color:var(--ok);background:var(--ok-soft);border-color:var(--ok-line)}
+.cause-line small{color:var(--muted)}
+@media(max-width:767px){.demo-controls{padding:16px}.steps li{flex-direction:row}}

@@ -62,6 +62,7 @@ export function ReportView({ report, jobId }: { report: Report; jobId?: string }
   const kind = decisionKind(report.decision);
   const baseline = report.demo?.stage === 'safe';
   const pairs = baseline ? null : changePairs(report.responsible_changes);
+  const repeatsPairs = pairs?.some(pair => report.responsible_change?.includes(pair.before) && report.responsible_change.includes(pair.after)) || /^\d+ line\(s\) removed/.test(report.responsible_change ?? '');
   const recommendation = matchedRecommendation(report);
   function inspectPatch() {
     setPatchOpen(true);
@@ -78,7 +79,7 @@ export function ReportView({ report, jobId }: { report: Report; jobId?: string }
     <section id="report-change" className={`panel cause-fix ${kind}`} aria-label="Responsible change">
       <div className="cause-card"><h2><GitBranch size={18} aria-hidden="true" />Responsible change</h2>
         {baseline ? <p>Baseline configuration — no candidate change yet.</p>
-          : pairs ? <>{report.responsible_change && <p className="change-summary">{report.responsible_change}</p>}<ChangeLines pairs={pairs} /></>
+          : pairs ? <>{!repeatsPairs && report.responsible_change && <p className="change-summary">{report.responsible_change}</p>}<ChangeLines pairs={pairs} /></>
             : <p>{report.responsible_change || 'Review the modeled changes and relationship evidence below.'}</p>}
       </div>
       {kind === 'block' ? <>

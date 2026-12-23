@@ -64,6 +64,11 @@ export function primaryPath(report: Report): Path | undefined {
 }
 export function matchedRecommendation(report: Report) {
   const path = primaryPath(report);
+  // The fix for a link can belong to a resource that is not a step on the path, such as a bucket ACL.
+  const added = new Set(report.new_edges.map(edge => `${edge.source}->${edge.target}`));
+  const causes = new Set((path?.edges ?? []).filter(edge => added.has(`${edge.source}->${edge.target}`)).map(edge => edge.terraform_resource));
+  const cause = report.remediation.recommendations.find(recommendation => recommendation.resource && causes.has(recommendation.resource));
+  if (cause) return cause;
   const targets = new Set([...(path?.nodes ?? []), ...report.newly_exposed, ...report.newly_reachable_sensitive]);
   return report.remediation.recommendations.find(recommendation => recommendation.resource && targets.has(recommendation.resource));
 }
@@ -99,19 +104,17 @@ function Metrics({ report, lowerBound }: { report: Report; lowerBound: boolean }
   </ul>;
 }
 
-function ChangeValues({ pairs }: { pairs: ChangePair[] }) {
-  const shown = pairs.slice(0, 2);
-  return <div className="change-values">
-    {shown.map((pair, index) => {
-      const parts = splitChange(pair.before, pair.after);
-      return <p key={`${pair.file}-${index}`}>
-        <del><span className="sr-only">Before: </span>{parts.before || pair.before}</del>
-        <ArrowRight size={16} aria-hidden="true" />
-        <ins><span className="sr-only">After: </span>{parts.after || pair.after}</ins>
-      </p>;
-    })}
-    <small>{shown[0]?.file}{pairs.length > shown.length && ` · +${pairs.length - shown.length} more`}</small>
-  </div>;
+/** One line that names the edit behind this result, taken from the comparison being shown. */
+function CauseLine({ pairs, label }: { pairs: ChangePair[]; label: string }) {
+  const pair = pairs[0]!;
+  const parts = splitChange(pair.before, pair.after);
+  return <p className="cause-line">
+    <span className="cause-label">{label}</span>
+    <code>{parts.prefix.replace(/[\s"'[(]+$/, ' ').replace(/\s+/g, ' ')}<del><span className="sr-only">Before: </span>{parts.before || pair.before}</del>
+      <ArrowRight size={15} aria-hidden="true" />
+      <ins><span className="sr-only">After: </span>{parts.after || pair.after}</ins></code>
+    <small>{pair.file}{pairs.length > 1 && ` · +${pairs.length - 1} more`}</small>
+  </p>;
 }
 
 export function ChangeLines({ pairs }: { pairs: ChangePair[] }) {
@@ -186,18 +189,14 @@ export function ResultHero({ report, blockingGroups }: { report: Report; blockin
       <div className="hero-copy-block">
         <Decision decision={report.decision} />
         <h2>{report.headline}</h2>
+        {pairs && <CauseLine pairs={pairs} label={report.demo?.stage === 'remediated' ? 'Fix applied' : kind === 'block' ? 'Cause' : 'Change'} />}
         <p className="hero-lead">{lead}</p>
         <p className="hero-caveat">{caveat}</p>
       </div>
       <ScoreChange score={report.score} />
     </div>
-    <Metrics report={report} lowerBound={incomplete} />
     {incomplete && <p role="alert" className="hero-lower-bound"><TriangleAlert size={16} aria-hidden="true" />Analysis incomplete. Counts are lower bounds within the modeled coverage. Resolve the coverage diagnostics before treating this change as safe.</p>}
     <div className="hero-story">
-      {pairs && <>
-        <div className="story-step change"><p className="step-label">What changed</p><ChangeValues pairs={pairs} /></div>
-        <ArrowRight className="story-arrow" size={22} aria-hidden="true" />
-      </>}
       {path && <div className="story-step opened">
         <p className="step-label">What that opened{morePaths > 0 && <span> · +{morePaths} more new {morePaths === 1 ? 'path' : 'paths'} in the graph</span>}</p>
         <PathStrip path={path} snapshot={report.after} newEdges={newEdges} label="Primary new path" />
@@ -220,5 +219,6 @@ export function ResultHero({ report, blockingGroups }: { report: Report; blockin
         {!report.findings.length && <p className="muted">Review the evidence and coverage below.</p>}
       </div>}
     </div>
+    <Metrics report={report} lowerBound={incomplete} />
   </section>;
 }

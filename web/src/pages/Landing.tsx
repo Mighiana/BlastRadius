@@ -21,14 +21,14 @@ function PathStage() {
         <button type="button" aria-pressed={!risky} onClick={() => setStage('fixed')}>After the fix</button>
       </div>
     </div>
+    <div className="stage-verdict" role="status">{risky
+      ? <><strong><Ban size={24} aria-hidden="true" />BLOCK CHANGE</strong><span>The internet can now reach customer data.</span></>
+      : <><strong><ShieldCheck size={24} aria-hidden="true" />SAFE TO MERGE</strong><span>No new path to customer data.</span></>}</div>
     <code className="stage-line"><span>cidr_blocks = </span><del>{risky ? '["10.0.0.0/24"]' : '["0.0.0.0/0"]'}</del><ArrowRight size={16} aria-label="changed to" /><ins>{risky ? '["0.0.0.0/0"]' : '["10.0.0.0/24"]'}</ins></code>
     <ol className="stage-path" key={stage}>{HOPS.map(hop => <li key={hop.name}>
       <span className="stage-node"><hop.icon size={28} strokeWidth={1.7} aria-hidden="true" /></span>
       <span className="stage-text"><strong>{hop.name}</strong><small>{hop[stage]}</small></span>
     </li>)}</ol>
-    <div className="stage-verdict" role="status">{risky
-      ? <><strong><Ban size={24} aria-hidden="true" />BLOCK CHANGE</strong><span>The internet can now reach customer data.</span></>
-      : <><strong><ShieldCheck size={24} aria-hidden="true" />SAFE TO MERGE</strong><span>No new path to customer data.</span></>}</div>
   </figure>;
 }
 
@@ -49,7 +49,7 @@ export default function Landing() {
       <div className="landing-intro">
         <h1>Stop risky Terraform changes before they merge.</h1>
         <div><p>BlastRadius checks each pull request and shows when a change opens a path from the internet to your data.</p>
-          <div className="button-row"><Link className="button primary large" to="/demo">Try the live demo<ArrowRight size={18} aria-hidden="true" /></Link><Link className="button secondary large" to="/guide#github"><GitPullRequest size={18} aria-hidden="true" />Add to GitHub</Link></div></div>
+          <div className="button-row"><Link className="button primary large" to="/demo">Try the live demo<ArrowRight size={18} aria-hidden="true" /></Link><Link className="button secondary large" to="/guide#github"><GitPullRequest size={18} aria-hidden="true" />GitHub setup guide</Link></div></div>
       </div>
       <PathStage />
     </section>

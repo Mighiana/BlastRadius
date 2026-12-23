@@ -9,7 +9,7 @@ const pageHeadings = {
   'Product demo': 'Watch a risky change get blocked.',
   Pricing: 'Start free. Grow when you need to.',
   Documentation: 'Three ways to run it.',
-  'Get started': 'Check a change',
+  'Open demo workspace': 'Check a change',
 };
 async function contained(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -88,6 +88,7 @@ for (const width of widths) {
         await expect(page.getByLabel('Analysis decision').getByText('SAFE TO MERGE', { exact: true })).toBeVisible();
         await page.getByRole('button', { name: 'Simulate risky change' }).click();
         await expect(page.getByLabel('Analysis decision').getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
+        if (scenario === 'Public sensitive S3 bucket') await expect(page.locator('.fix-card h3')).toHaveText('Remove public access from aws_s3_bucket.customer_data');
         await contained(page);
         const evidence = page.locator('.evidence-item').first().locator('summary');
         await evidence.focus(); await page.keyboard.press('Enter');
@@ -102,6 +103,8 @@ for (const width of widths) {
         else await page.getByRole('button', { name: 'Remediate & re-analyze' }).click();
         const remediated = reportSchema.parse(await (await remediatedResponse).json());
         await expect(page.getByLabel('Analysis decision').getByText(remediated.decision, { exact: true })).toBeVisible();
+        await expect(page.getByLabel('Analysis decision').getByText('Fix applied', { exact: true })).toBeVisible();
+        await expect(page.locator('.cause-line ins')).not.toContainText(/0\.0\.0\.0\/0|public-read|s3:\*/);
         expect(remediated.after.reachable_sensitive).toHaveLength(0);
         expect(remediated.new_critical_paths).toHaveLength(0);
         await contained(page);
@@ -119,14 +122,14 @@ for (const width of widths) {
         await page.getByRole('button', { name: 'Open navigation' }).click();
         await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
         await contained(page);
-        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Get started' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Open demo workspace' }).click();
         await expect(page.getByRole('button', { name: 'Open navigation' })).toHaveAttribute('aria-expanded', 'false');
       }
       expect(failures).toEqual([]);
     });
     test('local workspace HCL and plan jobs, history, deletion, usage and logout', async ({ page }) => {
       await page.goto('/');
-      await navigate(page, 'Get started');
+      await navigate(page, 'Open demo workspace');
       await page.getByRole('button', { name: 'Create local demo workspace' }).click();
       await expect(page.getByLabel('Project name')).toBeVisible();
       await page.getByText('Create another workspace', { exact: true }).click();
