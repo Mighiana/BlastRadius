@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronRight, CircleHelp, FileCode2, Info, MousePointerClick, Network, Route, ShieldCheck, TriangleAlert, UserCheck } from 'lucide-react';
+import { ChevronRight, CircleHelp, FileCode2, Info, MousePointerClick, Network, Route, ShieldCheck, TriangleAlert, UserCheck, Wrench } from 'lucide-react';
 import type { Report } from '../api';
 import { describePath, pathChoices, type Path, type PathOrigin } from './pathModel';
 import { PathInspector } from './PathInspector';
 import { PathMap, type Selection } from './PathMap';
-import { changePairs, decisionKind, matchedRecommendation, splitChange, type ChangePair, type DecisionKind } from './reportModel';
+import { changePairs, decisionKind, matchedRecommendation, namedExposures, splitChange, type ChangePair, type DecisionKind, type Exposure } from './reportModel';
 import { blockingDiagnosticGroups, coverageGapChips } from './diagnostics';
 import { Decision } from './UI';
 
+const MAX_EXPOSURES = 3;
 const MAX_STEPS_IN_A_ROW = 6;
 const DOCK_QUERY = '(min-width: 1280px)';
 const CAVEAT: Record<DecisionKind, string> = {
@@ -60,6 +61,18 @@ function CoverageFlow({ chips }: { chips: Array<[number, string]> }) {
   </ol>;
 }
 
+function Exposures({ items }: { items: Exposure[] }) {
+  const rest = items.length - MAX_EXPOSURES;
+  return <div className="wb-exposures">
+    <h3><TriangleAlert size={20} aria-hidden="true" />Why this was flagged</h3>
+    <ul>{items.slice(0, MAX_EXPOSURES).map(item => <li key={item.title}>
+      <div><p className="wb-severity">{item.severity}</p><h4>{item.title}</h4><p>{item.detail}</p>{item.current && <pre><code>{item.current}</code></pre>}</div>
+      {item.fix && <div className="wb-exposure-fix"><h4><Wrench size={17} aria-hidden="true" />How to fix it</h4><p>{item.fix}</p></div>}
+    </li>)}</ul>
+    {rest > 0 && <p className="wb-exposures-note">+{rest} more under “What changed”</p>}
+  </div>;
+}
+
 /** The answer, the change behind it and one map of the path. Everything shown comes from the report. */
 export function PathWorkbench({ report, toolbar, action, footer, dock = false, reference }: {
   report: Report; toolbar?: ReactNode; action?: ReactNode; footer?: ReactNode; dock?: boolean;
@@ -104,6 +117,12 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
   const unreachable = incomplete ? 'No modeled internet path' : 'Not reachable from the internet';
   const hasNewPath = report.new_attack_paths.length > 0;
 
+  const exposures = baseline ? [] : namedExposures(report);
+  const raised = report.findings.filter(finding => finding.delta > 0);
+  const caveat = kind === 'block' && !hasNewPath
+    ? `${exposures.length ? 'This setting is a risk on its own, without a full attack path.' : 'Blocked by policy, without a new attack path.'} Evidence to review, not proof of exploitability.`
+    : CAVEAT[kind];
+
   const code = pairs ? <><span className="wb-file"><FileCode2 size={19} aria-hidden="true" />{files.length === 1 ? files[0] : `${files.length} files`}</span><ChangeCode pairs={shownPairs} /></> : null;
   const baselinePairs = baseline ? reference?.pairs?.slice(0, 2) : undefined;
   return <section id="report-verdict" className={`wb ${baseline ? 'baseline' : kind}`} aria-label="Analysis decision">
@@ -112,7 +131,7 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
       <div>
         {baseline ? <span className="decision baseline"><ShieldCheck size={16} aria-hidden="true" />BASELINE</span> : <Decision decision={report.decision} />}
         <h2>{title}</h2>
-        <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? 'Analysis coverage incomplete. BlastRadius could not completely evaluate this change. Zero paths here does not mean safe.' : <span>{CAVEAT[kind]}</span>}</span></p>
+        <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? 'Analysis coverage incomplete. BlastRadius could not completely evaluate this change. Zero paths here does not mean safe.' : <span>{caveat}</span>}</span></p>
       </div>
       <Score score={report.score} kind={kind} />
     </div>
@@ -127,7 +146,11 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
       {pairs && pairs.length > shownPairs.length && <p className="wb-more">+{pairs.length - shownPairs.length} more changed {pairs.length - shownPairs.length === 1 ? 'line' : 'lines'} under “What changed”</p>}
       {action && <div className="wb-action">{action}</div>}
     </div>
-    <div className="wb-map" data-testid="attack-graph">
+    {exposures.length > 0 && <Exposures items={exposures} />}
+    {exposures.length > 0 && !described ? <p className="wb-exposures-note">{incomplete
+      ? 'No modeled attack path is needed for this result. The analysis is incomplete, so paths may be missing.'
+      : 'No modeled attack path is needed for this result.'}</p>
+    : <div className="wb-map" data-testid="attack-graph">
       <div className="wb-map-heading">
         <h3><Route size={20} aria-hidden="true" />Attack path</h3>
         {choices.length > 1 ? <label><span className="sr-only">Choose an attack path</span><select value={choice?.key} onChange={event => { setChoiceKey(event.target.value); setSelection(null); }}>
@@ -136,15 +159,15 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
           : described && <span><MousePointerClick size={17} aria-hidden="true" />Select a step or link for details</span>}
       </div>
       {kind !== 'safe' && incomplete && <CoverageFlow chips={chips} />}
-      {kind === 'review' && !incomplete && !hasNewPath && <div className="wb-findings"><p>Needs a human decision</p>
-        {report.findings.length ? <ul className="finding-chips">{report.findings.slice(0, 4).map((finding, index) => <li key={index}>{finding.label}</li>)}</ul> : <p className="muted">Review the evidence and coverage below.</p>}</div>}
+      {kind === 'review' && !incomplete && !hasNewPath && !exposures.length && <div className="wb-findings"><p>Needs a human decision</p>
+        {raised.length ? <ul className="finding-chips">{raised.slice(0, 4).map((finding, index) => <li key={index}>{finding.label}</li>)}</ul> : <p className="muted">Review the evidence and coverage below.</p>}</div>}
       {described && choice ? <div className={`${changing ? 'changing' : ''}${described.steps.length > MAX_STEPS_IN_A_ROW ? ' wb-long' : ''}`}>
         {choice.origin === 'existing' && <p className="wb-map-note">This path already existed. This change did not add it.</p>}
         <PathMap key={choice.key} steps={described.steps} links={described.links} selected={selection} unreachable={unreachable} onSelect={select} />
       </div>
-        : <div className="wb-clear">{incomplete ? <CircleHelp size={30} aria-hidden="true" /> : <ShieldCheck size={30} aria-hidden="true" />}<strong>No modeled attack path from the internet</strong><p>{incomplete ? 'The analysis is incomplete, so paths may be missing.' : 'Resources may have relationships without being internet-reachable.'}</p></div>}
+        : <div className="wb-clear">{incomplete || kind !== 'safe' ? <CircleHelp size={30} aria-hidden="true" /> : <ShieldCheck size={30} aria-hidden="true" />}<strong>No modeled attack path from the internet</strong><p>{incomplete ? 'The analysis is incomplete, so paths may be missing.' : 'Resources may have relationships without being internet-reachable.'}</p></div>}
       {kind === 'safe' && !baseline && existing > 0 && <p className="wb-map-note">{existing} existing modeled {existing === 1 ? 'path remains' : 'paths remain'} in the candidate.{choices.length > 1 && ' Choose one above to inspect it.'}</p>}
-    </div>
+    </div>}
     {footer && <div className="wb-footer">{footer}</div>}
     {selection && described && <PathInspector steps={described.steps} links={described.links} selection={selection} docked={docked} unreachable={unreachable}
       advice={choice?.origin === 'new' ? matchedRecommendation(report) : undefined} action={action} onSelect={setSelection} onClose={close} />}
