@@ -76,8 +76,10 @@ docs:
 
 check: test lint typecheck docs
 
+# GHSA-rr9w-vmjp-9cg9: Pillow <= 13.0.0 has no fixed release. Only ImageMath division
+# crashes, and neither this repo nor Streamlit uses ImageMath. Remove when 13.1.0 ships.
 audit:
-	$(PY) -m pip_audit --skip-editable
+	$(PY) -m pip_audit --skip-editable --ignore-vuln GHSA-rr9w-vmjp-9cg9
 	$(NPM) --prefix web audit --audit-level=moderate
 
 wheel: integration-check
