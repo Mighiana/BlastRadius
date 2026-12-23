@@ -1,0 +1,152 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, CircleHelp, FileCode2, Info, MousePointerClick, Network, Route, ShieldCheck, TriangleAlert, UserCheck } from 'lucide-react';
+import type { Report } from '../api';
+import { describePath, pathChoices, type Path, type PathOrigin } from './pathModel';
+import { PathInspector } from './PathInspector';
+import { PathMap, type Selection } from './PathMap';
+import { changePairs, decisionKind, matchedRecommendation, splitChange, type ChangePair, type DecisionKind } from './reportModel';
+import { blockingDiagnosticGroups, coverageGapChips } from './diagnostics';
+import { Decision } from './UI';
+
+const MAX_STEPS_IN_A_ROW = 6;
+const DOCK_QUERY = '(min-width: 1280px)';
+const CAVEAT: Record<DecisionKind, string> = {
+  block: 'Modeled attack path: evidence to review, not proof of exploitability.',
+  safe: 'This does not prove the infrastructure is secure. Existing exposure and coverage gaps may remain.',
+  review: 'A person must review this change. This decision does not prove safety.',
+};
+const ORIGIN: Record<PathOrigin, string> = { new: 'New', removed: 'Removed', existing: 'Existing', reference: 'Not connected' };
+
+function useDocked(enabled: boolean) {
+  const [wide, setWide] = useState(() => window.matchMedia?.(DOCK_QUERY).matches === true);
+  useEffect(() => {
+    const query = window.matchMedia?.(DOCK_QUERY);
+    if (!query?.addEventListener) return;
+    const update = () => setWide(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return enabled && wide;
+}
+
+function Score({ score, kind }: { score: Report['score']; kind: DecisionKind }) {
+  const value = Math.max(0, Math.min(100, score.after));
+  const delta = score.delta > 0 ? `+${score.delta}` : String(score.delta);
+  // SAFE is about this change. A lower score still means older exposure, so it never gets the green ring.
+  return <div className={`wb-score ${kind === 'safe' && value < 100 ? 'neutral' : ''}`} role="group" aria-label={`Heuristic score ${score.before} to ${score.after}, change ${delta}`}>
+    <div className="wb-ring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="35" /><circle className="wb-ring-value" cx="40" cy="40" r="35" pathLength="100" strokeDasharray="100" style={{ strokeDashoffset: 100 - value, opacity: value ? 1 : 0 }} /></svg><strong>{score.after}</strong></div>
+    <p><strong>Heuristic score</strong><span>not a risk probability</span>{score.delta !== 0 && <span>Was {score.before} ({delta})</span>}</p>
+  </div>;
+}
+
+function ChangeCode({ pairs }: { pairs: ChangePair[] }) {
+  return <span className="wb-diff">{pairs.map((pair, index) => {
+    const parts = splitChange(pair.before, pair.after);
+    return <span key={index}>
+      <code className="old"><span className="sr-only">Before: </span><i aria-hidden="true">−</i>{parts.prefix}<del>{parts.before}</del>{parts.suffix}</code>
+      <code className="now"><span className="sr-only">After: </span><i aria-hidden="true">+</i>{parts.prefix}<ins>{parts.after}</ins>{parts.suffix}</code>
+    </span>;
+  })}</span>;
+}
+
+function CoverageFlow({ chips }: { chips: Array<[number, string]> }) {
+  return <ol className="coverage-flow" aria-label="Analysis coverage">
+    <li><FileCode2 size={18} aria-hidden="true" /><span>Terraform</span></li>
+    <li><Network size={18} aria-hidden="true" /><span>Supported relationships modeled</span></li>
+    <li className="gap"><CircleHelp size={18} aria-hidden="true" /><span>Unresolved or unsupported</span>
+      {chips.length ? <ul>{chips.map(([count, label]) => <li key={label}>{`${count}× ${label}`}</li>)}</ul> : <ul><li>See coverage diagnostics</li></ul>}
+    </li>
+    <li className="human"><UserCheck size={18} aria-hidden="true" /><span>Human review required</span></li>
+  </ol>;
+}
+
+/** The answer, the change behind it and one map of the path. Everything shown comes from the report. */
+export function PathWorkbench({ report, toolbar, action, footer, dock = false, reference }: {
+  report: Report; toolbar?: ReactNode; action?: ReactNode; footer?: ReactNode; dock?: boolean;
+  /** Demo baseline only: the path and edit of the risky stage, to show what is not connected yet. */
+  reference?: { path: Path | undefined; pairs: ChangePair[] | null };
+}) {
+  const kind = decisionKind(report.decision);
+  const baseline = report.demo?.stage === 'safe';
+  const incomplete = report.analysis_complete === false;
+  const choices = useMemo(() => pathChoices(report, reference?.path), [report, reference?.path]);
+  const [choiceKey, setChoiceKey] = useState('');
+  const choice = choices.find(item => item.key === choiceKey) ?? choices[0];
+  const described = useMemo(() => choice && describePath(report, choice.path), [report, choice]);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const docked = useDocked(dock);
+
+  const [seen, setSeen] = useState(report);
+  const [changing, setChanging] = useState(false);
+  if (seen !== report) { setSeen(report); setSelection(null); setChoiceKey(''); setChanging(true); }
+  useEffect(() => {
+    if (!changing) return;
+    const timer = setTimeout(() => setChanging(false), 400);
+    return () => clearTimeout(timer);
+  }, [changing, report]);
+
+  const close = useCallback(() => {
+    setSelection(null);
+    // The dialog closes when it unmounts, so give focus back after that.
+    requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+  }, []);
+  const select = (next: Selection, element: HTMLElement) => { opener.current = element; setSelection(next); };
+
+  const pairs = baseline ? null : changePairs(report.responsible_changes);
+  const shownPairs = pairs?.slice(0, 2) ?? [];
+  const files = [...new Set((pairs ?? []).map(pair => pair.file))];
+  const cause = described ? described.links.findIndex(link => link.state === 'new' || link.state === 'removed') : -1;
+  const chips = coverageGapChips(blockingDiagnosticGroups(report.diagnostics));
+  const reachesData = report.after.attack_paths.some(path => path.reaches_sensitive);
+  const existing = report.after.attack_paths.length;
+  const title = baseline && !reachesData ? 'No modeled path from the internet to sensitive data before this change.' : report.headline;
+  const unreachable = incomplete ? 'No modeled internet path' : 'Not reachable from the internet';
+  const hasNewPath = report.new_attack_paths.length > 0;
+
+  const code = pairs ? <><span className="wb-file"><FileCode2 size={19} aria-hidden="true" />{files.length === 1 ? files[0] : `${files.length} files`}</span><ChangeCode pairs={shownPairs} /></> : null;
+  const baselinePairs = baseline ? reference?.pairs?.slice(0, 2) : undefined;
+  return <section id="report-verdict" className={`wb ${baseline ? 'baseline' : kind}`} aria-label="Analysis decision">
+    {toolbar && <div className="wb-toolbar">{toolbar}</div>}
+    <div className="wb-answer">
+      <div>
+        {baseline ? <span className="decision baseline"><ShieldCheck size={16} aria-hidden="true" />BASELINE</span> : <Decision decision={report.decision} />}
+        <h2>{title}</h2>
+        <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? 'Analysis coverage incomplete. BlastRadius could not completely evaluate this change. Zero paths here does not mean safe.' : <span>{CAVEAT[kind]}</span>}</span></p>
+      </div>
+      <Score score={report.score} kind={kind} />
+    </div>
+    {incomplete && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>Analysis incomplete. Counts are lower bounds within the modeled coverage. Resolve the coverage diagnostics before treating this change as safe.</span></p>}
+    <div className="wb-change" role="group" aria-label="Responsible change">
+      {code && cause >= 0 ? <button type="button" className={`wb-code${selection?.kind === 'link' && selection.index === cause ? ' selected' : ''}`} aria-expanded={selection?.kind === 'link' && selection.index === cause}
+        onClick={event => select({ kind: 'link', index: cause }, event.currentTarget)}>{code}
+        <span className="wb-inspect">Inspect link<ChevronRight size={16} aria-hidden="true" /></span></button>
+        : <div className="wb-code">{code ?? (baselinePairs?.length
+          ? <><span className="wb-file"><FileCode2 size={19} aria-hidden="true" />{baselinePairs[0]!.file}</span><span className="wb-diff">{baselinePairs.map(pair => <code key={pair.before}>{pair.before}</code>)}</span></>
+          : <p>{baseline ? 'Baseline configuration — no candidate change yet.' : report.responsible_change || 'Review the modeled changes and relationship evidence below.'}</p>)}</div>}
+      {pairs && pairs.length > shownPairs.length && <p className="wb-more">+{pairs.length - shownPairs.length} more changed {pairs.length - shownPairs.length === 1 ? 'line' : 'lines'} under “What changed”</p>}
+      {action && <div className="wb-action">{action}</div>}
+    </div>
+    <div className="wb-map" data-testid="attack-graph">
+      <div className="wb-map-heading">
+        <h3><Route size={20} aria-hidden="true" />Attack path</h3>
+        {choices.length > 1 ? <label><span className="sr-only">Choose an attack path</span><select value={choice?.key} onChange={event => { setChoiceKey(event.target.value); setSelection(null); }}>
+          {choices.map((item, index) => <option key={item.key} value={item.key}>{`Path ${index + 1} of ${choices.length} · ${ORIGIN[item.origin]} · to ${item.path.labels.at(-1) ?? 'resource'}`}</option>)}
+        </select></label>
+          : described && <span><MousePointerClick size={17} aria-hidden="true" />Select a step or link for details</span>}
+      </div>
+      {kind !== 'safe' && incomplete && <CoverageFlow chips={chips} />}
+      {kind === 'review' && !incomplete && !hasNewPath && <div className="wb-findings"><p>Needs a human decision</p>
+        {report.findings.length ? <ul className="finding-chips">{report.findings.slice(0, 4).map((finding, index) => <li key={index}>{finding.label}</li>)}</ul> : <p className="muted">Review the evidence and coverage below.</p>}</div>}
+      {described && choice ? <div className={`${changing ? 'changing' : ''}${described.steps.length > MAX_STEPS_IN_A_ROW ? ' wb-long' : ''}`}>
+        {choice.origin === 'existing' && <p className="wb-map-note">This path already existed. This change did not add it.</p>}
+        <PathMap key={choice.key} steps={described.steps} links={described.links} selected={selection} unreachable={unreachable} onSelect={select} />
+      </div>
+        : <div className="wb-clear">{incomplete ? <CircleHelp size={30} aria-hidden="true" /> : <ShieldCheck size={30} aria-hidden="true" />}<strong>No modeled attack path from the internet</strong><p>{incomplete ? 'The analysis is incomplete, so paths may be missing.' : 'Resources may have relationships without being internet-reachable.'}</p></div>}
+      {kind === 'safe' && !baseline && existing > 0 && <p className="wb-map-note">{existing} existing modeled {existing === 1 ? 'path remains' : 'paths remain'} in the candidate.{choices.length > 1 && ' Choose one above to inspect it.'}</p>}
+    </div>
+    {footer && <div className="wb-footer">{footer}</div>}
+    {selection && described && <PathInspector steps={described.steps} links={described.links} selection={selection} docked={docked} unreachable={unreachable}
+      advice={choice?.origin === 'new' ? matchedRecommendation(report) : undefined} action={action} onSelect={setSelection} onClose={close} />}
+  </section>;
+}

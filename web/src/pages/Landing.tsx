@@ -1,35 +1,20 @@
-import { useState } from 'react';
-import { ArrowRight, Ban, Check, CircleAlert, CircleCheck, Cpu, Database, FileCode2, GitPullRequest, Globe, KeyRound, Shield, ShieldCheck, Terminal } from 'lucide-react';
+import { ArrowRight, Ban, Check, CircleAlert, CircleCheck, Database, FileCode2, GitPullRequest, KeyRound, Terminal } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { SimulationNote, StageAction, StageStatus, StageSwitch, useDemo } from '../components/DemoWorkbench';
+import { PathWorkbench } from '../components/PathWorkbench';
+import { ErrorNotice, Loading } from '../components/UI';
 
-const HOPS = [
-  { icon: Globe, name: 'Internet', risky: 'Anyone', fixed: 'Anyone' },
-  { icon: Shield, name: 'Security group', risky: 'SSH open to all', fixed: 'Stops here' },
-  { icon: Cpu, name: 'Server', risky: 'Reachable', fixed: 'Private' },
-  { icon: KeyRound, name: 'IAM role', risky: 'Can read storage', fixed: 'Private' },
-  { icon: Database, name: 'Customer data', risky: 'Exposed', fixed: 'Private' },
-];
-
-function PathStage() {
-  const [stage, setStage] = useState<'risky' | 'fixed'>('risky');
-  const risky = stage === 'risky';
-  return <figure className={`product-preview stage ${stage}`} aria-label="Example of one Terraform line opening a path from the internet to customer data">
-    <div className="stage-top">
-      <span className="stage-file"><FileCode2 size={18} aria-hidden="true" />main.tf</span>
-      <div className="segmented" role="group" aria-label="Example change">
-        <button type="button" aria-pressed={risky} onClick={() => setStage('risky')}>Risky change</button>
-        <button type="button" aria-pressed={!risky} onClick={() => setStage('fixed')}>After the fix</button>
-      </div>
-    </div>
-    <div className="stage-verdict" role="status">{risky
-      ? <><strong><Ban size={24} aria-hidden="true" />BLOCK CHANGE</strong><span>The internet can now reach customer data.</span></>
-      : <><strong><ShieldCheck size={24} aria-hidden="true" />SAFE TO MERGE</strong><span>No new path to customer data.</span></>}</div>
-    <code className="stage-line"><span>cidr_blocks = </span><del>{risky ? '["10.0.0.0/24"]' : '["0.0.0.0/0"]'}</del><ArrowRight size={16} aria-label="changed to" /><ins>{risky ? '["0.0.0.0/0"]' : '["10.0.0.0/24"]'}</ins></code>
-    <ol className="stage-path" key={stage}>{HOPS.map(hop => <li key={hop.name}>
-      <span className="stage-node"><hop.icon size={28} strokeWidth={1.7} aria-hidden="true" /></span>
-      <span className="stage-text"><strong>{hop.name}</strong><small>{hop[stage]}</small></span>
-    </li>)}</ol>
-  </figure>;
+function LandingDemo() {
+  const demo = useDemo('public_ssh');
+  const toolbar = <><p className="wb-title"><FileCode2 size={22} aria-hidden="true" /><span>Public SSH exposure</span><small>Interactive demo</small></p><StageSwitch stage={demo.stage} onChange={demo.setStage} /></>;
+  const footer = <><SimulationNote /><Link className="text-link" to="/demo">Open the full demo<ArrowRight size={17} aria-hidden="true" /></Link></>;
+  return <div className="product-preview">
+    <StageStatus stage={demo.stage} report={demo.report} loading={demo.loading} />
+    {demo.report ? <div aria-busy={demo.loading} className={demo.loading ? 'wb-pending' : undefined}><PathWorkbench report={demo.report} toolbar={toolbar} footer={footer} reference={demo.reference}
+      action={<StageAction stage={demo.stage} loading={demo.loading} onChange={demo.setStage} />} /></div>
+      : <section className="wb" aria-label="Interactive demo"><div className="wb-toolbar">{toolbar}</div><div className="wb-blank">
+        {demo.error ? <ErrorNotice error={demo.error} retry={demo.reload} /> : <Loading>Tracing the path in this example…</Loading>}</div><div className="wb-footer">{footer}</div></section>}
+  </div>;
 }
 
 const VERDICTS = [
@@ -47,11 +32,11 @@ export default function Landing() {
   return <>
     <section className="landing-hero container">
       <div className="landing-intro">
-        <h1>Stop risky Terraform changes before they merge.</h1>
+        <h1>Stop risky Terraform changes <span>before they merge.</span></h1>
         <div><p>BlastRadius checks each pull request and shows when a change opens a path from the internet to your data.</p>
           <div className="button-row"><Link className="button primary large" to="/demo">Try the live demo<ArrowRight size={18} aria-hidden="true" /></Link><Link className="button secondary large" to="/guide#github"><GitPullRequest size={18} aria-hidden="true" />GitHub setup guide</Link></div></div>
       </div>
-      <PathStage />
+      <LandingDemo />
     </section>
     <section className="container landing-section landing-answer" id="how-it-works">
       <div><h2>One clear answer on every pull request.</h2>
