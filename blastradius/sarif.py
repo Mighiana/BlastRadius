@@ -5,9 +5,9 @@ from dataclasses import asdict
 from urllib.parse import quote
 
 from blastradius import __version__
-from blastradius.parser.models import Relationship
+from blastradius.parser.models import Relationship, Risk
 from blastradius.parser.coverage import safe_source
-from blastradius.security.decision import Decision, decide
+from blastradius.security.decision import Decision, decide, named_findings
 
 RULES = [
     {"id": "BR001", "name": "NewCriticalAttackPath",
@@ -24,6 +24,10 @@ RULES = [
     {"id": "BR004", "name": "IncompleteAnalysis",
      "shortDescription": {"text": "Static analysis coverage diagnostic"},
      "defaultConfiguration": {"level": "warning"}},
+    {"id": "BR005", "name": "NewDirectExposure",
+     "shortDescription": {"text": "New direct exposure of a single resource"},
+     "defaultConfiguration": {"level": "warning"},
+     "properties": {"security-severity": "8.0"}},
 ]
 
 
@@ -74,6 +78,17 @@ def build_sarif(diff, decision=None):
         if resource:
             result["locations"] = [location(resource, diff.after.graph)]
         results.append(result)
+    for finding in named_findings(diff):
+        results.append({
+            "ruleId": "BR005", "ruleIndex": 4,
+            "level": "error" if finding.severity is Risk.CRITICAL else "warning",
+            "message": {"text": f"{finding.title}. {finding.detail} {finding.fix}"},
+            "partialFingerprints": {"exposure/v1": hashlib.sha256(
+                f"{finding.kind} {finding.subject} {finding.scope}".encode()).hexdigest()},
+            "locations": [location(finding.resource, diff.after.graph)],
+            "properties": {"kind": finding.kind, "severity": finding.severity.value,
+                           "terraformResource": finding.resource, "recommendation": finding.fix},
+        })
     if decision.decision is Decision.BLOCK:
         results.append({
             "ruleId": "BR003", "ruleIndex": 2, "level": "error",

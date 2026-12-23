@@ -7,7 +7,8 @@ The rules are deliberately simple, ordered, and fully explainable - every
 decision is accompanied by the four counts that produced it.
 
     BLOCK CHANGE    a new critical path (internet -> sensitive data) appeared,
-                    or a sensitive resource became internet-reachable
+                    or a sensitive resource became internet-reachable,
+                    or a database was opened to the internet
     REVIEW REQUIRED no new critical path, but the change increased exposure
                     (new internet-reachable resources, new non-critical paths,
                     or a lower security score)
@@ -22,6 +23,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.parser.models import Risk, NodeType, TerraformResource
 from blastradius.policy import Policy
+from blastradius.security.exposures import PUBLIC_ADMIN_PORT, ExposureFinding
 from blastradius.security.rules import public_ingress_findings
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -124,6 +126,18 @@ def _score_reason(delta: int) -> DecisionReason:
     return DecisionReason(label="Security score delta", detail="Score unchanged", severity=Risk.NONE)
 
 
+def named_findings(diff: "GraphDiff") -> List[ExposureFinding]:
+    """New exposures to name separately, without repeating a critical path's entry point."""
+    explained = {edge.terraform_resource for path in diff.new_critical_paths for edge in path.edges}
+    return [f for f in diff.new_findings if f.resource not in explained]
+
+
+def _join_titles(findings: List[ExposureFinding], limit: int = 3) -> str:
+    text = "; ".join(f.title for f in findings[:limit])
+    extra = len(findings) - limit
+    return text + (f"; and {extra} more" if extra > 0 else "")
+
+
 def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDecision:
     """Turn a graph diff into a merge decision plus its justification."""
     new_critical = len(diff.new_critical_paths)
@@ -164,6 +178,11 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         ),
         _score_reason(diff.score_delta),
     ]
+    findings = named_findings(diff)
+    reasons.extend(
+        DecisionReason(label=f.title, detail=f"{f.detail} Fix: {f.fix}", severity=f.severity, delta=1)
+        for f in findings
+    )
 
     policy = policy or Policy()
     notes = list(policy.warnings)
@@ -172,6 +191,10 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         violations.append("New critical attack paths are prohibited")
     if new_sensitive and policy.block_new_sensitive_exposure:
         violations.append("New sensitive resource exposure is prohibited")
+    open_databases = any(f.severity is Risk.CRITICAL for f in diff.new_findings)
+    if open_databases and policy.block_new_sensitive_exposure:
+        violations.append("Opening a database to the internet is prohibited")
+
     def ingress_facts(result):
         facts = set()
         for _, data in result.graph.nodes(data=True):
@@ -185,7 +208,9 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         return facts
 
     new_ingress = ingress_facts(diff.after) - ingress_facts(diff.before)
-    if policy.block_public_admin_ports and any(fact[-1] for fact in new_ingress):
+    if policy.block_public_admin_ports and (
+        any(fact[-1] for fact in new_ingress) or any(f.kind == PUBLIC_ADMIN_PORT for f in diff.new_findings)
+    ):
         violations.append("New public administrative ingress (SSH/RDP/all ports) is prohibited")
     if not policy.allow_public_https and any(
         fact[2:5] in ((443, 443, "tcp"), (443, 443, "6")) for fact in new_ingress
@@ -197,21 +222,28 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         )
     if new_critical and not policy.block_new_critical_paths:
         notes.append("Critical-path blocking disabled by explicit policy; findings remain visible")
-    if new_sensitive and not policy.block_new_sensitive_exposure:
+    if (new_sensitive or open_databases) and not policy.block_new_sensitive_exposure:
         notes.append("Sensitive-exposure blocking disabled by explicit policy; findings remain visible")
     notes.extend(violations)
     if not diff.complete:
         notes.append("Analysis incomplete: resolve coverage diagnostics before treating this change as safe.")
 
+    named = _join_titles(findings)
     if violations:
         decision = Decision.BLOCK
         headline = (
             "This change opens a new path from the public internet to data marked sensitive."
-            if new_critical or new_sensitive else "; ".join(violations) + "."
+            if new_critical or new_sensitive else (f"{named}. " if named else "") + "; ".join(violations) + "."
         )
     elif not diff.complete:
         decision = Decision.REVIEW
-        headline = "Security-critical inputs or paths are incomplete; manual review is required."
+        headline = (
+            f"{named}. Other parts could not be fully analyzed; manual review is required." if named
+            else "Security-critical inputs or paths are incomplete; manual review is required."
+        )
+    elif findings:
+        decision = Decision.REVIEW
+        headline = f"{named}. Review this before merging."
     elif new_paths or new_sensitive or new_exposed or diff.score_delta < 0:
         decision = Decision.REVIEW
         headline = "This change introduces security findings requiring review; see the exposure and policy details."

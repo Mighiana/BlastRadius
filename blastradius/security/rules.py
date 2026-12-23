@@ -29,6 +29,9 @@ PUBLIC_CIDRS = {"0.0.0.0/0", "::/0"}
 # Ports whose public exposure we treat as administrative access to the host.
 ADMIN_PORTS: Dict[int, str] = {22: "SSH", 3389: "RDP"}
 
+# Key naming the standalone rule resource an ingress entry was merged from.
+RULE_SOURCE = "_blastradius_rule"
+
 # Tag keys/values that mark a resource as holding sensitive data.
 SENSITIVE_TAG_KEYS = ("sensitive", "blastradius_sensitive")
 SENSITIVE_DATA_CLASSES = ("pii", "phi", "secret", "confidential", "restricted", "sensitive")
@@ -49,7 +52,8 @@ class IngressFinding:
     is_broad_range: bool
     risk: Risk
     reason: str
-
+    # Address of the standalone rule resource, when it is not an inline block.
+    source: str = ""
 
     @property
     def evidence(self) -> str:
@@ -106,6 +110,11 @@ def _covers_admin_port(from_port: int, to_port: int, protocol: str) -> Optional[
     return None
 
 
+def covered_admin_port(from_port: int, to_port: int) -> int:
+    """The first administrative port in a range known to contain one."""
+    return next(port for port in ADMIN_PORTS if from_port <= port <= to_port)
+
+
 def public_ingress_findings(security_group: TerraformResource) -> List[IngressFinding]:
     """Find every ingress rule on this security group open to the internet.
 
@@ -151,6 +160,7 @@ def public_ingress_findings(security_group: TerraformResource) -> List[IngressFi
                     is_broad_range=is_broad_range,
                     risk=risk,
                     reason=f"Security group allows {cidr} on {label}",
+                    source=str(rule.get(RULE_SOURCE) or ""),
                 )
             )
     return findings

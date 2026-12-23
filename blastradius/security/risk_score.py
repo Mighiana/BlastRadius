@@ -13,6 +13,10 @@ only job is to give the demo a single comparable number. The rules:
     | Broad IAM data permission (s3:* or Resource *) |   -10   | -20 |
     | Sensitive resource reachable from the internet |   -25   | -25 |
     | Complete internet -> sensitive-data path       |   -20   | -20 |
+    | Database open to the internet                  |   -40   | -40 |
+    | Database with a public address                 |   -15   | -30 |
+    | Lambda URL without sign-in                     |   -15   | -30 |
+    | Full administrator permissions                 |   -20   | -40 |
 
     The score is clamped to [0, 100]. Identical input always gives the same
     score, which is what makes the before/after comparison trustworthy.
@@ -23,6 +27,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Dict, List, Tuple
 
 from blastradius.parser.models import INTERNET_ID, NodeType, Relationship, Risk
+from blastradius.security import exposures
 
 if TYPE_CHECKING:  # pragma: no cover
     from blastradius.graph.attack_paths import AnalysisResult
@@ -34,6 +39,10 @@ PENALTIES = {
     "broad_iam": (10, 20, "Broad IAM permission to data storage"),
     "sensitive_exposed": (25, 25, "Sensitive resource reachable from the internet"),
     "full_path": (20, 20, "Complete internet -> sensitive-data attack path"),
+    "open_database": (40, 40, "Database open to the internet"),
+    "public_database": (15, 30, "Database with a public address"),
+    "public_function": (15, 30, "Lambda URL without sign-in"),
+    "admin_permissions": (20, 40, "Full administrator permissions"),
 }
 
 SCORE_BANDS = ((85, Risk.LOW), (65, Risk.MEDIUM), (40, Risk.HIGH))
@@ -63,6 +72,15 @@ def _count_findings(result: "AnalysisResult") -> Dict[str, int]:
     )
     counts["sensitive_exposed"] = len(result.reachable_sensitive)
     counts["full_path"] = 1 if result.critical_paths or result.reachable_sensitive else 0
+    for finding in result.exposures:
+        if finding.in_graph:
+            continue
+        if finding.kind == exposures.PUBLIC_ADMIN_PORT:
+            counts["admin_port"] += 1
+        elif finding.kind == exposures.PUBLIC_DATABASE and finding.severity is Risk.CRITICAL:
+            counts["open_database"] += 1
+        else:
+            counts[finding.kind] += 1
     return counts
 
 

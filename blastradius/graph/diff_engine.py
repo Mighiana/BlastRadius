@@ -12,8 +12,9 @@ from typing import Dict, List, Tuple
 
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of
-from blastradius.parser.models import AttackPath, GraphEdge
+from blastradius.parser.models import AttackPath, GraphEdge, Risk
 from blastradius.security import explain
+from blastradius.security.exposures import ExposureFinding, new_findings
 
 
 class Verdict(str, Enum):
@@ -42,6 +43,9 @@ class GraphDiff:
 
     new_attack_paths: List[AttackPath] = field(default_factory=list)
     removed_attack_paths: List[AttackPath] = field(default_factory=list)
+
+    # Named single-resource exposures that this change introduced.
+    new_findings: List[ExposureFinding] = field(default_factory=list)
 
     verdict: Verdict = Verdict.UNCHANGED
     summary: str = ""
@@ -107,11 +111,13 @@ def _determine_verdict(diff: GraphDiff) -> Verdict:
     """Prioritise sensitive-data reachability, then paths, then score."""
     if diff.newly_reachable_sensitive or diff.new_critical_paths:
         return Verdict.REGRESSION
+    if any(f.severity is Risk.CRITICAL for f in diff.new_findings):
+        return Verdict.REGRESSION
     if not diff.complete:
         return Verdict.INCOMPLETE
     if diff.no_longer_reachable_sensitive or diff.removed_critical_paths:
         return Verdict.IMPROVED
-    if diff.after.score < diff.before.score or diff.new_attack_paths or diff.newly_exposed:
+    if diff.after.score < diff.before.score or diff.new_attack_paths or diff.newly_exposed or diff.new_findings:
         return Verdict.REGRESSION
     if diff.after.score > diff.before.score or diff.removed_attack_paths or diff.no_longer_exposed:
         return Verdict.IMPROVED
@@ -152,12 +158,16 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     diff.new_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
     diff.removed_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
 
+    diff.new_findings = new_findings(before.exposures, after.exposures)
+
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(
         diff.new_attack_paths,
         len(before.reachable_sensitive),
         len(after.reachable_sensitive),
     )
+    if diff.new_findings:
+        diff.summary += " It also introduces: " + "; ".join(f.title for f in diff.new_findings) + "."
     if not diff.complete:
         diff.summary += " Analysis is incomplete; absent or removed paths do not establish safety."
     return diff
