@@ -6,10 +6,10 @@ import { reportSchema, sessionSchema } from '../src/api';
 
 const widths = [320, 375, 430, 768, 1024, 1440, 1920];
 const pageHeadings = {
-  'Product demo': 'A small diff. A new way in.',
-  Pricing: 'A plan for every review.',
+  'Product demo': 'Watch a risky change get blocked.',
+  Pricing: 'Start free. Grow when you need to.',
   Documentation: 'Three ways to run it.',
-  'Get started': 'Know what this change opens.',
+  'Get started': 'Check a change',
 };
 async function contained(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -70,7 +70,7 @@ for (const width of widths) {
       const failures: string[] = [];
       page.on('pageerror', error => failures.push(error.message));
       await page.goto('/');
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText('See what your Terraform change makes reachable.');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Stop risky Terraform changes before they merge.');
       await expect(page.locator('.product-preview').getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
       await contained(page);
       await navigate(page, 'Product demo');

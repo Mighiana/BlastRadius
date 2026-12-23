@@ -128,33 +128,29 @@ function WorkspaceContent() {
   }
   return <>
     <WorkspaceNav />
-    <div className="workspace-toolbar panel">
-      {org && <div className="workspace-usage"><span className="tag">{org.plan} plan</span><strong>{org.usage.analyses} / {org.usage.limits.analyses_per_month}</strong><span>analyses · {org.usage.period} UTC · {org.usage.limits.retention_days} day retention</span><Link to={`/billing?organization=${encodeURIComponent(org.id)}`}>View workspace usage<ArrowRight size={14} aria-hidden="true" /></Link></div>}
-    </div>
-    <details className="workspace-create"><summary>Create another workspace</summary>{workspaceLimitReached ? <p className="muted">You already own the maximum of five workspaces. Select an existing workspace above.</p> : <form className="inline-form" onSubmit={event => { void createOrganization(event); }}><label>Workspace name<input required maxLength={100} value={organizationName} onChange={e => setOrganizationName(e.target.value)} /></label><button className="button secondary" disabled={busy}>Create workspace</button></form>}</details>
-    {notice && <p role="status" className="notice">{notice}</p>}
+        {notice && <p role="status" className="notice">{notice}</p>}
     <ErrorNotice error={error} />
     <ErrorNotice error={linkedProject.error} retry={linkedProject.reload} />
     {analysisId && <><JobView key={analysisId} id={analysisId} onComplete={complete} /><p className="analysis-back"><a className="button secondary" href="#analysis-inputs">{historyOnly ? 'Browse analysis history' : canWrite ? 'Edit inputs or run another analysis' : 'Browse projects and history'}<ArrowRight size={16} aria-hidden="true" /></a></p></>}
     <div className="workspace-layout" id="analysis-inputs"><aside className="project-sidebar panel">
       <div className="panel-heading"><h2>Projects</h2><button className="icon-button" aria-label="Refresh projects" onClick={projects.reload}><RefreshCw size={16} aria-hidden="true" /></button></div>
-      <p className="muted">Organize comparisons by repository or environment.</p>
       {projects.loading && <Loading>Loading projects…</Loading>}
       <ErrorNotice error={projects.error} retry={projects.reload} />
       <div className="project-list">{selection.choices.map(item => <button key={item.id} aria-pressed={item.id === project?.id} onClick={() => selectProject(item.id)}>{item.name}{item.archived_at ? ' · archived' : ''}<ArrowRight size={15} aria-hidden="true" /></button>)}</div>
       {projects.data?.projects.length === 0 && <p>{selection.page ? 'No projects on this page. Go back to the previous page.' : 'No projects yet. Create your first to get started.'}</p>}
       <ProjectPagination selection={selection} />
-      {canManage(org?.role) && org && <form className="project-form" onSubmit={event => { void createProject(event); }}><label>Project name<input placeholder="e.g. payments-production" required maxLength={100} value={projectName} onChange={event => setProjectName(event.target.value)} /></label><button className="button secondary" disabled={busy || org.usage.projects >= org.usage.limits.projects}><FolderPlus size={16} aria-hidden="true" />Create project</button>{org.usage.projects >= org.usage.limits.projects && <p className="notice">Project limit reached. Check usage and ask your operator about beta entitlements.</p>}</form>}
-      {org && <p className="footnote">Up to {org.usage.limits.projects} projects · {org.usage.limits.members} members</p>}
+      {canManage(org?.role) && org && <form className="project-form" onSubmit={event => { void createProject(event); }}><label>Project name<input placeholder="e.g. payments-production" required maxLength={100} value={projectName} onChange={event => setProjectName(event.target.value)} /></label><button className="button secondary" disabled={busy || org.usage.projects >= org.usage.limits.projects}><FolderPlus size={16} aria-hidden="true" />Create project</button>{org.usage.projects >= org.usage.limits.projects && <p className="notice">Project limit reached for this plan.</p>}</form>}
+      {org && <div className="workspace-usage"><p><strong>{org.usage.analyses} / {org.usage.limits.analyses_per_month}</strong> checks this month</p><progress max={org.usage.limits.analyses_per_month} value={org.usage.analyses} aria-label="Checks used this month" /><small>{org.plan} plan · results kept {org.usage.limits.retention_days} days</small><Link to={`/billing?organization=${encodeURIComponent(org.id)}`}>View usage<ArrowRight size={14} aria-hidden="true" /></Link></div>}
+      <details className="workspace-create"><summary>Create another workspace</summary>{workspaceLimitReached ? <p className="muted">You already own the maximum of five workspaces. Select an existing workspace above.</p> : <form className="inline-form" onSubmit={event => { void createOrganization(event); }}><label>Workspace name<input required maxLength={100} value={organizationName} onChange={e => setOrganizationName(e.target.value)} /></label><button className="button secondary" disabled={busy}>Create workspace</button></form>}</details>
     </aside>
       <div className="workspace-main">
-        {!project && !projects.loading && <Empty title="Your first comparison starts here"><p>Create a project, then upload baseline and candidate Terraform or a plan JSON generated in your trusted environment. No AWS credentials or GitHub connection are required. We read static data; we do not run Terraform, providers or repository code.</p><Link className="text-link" to="/demo">Try an example in the public demo<ArrowRight size={16} aria-hidden="true" /></Link></Empty>}
+        {!project && !projects.loading && <Empty title="Your first comparison starts here"><p>Create a project, then add your Terraform. No AWS keys needed, and none of your code is run.</p><Link className="text-link" to="/demo">Try an example in the public demo<ArrowRight size={16} aria-hidden="true" /></Link></Empty>}
         {project && <>
           {project.archived_at && <p className="notice">This project is archived. Retained history remains available. An owner or admin can restore it in settings.</p>}
           {!historyOnly && canWrite && !project.archived_at && <AnalysisForm key={`${org?.id}-${project.id}`} projectId={project.id} onSubmitted={submitted} />}
           {!canWrite && <div className="notice">Viewer access: you can read and export analyses. Ask a workspace owner for write access.</div>}
           <section className="panel history-panel"><div className="panel-heading"><div><p className="eyebrow">{project.name}</p><h2>Analysis history</h2></div><button className="button secondary" onClick={history.reload}><RefreshCw size={15} aria-hidden="true" />Refresh</button></div>
-            <form className="history-filters" onSubmit={e => {
+            <details className="history-filter-box" open={historyOnly}><summary>Filter results</summary><form className="history-filters" onSubmit={e => {
               e.preventDefault();
               const query = new URLSearchParams();
               for (const [key, value] of Object.entries(filters)) {
@@ -169,7 +165,7 @@ function WorkspaceContent() {
               <label>Candidate branch<input maxLength={120} value={filters.branch} onChange={e => setFilters({ ...filters, branch: e.target.value })} /></label>
               <label>Since (local time)<input type="datetime-local" value={filters.since} onChange={e => setFilters({ ...filters, since: e.target.value })} /></label>
               <label>Until (local time)<input type="datetime-local" min={filters.since || undefined} value={filters.until} onChange={e => setFilters({ ...filters, until: e.target.value })} /></label>
-            </div><div className="button-row"><button className="button secondary">Apply filters</button><button className="button secondary" type="button" onClick={() => { setFilters({ status: '', decision: '', input_type: '', branch: '', since: '', until: '' }); setAppliedFilters(''); setHistoryPage(0); }}>Clear filters</button></div></form>
+            </div><div className="button-row"><button className="button secondary">Apply filters</button><button className="button secondary" type="button" onClick={() => { setFilters({ status: '', decision: '', input_type: '', branch: '', since: '', until: '' }); setAppliedFilters(''); setHistoryPage(0); }}>Clear filters</button></div></form></details>
             <ErrorNotice error={history.error} retry={history.reload} />
             {history.loading && <Loading>Loading history…</Loading>}
             {!history.loading && !history.data?.analyses.length && !history.error && <p className="muted">{appliedFilters ? 'No analyses match these filters on this page.' : 'No analyses on this page. Upload Terraform to run your first comparison.'}</p>}
@@ -191,5 +187,5 @@ export function UsageSummary({ organization }: { organization: Organization }) {
 }
 export default function Workspace() {
   const { pathname } = useLocation();
-  return <div className="container page"><PageHeading eyebrow="WORKSPACE" title={pathname === '/history' ? 'The evidence, kept together.' : 'Know what this change opens.'}>Compare infrastructure. Trace new paths. Review the evidence.</PageHeading><AuthGate><WorkspaceContent /></AuthGate></div>;
+  return <div className="container page"><PageHeading title={pathname === '/history' ? 'Past checks' : 'Check a change'}>{pathname === '/history' ? 'Every saved result for this project.' : 'Add the Terraform you have now and the version you want. See what opens.'}</PageHeading><AuthGate><WorkspaceContent /></AuthGate></div>;
 }

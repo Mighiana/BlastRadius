@@ -1,57 +1,78 @@
-import { ArrowRight, GitPullRequest, Terminal, Network, LockKeyhole, GitCompareArrows, FileCheck2, ChevronRight, Globe, Shield, Cpu, KeyRound, Database, Ban, CheckCircle2, AlertCircle, AlertTriangle, Lock, Check } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, Ban, Check, CircleAlert, CircleCheck, Cpu, Database, FileCode2, GitPullRequest, Globe, KeyRound, Shield, ShieldCheck, Terminal } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 const HOPS = [
-  { icon: Globe, name: 'Internet', text: 'Anyone, anywhere', entry: true },
-  { icon: Shield, name: 'Web SG', text: 'Now allows SSH from 0.0.0.0/0', changed: true },
-  { icon: Cpu, name: 'EC2 instance', text: 'Becomes reachable' },
-  { icon: KeyRound, name: 'IAM role', text: 'Grants s3:GetObject' },
-  { icon: Database, name: 'Customer data', text: 'Sensitive bucket reachable', sensitive: true },
+  { icon: Globe, name: 'Internet', risky: 'Anyone', fixed: 'Anyone' },
+  { icon: Shield, name: 'Security group', risky: 'SSH open to all', fixed: 'Stops here' },
+  { icon: Cpu, name: 'Server', risky: 'Reachable', fixed: 'Private' },
+  { icon: KeyRound, name: 'IAM role', risky: 'Can read storage', fixed: 'Private' },
+  { icon: Database, name: 'Customer data', risky: 'Exposed', fixed: 'Private' },
+];
+
+function PathStage() {
+  const [stage, setStage] = useState<'risky' | 'fixed'>('risky');
+  const risky = stage === 'risky';
+  return <figure className={`product-preview stage ${stage}`} aria-label="Example of one Terraform line opening a path from the internet to customer data">
+    <div className="stage-top">
+      <span className="stage-file"><FileCode2 size={18} aria-hidden="true" />main.tf</span>
+      <div className="segmented" role="group" aria-label="Example change">
+        <button type="button" aria-pressed={risky} onClick={() => setStage('risky')}>Risky change</button>
+        <button type="button" aria-pressed={!risky} onClick={() => setStage('fixed')}>After the fix</button>
+      </div>
+    </div>
+    <code className="stage-line"><span>cidr_blocks = </span><del>{risky ? '["10.0.0.0/24"]' : '["0.0.0.0/0"]'}</del><ArrowRight size={16} aria-label="changed to" /><ins>{risky ? '["0.0.0.0/0"]' : '["10.0.0.0/24"]'}</ins></code>
+    <ol className="stage-path" key={stage}>{HOPS.map(hop => <li key={hop.name}>
+      <span className="stage-node"><hop.icon size={28} strokeWidth={1.7} aria-hidden="true" /></span>
+      <span className="stage-text"><strong>{hop.name}</strong><small>{hop[stage]}</small></span>
+    </li>)}</ol>
+    <div className="stage-verdict" role="status">{risky
+      ? <><strong><Ban size={24} aria-hidden="true" />BLOCK CHANGE</strong><span>The internet can now reach customer data.</span></>
+      : <><strong><ShieldCheck size={24} aria-hidden="true" />SAFE TO MERGE</strong><span>No new path to customer data.</span></>}</div>
+  </figure>;
+}
+
+const VERDICTS = [
+  { kind: 'block', icon: Ban, name: 'BLOCK CHANGE', text: 'Opens a new path to sensitive data.' },
+  { kind: 'review', icon: CircleAlert, name: 'REVIEW REQUIRED', text: 'Something needs a human look.' },
+  { kind: 'safe', icon: CircleCheck, name: 'SAFE TO MERGE', text: 'No new path found.' },
+];
+const FAQ = [
+  ['Does SAFE TO MERGE mean my infrastructure is secure?', 'No. It means this change adds no new blocking finding that BlastRadius can model. Older exposure may remain, and every report lists what could not be checked.'],
+  ['What happens to uploaded files?', 'The demo uses fixed examples and stores nothing. Workspace reports are stored and can include parts of your Terraform, so never upload secrets. To keep everything on your machine, use the command line.'],
+  ['Is a path proof of an attack?', 'No. A path is evidence to review: it shows how your configuration connects, not that someone has used it.'],
 ];
 
 export default function Landing() {
   return <>
-    <section className="hero container">
-      <div className="hero-copy"><div className="hero-kicker"><span className="dot" /> TERRAFORM SECURITY ANALYSIS · IN THE PULL REQUEST</div>
-        <h1>See what your <span>Terraform change</span> makes reachable.</h1>
-        <p>One line in a pull request can open a path to your customer data. BlastRadius shows that path and blocks the merge when a new path leads to sensitive data.</p>
-        <div className="button-row"><Link className="button primary large" to="/demo">Try the live demo<ArrowRight size={18} aria-hidden="true" /></Link><Link className="button secondary large" to="/guide#github"><GitPullRequest size={18} aria-hidden="true" />Set up the PR check</Link></div>
-        <ul className="hero-assurances"><li><Check size={14} aria-hidden="true" />No cloud credentials</li><li><Check size={14} aria-hidden="true" />No Terraform, providers or repository code executed</li><li><Check size={14} aria-hidden="true" />Works in GitHub Actions and the CLI</li></ul>
+    <section className="landing-hero container">
+      <div className="landing-intro">
+        <h1>Stop risky Terraform changes before they merge.</h1>
+        <div><p>BlastRadius checks each pull request and shows when a change opens a path from the internet to your data.</p>
+          <div className="button-row"><Link className="button primary large" to="/demo">Try the live demo<ArrowRight size={18} aria-hidden="true" /></Link><Link className="button secondary large" to="/guide#github"><GitPullRequest size={18} aria-hidden="true" />Add to GitHub</Link></div></div>
       </div>
-      <figure className="product-preview story" aria-label="Example: a one-line Terraform change opens a path from the internet to customer data">
-        <div className="preview-top"><span className="preview-brand"><GitCompareArrows size={16} aria-hidden="true" /> main.tf · pull request #42</span><span className="tag">BUNDLED DEMO</span></div>
-        <div className="preview-body">
-          <div className="code-change"><code><span className="line-number">19</span><span>  resource "aws_security_group" "web" {'{'}</span></code><code><span className="line-number">25</span><span className="muted">    from_port   = 22</span></code><code><span className="line-number">28</span><span className="minus">−   cidr_blocks = ["10.0.0.0/24"]</span></code><code><span className="line-number">28</span><span className="plus">+   cidr_blocks = [<mark>"0.0.0.0/0"</mark>]</span></code></div>
-          <div className="story-compare">
-            <div className="story-state safe"><span><CheckCircle2 size={16} aria-hidden="true" />Before</span><strong><Lock size={15} aria-hidden="true" />SSH from 10.0.0.0/24</strong><small>Private network only</small></div>
-            <ArrowRight className="story-arrow" size={20} aria-hidden="true" />
-            <div className="story-state risky"><span><AlertCircle size={16} aria-hidden="true" />After</span><strong><Globe size={15} aria-hidden="true" />SSH from 0.0.0.0/0</strong><small>Open to the entire internet</small></div>
-          </div>
-          <p className="story-label">New attack path introduced</p>
-          <ol className="story-path">{HOPS.map(hop => <li key={hop.name} className={[hop.sensitive && 'sensitive', hop.entry && 'entry', hop.changed && 'changed'].filter(Boolean).join(' ') || undefined}><span className="story-node"><hop.icon size={22} aria-hidden="true" /></span><strong>{hop.name}</strong><small>{hop.text}</small></li>)}</ol>
-          <div className="story-verdict"><strong><Ban size={20} aria-hidden="true" />BLOCK CHANGE</strong><span>A new path to sensitive data was introduced.</span></div>
-          <div className="story-footer"><span className="story-change">Responsible change <code>10.0.0.0/24 → 0.0.0.0/0</code></span><Link to="/demo">See the real engine result<ChevronRight size={17} aria-hidden="true" /></Link></div>
-        </div>
-      </figure>
-      <p className="hero-caption">A modeled attack path is evidence to review, not proof of exploitability.</p>
+      <PathStage />
     </section>
-    <section className="container section verdicts-section" id="how-it-works"><p className="eyebrow section-eyebrow">COMPARE · TRACE · DECIDE</p><h2 className="section-title">One answer on every pull request</h2>
-      <div className="verdicts">
-        <article className="verdict-card block"><span className="verdict-badge"><Ban size={18} aria-hidden="true" />BLOCK CHANGE</span><p>New path to sensitive data, or a policy violation</p><span className="verdict-mini"><Globe size={13} aria-hidden="true" /><ArrowRight size={12} aria-hidden="true" /><Database size={13} aria-hidden="true" /></span></article>
-        <article className="verdict-card review"><span className="verdict-badge"><AlertCircle size={18} aria-hidden="true" />REVIEW REQUIRED</span><p>New exposure or a coverage gap to check</p><span className="verdict-mini"><Globe size={13} aria-hidden="true" /><ArrowRight size={12} aria-hidden="true" /><AlertTriangle size={13} aria-hidden="true" /></span></article>
-        <article className="verdict-card safe"><span className="verdict-badge"><CheckCircle2 size={18} aria-hidden="true" />SAFE TO MERGE</span><p>Nothing new reaches sensitive data</p><span className="verdict-mini"><Lock size={13} aria-hidden="true" /><Check size={13} aria-hidden="true" /></span></article>
+    <section className="container landing-section landing-answer" id="how-it-works">
+      <div><h2>One clear answer on every pull request.</h2>
+        <div className="check-card" role="img" aria-label="Example GitHub check: BlastRadius failed, one new path to sensitive data, merging is blocked">
+          <p><GitPullRequest size={20} aria-hidden="true" /><strong>Allow SSH for debugging</strong></p>
+          <p><Ban size={20} aria-hidden="true" /><span><strong>BlastRadius</strong><small>1 new path to sensitive data</small></span><span className="check-state">Failed</span></p>
+        </div></div>
+      <ul className="answer-list">{VERDICTS.map(item => <li key={item.name} className={item.kind}><item.icon size={30} strokeWidth={1.8} aria-hidden="true" /><span><strong>{item.name}</strong>{item.text}</span></li>)}</ul>
+    </section>
+    <section className="container landing-section"><h2>Finds the mistakes that expose data.</h2>
+      <div className="catch-grid">
+        <article><Terminal size={30} strokeWidth={1.6} aria-hidden="true" /><h3>Open SSH and RDP</h3><p>A server login anyone can reach.</p></article>
+        <article><KeyRound size={30} strokeWidth={1.6} aria-hidden="true" /><h3>Too much access</h3><p>Roles that can read more than they need.</p></article>
+        <article><Database size={30} strokeWidth={1.6} aria-hidden="true" /><h3>Public storage</h3><p>Sensitive S3 buckets open to the world.</p></article>
       </div>
-      <div className="pr-mock" aria-label="Example GitHub pull request check"><div className="pr-mock-row"><span className="pr-avatar"><Shield size={14} aria-hidden="true" /></span><span><strong>BlastRadius</strong> — <span className="danger-text">BLOCK CHANGE</span> · 1 new critical path · <code>aws_security_group.web</code> line 28</span><span className="pr-status fail"><Ban size={12} aria-hidden="true" />Failing</span></div><div className="pr-mock-row ok"><span className="pr-avatar"><GitPullRequest size={14} aria-hidden="true" /></span><span><strong>BlastRadius</strong> — <span className="ok-text">SAFE TO MERGE</span> · after restricting SSH to <code>10.0.0.0/24</code></span><span className="pr-status pass"><Check size={12} aria-hidden="true" />Passing</span></div></div>
     </section>
-    <section className="value-strip"><div className="container"><span>WORKS WITH</span><Link to="/guide#cli"><Terminal size={19} aria-hidden="true" />Terraform</Link><Link to="/guide#github"><GitPullRequest size={19} aria-hidden="true" />GitHub Actions</Link><Link to="/guide#model"><Network size={19} aria-hidden="true" />Terraform AWS provider</Link><Link to="/guide#cli"><FileCheck2 size={19} aria-hidden="true" />SARIF</Link></div></section>
-    <section className="container section faq-section"><div className="section-intro"><LockKeyhole size={24} aria-hidden="true" /><p className="eyebrow">CLEAR BOUNDARIES</p><h2>Honest answers.</h2></div>
-      <div className="faq">{[
-        ['Does SAFE TO MERGE mean my infrastructure is secure?', 'No. It means no new modeled blocking findings were detected under the selected model and policy. Existing exposure may remain, and unsupported resources or Terraform constructs can limit coverage. Read the diagnostics before relying on a result.'],
-        ['Do you need my AWS credentials?', 'No. BlastRadius analyzes Terraform text and plan JSON. It does not call AWS, execute Terraform providers, deploy resources or verify exploitability.'],
-        ['What happens to uploaded data?', 'Public demos use fixed fixtures and persist no analysis. Workspace reports are stored by the backend and may contain source diffs or patches. Avoid uploading secrets. Deleting an analysis removes its stored report; backup retention is the operator’s responsibility. Use the CLI when data must stay local.'],
-        ['Does BlastRadius deploy infrastructure?', 'No. It reads supported infrastructure inputs and returns evidence and suggested patches for human review. It never applies Terraform or changes your AWS infrastructure.'],
-      ].map(([question, answer]) => <details key={question}><summary>{question}</summary><p>{answer}</p></details>)}</div>
+    <section className="trust-band"><div className="container"><h2>Your cloud stays untouched.</h2>
+      <ul><li><Check size={20} aria-hidden="true" />No AWS keys</li><li><Check size={20} aria-hidden="true" />No code from your repository is run</li><li><Check size={20} aria-hidden="true" />Nothing is deployed</li></ul></div></section>
+    <section className="container landing-section landing-faq"><h2>Good to know</h2>
+      <div className="faq">{FAQ.map(([question, answer]) => <details key={question}><summary>{question}</summary><p>{answer}</p></details>)}</div>
     </section>
-    <section className="container section"><div className="final-cta"><h2>See what one line can open.</h2><p>Bundled Terraform, real engine result, no sign-in.</p><Link className="button primary large" to="/demo">Try the live demo<ArrowRight size={18} aria-hidden="true" /></Link></div></section>
+    <section className="container landing-end"><h2>See what one line can open.</h2><Link className="button primary large" to="/demo">Try the live demo<ArrowRight size={18} aria-hidden="true" /></Link><p>No sign-in needed.</p></section>
   </>;
 }

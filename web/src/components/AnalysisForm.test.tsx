@@ -20,7 +20,7 @@ describe('AnalysisForm public example loader', () => {
     const user = userEvent.setup();
     render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Load the example (public SSH change)' }));
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
 
     expect(await screen.findByLabelText('Baseline HCL')).toHaveValue(example.before_files['main.tf']);
     expect(screen.getByLabelText('Candidate HCL')).toHaveValue(example.after_files['main.tf']);
@@ -34,7 +34,7 @@ describe('AnalysisForm public example loader', () => {
     const user = userEvent.setup();
     render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Load the example (public SSH change)' }));
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('This item is unavailable'));
     expect(screen.queryByLabelText('Baseline HCL')).not.toBeInTheDocument();

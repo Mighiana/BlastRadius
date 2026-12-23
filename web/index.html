@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b1018" />
+    <meta name="theme-color" content="#0a0e1a" />
     <script>
       (function () {
         try {
@@ -11,13 +11,14 @@
           var light = saved ? saved === 'light' : window.matchMedia('(prefers-color-scheme: light)').matches;
           if (light) {
             document.documentElement.dataset.theme = 'light';
-            document.querySelector('meta[name="theme-color"]').setAttribute('content', '#e7ecf4');
+            document.querySelector('meta[name="theme-color"]').setAttribute('content', '#f6f8fd');
           }
         } catch (e) { /* storage or media query unavailable: keep the dark default */ }
       })();
     </script>
-    <meta name="description" content="See what your Terraform change makes reachable. Compare modeled attack paths before merge with BlastRadius." />
-    <title>BlastRadius — Know before you merge</title>
+    <meta name="description" content="BlastRadius checks Terraform pull requests and shows when a change opens a path from the internet to sensitive data." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>BlastRadius — Stop risky Terraform changes</title>
   </head>
   <body>
     <div id="root"></div>

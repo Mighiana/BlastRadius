@@ -63,5 +63,5 @@ function IntegrationContent() {
   </div></>;
 }
 export default function Integrations() {
-  return <div className="container page"><PageHeading eyebrow="INTEGRATIONS" title="Connect the review to the pull request.">Verified installation mappings, repository status and retained PR evidence.</PageHeading><AuthGate><IntegrationContent /></AuthGate></div>;
+  return <div className="container page"><PageHeading title="GitHub">Connect a repository to check its pull requests.</PageHeading><AuthGate><IntegrationContent /></AuthGate></div>;
 }
