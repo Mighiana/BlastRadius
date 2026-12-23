@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from blastradius.parser.models import INTERNET_ID, NodeType, ParsedConfig, Relationship, Risk
-from blastradius.security import hcl_edit, rules
+from blastradius.security import exposures, hcl_edit, rules
 
 # The CIDR we recommend instead of 0.0.0.0/0 for administrative access.
 RECOMMENDED_ADMIN_CIDR = "10.0.0.0/24"
@@ -105,6 +105,16 @@ def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
                     resource=policy.address,
                 )
             )
+
+    for finding in exposures.exposure_findings(config):
+        if finding.resource == finding.subject and finding.in_graph:
+            continue  # the inline rule is already covered above
+        recommendations.append(
+            Recommendation(
+                title=finding.title, detail=finding.detail, current=finding.current,
+                recommended=finding.fix, severity=finding.severity, resource=finding.resource,
+            )
+        )
 
     if graph is not None:
         internet_reachable = _descendants(graph)
