@@ -258,7 +258,7 @@ def _run_analysis(args, out):
             if git_mode:
                 for config in (before_config, after_config):
                     prefix = Path(comparison.terraform_dir)
-                    for resource in config.resources:
+                    for resource in [*config.resources, *config.exposure_resources]:
                         resource.source_file = (prefix / Path(resource.source_file).name).as_posix()
                     config.diagnostics = [
                         dataclasses.replace(

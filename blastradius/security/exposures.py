@@ -1,0 +1,255 @@
+"""Named exposures that are dangerous without a complete attack path.
+
+The graph answers "what can the internet reach through these relationships?".
+Some changes are worth naming on their own: a database given a public address, a
+function URL without sign-in, an administrator policy, or SSH opened by a
+standalone security-group rule. These checks look at one resource at a time, so
+they also work for resources whose surroundings are outside the model.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import Iterable, List, Optional
+
+from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
+from blastradius.parser.values import as_list, parse_policy_document, policy_statements, references
+from blastradius.security import rules
+
+PUBLIC_DATABASE = "public_database"
+PUBLIC_FUNCTION = "public_function"
+ADMIN_PERMISSIONS = "admin_permissions"
+PUBLIC_ADMIN_PORT = "public_admin_port"
+
+_DATABASE_TYPES = ("aws_db_instance", "aws_rds_cluster_instance", "aws_redshift_cluster")
+_DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
+_ENGINE_PORTS = (("postgres", 5432), ("mysql", 3306), ("mariadb", 3306), ("oracle", 1521), ("sqlserver", 1433))
+_POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
+_ATTACHMENT_TYPES = (
+    "aws_iam_role_policy_attachment", "aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment",
+)
+_ADMIN_POLICY_SUFFIX = ":aws:policy/AdministratorAccess"
+
+
+@dataclass(frozen=True)
+class ExposureFinding:
+    """One dangerous setting, and the resource block that contains it."""
+
+    kind: str
+    title: str
+    detail: str
+    current: str
+    fix: str
+    severity: Risk
+    resource: str
+    # What was exposed. Differs from `resource` when a separate rule exposes a
+    # group, so moving a rule between blocks is not mistaken for a new exposure.
+    subject: str
+    scope: str = ""
+    # The attack graph already scores this exposure through an edge.
+    in_graph: bool = False
+
+
+def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
+    """Every named exposure in one configuration, in a stable order."""
+    groups = [r for r in _all(config) if r.type == "aws_security_group"]
+    graph_groups = {r.address for r in config.of_type("aws_security_group")}
+    effective = {r.address: r for r in with_standalone_ingress(groups, _all(config))}
+    findings: List[ExposureFinding] = []
+    for group in effective.values():
+        findings.extend(_admin_port_findings(group, group.address in graph_groups))
+    for resource in _all(config):
+        if _disabled(resource):
+            continue
+        rule = standalone_ingress(resource)
+        if rule is not None and _linked_group(resource, groups) is None:
+            findings.extend(_admin_port_findings(
+                TerraformResource("aws_security_group", "", {"ingress": [rule]}, module_address=resource.address), False))
+        elif resource.type in _DATABASE_TYPES:
+            findings.extend(_database_findings(resource, list(effective.values())))
+        elif resource.type == "aws_lambda_function_url":
+            findings.extend(_function_url_findings(resource))
+        else:
+            findings.extend(_admin_permission_findings(resource))
+    unique = {(f.kind, f.subject, f.scope): f for f in findings}
+    return sorted(unique.values(), key=lambda f: (-f.severity.rank, f.kind, f.subject, f.scope))
+
+
+def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFinding]) -> List[ExposureFinding]:
+    """Exposures that are absent from `before`, or were less severe there."""
+    known = {(f.kind, f.subject, f.scope): f.severity.rank for f in before}
+    return [f for f in after if known.get((f.kind, f.subject, f.scope), -1) < f.severity.rank]
+
+
+def _all(config: ParsedConfig) -> List[TerraformResource]:
+    return [*config.resources, *config.exposure_resources]
+
+
+def _disabled(resource: TerraformResource) -> bool:
+    return resource.get("count") in (0, "0")
+
+
+def _is_true(value: object) -> bool:
+    return value is True or isinstance(value, str) and value.strip().lower() == "true"
+
+
+# --- security groups -------------------------------------------------------
+
+def standalone_ingress(resource: TerraformResource) -> Optional[dict]:
+    """A standalone rule resource in the shape of an inline `ingress` block."""
+    if resource.type == "aws_security_group_rule" and resource.get("type") == "ingress":
+        rule = {name: resource.get(name) for name in
+                ("protocol", "from_port", "to_port", "cidr_blocks", "ipv6_cidr_blocks")}
+    elif resource.type == "aws_vpc_security_group_ingress_rule":
+        rule = {
+            "protocol": resource.get("ip_protocol"),
+            "from_port": resource.get("from_port"),
+            "to_port": resource.get("to_port"),
+            "cidr_blocks": as_list(resource.get("cidr_ipv4")),
+            "ipv6_cidr_blocks": as_list(resource.get("cidr_ipv6")),
+        }
+    else:
+        return None
+    return {**rule, rules.RULE_SOURCE: resource.address}
+
+
+def with_standalone_ingress(
+    groups: List[TerraformResource], resources: List[TerraformResource]
+) -> List[TerraformResource]:
+    """Copies of `groups` whose ingress also includes their standalone rules."""
+    extra: dict[str, list] = {}
+    for resource in resources:
+        rule = standalone_ingress(resource)
+        if rule is None or _disabled(resource):
+            continue
+        group = _linked_group(resource, groups)
+        if group is not None:
+            extra.setdefault(group.address, []).append(rule)
+    return [
+        replace(group, attributes={**group.attributes, "ingress": as_list(group.get("ingress")) + extra[group.address]})
+        if group.address in extra else group
+        for group in groups
+    ]
+
+
+def _linked_group(rule: TerraformResource, groups: List[TerraformResource]) -> Optional[TerraformResource]:
+    linked = _linked_groups(rule.get("security_group_id"), groups)
+    return linked[0] if len(linked) == 1 else None
+
+
+def _linked_groups(value: object, groups: List[TerraformResource]) -> List[TerraformResource]:
+    addresses = references(value)
+    identifiers = [v for v in as_list(value) if isinstance(v, str) and v]
+    return [g for g in groups if g.address in addresses or g.get("id") in identifiers]
+
+
+def _admin_port_findings(group: TerraformResource, in_graph: bool) -> List[ExposureFinding]:
+    findings = []
+    for ingress in rules.public_ingress_findings(group):
+        if not ingress.is_admin_port:
+            continue
+        all_traffic = ingress.protocol in ("-1", "all")
+        opened = "Every port, including SSH and RDP," if all_traffic else (
+            f"{rules.ADMIN_PORTS[rules.covered_admin_port(ingress.from_port, ingress.to_port)]} access")
+        source = ingress.source or group.address
+        findings.append(ExposureFinding(
+            kind=PUBLIC_ADMIN_PORT,
+            title=f"{opened} is open to the whole internet on {source}",
+            detail=f"Anyone on the internet can try to log in ({ingress.cidr}).",
+            current=ingress.evidence,
+            fix="Allow only your office or VPN address range, or use SSM Session Manager.",
+            severity=Risk.HIGH,
+            resource=source,
+            subject=group.address,
+            scope=f"{ingress.cidr} {ingress.protocol} {ingress.from_port}-{ingress.to_port}",
+            in_graph=in_graph,
+        ))
+    return findings
+
+
+# --- databases -------------------------------------------------------------
+
+def _database_findings(database: TerraformResource, groups: List[TerraformResource]) -> List[ExposureFinding]:
+    if not _is_true(database.get("publicly_accessible")):
+        return []
+    ports = _database_ports(database)
+    opened_by = next((
+        ingress for group in _linked_groups(database.get("vpc_security_group_ids"), groups)
+        for ingress in rules.public_ingress_findings(group)
+        if ingress.protocol in ("-1", "all") or ingress.protocol in ("tcp", "6")
+        and any(ingress.from_port <= port <= ingress.to_port for port in ports)
+    ), None)
+    if opened_by is not None:
+        title = f"Database {database.address} is open to the whole internet"
+        detail = f"It has a public address and its security group allows {opened_by.cidr} on {opened_by.port_label}."
+    else:
+        title = f"Database {database.address} is set to be publicly accessible"
+        detail = "It has a public address. No open security group was found for it, so check who can connect."
+    return [ExposureFinding(
+        kind=PUBLIC_DATABASE, title=title, detail=detail,
+        current="publicly_accessible = true",
+        fix="Set publicly_accessible = false and connect through a private network or VPN.",
+        severity=Risk.CRITICAL if opened_by is not None else Risk.HIGH,
+        resource=database.address, subject=database.address,
+    )]
+
+
+def _database_ports(database: TerraformResource) -> tuple[int, ...]:
+    port = database.get("port")
+    if isinstance(port, int) and not isinstance(port, bool):
+        return (port,)
+    if database.type == "aws_redshift_cluster":
+        return (5439,)
+    engine = str(database.get("engine") or "").lower()
+    return next(((number,) for name, number in _ENGINE_PORTS if name in engine), _DATABASE_PORTS)
+
+
+# --- functions -------------------------------------------------------------
+
+def _function_url_findings(url: TerraformResource) -> List[ExposureFinding]:
+    if str(url.get("authorization_type") or "").upper() != "NONE":
+        return []
+    return [ExposureFinding(
+        kind=PUBLIC_FUNCTION,
+        title=f"Lambda URL {url.address} does not require sign-in",
+        detail="AWS does not check who is calling, so the function must do its own sign-in checks.",
+        current='authorization_type = "NONE"',
+        fix='Use authorization_type = "AWS_IAM" unless this is meant to be a public endpoint.',
+        severity=Risk.HIGH, resource=url.address, subject=url.address,
+    )]
+
+
+# --- administrator permissions ---------------------------------------------
+
+def _admin_permission_findings(resource: TerraformResource) -> List[ExposureFinding]:
+    current = ""
+    if resource.type in _POLICY_TYPES:
+        if any(_grants_everything(s.get("Effect"), s.get("Action"), s.get("Resource"))
+               for s in policy_statements(parse_policy_document(resource.get("policy")))):
+            current = '"Action": "*", "Resource": "*"'
+    elif resource.type == "data.aws_iam_policy_document":
+        if any(isinstance(s, dict) and not s.get("principals")
+               and _grants_everything(s.get("effect", "Allow"), s.get("actions"), s.get("resources"))
+               for s in as_list(resource.get("statement"))):
+            current = 'actions = ["*"], resources = ["*"]'
+    elif resource.type in _ATTACHMENT_TYPES:
+        if str(resource.get("policy_arn") or "").endswith(_ADMIN_POLICY_SUFFIX):
+            current = "policy_arn = AdministratorAccess"
+    elif resource.type == "aws_iam_role":
+        if any(str(arn).endswith(_ADMIN_POLICY_SUFFIX) for arn in as_list(resource.get("managed_policy_arns"))):
+            current = "managed_policy_arns includes AdministratorAccess"
+    if not current:
+        return []
+    return [ExposureFinding(
+        kind=ADMIN_PERMISSIONS,
+        title=f"{resource.address} gives full administrator access",
+        detail="Whoever gets these permissions can read, change or delete everything in the AWS account.",
+        current=current,
+        fix="List only the actions and resources that are really needed.",
+        severity=Risk.HIGH, resource=resource.address, subject=resource.address,
+    )]
+
+
+def _grants_everything(effect: object, actions: object, resources: object) -> bool:
+    return (effect == "Allow" and any(a in ("*", "*:*") for a in as_list(actions))
+            and "*" in as_list(resources))

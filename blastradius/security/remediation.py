@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from blastradius.parser.models import INTERNET_ID, NodeType, ParsedConfig, Relationship, Risk
-from blastradius.security import hcl_edit, rules
+from blastradius.security import exposures, hcl_edit, rules
 
 # The CIDR we recommend instead of 0.0.0.0/0 for administrative access.
 RECOMMENDED_ADMIN_CIDR = "10.0.0.0/24"
@@ -106,6 +106,16 @@ def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
                 )
             )
 
+    for exposure in exposures.exposure_findings(config):
+        if exposure.resource == exposure.subject and exposure.in_graph:
+            continue  # the inline rule is already covered above
+        recommendations.append(
+            Recommendation(
+                title=exposure.title, detail=exposure.detail, current=exposure.current,
+                recommended=exposure.fix, severity=exposure.severity, resource=exposure.resource,
+            )
+        )
+
     if graph is not None:
         internet_reachable = _descendants(graph)
         for source, target, data in graph.edges(data=True):
@@ -115,16 +125,19 @@ def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
             if graph.nodes[target]["node"].type != NodeType.SENSITIVE_DATA:
                 continue
             if source in internet_reachable:
+                # A public ACL or policy exposes the bucket itself; no role is involved.
+                public = graph.has_edge(INTERNET_ID, source)
+                route = "directly from the internet" if public else "from an internet-exposed role"
                 recommendations.append(
                     Recommendation(
-                        title=f"Add defence in depth around {graph.nodes[source]['node'].name}",
+                        title=f"Optional hardening: add defence in depth around {graph.nodes[source]['node'].name}",
                         detail=(
-                            "This bucket holds data marked sensitive and is reachable from an "
-                            "internet-exposed role. Consider a VPC endpoint policy, bucket "
+                            f"This bucket holds data marked sensitive and is reachable {route}. "
+                            "Fix that access first. Then consider a VPC endpoint policy, bucket "
                             "policy conditions (aws:SourceVpce) and server-side encryption with "
                             "a dedicated KMS key."
                         ),
-                        current="bucket reachable from internet-exposed IAM role",
+                        current=f"bucket reachable {route}",
                         recommended="restrict bucket policy to a VPC endpoint",
                         severity=Risk.HIGH,
                         resource=source,

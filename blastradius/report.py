@@ -12,7 +12,7 @@ import html
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
-from blastradius.security.decision import Decision, DeploymentDecision, decide
+from blastradius.security.decision import Decision, DeploymentDecision, decide, named_findings
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, read_bounded, InputLimitError
 from blastradius.github_pr import MARKER
 
@@ -101,6 +101,9 @@ def _metric_lines(diff: "GraphDiff") -> List[str]:
 def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
     if decision.decision is Decision.SAFE:
         return "No action required."
+    findings = named_findings(diff)
+    if findings and not diff.new_critical_paths:
+        return " ".join(dict.fromkeys(f.fix for f in findings[:3]))
     if not diff.complete:
         return "Resolve coverage diagnostics and re-analyze; missing paths do not establish safety."
 
@@ -161,6 +164,14 @@ def build_report(
         lines.extend(metrics)
         lines.append("")
 
+    findings = named_findings(diff)
+    if findings:
+        lines.append("New exposures:")
+        for finding in findings:
+            lines.append(f"  [{finding.severity.value}] {finding.title}")
+            lines.append(f"      {finding.detail}")
+        lines.append("")
+
     paths = diff.new_critical_paths or diff.new_attack_paths
     if paths:
         lines.append("Attack path:")
@@ -210,6 +221,13 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None):
              f'**New critical attack paths:** {len(diff.new_critical_paths)}',
              f'**Newly reachable sensitive resources:** {len(diff.newly_reachable_sensitive)}',
              f'**Newly internet-reachable resources:** {len(diff.newly_exposed)}', '']
+    findings = named_findings(diff)
+    if findings:
+        lines.append('**New exposures:**')
+        lines.extend(f'- **{f.severity.value}** {_safe_markdown(f.title)}. {_safe_markdown(f.detail)}' for f in findings[:10])
+        if len(findings) > 10:
+            lines.append(f'- {len(findings) - 10} more; see artifacts.')
+        lines.append('')
     if paths:
         lines.append('**Attack path:**')
         for path in paths[:3]:

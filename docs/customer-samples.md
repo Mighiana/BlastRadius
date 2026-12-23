@@ -157,18 +157,18 @@ Never substitute a mockup, another revision's graph or edited decision text.
    Set descriptive labels, select **Analyze change**, wait for completion, and
    capture the decision with its coverage context.
 3. Submit `before/main.tf` against `after/main.tf`. Capture **Responsible change**,
-   expand `main.tf` under **Source changes**, and select the **After** graph.
-   Expand the attack-path evidence. Capture all hops over additional full
+   select the **NEW** link on the attack path for its evidence, and open **What
+   changed** to expand `main.tf` under **Source changes**. Capture all hops over additional full
    screenshots if they do not fit; retain the model caveat and surrounding UI.
-4. Capture **Review the remediation** with **Inspect supported patch** expanded.
+4. Capture **How to fix it** with **Inspect supported patch** expanded.
    Submit `after/main.tf` as baseline and `remediated/main.tf` as candidate for a
    separate real rerun. Capture the resulting decision and removed path count.
-5. Capture **Export this analysis**. JSON and Markdown are available on Free;
+5. Capture **Export**. JSON and Markdown are available on Free;
    saved SARIF needs the documented operator entitlement. The committed CLI
    SARIF remains available without it. Do not hide an entitlement error.
 6. If demonstrating the built-in public SSH scenario instead, label it as that
-   separate fixture: **Simulate risky change**, **Remediate & re-analyze**, and
-   **Reset baseline** operate the bundled demo, not uploaded files.
+   separate fixture: the **Before**, **Risky change** and **After the fix**
+   switch operates the bundled demo, not uploaded files.
 7. Use a maximized browser, 100% zoom and full uncropped screenshots. Record
    actual viewport size; repeat responsive captures at widths
    320/375/768/1024/1440 during acceptance. Preserve visible failure states.

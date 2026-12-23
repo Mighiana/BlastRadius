@@ -32,7 +32,7 @@ from blastradius.parser.models import (
 from blastradius.parser.coverage import config_diagnostics, safe_source
 from blastradius.parser.limits import MAX_RESOURCES, InputLimitError, check_structure
 from blastradius.parser.terraform_parser import references
-from blastradius.security import rules
+from blastradius.security import exposures, rules
 
 # Words that should stay upper-case when we prettify Terraform names for display.
 _ACRONYMS = {"sg": "SG", "iam": "IAM", "s3": "S3", "ec2": "EC2", "db": "DB", "ssh": "SSH", "vpc": "VPC"}
@@ -148,11 +148,16 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
         raise InputLimitError(f"Graph input exceeds {MAX_RESOURCES} resources")
     check_structure([r.attributes for r in config.resources])
     graph.graph["source_dir"] = safe_source(config.source_dir)
-    graph.graph["source_files"] = {r.address: safe_source(r.source_file) for r in config.resources if r.source_file}
+    graph.graph["source_files"] = {r.address: safe_source(r.source_file) for r in [*config.resources, *config.exposure_resources] if r.source_file}
     graph.graph["unsupported"] = list(config.unsupported)
     graph.graph["diagnostics"] = config_diagnostics(config)
+    graph.graph["exposures"] = exposures.exposure_findings(config)
     counts = Counter(r.address for r in config.resources)
-    return ParsedConfig(resources=[r for r in config.resources if counts[r.address] == 1])
+    unique = [r for r in config.resources if counts[r.address] == 1]
+    groups = exposures.with_standalone_ingress(
+        [r for r in unique if r.type == "aws_security_group"], config.exposure_resources)
+    effective = {group.address: group for group in groups}
+    return ParsedConfig(resources=[effective.get(r.address, r) for r in unique])
 
 
 def _add_resource_nodes(
@@ -219,7 +224,7 @@ def _add_ingress_edges(graph: nx.DiGraph, security_groups: List[TerraformResourc
                     relationship=Relationship.INGRESS_ALLOWS,
                     reason=finding.reason,
                     risk=finding.risk,
-                    terraform_resource=sg.address,
+                    terraform_resource=finding.source or sg.address,
                     evidence=finding.evidence,
                     metadata={
                         "cidr": finding.cidr,

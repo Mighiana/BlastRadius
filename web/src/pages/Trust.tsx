@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { PageHeading } from '../components/UI';
 
 export default function Trust({ kind }: { kind: 'security' | 'privacy' | 'terms' }) {
-  return <div className="container page guide"><PageHeading eyebrow="TRUST & TRANSPARENCY" title={kind === 'security' ? 'Security and its boundaries.' : kind === 'privacy' ? 'How workspace data is handled.' : 'Commercial beta terms.'}>Static analysis with explicit limits. Terms and policies are set by your deployment operator.</PageHeading>
+  return <div className="container page guide"><PageHeading title={kind === 'security' ? 'Security' : kind === 'privacy' ? 'Privacy' : 'Beta terms'}>Static analysis with explicit limits. Terms and policies are set by your deployment operator.</PageHeading>
     <div className="report-stack">
       {kind === 'security' ? <>
         <section className="panel"><h2>What a decision means</h2>

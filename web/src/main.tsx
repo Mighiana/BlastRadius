@@ -6,6 +6,7 @@ import { SessionProvider } from './session';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/space-grotesk';
 import './styles.css';
+import './workbench.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Application root missing.');

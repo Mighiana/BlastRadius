@@ -42,6 +42,21 @@ SUPPORTED_TYPES = (
     "aws_s3_bucket_public_access_block",
 )
 
+# Types checked on their own for direct exposure (see security/exposures.py). They
+# are not graph nodes, so paths through them still count as outside coverage.
+EXPOSURE_TYPES = (
+    "aws_db_instance",
+    "aws_rds_cluster_instance",
+    "aws_redshift_cluster",
+    "aws_lambda_function_url",
+    "aws_security_group_rule",
+    "aws_vpc_security_group_ingress_rule",
+    "aws_iam_user_policy",
+    "aws_iam_group_policy",
+    "aws_iam_user_policy_attachment",
+    "aws_iam_group_policy_attachment",
+)
+
 _HEREDOC_RE = re.compile(r"^<<[-~]?(?P<marker>\w+)\r?\n(?P<body>.*?)\r?\n?(?P=marker)\s*$", re.DOTALL)
 _INTERPOLATION_RE = re.compile(r"^\$\{(?P<expr>[^{}]+)\}$")
 
@@ -102,6 +117,7 @@ def parse_directory(path: PathLike) -> ParsedConfig:
 
 def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
     resources: List[TerraformResource] = []
+    exposure_resources: List[TerraformResource] = []
     unsupported = set()
     diagnostics = []
     total_bytes = 0
@@ -130,9 +146,11 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
                 resource_type = _unquote(raw_type)
                 if resource_type not in SUPPORTED_TYPES:
                     unsupported.add(resource_type)
-                    continue
+                    if resource_type not in EXPOSURE_TYPES:
+                        continue
+                target = resources if resource_type in SUPPORTED_TYPES else exposure_resources
                 for raw_name, body in bodies.items():
-                    resources.append(
+                    target.append(
                         TerraformResource(
                             type=resource_type,
                             name=_unquote(raw_name),
@@ -140,9 +158,19 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
                             source_file=file_path.name,
                         )
                     )
+        for block in document.get("data", []):
+            for raw_type, bodies in block.items():
+                if _unquote(raw_type) != "aws_iam_policy_document":
+                    continue
+                for raw_name, body in bodies.items():
+                    exposure_resources.append(TerraformResource(
+                        type="data.aws_iam_policy_document", name=_unquote(raw_name),
+                        attributes=_normalize(body), source_file=file_path.name,
+                    ))
     # Deterministic ordering keeps graphs and screenshots stable across runs.
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=source_dir,
-                          unsupported=sorted(unsupported), diagnostics=diagnostics)
+                          unsupported=sorted(unsupported), diagnostics=diagnostics,
+                          exposure_resources=exposure_resources)
     config.diagnostics = config_diagnostics(config)
     return config

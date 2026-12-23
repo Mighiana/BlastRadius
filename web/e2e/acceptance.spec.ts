@@ -6,10 +6,10 @@ import { reportSchema, sessionSchema } from '../src/api';
 
 const widths = [320, 375, 430, 768, 1024, 1440, 1920];
 const pageHeadings = {
-  'Product demo': 'A small diff. A new way in.',
-  Pricing: 'A plan for every review.',
+  'Product demo': 'Watch a risky change get blocked.',
+  Pricing: 'Start free. Grow when you need to.',
   Documentation: 'Three ways to run it.',
-  'Get started': 'Know what this change opens.',
+  'Open demo workspace': 'Check a change',
 };
 async function contained(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -41,6 +41,7 @@ async function navigate(page: Page, name: keyof typeof pageHeadings) {
   await expect(page.getByRole('heading', { level: 1, name: pageHeadings[name], exact: true })).toBeVisible();
 }
 async function exports(page: Page, prefix: string, sarif = true) {
+  await page.getByRole('button', { name: 'Export', exact: true }).click();
   for (const [label, suffix] of [['JSON', 'json'], ['MARKDOWN', 'md'], ['SARIF', 'sarif']]) {
     const button = page.getByRole('button', { name: label, exact: true });
     if (label === 'SARIF' && !sarif) { await expect(button).toBeDisabled(); continue; }
@@ -70,38 +71,59 @@ for (const width of widths) {
       const failures: string[] = [];
       page.on('pageerror', error => failures.push(error.message));
       await page.goto('/');
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText('See what your Terraform change makes reachable.');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Stop risky Terraform changes before they merge.');
       await expect(page.locator('.product-preview').getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
       await contained(page);
       await navigate(page, 'Product demo');
       if (width === 375) {
         await page.setViewportSize({ width: 390, height: 940 });
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-        expect(await page.locator('.report-jump').evaluate(element => getComputedStyle(element).position)).toBe('sticky');
         await page.setViewportSize({ width, height: 940 });
       }
-      await expect(page.getByRole('group', { name: 'Demo scenario' }).getByRole('button')).toHaveCount(3);
       for (const scenario of ['Public SSH exposure', 'Overly broad IAM permission', 'Public sensitive S3 bucket']) {
-        await page.getByRole('group', { name: 'Demo scenario' }).getByRole('button', { name: new RegExp(scenario) }).click();
+        await page.getByRole('button', { name: /^Choose example/ }).click();
+        const examples = page.getByRole('group', { name: 'Demo scenario' }).getByRole('button');
+        await expect(examples).toHaveCount(3);
+        await contained(page);
+        await examples.filter({ hasText: scenario }).click();
+        await expect(page.getByRole('button', { name: `Choose example: ${scenario}` })).toBeVisible();
         await expect(page.getByLabel('Analysis decision').getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
-        await page.getByRole('button', { name: 'Reset baseline' }).click();
-        await expect(page.getByLabel('Analysis decision').getByText('SAFE TO MERGE', { exact: true })).toBeVisible();
-        await page.getByRole('button', { name: 'Simulate risky change' }).click();
+        await page.getByRole('radio', { name: 'Before' }).click();
+        await expect(page.getByLabel('Analysis decision').getByText('BASELINE', { exact: true })).toBeVisible();
+        await contained(page);
+        await page.getByRole('button', { name: 'Show risky change' }).click();
         await expect(page.getByLabel('Analysis decision').getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
         await contained(page);
+        const link = page.locator('.wb-link.new');
+        await expect(link).toHaveCount(1);
+        await link.focus(); await page.keyboard.press('Enter');
+        const details = page.getByRole('dialog');
+        await expect(details).toBeVisible();
+        await expect(details.getByRole('button', { name: 'Close details' })).toBeFocused();
+        if (scenario === 'Public sensitive S3 bucket') await expect(details).toContainText('Remove public access from aws_s3_bucket.customer_data');
+        await contained(page);
+        await page.keyboard.press('ArrowRight');
+        await expect(details).toContainText(/Step \d of \d/);
+        await page.keyboard.press('Escape');
+        await expect(details).toHaveCount(0);
+        await expect(link).toBeFocused();
+        const resources = page.getByRole('button', { name: 'All resources' });
+        if (await resources.getAttribute('aria-expanded') === 'false') await resources.click();
         const evidence = page.locator('.evidence-item').first().locator('summary');
         await evidence.focus(); await page.keyboard.press('Enter');
         await expect(page.locator('.evidence-item').first()).toHaveAttribute('open', '');
         await expect(page.locator('.evidence-body').first()).toBeVisible();
         await contained(page);
-        await page.getByRole('button', { name: 'Before', exact: true }).click();
+        await page.getByRole('button', { name: 'Baseline', exact: true }).click();
         await contained(page);
-        await page.getByRole('button', { name: 'After', exact: true }).click();
+        await page.getByRole('button', { name: 'Candidate', exact: true }).click();
         const remediatedResponse = page.waitForResponse(response => response.url().includes('/api/demo/') && response.url().endsWith('stage=remediated') && response.ok());
-        if (scenario === 'Overly broad IAM permission') await page.getByRole('button', { name: 'Restore least-privilege fixture' }).click();
-        else await page.getByRole('button', { name: 'Remediate & re-analyze' }).click();
+        if (scenario === 'Overly broad IAM permission') await expect(page.getByText(/it is not an automatic IAM patch/).first()).toBeVisible();
+        await page.getByRole('button', { name: 'Apply the fix' }).click();
         const remediated = reportSchema.parse(await (await remediatedResponse).json());
         await expect(page.getByLabel('Analysis decision').getByText(remediated.decision, { exact: true })).toBeVisible();
+        await expect(page.locator('.wb-link.broken')).toHaveCount(1);
+        await expect(page.locator('.wb-diff ins').first()).not.toContainText(/0\.0\.0\.0\/0|public-read|s3:\*/);
         expect(remediated.after.reachable_sensitive).toHaveLength(0);
         expect(remediated.new_critical_paths).toHaveLength(0);
         await contained(page);
@@ -119,14 +141,14 @@ for (const width of widths) {
         await page.getByRole('button', { name: 'Open navigation' }).click();
         await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible();
         await contained(page);
-        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Get started' }).click();
+        await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Open demo workspace' }).click();
         await expect(page.getByRole('button', { name: 'Open navigation' })).toHaveAttribute('aria-expanded', 'false');
       }
       expect(failures).toEqual([]);
     });
     test('local workspace HCL and plan jobs, history, deletion, usage and logout', async ({ page }) => {
       await page.goto('/');
-      await navigate(page, 'Get started');
+      await navigate(page, 'Open demo workspace');
       await page.getByRole('button', { name: 'Create local demo workspace' }).click();
       await expect(page.getByLabel('Project name')).toBeVisible();
       await page.getByText('Create another workspace', { exact: true }).click();
@@ -145,9 +167,15 @@ for (const width of widths) {
       await expect(page.getByLabel('Selected analysis')).toBeFocused();
       await expect(page.getByLabel('Analysis decision')).toBeInViewport();
       await expect(page.getByLabel('Responsible change')).toBeVisible();
-      if (width >= 1024) await expect(page.getByTestId('attack-graph')).toBeVisible();
+      await expect(page.getByTestId('attack-graph')).toBeVisible();
       await contained(page);
-      await page.getByRole('button', { name: 'Inspect patch', exact: true }).click();
+      await page.locator('.wb-link.new').click();
+      await expect(page.getByRole('dialog', { name: 'Internet → Web SG' })).toBeVisible();
+      await contained(page);
+      await page.getByRole('dialog').getByRole('button', { name: 'See the fix', exact: true }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(page.getByRole('region', { name: 'How to fix it' })).toBeInViewport();
+      await page.getByText('Inspect supported patch', { exact: true }).click();
       await expect(page.locator('details#remediation-patch')).toHaveAttribute('open', '');
       const patchDownload = page.waitForEvent('download');
       await page.getByRole('button', { name: 'Download patch' }).click();
@@ -321,6 +349,39 @@ test('invalid input is actionable and never looks like a SAFE result', async ({ 
   await expect(page.getByLabel('Selected analysis').getByRole('alert')).toBeVisible();
   await expect(page.getByLabel('Analysis decision')).toHaveCount(0);
   await expect(page.locator('body')).not.toContainText('Traceback');
+});
+test('an open database shows the problem and its fix without an empty path area', async ({ page }) => {
+  const terraform = (cidr: string, open: boolean) => ({ name: 'main.tf', mimeType: 'text/plain', buffer: Buffer.from(`
+resource "aws_security_group" "db" {
+  name = "db"
+  ingress {
+    from_port   = 5432
+    to_port     = 5432
+    protocol    = "tcp"
+    cidr_blocks = ["${cidr}"]
+  }
+}
+resource "aws_db_instance" "main" {
+  engine                 = "postgres"
+  publicly_accessible    = ${open}
+  vpc_security_group_ids = [aws_security_group.db.id]
+}`) });
+  await page.goto('/dashboard');
+  await page.getByRole('button', { name: 'Create local demo workspace' }).click();
+  await page.getByLabel('Project name').fill('Open database');
+  await page.getByRole('button', { name: 'Create project', exact: true }).click();
+  await page.getByLabel('Baseline Terraform files').setInputFiles(terraform('10.0.0.0/8', false));
+  await page.getByLabel('Candidate Terraform files').setInputFiles(terraform('0.0.0.0/0', true));
+  await page.getByRole('button', { name: 'Analyze change' }).click();
+  const answer = page.getByLabel('Analysis decision');
+  await expect(answer.getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
+  await expect(answer.getByRole('heading', { name: 'Database aws_db_instance.main is open to the whole internet', exact: true })).toBeVisible();
+  await expect(answer.getByText(/^Set publicly_accessible = false/)).toBeVisible();
+  await expect(answer.getByText('No modeled attack path from the internet')).toHaveCount(0);
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 940 });
+    await contained(page);
+  }
 });
 test('required IAM remediation ends in SAFE', async ({ request }) => {
   const response = await request.get('/api/demo/broad_iam?stage=remediated');

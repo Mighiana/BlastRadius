@@ -243,7 +243,7 @@ def publish(api: GitHubAPI, db: Database, run_id: str, settings: Settings) -> No
     comments: list[Comment] = []
     for page in range(1, 6):
         try:
-            batch = TypeAdapter(list[Comment]).validate_python(
+            batch: list[Comment] = TypeAdapter(list[Comment]).validate_python(
                 api.request(
                     "GET",
                     f"{prefix}/issues/{run.pull_number}/comments?per_page=100&page={page}",

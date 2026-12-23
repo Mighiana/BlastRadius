@@ -34,7 +34,7 @@ export default function BetaInterest() {
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not save your request.')); setUncertain(!(err instanceof ApiError)); }
     finally { setBusy(false); }
   }
-  return <div className="container page beta-page"><PageHeading eyebrow="BLASTRADIUS BETA" title="Request early access.">Tell us about your Terraform review workflow. No payment details, account creation or GitHub connection required.</PageHeading>
+  return <div className="container page beta-page"><PageHeading title="Request early access">Tell us about your Terraform review workflow. No payment details, account creation or GitHub connection required.</PageHeading>
     {saved ? <section className="panel"><h2 role="status" tabIndex={-1} ref={element => { element?.focus(); }}>Your beta interest has been saved.</h2><p>Your request is stored for authorized operator review. This does not guarantee access or send an email.</p><Link className="button primary" to="/demo">Try the demo</Link></section>
       : <form className="panel settings-form beta-form" onSubmit={event => { void submit(event); }}>
         <ErrorNotice error={sessionError} retry={() => { void refresh(); }} />

@@ -36,7 +36,7 @@ function decodeFragment(fragment: string): string {
 function RouteFocus() {
   const { pathname, hash } = useLocation();
   useEffect(() => {
-    const title = pathname === '/' ? 'Know before you merge' : pathname.slice(1).replace(/^\w/, c => c.toUpperCase());
+    const title = pathname === '/' ? 'Stop risky Terraform changes' : pathname.slice(1).replace(/^\w/, c => c.toUpperCase());
     document.title = `BlastRadius Beta — ${title}`;
     const target = hash ? document.getElementById(decodeFragment(hash.slice(1))) : null;
     if (target) {
@@ -63,7 +63,7 @@ function ThemeToggle() {
   });
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0b1018' : '#e7ecf4');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0a0e1a' : '#f6f8fd');
   }, [dark]);
   useEffect(() => {
     if (explicit) return;
@@ -128,7 +128,7 @@ function Header() {
       {session?.authenticated && session.capabilities?.platform_admin === true && <NavLink to="/operator">Operator</NavLink>}
       {!session?.authenticated && <NavLink to="/account">Sign in</NavLink>}
       <ThemeToggle />
-      <NavLink className="nav-cta" to={`/dashboard${search}`}>{session?.authenticated ? 'Workspace' : 'Get started'}<ArrowUpRight size={15} aria-hidden="true" /></NavLink>
+      <NavLink className="nav-cta" to={`/dashboard${search}`}>{session?.authenticated ? 'Workspace' : session?.auth.mode === 'demo' ? 'Open demo workspace' : 'Get started'}<ArrowUpRight size={15} aria-hidden="true" /></NavLink>
       {session?.authenticated && <button className="text-button" disabled={busy || originMismatch} title={originMismatch ? 'Sign-out requires the configured application origin.' : undefined} onClick={() => { void logout(); }}>{busy ? 'Signing out…' : 'Sign out'}</button>}
     </nav>
   </div><div className="container"><ErrorNotice error={error} /></div></header>;
@@ -145,5 +145,5 @@ export default function App() {
       <Route path="/security" element={<Trust kind="security" />} /><Route path="/privacy" element={<Trust kind="privacy" />} /><Route path="/terms" element={<Trust kind="terms" />} />
       <Route path="*" element={<div className="container page"><h1>Page not found</h1><p>This route does not exist.</p><Link to="/" className="button primary">Back to home</Link></div>} />
     </Routes></ErrorBoundary>
-  </main><footer className="site-footer"><div className="container footer-grid"><div><Link className="brand" to="/"><Radar size={23} aria-hidden="true" />BlastRadius</Link><p>Know the path before you merge.</p><span className="footnote">Static evidence. Explicit limitations.</span></div><nav aria-label="Footer navigation"><Link to="/demo">Product demo</Link><Link to="/guide">Documentation</Link><Link to="/pricing">Plans</Link><Link to="/security">Security</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><a href="https://github.com/Mighiana/BlastRadius" target="_blank" rel="noreferrer"><GitBranch size={15} aria-hidden="true" />GitHub<ArrowUpRight size={14} aria-hidden="true" /></a></nav></div><div className="container footer-bottom"><span>Built for infrastructure reviewers.</span><span>Commercial beta · Payments disabled</span></div></footer></>;
+  </main><footer className="site-footer"><div className="container footer-grid"><div><Link className="brand" to="/"><Radar size={23} aria-hidden="true" />BlastRadius</Link><p>Know the path before you merge.</p></div><nav aria-label="Footer navigation"><Link to="/demo">Product demo</Link><Link to="/guide">Documentation</Link><Link to="/pricing">Plans</Link><Link to="/security">Security</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><a href="https://github.com/Mighiana/BlastRadius" target="_blank" rel="noreferrer"><GitBranch size={15} aria-hidden="true" />GitHub<ArrowUpRight size={14} aria-hidden="true" /></a></nav></div><div className="container footer-bottom"><span>Beta · Payments disabled</span></div></footer></>;
 }

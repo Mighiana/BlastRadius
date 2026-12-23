@@ -20,7 +20,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-ui = ["streamlit>=1.40,<2", "pyvis==0.3.2"]
+ui = ["streamlit>=1.67,<2", "pillow>=13.0.0", "pyvis==0.3.2"]
 dev = ["pytest>=8.4.2,<10", "httpx==0.28.1", "ruff==0.12.12", "mypy==1.17.1"]
 server = [
   "fastapi==0.136.3",
@@ -29,7 +29,7 @@ server = [
   "SQLAlchemy==2.0.43",
   "alembic==1.16.5",
   "psycopg[binary]==3.2.10",
-  "Authlib==1.6.12",
+  "Authlib==1.9.12",
   "httpx==0.28.1",
   "itsdangerous==2.2.0",
 ]

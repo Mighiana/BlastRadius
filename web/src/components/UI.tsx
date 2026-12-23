@@ -21,6 +21,6 @@ export function Decision({ decision }: { decision: string }) {
 export function Empty({ title, children }: { title: string; children: ReactNode }) {
   return <div className="empty"><ShieldQuestion size={28} aria-hidden="true" /><h3>{title}</h3>{children}</div>;
 }
-export function PageHeading({ eyebrow, title, children }: { eyebrow: string; title: string; children?: ReactNode }) {
-  return <div className="page-heading"><p className="eyebrow">{eyebrow}</p><h1>{title}</h1>{children && <p className="lede">{children}</p>}</div>;
+export function PageHeading({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="page-heading"><h1>{title}</h1>{children && <p className="lede">{children}</p>}</div>;
 }

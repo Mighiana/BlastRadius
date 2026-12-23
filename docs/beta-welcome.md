@@ -27,7 +27,7 @@ If that is not you, you are still welcome — tell us what you expected instead.
    can see your projects or results. Name it after your team.
 4. **Create a project.** A project groups comparisons for one Terraform root or
    repository, e.g. `payments-production`.
-5. **Run the example first.** In *New comparison*, press **Load the example**;
+5. **Run the example first.** In *New check*, press **Load an example**;
    it fills in a small baseline and a candidate that opens SSH to the internet.
    Press **Analyze change**. The result should be **BLOCK CHANGE** with one
    attack path from the internet to a sensitive S3 bucket.

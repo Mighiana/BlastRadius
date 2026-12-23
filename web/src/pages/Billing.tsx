@@ -62,7 +62,7 @@ function Usage() {
     </section>}</>;
 }
 export function Pricing() {
-  return <div className="container page"><PageHeading eyebrow="COMMERCIAL BETA" title="A plan for every review.">Start on Free. Paid plans are granted by the operator during the beta.</PageHeading><PlanCards />
+  return <div className="container page"><PageHeading title="Start free. Grow when you need to.">Paid plans are granted by the operator during the beta.</PageHeading><PlanCards />
     <section className="panel pricing-note"><h2>Before you start</h2><div className="faq">{[
       ['What counts as an analysis?', 'A job accepted for processing counts toward the monthly UTC quota, including a job that later fails. Rejected submissions and public demos do not count.'],
       ['Do I need AWS credentials?', 'No. Bring baseline and candidate Terraform files, or a Terraform plan JSON generated in your trusted environment. Static analysis does not require AWS access.'],
@@ -75,5 +75,5 @@ export function Pricing() {
   </div>;
 }
 export default function Billing() {
-  return <div className="container page"><PageHeading eyebrow="USAGE & PLANS" title="Know your limits.">Workspace usage, evidence retention and beta entitlements.</PageHeading><AuthGate><Usage /></AuthGate><PlanCards /></div>;
+  return <div className="container page"><PageHeading title="Usage and plans">What this workspace has used and what it includes.</PageHeading><AuthGate><Usage /></AuthGate><PlanCards /></div>;
 }
