@@ -21,7 +21,7 @@ from blastradius.parser.terraform_parser import (
     policy_statements,
     references,
 )
-from blastradius.parser.values import policy_references
+from blastradius.parser.values import broad_public_ranges, policy_references
 
 # CIDRs that mean "anyone on the internet".
 PUBLIC_CIDRS = {"0.0.0.0/0", "::/0"}
@@ -56,6 +56,16 @@ class IngressFinding:
     source: str = ""
 
     @property
+    def covers_everyone(self) -> bool:
+        return self.cidr in PUBLIC_CIDRS
+
+    @property
+    def cidr_list(self) -> str:
+        """The merged ranges as a Terraform list."""
+        ranges, _, more = self.cidr.partition(" and ")
+        return "[" + ", ".join(f'"{r}"' for r in ranges.split(", ")) + (", ..." if more else "") + "]"
+
+    @property
     def evidence(self) -> str:
         """The Terraform that proves this exposure, for display in the UI."""
         ports = (
@@ -63,7 +73,7 @@ class IngressFinding:
             if self.protocol in ("-1", "all")
             else f"from_port = {self.from_port}, to_port = {self.to_port}"
         )
-        return f'ingress {{ protocol = "{self.protocol}", {ports}, cidr_blocks = ["{self.cidr}"] }}'
+        return f'ingress {{ protocol = "{self.protocol}", {ports}, cidr_blocks = {self.cidr_list} }}'
 
 
 @dataclass
@@ -86,8 +96,15 @@ class S3AccessFinding:
         return f'"Action": {self.actions}, "Resource": {scope}'
 
 
-def is_public_cidr(cidr: Any) -> bool:
-    return isinstance(cidr, str) and cidr.strip() in PUBLIC_CIDRS
+def _open_ranges(cidrs: List[Any]) -> List[str]:
+    """What a rule opens to the internet, one entry per IP version."""
+    shown = []
+    ranges = broad_public_ranges(cidrs)
+    for version in ([r for r in ranges if ":" not in r], [r for r in ranges if ":" in r]):
+        if version:
+            more = len(version) - 3
+            shown.append(", ".join(version[:3]) + (f" and {more} more" if more > 0 else ""))
+    return shown
 
 
 def _port_label(from_port: int, to_port: int, protocol: str) -> str:
@@ -118,11 +135,13 @@ def covered_admin_port(from_port: int, to_port: int) -> int:
 def public_ingress_findings(security_group: TerraformResource) -> List[IngressFinding]:
     """Find every ingress rule on this security group open to the internet.
 
-    A rule is reported when its `cidr_blocks` include 0.0.0.0/0 or ::/0.
+    A rule is reported when its ranges together open 0.0.0.0/0, ::/0 or another
+    very large part of the public internet, however they are split up.
     Severity escalates when the rule reaches an administrative port (22/3389)
     or spans an unreasonably wide port range.
     """
     findings: List[IngressFinding] = []
+    narrow: Dict[Tuple[str, int, int], List[Tuple[List[Any], str]]] = {}
     for rule in as_list(security_group.get("ingress")):
         if not isinstance(rule, dict):
             continue
@@ -132,38 +151,46 @@ def public_ingress_findings(security_group: TerraformResource) -> List[IngressFi
             to_port = int(rule.get("to_port", from_port) or from_port)
         except (ValueError, TypeError, OverflowError):
             continue
-        public = [c for c in as_list(rule.get("cidr_blocks")) if is_public_cidr(c)]
-        public += [c for c in as_list(rule.get("ipv6_cidr_blocks")) if is_public_cidr(c)]
-        if not public:
-            continue
-
-        admin_port = _covers_admin_port(from_port, to_port, protocol)
-        is_broad_range = protocol in ("-1", "all") or (to_port - from_port) >= 100
-        label = _port_label(from_port, to_port, protocol)
-
-        if admin_port is not None:
-            risk = Risk.CRITICAL
-        elif is_broad_range:
-            risk = Risk.HIGH
-        else:
-            risk = Risk.MEDIUM
-
-        for cidr in public:
-            findings.append(
-                IngressFinding(
-                    cidr=cidr,
-                    from_port=from_port,
-                    to_port=to_port,
-                    protocol=protocol,
-                    port_label=label,
-                    is_admin_port=admin_port is not None,
-                    is_broad_range=is_broad_range,
-                    risk=risk,
-                    reason=f"Security group allows {cidr} on {label}",
-                    source=str(rule.get(RULE_SOURCE) or ""),
-                )
+        cidrs = as_list(rule.get("cidr_blocks")) + as_list(rule.get("ipv6_cidr_blocks"))
+        source = str(rule.get(RULE_SOURCE) or "")
+        opened = _open_ranges(cidrs)
+        findings.extend(_ingress_finding(cidr, from_port, to_port, protocol, source) for cidr in opened)
+        if not opened:
+            narrow.setdefault((protocol, from_port, to_port), []).append((cidrs, source))
+    # Rules that are narrow on their own can still open the internet together.
+    for (protocol, from_port, to_port), rules in narrow.items():
+        if len(rules) > 1:
+            findings.extend(
+                _ingress_finding(cidr, from_port, to_port, protocol, rules[-1][1])
+                for cidr in _open_ranges([c for cidrs, _ in rules for c in cidrs])
             )
     return findings
+
+
+def _ingress_finding(cidr: str, from_port: int, to_port: int, protocol: str, source: str) -> IngressFinding:
+    admin_port = _covers_admin_port(from_port, to_port, protocol)
+    is_broad_range = protocol in ("-1", "all") or (to_port - from_port) >= 100
+    label = _port_label(from_port, to_port, protocol)
+
+    if admin_port is not None:
+        risk = Risk.CRITICAL
+    elif is_broad_range:
+        risk = Risk.HIGH
+    else:
+        risk = Risk.MEDIUM
+
+    return IngressFinding(
+        cidr=cidr,
+        from_port=from_port,
+        to_port=to_port,
+        protocol=protocol,
+        port_label=label,
+        is_admin_port=admin_port is not None,
+        is_broad_range=is_broad_range,
+        risk=risk,
+        reason=f"Security group allows {cidr} on {label}",
+        source=source,
+    )
 
 
 def instance_role_addresses(

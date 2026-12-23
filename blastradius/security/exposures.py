@@ -142,6 +142,10 @@ def _linked_groups(value: object, groups: List[TerraformResource]) -> List[Terra
     return [g for g in groups if g.address in addresses or g.get("id") in identifiers]
 
 
+def _audience(ingress: rules.IngressFinding) -> str:
+    return "the whole internet" if ingress.covers_everyone else "a very large part of the internet"
+
+
 def _admin_port_findings(group: TerraformResource, in_graph: bool) -> List[ExposureFinding]:
     findings = []
     for ingress in rules.public_ingress_findings(group):
@@ -153,8 +157,9 @@ def _admin_port_findings(group: TerraformResource, in_graph: bool) -> List[Expos
         source = ingress.source or group.address
         findings.append(ExposureFinding(
             kind=PUBLIC_ADMIN_PORT,
-            title=f"{opened} is open to the whole internet on {source}",
-            detail=f"Anyone on the internet can try to log in ({ingress.cidr}).",
+            title=f"{opened} is open to {_audience(ingress)} on {source}",
+            detail=(f"Anyone on the internet can try to log in ({ingress.cidr})." if ingress.covers_everyone
+                    else f"Millions of unknown computers can try to log in ({ingress.cidr})."),
             current=ingress.evidence,
             fix="Allow only your office or VPN address range, or use SSM Session Manager.",
             severity=Risk.HIGH,
@@ -179,7 +184,7 @@ def _database_findings(database: TerraformResource, groups: List[TerraformResour
         and any(ingress.from_port <= port <= ingress.to_port for port in ports)
     ), None)
     if opened_by is not None:
-        title = f"Database {database.address} is open to the whole internet"
+        title = f"Database {database.address} is open to {_audience(opened_by)}"
         detail = f"It has a public address and its security group allows {opened_by.cidr} on {opened_by.port_label}."
     else:
         title = f"Database {database.address} is set to be publicly accessible"

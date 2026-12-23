@@ -6,7 +6,7 @@ from ipaddress import ip_network
 import re
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.values import as_list, evaluate_policy_document, parse_policy_document, references
+from blastradius.parser.values import as_list, broad_public_ranges, evaluate_policy_document, parse_policy_document, references
 
 SECURITY_ATTRIBUTES = {
     "aws_security_group": ("ingress",),
@@ -167,11 +167,10 @@ def policy_diagnostics(resource: TerraformResource, raw: object, attribute: str 
 
 
 def _open_to_everyone(group: TerraformResource) -> bool:
-    return any(
-        cidr.strip().endswith("/0")
-        for rule in as_list(group.get("ingress")) if isinstance(rule, dict)
+    return bool(broad_public_ranges(
+        cidr for rule in as_list(group.get("ingress")) if isinstance(rule, dict)
         for name in ("cidr_blocks", "ipv6_cidr_blocks") for cidr in _strings(rule.get(name))
-    )
+    ))
 
 
 def _database_access_is_known(database: TerraformResource, groups: dict[str, TerraformResource]) -> bool:

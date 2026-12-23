@@ -114,7 +114,7 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
                 continue
             if edge.relationship.value == "PUBLIC_ACCESS":
                 return "Remove public bucket access before merging."
-            if "0.0.0.0/0" in edge.evidence or "0.0.0.0/0" in edge.reason:
+            if edge.relationship.value == "INGRESS_ALLOWS":
                 return "Restrict the public ingress CIDR before merging."
             if "s3:*" in edge.evidence or "all resources" in edge.reason:
                 return "Scope the IAM policy to specific bucket ARNs before merging."

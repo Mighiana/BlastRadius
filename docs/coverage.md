@@ -73,6 +73,16 @@ Inline legacy bucket `policy` attributes and explicit ACL grant blocks are
 diagnosed rather than silently treated as modeled policy documents. The
 security model documents the deliberate broad IAM privilege compatibility.
 
+### Public ranges
+
+Ingress ranges are merged before they are judged, within a rule and across rules of
+one group with the same protocol and ports. Ingress counts as public when the
+merged ranges open at least 2^24 public IPv4 addresses (a /8) or 2^112 public IPv6
+addresses (a /16), so `["0.0.0.0/1", "128.0.0.0/1"]` is treated as `0.0.0.0/0`.
+Private, shared, loopback, link-local, multicast and reserved space is not counted.
+Smaller public ranges are not reported. Ranges split across rules with different
+ports are judged separately.
+
 ### Direct exposure checks
 
 These settings are named when a change introduces them, even without a complete
