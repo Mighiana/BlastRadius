@@ -36,7 +36,7 @@ from blastradius.parser.coverage import SECURITY_ATTRIBUTES, config_diagnostics,
 from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
 )
-from blastradius.parser.terraform_parser import SUPPORTED_TYPES
+from blastradius.parser.terraform_parser import EXPOSURE_TYPES, SUPPORTED_TYPES
 from blastradius.parser.values import unique_object, DuplicateKeyError
 
 PathLike = str | Path
@@ -54,6 +54,10 @@ _REFERENCE_ATTRS: Dict[Tuple[str, str], Tuple[Tuple[str, ...], str]] = {
     ("aws_s3_bucket_acl", "bucket"): (("aws_s3_bucket",), "id"),
     ("aws_s3_bucket_policy", "bucket"): (("aws_s3_bucket",), "id"),
     ("aws_s3_bucket_public_access_block", "bucket"): (("aws_s3_bucket",), "id"),
+    ("aws_security_group_rule", "security_group_id"): (("aws_security_group",), "id"),
+    ("aws_vpc_security_group_ingress_rule", "security_group_id"): (("aws_security_group",), "id"),
+    ("aws_db_instance", "vpc_security_group_ids"): (("aws_security_group",), "id"),
+    ("aws_redshift_cluster", "vpc_security_group_ids"): (("aws_security_group",), "id"),
 }
 
 # Identifying attribute values used to match a resolved value back to a resource.
@@ -372,6 +376,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     _validate_shape(data)
     source = safe_source(source)
     resources: List[TerraformResource] = []
+    exposure_resources: List[TerraformResource] = []
     unsupported: List[str] = []
     diagnostics = _unknown_diagnostics(data, source) if phase == "after" else []
     if (phase == "after" and "planned_values" not in data) or (phase == "before" and "prior_state" not in data):
@@ -395,12 +400,14 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         if resource_type not in SUPPORTED_TYPES:
             if resource_type and resource_type not in unsupported:
                 unsupported.append(resource_type)
+            _keep_for_exposure_checks(entry, source, exposure_resources)
             continue
         address = entry.get("address", "")
         if not isinstance(address, str):
             raise PlanParseError("Resource address must be a string")
         if address.startswith("module.") or "[" in address:
             unsupported.append(f"{address} (module/indexed address not modeled)")
+            _keep_for_exposure_checks(entry, source, exposure_resources)
             continue
         values = entry.get("values") or {}
         if not isinstance(values, dict):
@@ -417,12 +424,26 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             )
         )
 
-    _relink(resources, _configuration_references(data) if phase == "after" else {})
+    root_exposures = [r for r in exposure_resources if not r.module_address]
+    _relink([*resources, *root_exposures], _configuration_references(data) if phase == "after" else {})
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
-                          unsupported=sorted(unsupported), diagnostics=diagnostics)
+                          unsupported=sorted(unsupported), diagnostics=diagnostics,
+                          exposure_resources=exposure_resources)
     config.diagnostics = config_diagnostics(config)
     return config
+
+
+def _keep_for_exposure_checks(entry: Dict[str, Any], source: str, kept: List[TerraformResource]) -> None:
+    """Keep a resource the graph cannot model if it can be checked on its own."""
+    resource_type, address, values = entry.get("type") or "", entry.get("address") or "", entry.get("values")
+    if resource_type not in EXPOSURE_TYPES + SUPPORTED_TYPES or not isinstance(values, dict):
+        return
+    name = entry.get("name") or ""
+    kept.append(TerraformResource(
+        type=resource_type, name=name, attributes=copy.deepcopy(values), source_file=source,
+        module_address="" if address == f"{resource_type}.{name}" else address,
+    ))
 
 
 def parse_plan_file(path: PathLike, phase: str = "after") -> ParsedConfig:

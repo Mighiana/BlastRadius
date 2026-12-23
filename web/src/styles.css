@@ -200,7 +200,7 @@ details>code{display:block;padding-top:12px}
 .auth-card .eyebrow{margin-bottom:10px}
 .auth-card h2{font-size:1.7rem}
 .auth-card>p{color:var(--muted);margin-bottom:22px}
-.auth-card>.text-link{margin-top:20px}
+.auth-card>.text-link{display:flex;justify-content:center;margin-top:20px}
 .auth-card>.button{margin-bottom:18px}
 .workspace-toolbar{display:flex;align-items:center;justify-content:space-between;gap:30px}
 .workspace-toolbar>label{width:300px}

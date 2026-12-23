@@ -79,11 +79,13 @@ class TerraformResource:
     name: str
     attributes: Dict[str, Any] = field(default_factory=dict)
     source_file: Optional[str] = None
+    # Full address when the resource is inside a module or is indexed.
+    module_address: str = ""
 
     @property
     def address(self) -> str:
         """The Terraform address, e.g. `aws_instance.web_server`."""
-        return f"{self.type}.{self.name}"
+        return self.module_address or f"{self.type}.{self.name}"
 
     def get(self, key: str, default: Any = None) -> Any:
         return self.attributes.get(key, default)
@@ -103,6 +105,9 @@ class ParsedConfig:
     # Reported rather than silently dropped, so users know the scope limit.
     unsupported: List[str] = field(default_factory=list)
     diagnostics: list[Diagnostic] = field(default_factory=list)
+    # Resources outside the attack graph that are still checked, one at a time,
+    # for direct exposure. They stay listed in `unsupported`.
+    exposure_resources: List[TerraformResource] = field(default_factory=list)
 
     @property
     def complete(self) -> bool:

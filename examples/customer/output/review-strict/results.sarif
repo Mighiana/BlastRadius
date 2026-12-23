@@ -53,6 +53,19 @@
               "defaultConfiguration": {
                 "level": "warning"
               }
+            },
+            {
+              "id": "BR005",
+              "name": "NewDirectExposure",
+              "shortDescription": {
+                "text": "New direct exposure of a single resource"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "8.0"
+              }
             }
           ]
         }

@@ -116,7 +116,7 @@ def analyze_input(
         addresses = [r.address for r in config.resources]
         if len(addresses) != len(set(addresses)):
             raise ValueError("duplicate_resource_address")
-        for resource in config.resources:
+        for resource in [*config.resources, *config.exposure_resources]:
             if resource.source_file:
                 resource.source_file = Path(resource.source_file).name
     before = analyze(build_graph(before_config), payload.base_label)

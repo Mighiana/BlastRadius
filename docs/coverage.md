@@ -73,6 +73,26 @@ Inline legacy bucket `policy` attributes and explicit ACL grant blocks are
 diagnosed rather than silently treated as modeled policy documents. The
 security model documents the deliberate broad IAM privilege compatibility.
 
+### Direct exposure checks
+
+These settings are named when a change introduces them, even without a complete
+attack path. They are single-resource checks (`blastradius/security/exposures.py`),
+not graph nodes, so the resource types stay listed as outside path coverage.
+
+| Finding | Detected from | Result by default |
+|---|---|---|
+| Database open to the internet | `publicly_accessible = true` plus an attached security group open to the internet on the database port | BLOCK |
+| Database with a public address | `publicly_accessible = true` on `aws_db_instance`, `aws_rds_cluster_instance`, `aws_redshift_cluster` | REVIEW |
+| Lambda URL without sign-in | `aws_lambda_function_url` with `authorization_type = "NONE"` | REVIEW |
+| Full administrator permissions | `Action *` on `Resource *` in IAM policies or `aws_iam_policy_document`, or an attached `AdministratorAccess` | REVIEW |
+| SSH/RDP open to the internet | inline ingress, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | REVIEW; BLOCK with `block_public_admin_ports` |
+
+`block_new_sensitive_exposure: false` changes the database block to a review.
+Standalone rules linked to a root security group also join its graph edges, so
+they can complete an attack path. With plan JSON these checks also cover
+resources inside modules and `count`/`for_each`. Values from variables or module
+inputs are resolved only in plan JSON, not in source files.
+
 ### Inert (non-blocking) types
 
 These resource types have no edge in the reachability model and remain listed
@@ -93,8 +113,8 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 ### Explicit exclusions
 
 No VPC routing, public-IP prerequisite, NAT, NACL, peering, transit gateway,
-security-group-to-security-group propagation, standalone SG rule resources,
-prefix-list evaluation, ALB reachability, RDS, Lambda, ECS/EKS, KMS decryption,
+security-group-to-security-group propagation, prefix-list evaluation, ALB
+reachability, paths through RDS or Lambda, ECS/EKS, KMS decryption,
 cross-account paths, access-point policies, service-control policies, effective
 IAM authorization, drift discovery or live AWS inspection is implemented.
 Non-universal public CIDRs and combinations of ranges are not expanded into
@@ -208,7 +228,7 @@ legacy evidence and new properties. Existing keys, including the legacy
 `diagnostics` list of source/transport strings, remain unchanged. JSON and
 SARIF stdout remain one parseable document on successful analysis.
 
-SARIF adds rule BR004, one result per phase/diagnostic, structured diagnostic
+SARIF rule BR005 reports each new direct exposure. SARIF adds rule BR004, one result per phase/diagnostic, structured diagnostic
 properties, `runs[0].properties.analysisComplete`, and `pathsTruncated`.
 Attack-path results include `properties.edgeEvidence`. Physical locations are
 relative file paths; logical locations preserve resource addresses.

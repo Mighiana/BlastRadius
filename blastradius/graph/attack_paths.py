@@ -23,6 +23,7 @@ from blastradius.parser.models import (
     Diagnostic,
 )
 from blastradius.security import explain
+from blastradius.security.exposures import ExposureFinding
 from blastradius.security.risk_score import score_analysis
 from blastradius.parser.limits import InputLimitError
 
@@ -55,6 +56,7 @@ class AnalysisResult:
     diagnostics: list[Diagnostic] = field(default_factory=list)
     paths_truncated: bool = False
     path_work: int = 0
+    exposures: list[ExposureFinding] = field(default_factory=list)
 
     @property
     def complete(self) -> bool:
@@ -99,6 +101,12 @@ def _build_attack_path(graph: nx.DiGraph, node_ids: List[str]) -> AttackPath:
 
 
 def _determine_risk_level(result: AnalysisResult) -> Risk:
+    # Exposures already in the graph are rated by the path rules below.
+    direct = Risk.max(*[f.severity for f in result.exposures if not f.in_graph])
+    return Risk.max(direct, _graph_risk_level(result))
+
+
+def _graph_risk_level(result: AnalysisResult) -> Risk:
     if result.critical_paths or result.reachable_sensitive:
         return Risk.CRITICAL
     if result.attack_paths:
@@ -114,7 +122,8 @@ def analyze(graph: nx.DiGraph, label: str = "") -> AnalysisResult:
     if len(graph) > 2500 or graph.number_of_edges() > 20_000:
         raise InputLimitError("Analysis graph exceeds node or edge budget")
     result = AnalysisResult(graph=graph, label=label,
-                            diagnostics=list(graph.graph.get("diagnostics", [])))
+                            diagnostics=list(graph.graph.get("diagnostics", [])),
+                            exposures=list(graph.graph.get("exposures", [])))
 
     if not graph.has_node(INTERNET_ID):
         return result
