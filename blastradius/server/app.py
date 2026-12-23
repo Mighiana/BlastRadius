@@ -34,6 +34,7 @@ from blastradius.server.config import Settings, provider_name
 from blastradius.server.beta import beta_router
 from blastradius.server.db import Database, LeaseLost
 from blastradius.server.demos import DEMO_COUNT, build_demos, load_demo_cache
+from blastradius.server.failures import failure_code, failure_location
 from blastradius.server.fixtures import FIXTURES
 from blastradius.server.events import record_event
 from blastradius.server.github_routes import github_router
@@ -105,7 +106,8 @@ def analysis_payload(
         "started_at": job.started_at,
         "completed_at": job.completed_at,
         "status": job.status,
-        "error": job.error,
+        "error": failure_code(job.error),
+        "error_location": failure_location(job.error),
         "input_type": job.input_type,
         "base_ref": job.base_ref,
         "candidate_ref": job.candidate_ref,

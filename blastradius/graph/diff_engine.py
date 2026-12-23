@@ -12,9 +12,9 @@ from typing import Dict, List, Tuple
 
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of
-from blastradius.parser.models import AttackPath, GraphEdge, Risk
+from blastradius.parser.models import AttackPath, GraphEdge, NodeType, Risk
 from blastradius.security import explain
-from blastradius.security.exposures import ExposureFinding, new_findings
+from blastradius.security.exposures import MARKER_REMOVED, ExposureFinding, marker_removed_finding, new_findings
 
 
 class Verdict(str, Enum):
@@ -103,6 +103,13 @@ def _edges(result: AnalysisResult) -> Dict[Tuple[str, str], GraphEdge]:
     return {_edge_key(data["edge"]): data["edge"] for _, _, data in result.graph.edges(data=True)}
 
 
+def _sensitive_buckets(result: AnalysisResult) -> set[str]:
+    return {
+        n for n in result.graph.nodes
+        if node_of(result.graph, n).type is NodeType.S3_BUCKET and node_of(result.graph, n).sensitive
+    }
+
+
 def _contains_path(result: AnalysisResult, path: AttackPath) -> bool:
     return all(result.graph.has_edge(a, b) for a, b in zip(path.nodes, path.nodes[1:]))
 
@@ -115,6 +122,8 @@ def _determine_verdict(diff: GraphDiff) -> Verdict:
         return Verdict.REGRESSION
     if not diff.complete:
         return Verdict.INCOMPLETE
+    if any(f.kind == MARKER_REMOVED for f in diff.new_findings):
+        return Verdict.REGRESSION
     if diff.no_longer_reachable_sensitive or diff.removed_critical_paths:
         return Verdict.IMPROVED
     if diff.after.score < diff.before.score or diff.new_attack_paths or diff.newly_exposed or diff.new_findings:
@@ -145,6 +154,12 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     diff.newly_reachable_sensitive = sorted(after_sensitive - before_sensitive)
     diff.no_longer_reachable_sensitive = sorted(before_sensitive - after_sensitive)
 
+    # Dropping a bucket's tag must not hide that this same change exposes it.
+    unmarked = sorted((_sensitive_buckets(before) - _sensitive_buckets(after)) & after_nodes)
+    diff.newly_reachable_sensitive = sorted(
+        {*diff.newly_reachable_sensitive, *(b for b in unmarked if b in diff.newly_exposed)}
+    )
+
     before_paths = {p.key: p for p in before.attack_paths}
     after_paths = {p.key: p for p in after.attack_paths}
     diff.new_attack_paths = [
@@ -158,7 +173,9 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     diff.new_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
     diff.removed_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
 
-    diff.new_findings = new_findings(before.exposures, after.exposures)
+    diff.new_findings = [
+        *new_findings(before.exposures, after.exposures), *map(marker_removed_finding, unmarked)
+    ]
 
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(

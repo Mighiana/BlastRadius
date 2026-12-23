@@ -5,10 +5,9 @@ import resource
 import sys
 from pathlib import Path
 
-from lark.exceptions import UnexpectedInput
 from pydantic import ValidationError
 
-from blastradius.server.analysis import ResourceLimitError, analyze_input
+from blastradius.server.analysis import BrokenFileError, ResourceLimitError, analyze_input
 from blastradius.server.failures import FailureCode
 from blastradius.server.schemas import WorkerInput
 
@@ -25,10 +24,11 @@ def main() -> None:
         response: dict = {"result": result}
     except ResourceLimitError:
         response = {"error": FailureCode.RESOURCE_LIMIT_EXCEEDED}
+    except BrokenFileError as error:
+        response = {"error": str(error)}
     except (
         ValueError,
         ValidationError,
-        UnexpectedInput,
         TypeError,
         KeyError,
         AttributeError,

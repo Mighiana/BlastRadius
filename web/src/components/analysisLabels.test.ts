@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { jobError } from '../api';
+import { fileLabels, planLabels } from './analysisLabels';
+
+const sg = (cidr: string) => `resource "aws_security_group" "web" {\n  ingress {\n    cidr_blocks = ["${cidr}"]\n  }\n}\n`;
+const bucket = 'resource "aws_s3_bucket" "logs" {\n}\n';
+
+describe('automatic check names', () => {
+  it('names the changed, added and removed resources', () => {
+    expect(fileLabels({ 'main.tf': sg('10.0.0.0/8') + bucket }, { 'main.tf': sg('0.0.0.0/0') + bucket }))
+      .toEqual({ base: 'main.tf', candidate: 'aws_security_group.web changed' });
+    expect(fileLabels({ 'a.tf': bucket }, { 'a.tf': bucket + sg('10.0.0.0/8') }).candidate).toBe('aws_security_group.web added');
+    expect(fileLabels({ 'a.tf': bucket + sg('10.0.0.0/8') }, { 'a.tf': bucket }).candidate).toBe('aws_security_group.web removed');
+  });
+  it('falls back to file names and never exceeds the server limit', () => {
+    expect(fileLabels({}, {})).toEqual({ base: 'baseline', candidate: 'candidate' });
+    expect(fileLabels({ 'a.tf': bucket }, { 'b.tf': bucket })).toEqual({ base: 'a.tf', candidate: 'b.tf' });
+    const long = `resource "aws_s3_bucket" "${'x'.repeat(200)}" {\n}\n`;
+    expect(fileLabels({ 'a.tf': bucket }, { 'a.tf': long }).candidate.length).toBeLessThanOrEqual(120);
+  });
+  it('names plan changes and tolerates unfinished input', () => {
+    const plan = { resource_changes: [
+      { address: 'aws_s3_bucket.same', change: { actions: ['no-op'] } },
+      { address: 'aws_instance.web', change: { actions: ['delete', 'create'] } },
+    ] };
+    expect(planLabels(JSON.stringify(plan)).candidate).toBe('aws_instance.web changed');
+    for (const text of ['', '{', 'null', '{"resource_changes":5}', '{"resource_changes":[null]}']) {
+      expect(planLabels(text).candidate).toBe('planned change');
+    }
+  });
+});
+
+it('says which file and line is broken', () => {
+  expect(jobError('invalid_analysis_input', { snapshot: 'candidate', line: 12, file: 'main.tf' }))
+    .toContain('Candidate file main.tf has a syntax error near line 12.');
+  expect(jobError('invalid_analysis_input', null)).toContain('could not analyze this input');
+});

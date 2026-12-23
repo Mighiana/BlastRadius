@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Iterable, List, Union
 
 import hcl2
+from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.coverage import config_diagnostics
@@ -95,6 +96,15 @@ def _normalize(value: Any) -> Any:
     return value
 
 
+class TerraformSyntaxError(ValueError):
+    """A file is not valid HCL; says where, without quoting its content."""
+
+    def __init__(self, filename: str, line: int):
+        super().__init__(f"{filename} has a syntax error near line {line}")
+        self.filename = filename
+        self.line = line
+
+
 def parse_file(path: PathLike) -> ParsedConfig:
     """Parse a single `.tf` file."""
     return _parse_files([Path(path)], source_dir=str(Path(path).parent))
@@ -134,6 +144,10 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
             document = hcl2.loads(text)
         except RecursionError as error:
             raise InputLimitError("HCL parser nesting budget exceeded") from error
+        except UnexpectedInput as error:
+            line = getattr(error, "line", 0)
+            last = text.count("\n") + 1
+            raise TerraformSyntaxError(file_path.name, line if 0 < line <= last else last) from error
         check_structure(document)
         if document.get("module"):
             diagnostics.append(Diagnostic("UNEXPANDED_MODULE", "HCL modules are not downloaded or expanded.",

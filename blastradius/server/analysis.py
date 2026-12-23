@@ -10,12 +10,13 @@ from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.parser import parse_directory
 from blastradius.parser.models import AttackPath, GraphEdge
 from blastradius.parser.plan_parser import parse_plan_pair
+from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.policy import Policy, load_policy_data
 from blastradius.report import build_report, responsible_change
 from blastradius.sarif import build_sarif
 from blastradius.security.decision import decide
 from blastradius.security.remediation import generate_safer_config, recommend
-from blastradius.server.failures import FailureCode
+from blastradius.server.failures import FailureCode, syntax_failure
 from blastradius.server.schemas import AnalysisInput
 
 LIMITATION = "Simplified static AWS model; a path is not proof of exploitability and no path is not proof of safety."
@@ -23,6 +24,10 @@ LIMITATION = "Simplified static AWS model; a path is not proof of exploitability
 
 class ResourceLimitError(ValueError):
     pass
+
+
+class BrokenFileError(ValueError):
+    """Carries the failure to store: the code plus the file and line."""
 
 
 def edge_payload(edge: GraphEdge) -> dict:
@@ -106,10 +111,14 @@ def analyze_input(
             directory.mkdir()
             for name, content in sorted((files or {}).items()):
                 (directory / name).write_text(content, encoding="utf-8")
-        before_config, after_config = (
-            parse_directory(before_dir),
-            parse_directory(after_dir),
-        )
+        try:
+            before_config = parse_directory(before_dir)
+        except TerraformSyntaxError as error:
+            raise BrokenFileError(syntax_failure("baseline", error.filename, error.line)) from error
+        try:
+            after_config = parse_directory(after_dir)
+        except TerraformSyntaxError as error:
+            raise BrokenFileError(syntax_failure("candidate", error.filename, error.line)) from error
     for config in (before_config, after_config):
         if len(config.resources) > max_resources:
             raise ResourceLimitError(FailureCode.RESOURCE_LIMIT_EXCEEDED)

@@ -100,6 +100,7 @@ export const jobSchema = z.object({
   base_label: z.string(), candidate_label: z.string(), created_at: z.number(),
   started_at: z.number().nullable(), completed_at: z.number().nullable(),
   status: z.enum(['queued', 'running', 'succeeded', 'failed']), error: z.string().nullable(),
+  error_location: z.object({ snapshot: z.string(), line: z.number(), file: z.string() }).nullable().optional(),
   input_type: z.enum(['hcl', 'plan', 'github']).nullable(),
   base_ref: z.string().nullable(), candidate_ref: z.string().nullable(),
   base_sha: z.string().nullable(), candidate_sha: z.string().nullable(),
@@ -214,7 +215,14 @@ const errorMessages: Record<string, string> = {
   analysis_persistence_failed: 'Analysis incomplete: the service could not save an outcome. Ask the operator to restore database access and restart the service, then submit a new analysis.',
   result_too_large: 'The result is too large. Try a smaller Terraform scope.',
 };
-export function jobError(code: string | null) {
+export const jobStatus: Record<Job['status'], string> = {
+  queued: 'Queued', running: 'Running', succeeded: 'Analysis completed', failed: 'Analysis failed',
+};
+export function jobError(code: string | null, location?: Job['error_location']) {
+  if (location) {
+    const side = location.snapshot.replace(/^\w/, letter => letter.toUpperCase());
+    return `${side} file ${location.file} has a syntax error near line ${location.line}. Check for a missing bracket, quote or value there or just above, then run a new check.`;
+  }
   return (code && errorMessages[code]) || 'The analysis could not be completed. Please try again.';
 }
 export class ApiError extends Error {

@@ -13,7 +13,7 @@ from blastradius.server.beta import feedback_payload
 from blastradius.server.config import Settings
 from blastradius.server.db import Database
 from blastradius.server.events import RETENTION_DAYS, event_summary
-from blastradius.server.failures import FailureCode
+from blastradius.server.failures import FailureCode, failure_code
 from blastradius.server.models import (
     Analysis,
     AnalysisFeedback,
@@ -58,8 +58,9 @@ def is_platform_admin(user: User | None, login: LoginSession | None, settings: S
 
 
 def failure_category(row: Analysis) -> FailureCode:
-    if row.error in FAILURE_CODES:
-        return FailureCode(row.error)
+    code = failure_code(row.error)
+    if code in FAILURE_CODES:
+        return FailureCode(code)
     logger.warning(json.dumps({"event": "operator.unknown_failure_code", "analysis_id": row.id}))
     return FailureCode.ANALYSIS_FAILED
 

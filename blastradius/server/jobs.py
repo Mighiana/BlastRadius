@@ -19,7 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from blastradius.server.config import Settings
 from blastradius.server.db import Database, LeaseLost
 from blastradius.server.events import analysis_event, terminal_events
-from blastradius.server.failures import FailureCode
+from blastradius.server.failures import FailureCode, failure_code
 from blastradius.server.models import Analysis, AnalysisStatus, GitHubRun, RunStatus
 from blastradius.server.persistence import persist_result
 from blastradius.server.results import worker_response
@@ -187,7 +187,7 @@ class JobManager:
                     if run_id:
                         run = session.get(GitHubRun, run_id)
                         if run:
-                            run.status, run.error = RunStatus.READY, job.error
+                            run.status, run.error = RunStatus.READY, failure_code(job.error)
                     outcome = job.status
                 return outcome
             except LeaseLost:
