@@ -238,9 +238,12 @@ actual head from the release; do not copy a historical migration number.
 `/health/live` is liveness.
 Production host checks use the host from `BR_PUBLIC_URL` in the internal probe.
 
-The entrypoint disables forwarded-header trust. A production TLS ingress needs
-explicit trusted-proxy settings, allowed host/origin checks, request-body limits,
-timeouts and rate limits. Do not enable trust for arbitrary forwarded headers.
+The entrypoint never reads forwarded headers. Request limits are counted for the
+network peer unless `BR_CLIENT_ADDRESS_HEADER` names one header that your ingress
+always replaces with the client address (on Render this is chosen automatically,
+see [deployment-render.md](deployment-render.md)). Behind an ingress without that
+setting all visitors share one limit. A production TLS ingress also needs allowed
+host/origin checks, request-body limits, timeouts and rate limits of its own.
 Preserve the public `Host`, keep the backend private, terminate HTTPS at the
 reviewed ingress, and set the exact HTTPS origin in `BR_PUBLIC_URL`. OIDC callback
 and secure-cookie behavior must be verified through that actual ingress. No TLS

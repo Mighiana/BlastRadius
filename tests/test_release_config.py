@@ -35,12 +35,12 @@ def test_render_blueprint_has_production_single_instance_contract():
     assert blueprint["databases"][0]["plan"] == "free"
 
 
-def test_container_entrypoint_opts_into_proxy_headers_only_for_render():
+def test_container_entrypoint_never_reads_forwarded_headers():
     entrypoint = (ROOT / "scripts/container-entrypoint.sh").read_text(encoding="utf-8")
 
-    assert '[ "${BR_TRUST_PROXY_HEADERS:-false}" = "true" ]' in entrypoint
-    assert "--proxy-headers --forwarded-allow-ips='*'" in entrypoint
-    assert "--no-proxy-headers" in entrypoint
+    assert "forwarded-allow-ips" not in entrypoint
+    assert " --proxy-headers" not in entrypoint
+    assert entrypoint.count("--no-proxy-headers") == 1
     assert '  sh)' in entrypoint
     assert '[ "${1:-}" = "/app/scripts/container-entrypoint.sh" ] && shift' in entrypoint
     assert "  migrate-serve)" in entrypoint

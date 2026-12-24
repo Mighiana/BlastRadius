@@ -143,8 +143,9 @@ Never use `alembic downgrade`, `pg_restore --clean` against an active database,
 delete volumes, or start two ASGI replicas as an improvised rollback. Recover
 interrupted work as failed; tell users to resubmit authorized inputs as needed.
 For GitHub, review current heads/authorization and use the documented signed
-redelivery procedure; redelivery does not automatically rerun an already failed
-analysis. Record lost-work and publication reconciliation decisions.
+redelivery procedure ([Recovering a missed delivery](github.md#recovering-a-missed-delivery));
+GitHub does not redeliver by itself, and redelivery does not automatically rerun
+an already failed analysis. Record lost-work and publication reconciliation decisions.
 
 ## Logging contract
 

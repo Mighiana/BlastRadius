@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
+import threading
 import time
 from contextlib import contextmanager
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -222,12 +223,12 @@ class Provider:
 
 
 @pytest.fixture
-def settings(tmp_path):
+def settings(tmp_path, request):
     key = JsonWebKey.generate_key("RSA", 2048, is_private=True)
     pem = tmp_path / "github.pem"
     pem.write_bytes(key.as_pem(is_private=True))
     pem.chmod(0o600)
-    return Settings(
+    values: dict = dict(
         environment="test",
         database_url=f"sqlite:///{tmp_path / 'db.sqlite'}",
         data_dir=tmp_path / "data",
@@ -241,6 +242,7 @@ def settings(tmp_path):
         github_private_key_file=pem,
         github_webhook_secret="test-secret-" * 4,
     )
+    return Settings(**{**values, **getattr(request, "param", {})})
 
 
 @pytest.fixture
@@ -273,6 +275,23 @@ def harness(settings, monkeypatch):
         )
         provider.requests.clear()
         yield app, client, provider, project, me
+
+
+@pytest.fixture
+def foreground_dispatch(harness, monkeypatch):
+    """Only the test dispatches due deliveries.
+
+    The background dispatcher wakes after every finished delivery and every two
+    seconds. Without this it can take a delivery the test has just made due, and
+    the test's own dispatch_pending() then finds nothing.
+    """
+    github = harness[0].state.github
+    dispatch = github.dispatch_pending
+    monkeypatch.setattr(
+        github,
+        "dispatch_pending",
+        lambda: 0 if threading.current_thread() is github.dispatcher else dispatch(),
+    )
 
 
 def send(harness, event=None, delivery="delivery-1", name="pull_request", raw=None, signature=None):
@@ -1009,7 +1028,7 @@ def test_intake_failure_returns_503_and_stores_nothing(harness, monkeypatch, cap
         logger.removeHandler(caplog.handler)
 
 
-def test_retryable_delivery_becomes_rejected_after_max_attempts(harness, monkeypatch, caplog):
+def test_retryable_delivery_becomes_rejected_after_max_attempts(harness, monkeypatch, caplog, foreground_dispatch):
     app, _, _, _, _ = harness
     original_process = app.state.github.process
 
@@ -1131,7 +1150,7 @@ def test_rejected_redelivery_respects_backlog_cap(harness, monkeypatch):
         )
 
 
-def test_interrupted_third_attempt_resumes_after_restart(harness, monkeypatch):
+def test_interrupted_third_attempt_resumes_after_restart(harness, monkeypatch, foreground_dispatch):
     app, _, provider, _, _ = harness
     raw = json.dumps(provider.event()).encode()
     payload = PullEvent.model_validate(provider.event())
@@ -1168,7 +1187,7 @@ def test_interrupted_third_attempt_resumes_after_restart(harness, monkeypatch):
         assert (delivery.status, delivery.attempts) == ("handled", 3)
 
 
-def test_consecutive_interruptions_consume_attempts(harness, monkeypatch):
+def test_consecutive_interruptions_consume_attempts(harness, monkeypatch, foreground_dispatch):
     app, _, provider, _, _ = harness
     raw = json.dumps(provider.event()).encode()
     payload = PullEvent.model_validate(provider.event())
@@ -1253,7 +1272,7 @@ def test_service_stopping_keeps_inflight_delivery_queued(harness, monkeypatch):
 
 
 @pytest.mark.parametrize("previous_period", [False, True])
-def test_stopped_snapshot_resumes_with_a_fresh_analysis(harness, monkeypatch, previous_period):
+def test_stopped_snapshot_resumes_with_a_fresh_analysis(harness, monkeypatch, previous_period, foreground_dispatch):
     app, _, provider, project, _ = harness
     factory = app.state.github.api_factory
     with app.state.db.session(write=True) as session:
@@ -1371,7 +1390,7 @@ def test_finalize_retries_after_a_database_error(harness, monkeypatch):
         assert session.get(GitHubDelivery, "delivery-1").status == "handled"
 
 
-def test_orphaned_queued_delivery_is_rearmed_and_dispatched(harness):
+def test_orphaned_queued_delivery_is_rearmed_and_dispatched(harness, foreground_dispatch):
     app, _, provider, _, _ = harness
     raw = json.dumps(provider.event()).encode()
     with app.state.db.session(write=True) as session:
@@ -1702,3 +1721,69 @@ def test_slow_response_deadline_is_checked_without_waiting_for_full_chunk(settin
         with pytest.raises(GitHubError, match="github_response_limit"):
             api.request("GET", "/resource", TOKEN)
     assert clock[0] == 90
+
+
+@pytest.mark.parametrize("settings", [{"rate_limit": 6, "webhook_rate_limit": 20}], indirect=True)
+def test_webhook_burst_and_api_use_do_not_block_each_other(harness):
+    _, client, _, project, _ = harness
+    # The harness already used part of the API limit; use up the rest.
+    codes = [client.get(f"/api/projects/{project['id']}").status_code for _ in range(8)]
+    assert codes[0] == 200 and codes[-1] == 429
+    # More deliveries than the whole API limit are still accepted ...
+    for index in range(20):
+        assert send(harness, delivery=f"burst-{index}").status_code == 202
+    # ... up to the webhook limit, which is refused before anything is stored.
+    refused = send(harness, delivery="burst-20")
+    assert (refused.status_code, refused.json()) == (429, {"detail": "rate_limit_exceeded"})
+
+
+@pytest.mark.parametrize("settings", [{"rate_limit": 40, "webhook_rate_limit": 3}], indirect=True)
+def test_used_up_webhook_limit_does_not_block_the_api(harness):
+    _, client, _, project, _ = harness
+    assert [send(harness, delivery=f"d-{index}").status_code for index in range(4)] == [
+        202,
+        202,
+        202,
+        429,
+    ]
+    assert client.get(f"/api/projects/{project['id']}").status_code == 200
+
+
+@pytest.mark.parametrize("settings", [{"webhook_rate_limit": 40}], indirect=True)
+def test_wrong_signatures_are_refused_limited_and_do_not_use_the_webhook_limit(harness):
+    app, client, _, project, _ = harness
+    bad = "sha256=" + "0" * 64
+    for index in range(30):
+        response = send(harness, delivery=f"bad-{index}", signature=bad)
+        assert (response.status_code, response.json()) == (401, {"detail": "github_signature_invalid"})
+    # The address is now refused before its body is read, signed or not.
+    assert send(harness, delivery="bad-30", signature=bad).status_code == 429
+    assert send(harness, delivery="good-while-blocked").status_code == 429
+    # Wrong signatures used none of the allowance for real deliveries or of the API limit.
+    assert client.get(f"/api/projects/{project['id']}").status_code == 200
+    middleware = app.middleware_stack
+    while not hasattr(middleware, "webhook_failures"):
+        middleware = middleware.app
+    assert middleware.webhooks[1] == 0
+    middleware.webhook_failures.clear()
+    for index in range(40):
+        assert send(harness, delivery=f"good-{index}").status_code == 202
+
+
+def test_failed_webhook_requests_count_against_the_sender_only(harness):
+    app, client, _, _, _ = harness
+    headers = {"X-Hub-Signature-256": "sha256=" + "0" * 64, "X-GitHub-Delivery": "x"}
+    too_large = b"x" * (app.state.settings.max_body_bytes + 1)
+    assert client.post("/api/github/webhook", content=too_large, headers=headers).status_code == 413
+    assert (
+        client.post(
+            "/api/github/webhook", content=b"{}", headers={**headers, "Content-Encoding": "gzip"}
+        ).status_code
+        == 415
+    )
+    middleware = app.middleware_stack
+    while not hasattr(middleware, "webhook_failures"):
+        middleware = middleware.app
+    assert [count for _, count in middleware.webhook_failures.values()] == [1]
+    assert send(harness).status_code == 202
+    assert [count for _, count in middleware.webhook_failures.values()] == [1]
