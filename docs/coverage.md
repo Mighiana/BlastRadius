@@ -245,6 +245,17 @@ finding. A trusted account or organization accepts a finding only when every
 principal in that statement that is not your own is trusted. A role with a
 `provider` alias has no known own account.
 
+### Access that only becomes narrower
+
+This applies to role trust and to KMS, SNS, SQS, Secrets Manager and ECR
+policies. Access in the new version is not reported as new when the old version
+of the same resource provably allowed it already, for example when `"*"` becomes
+one named account. The old statement must cover the principals, actions and
+resources, and each of its conditions must still be there with the same or a
+narrower value. Anything unresolved, `NotAction`, `NotPrincipal`, `NotResource`,
+another condition operator, a service principal or a `Deny` in the policy keeps
+the normal comparison. Every wider grant is still reported.
+
 ### KMS key and SNS topic policies
 
 `aws_kms_key`, `aws_sns_topic`, `aws_kms_key_policy` and `aws_sns_topic_policy`
