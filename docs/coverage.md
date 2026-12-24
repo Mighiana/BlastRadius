@@ -391,7 +391,11 @@ need review for every role. Removing or narrowing permissions gives no finding.
 These give REVIEW when a change adds them: a `provisioner` or `data "external"`
 that is new or different (the command itself is never read or run), a public access
 block setting that is no longer on, and a deny statement that was removed or
-changed. A policy that contains only deny statements does not need review by itself.
+changed. So do an AWS provider whose account, role or login settings differ,
+`http_tokens` that is no longer `required`, and a different `user_data` script on an
+existing server. Scripts are compared only in Terraform files: a plan does not show
+them reliably, and a script loaded with `file()` can change without a visible
+difference. A policy that contains only deny statements does not need review by itself.
 Pure plan input shows provisioners only for resources that the plan creates.
 
 ### Unchanged parts outside coverage (inherited)

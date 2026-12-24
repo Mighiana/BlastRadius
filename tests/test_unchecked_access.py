@@ -342,6 +342,42 @@ def test_permissions_of_a_private_server_are_mentioned(tmp_path):
     assert "not judged" not in unchanged.headline
 
 
+AWS = 'provider "aws" {\n  region = "eu-west-1"\n%s}\n'
+ASSUME = '  assume_role {\n    role_arn = "arn:aws:iam::%s:role/deploy"\n  }\n'
+TOKENS = ' metadata_options {\n http_tokens = "%s"\n }'
+SCRIPT = ' user_data = "echo %s"'
+SETTINGS = [
+    ("provider gains a role", "REVIEW", AWS % "" + srv(None), AWS % ASSUME % "999988887777" + srv(None)),
+    ("provider changes account", "REVIEW", AWS % ASSUME % "111122223333" + srv(None),
+     AWS % ASSUME % "999988887777" + srv(None)),
+    ("provider loses its role", "REVIEW", AWS % ASSUME % "111122223333" + srv(None), AWS % "" + srv(None)),
+    ("provider block removed", "REVIEW", AWS % ASSUME % "111122223333" + srv(None), srv(None)),
+    ("second provider with a role", "REVIEW", AWS % "" + srv(None),
+     AWS % "" + AWS % ('  alias = "b"\n' + ASSUME % "999988887777") + srv(None)),
+    ("provider region only", "SAFE", AWS % "" + srv(None), (AWS % "").replace("west", "north") + srv(None)),
+    ("provider role unchanged", "SAFE", AWS % ASSUME % "111122223333" + srv(None),
+     AWS % ASSUME % "111122223333" + srv(None) + "# comment\n"),
+    ("tokens optional", "REVIEW", srv(None, extra=TOKENS % "required"), srv(None, extra=TOKENS % "optional")),
+    ("tokens required", "SAFE", srv(None, extra=TOKENS % "optional"), srv(None, extra=TOKENS % "required")),
+    ("script changed", "REVIEW", srv(None, extra=SCRIPT % "a"), srv(None, extra=SCRIPT % "b")),
+    ("script added", "REVIEW", srv(None), srv(None, extra=SCRIPT % "a")),
+    ("script removed", "SAFE", srv(None, extra=SCRIPT % "a"), srv(None)),
+    ("script unchanged", "SAFE", srv(None, extra=SCRIPT % "a"), srv(None, extra=SCRIPT % "a") + "# comment\n"),
+]
+
+
+@pytest.mark.parametrize("expected, before, after", [case[1:] for case in SETTINGS], ids=[case[0] for case in SETTINGS])
+def test_provider_and_server_settings(tmp_path, expected, before, after):
+    _, decision = result(tmp_path, before, after)
+    assert decision.decision.value.startswith(expected), decision.headline
+
+
+def test_a_changed_login_is_never_printed(tmp_path):
+    diff, decision = result(tmp_path, AWS % "" + srv(None), AWS % '  secret_key = "hunter2secret"\n' + srv(None))
+    shown = json.dumps([decision.headline, diff.summary, decision.policy_notes, [str(f) for f in diff.new_findings]])
+    assert decision.decision.value.startswith("REVIEW") and "hunter2" not in shown
+
+
 # --- the same in a saved plan ----------------------------------------------
 
 def plan(after, provisioner=False):
