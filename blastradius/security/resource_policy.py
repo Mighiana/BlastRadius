@@ -245,9 +245,17 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
     others = tuple(dict.fromkeys(
         p for audience, name, ps in result if audience not in (overall, Audience.OWN, Audience.NONE)
         for p in (ps or (name,)) if p not in parties))
-    exact = json.dumps([sorted(name for _, name, _ in result), sorted((key, sorted(values)) for key, values in conditions.items())], sort_keys=True)
     return PolicyAudience(overall, names, matched, _REASONS[overall], parties,
-                          hashlib.sha256(exact.encode()).hexdigest()[:12], others)
+                          _detail([name for _, name, _ in result], conditions), others)
+
+
+def _detail(names: Iterable[str], conditions: dict[tuple[str, str], list[str]]) -> str:
+    exact = json.dumps([sorted(names), sorted((key, sorted(values)) for key, values in conditions.items())],
+                       sort_keys=True)
+    return hashlib.sha256(exact.encode()).hexdigest()[:12]
+
+
+ANYONE = _detail(["*"], {})   # `"Principal": "*"` with no condition
 
 
 _REASONS = {

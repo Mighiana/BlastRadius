@@ -432,3 +432,26 @@ def test_removing_one_of_two_public_grants_is_not_new(tmp_path):
     assert not removed.new_findings and decide(removed).decision is Decision.SAFE
     added = _diff(tmp_path, text(limited), text(plain, limited))
     assert len(added.new_findings) == 1 and decide(added).decision is Decision.BLOCK
+
+
+def _statements(make, *statements: str) -> str:
+    return VPC + make('jsonencode({ Version = "2012-10-17", Statement = [' + ", ".join(statements) + "] })")
+
+
+def _grant(action: str, extra: str = "") -> str:
+    return '{ Effect = "Allow", Principal = "*", Action = "%s", Resource = "*"%s }' % (action, extra)
+
+
+def test_a_grant_that_everyone_already_has_is_not_new(tmp_path):
+    before = _statements(key, _grant("kms:*"))
+    diff = _diff(tmp_path, before, _statements(key, _grant("kms:*"), _grant("kms:DescribeKey", LIMIT)))
+    assert not diff.new_findings and decide(diff).decision is Decision.SAFE
+    more = _diff(tmp_path, _statements(key, _grant("kms:Decrypt")),
+                 _statements(key, _grant("kms:Decrypt"), _grant("kms:Encrypt", LIMIT)))
+    assert more.new_findings and decide(more).decision is not Decision.SAFE
+
+
+def test_two_public_grants_on_one_topic_count_once_in_the_score(tmp_path):
+    one = _result(tmp_path, _statements(topic, _grant("sns:Publish")), "one")
+    two = _result(tmp_path, _statements(topic, _grant("sns:Publish"), _grant("sns:Subscribe", LIMIT)), "two")
+    assert len(_kinds(two)) == 2 and one.score == two.score
