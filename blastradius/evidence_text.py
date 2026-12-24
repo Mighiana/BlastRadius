@@ -181,7 +181,7 @@ def _short(rows: list[Statement], findings: list[Any]) -> list[Statement]:
         return _SEVERITIES.get(_clean(finding.get("severity")).upper(), 0)
 
     head = rows[:3]
-    routes = [row for row in rows if row["kind"] in ("new path", "removed path")]
+    routes = [row for row in rows if row["kind"] in ("new path", "removed path", "network")]
     fixes = [row for row in rows if row["kind"] == "fix"]
     gaps = [row for row in rows[3:] if row["kind"] == "coverage"]
     reasons = sorted(
@@ -429,6 +429,17 @@ def explain(payload: dict[str, Any], style: str = "technical") -> list[Statement
                 add("exposure", sentence.format(name), f"/{field}/{i}")
 
     if summary:
+        # The technical style quotes these openings from the policy notes below.
+        named = {item.get("resource") for item in findings if isinstance(item, dict)}
+        opened = [
+            (i, _clean(item.get("summary"), 300)) for i, item in enumerate(items("new_public_ingress"))
+            if isinstance(item, dict) and item.get("outcome") in ("block", "review")
+            and item.get("group") not in named
+        ]
+        if opened:
+            i, sentence = opened[0]
+            more = f" The report lists {len(opened)} such openings." if len(opened) > 1 else ""
+            add("network", f"{sentence}.{more}", f"/new_public_ingress/{i}")
         return _short(result, findings)
 
     for i, note in enumerate(items("policy_notes")):

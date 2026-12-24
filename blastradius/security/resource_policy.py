@@ -15,7 +15,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Iterable, Optional
 
@@ -50,6 +50,15 @@ def widest(audiences: Iterable[Audience]) -> Audience:
 
 
 @dataclass(frozen=True)
+class Grant:
+    """Literal parts of one Allow, kept together for comparison only."""
+    principals: tuple[str, ...]
+    actions: tuple[str, ...]
+    resources: tuple[str, ...]
+    conditions: tuple[tuple[str, str, tuple[str, ...]], ...]
+
+
+@dataclass(frozen=True)
 class PolicyAudience:
     audience: Audience
     principals: tuple[str, ...]
@@ -63,6 +72,7 @@ class PolicyAudience:
     # Parties behind the narrower principals of the same statement. Accepting the
     # statement means accepting these too.
     others: tuple[str, ...] = ()
+    grant: Optional[Grant] = field(default=None, repr=False, compare=False)
 
 
 _ACCOUNT = re.compile(r"\d{12}")
@@ -191,6 +201,32 @@ def _narrow(conditions: dict[tuple[str, str], list[str]], own: frozenset[str]) -
     return (Audience.OWN if only_own else Audience.RESTRICTED), tuple(dict.fromkeys(parties))
 
 
+def _grant(statement: dict, principal: dict, actions: list[str],
+           conditions: dict[tuple[str, str], list[str]]) -> Optional[Grant]:
+    """Only compare understood AWS principals and literal resource patterns."""
+    if set(statement) - {"Sid", "Effect", "Action", "Principal", "Resource", "Condition"}:
+        return None
+    if set(principal) != {"AWS"}:
+        return None
+    names = _strings(principal["AWS"])
+    if not names or any(_aws_principal(n, frozenset(), frozenset())[0] is Audience.UNKNOWN for n in names):
+        return None
+    resources = _strings(statement["Resource"]) if "Resource" in statement else []
+    if resources is None or any(r != "*" and (not _ANY_ARN.fullmatch(r) or _computed(r)) for r in resources):
+        return None
+    if "Condition" in statement:
+        if not conditions or _narrow(conditions, frozenset())[0] is Audience.UNKNOWN:
+            return None
+        if len(conditions) != sum(len(keys) for keys in statement["Condition"].values()):
+            return None  # duplicate keys after case folding
+        for (_, key), values in conditions.items():
+            if any(_computed(v) or (key in _ARN_KEYS and v != "*" and not _ANY_ARN.fullmatch(v))
+                   for v in values):
+                return None
+    return Grant(tuple(names), tuple(a.lower() for a in actions), tuple(resources),
+                 tuple((op, key, tuple(values)) for (op, key), values in conditions.items()))
+
+
 def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
                local: frozenset[str]) -> PolicyAudience:
     def unknown(reason: str) -> PolicyAudience:
@@ -246,7 +282,8 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
         p for audience, name, ps in result if audience not in (overall, Audience.OWN, Audience.NONE)
         for p in (ps or (name,)) if p not in parties))
     return PolicyAudience(overall, names, matched, _REASONS[overall], parties,
-                          _detail([name for _, name, _ in result], conditions), others)
+                          _detail([name for _, name, _ in result], conditions), others,
+                          _grant(statement, principal, actions, conditions))
 
 
 def _detail(names: Iterable[str], conditions: dict[tuple[str, str], list[str]]) -> str:

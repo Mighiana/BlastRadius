@@ -8,6 +8,7 @@ import '@fontsource-variable/space-grotesk';
 import './styles.css';
 import './workbench.css';
 import './site.css';
+import './dashboard.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Application root missing.');

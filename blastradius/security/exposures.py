@@ -10,7 +10,7 @@ they also work for resources whose surroundings are outside the model.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Iterable, List, Optional
 
 from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
@@ -18,7 +18,7 @@ from blastradius.parser.ingress_rules import linked_groups, standalone_ingress
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
 from blastradius.parser.values import as_list, parse_policy_document, policy_statements
 from blastradius.security import resource_policy, rules
-from blastradius.security.resource_policy import Audience
+from blastradius.security.resource_policy import Audience, Grant
 from blastradius.security.rules import aws_pattern_matches
 
 PUBLIC_DATABASE = "public_database"
@@ -71,6 +71,8 @@ class ExposureFinding:
     parties: tuple[str, ...] = ()
     # Action patterns the finding covers; a later version that adds one is new.
     grants: tuple[str, ...] = ()
+    # The understood statements behind the finding; empty when any part was not understood.
+    allows: tuple[Grant, ...] = field(default=(), repr=False, compare=False)
 
 
 def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
@@ -105,7 +107,9 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
         else:
             # Two statements for the same audience are one finding with the actions of both.
             kept = found if found.severity.rank > same.severity.rank else same
-            unique[key] = replace(kept, grants=tuple(sorted({*same.grants, *found.grants})))
+            allows = same.allows + found.allows if same.allows and found.allows else ()
+            unique[key] = replace(kept, allows=allows,
+                                  grants=tuple(sorted({*same.grants, *found.grants})))
     return sorted(unique.values(), key=lambda f: (-f.severity.rank, f.kind, f.subject, f.scope))
 
 
@@ -120,12 +124,51 @@ def _covers(have: str, grant: str) -> bool:
     return aws_pattern_matches(grant, have)
 
 
+def _value_covers(op: str, have: str, value: str) -> bool:
+    """Whether every request matching condition value `value` also matches `have`."""
+    if have == value:
+        return True
+    if op == "stringequals":
+        return False
+    if op == "stringlike":
+        return _covers(have, value)
+    # ARN operators compare the six parts one by one, so a wildcard never spans two of them.
+    old, new = have.split(":", 5), value.split(":", 5)
+    return len(old) == len(new) and all(a == b or _covers(a, b) for a, b in zip(old, new))
+
+
+def _includes(old: Grant, new: Grant) -> bool:
+    """Whether `old` provably allowed everyone that `new` allows, on at least the same resources."""
+    if "*" not in old.principals and not set(new.principals) <= set(old.principals):
+        return False
+    if bool(old.resources) != bool(new.resources) or any(
+            not any(_covers(have, resource) for have in old.resources) for resource in new.resources):
+        return False
+    limits = {(op, key): values for op, key, values in new.conditions}
+    for op, key, values in old.conditions:
+        if (op, key) not in limits:
+            return False
+        if any(not any(_value_covers(op, have, value) for have in values) for value in limits[op, key]):
+            return False
+    return True
+
+
 def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFinding]) -> List[ExposureFinding]:
     """Exposures that are absent from `before`, or were less severe there."""
     known = {(f.kind, f.subject, f.scope): f for f in before}
 
     def added(finding: ExposureFinding) -> bool:
         old = known.get((finding.kind, finding.subject, finding.scope))
+        if finding.allows:
+            # Going from everyone to one account is not new access. Only a full match counts.
+            previous = [f for f in known.values() if f.subject == finding.subject]
+            if previous and all(f.allows for f in previous):
+                for grant in finding.allows:
+                    actions = [a for f in previous for have in f.allows if _includes(have, grant)
+                               for a in have.actions]
+                    if any(not any(_covers(a, action) for a in actions) for action in grant.actions):
+                        return True
+                return False
         had = [g.lower() for g in old.grants] if old else []
         if finding.kind.startswith(("public_", "open_")) and finding.kind.endswith("_policy"):
             # What an unconditional grant to everyone already allowed on the same key or topic adds nothing.
@@ -190,6 +233,7 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
     for trust in resource_policy.role_trusts(config):
         address = trust.address
         for statement in trust.statements:
+            allows = (statement.grant,) if statement.grant and not trust.deny else ()
             github = "GitHub Actions" in statement.principals
             if statement.audience is Audience.PUBLIC:
                 who = ("any GitHub Actions workflow in any repository" if github
@@ -204,7 +248,7 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     fix=("Add a StringLike condition on token.actions.githubusercontent.com:sub for your "
                          "organization or repository." if github
                          else "Name the accounts, roles or services that need this role instead of \"*\"."),
-                    severity=Risk.CRITICAL, resource=address, subject=address, scope=statement.detail,
+                    severity=Risk.CRITICAL, resource=address, subject=address, allows=allows, scope=statement.detail,
                 ))
             elif statement.audience is Audience.EXTERNAL:
                 for account in statement.parties:
@@ -217,7 +261,7 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                         fix=("Confirm the account is intended. If it is yours or a trusted partner, list it under "
                              "trust.own_accounts or trust.trusted_accounts in blastradius.yml."),
                         severity=Risk.HIGH, resource=address, subject=address, scope=f"{account}:{statement.detail}",
-                        parties=(account, *statement.others),
+                        parties=(account, *statement.others), allows=allows,
                     ))
             elif statement.audience is Audience.RESTRICTED:
                 parties = statement.parties
@@ -230,7 +274,7 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     current=f"Open principal limited by a condition: {limit}",
                     fix=("Confirm the condition is as narrow as intended. Trusted accounts and organizations can "
                          "be listed under trust in blastradius.yml."),
-                    severity=Risk.MEDIUM, resource=address, subject=address,
+                    severity=Risk.MEDIUM, resource=address, subject=address, allows=allows,
                     scope=",".join([*parties, statement.detail]), parties=(*parties, *statement.others),
                 ))
     return findings
@@ -263,12 +307,15 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     statements: Iterable = ()) -> ExposureFinding:
             statements = list(statements)
             grants = tuple(sorted({a for s in statements for a in s.actions}))
+            allows = tuple(s.grant for s in statements if s.grant and s.grant.resources)
+            if len(allows) != len(statements) or policy.deny or policy.both or not policy.linked or policy.unresolved:
+                allows = ()
             if not scope:  # a public finding is identified by its principals and conditions too
                 scope = ";".join(sorted({s.detail for s in statements}))
             return ExposureFinding(kind=f"{kind}_{policy.service}_policy", title=title, detail=detail,
                                    current=current, fix=how, severity=severity, resource=policy.address,
                                    subject=subject, scope=f"{policy.target} {scope}".strip(), parties=parties,
-                                   grants=grants)
+                                   grants=grants, allows=allows)
 
         # One finding per distinct set of principals and conditions: removing one grant leaves the others as they were.
         def by_detail(statements: Iterable) -> list[list]:

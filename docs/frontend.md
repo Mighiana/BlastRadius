@@ -58,8 +58,9 @@ Real accounts require the operator-configured OIDC provider.
 | `/operator` | Read-only platform inspection; verified OIDC plus server UUID allowlist required |
 | `/guide` | Upload, CLI, Actions/App, model and data guidance |
 | `/security`, `/privacy`, `/terms` | Public trust templates with legal-review warning |
+| `/overview` | Counts, projects, latest checks and quota for one workspace, read from saved analyses |
 | `/dashboard` | Workspace selection, projects, uploads and persisted reports |
-| `/history` | Filtered/paginated retained history, report opening and deletion |
+| `/history` | Filtered/paginated retained history, report opening, comparison of two checks and deletion |
 | `/settings` | Workspace rename, project metadata, archive/restore, trusted policy |
 | `/team` | Owner/admin members, roles, invitations and entitled audit events |
 | `/integrations` | Actual GitHub configuration, installations, connection and latest run |
