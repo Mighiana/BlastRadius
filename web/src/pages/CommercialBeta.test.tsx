@@ -136,9 +136,11 @@ describe('beta-interest contract and privacy', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url === '/api/me' ? session : catalog)));
     mount(<Pricing />);
     expect(await screen.findByRole('link', { name: 'Request early access' })).toHaveAttribute('href', '/beta');
-    expect(screen.getByRole('heading', { name: /\$49/ })).toBeVisible();
-    await userEvent.click(screen.getByText('Can I use GitHub Actions without the SaaS?'));
-    expect(screen.getByText(/SaaS account and GitHub App installation are not required/)).toBeVisible();
+    expect(screen.getByText('$49')).toBeVisible();
+    expect(screen.getByText('a month, proposed price')).toBeVisible();
+    expect(screen.getByText(/They need no account/)).toBeVisible();
+    await userEvent.click(screen.getByText('When can I buy a paid plan?'));
+    expect(screen.getByText(/payments are switched off/)).toBeVisible();
   });
 });
 

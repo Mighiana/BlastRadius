@@ -24,7 +24,7 @@ async function contained(page: Page) {
     expect(Number(control.height.toFixed(2)), control.label).toBeGreaterThanOrEqual(44);
     expect(Number(control.width.toFixed(2)), control.label).toBeGreaterThanOrEqual(44);
   }
-  for (const card of await page.locator('.panel, .metric, .scenario, .price-card').all()) {
+  for (const card of await page.locator('.panel, .metric, .scenario, .plan-sheet article').all()) {
     const box = await card.boundingBox();
     if (box) { expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1); }
   }
@@ -130,7 +130,7 @@ for (const width of widths) {
       }
       await exports(page, 'blastradius-demo');
       await navigate(page, 'Pricing'); await contained(page);
-      await expect(page.getByText(/self-service checkout is coming later/)).toBeVisible();
+      await expect(page.getByText(/cannot be bought yet/)).toBeVisible();
       for (const route of ['/security', '/privacy', '/terms']) {
         await page.goto(route);
         await expect(page.getByText('LEGAL REVIEW REQUIRED BEFORE COMMERCIAL LAUNCH')).toHaveCount(0);

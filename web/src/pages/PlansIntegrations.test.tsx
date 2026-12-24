@@ -23,13 +23,14 @@ describe('API-backed plans and retention', () => {
     vi.stubGlobal('fetch', fetcher);
     mount(<Pricing />);
     await screen.findByText('enterprise', { exact: true });
-    expect(screen.getAllByText('777 analyses / month')).toHaveLength(2);
-    expect(screen.getAllByText('123 days of evidence retention')).toHaveLength(2);
-    expect(screen.getByText(/Configurable limits \(defaults: 777 analyses/)).toBeInTheDocument();
+    expect(screen.getAllByText('777')).toHaveLength(3);
+    expect(screen.getAllByText('123 days')).toHaveLength(3);
+    expect(screen.getByText(/These limits can be changed/)).toBeInTheDocument();
+    expect(screen.getAllByText('SARIF reports for code scanning')).toHaveLength(3);
     expect(screen.getByRole('link', { name: 'Get started' })).toHaveAttribute('href', '/dashboard');
     expect(screen.queryByRole('button', { name: /checkout|upgrade|subscribe/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/self-service checkout is coming later/)).toBeInTheDocument();
-    expect(screen.queryByText('Project policy controls')).not.toBeInTheDocument();
+    expect(screen.getByText(/cannot be bought yet/)).toBeInTheDocument();
+    expect(screen.queryByText('Your own rules for each project')).not.toBeInTheDocument();
     expect(fetcher.mock.calls.every(([url]) => url === '/api/me' || url === '/api/plans')).toBe(true);
   });
   it('reads current usage rather than hardcoding session limits', async () => {
