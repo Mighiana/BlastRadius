@@ -355,11 +355,11 @@ CASES = [
     Case("S2", BASE, BASE.plus(topic(), TOPIC_POLICY), "REVIEW", True, "public_sns_policy", 2),
     # --- section 3: network thresholds -------------------------------------
     Case("N1", BASE, ssh("8.0.0.0/8"), "BLOCK", True, "public_admin_port", 3),
-    Case("N2", BASE, ssh("8.0.0.0/9"), "REVIEW", True, "ingress_fact", 3, BOTH),
-    Case("N3", BASE, ssh("8.8.0.0/16"), "REVIEW", True, "ingress_fact", 3, BOTH),
-    Case("N4", BASE, ssh("8.8.8.0/24"), "SAFE", True, "ingress_fact", 3, BOTH),
-    Case("N5", BASE, ssh("8.8.8.8/32"), "SAFE", True, "ingress_fact", 3, BOTH),
-    Case("N6", BASE, ssh("8.8.8.0/24", "8.8.9.0/24"), "REVIEW", True, "ingress_fact", 3, BOTH),
+    Case("N2", BASE, ssh("8.0.0.0/9"), "REVIEW", True, "ingress_fact", 3),
+    Case("N3", BASE, ssh("8.8.0.0/16"), "REVIEW", True, "ingress_fact", 3),
+    Case("N4", BASE, ssh("8.8.8.0/24"), "SAFE", True, "ingress_fact", 3),
+    Case("N5", BASE, ssh("8.8.8.8/32"), "SAFE", True, "ingress_fact", 3),
+    Case("N6", BASE, ssh("8.8.8.0/24", "8.8.9.0/24"), "REVIEW", True, "ingress_fact", 3),
     # --- section 4: empty input and removal --------------------------------
     Case("E1", BASE, EMPTY, "REVIEW", True, "all_resources_removed", 4),
     Case("E2", EMPTY, EMPTY, "REVIEW", False, "NOTHING_TO_ANALYZE", 4),
@@ -543,7 +543,7 @@ E2E = {  # case id -> text every output must carry
 EXIT = {"SAFE": 0, "REVIEW": 0, "BLOCK": 1}
 WORDS = {"SAFE": "SAFE TO MERGE", "REVIEW": "REVIEW REQUIRED", "BLOCK": "BLOCK CHANGE"}
 BY_ID = {c.id: c for c in CASES}
-E2E_FIXED = {"E1", "T1", "K1"}
+E2E_FIXED = {"E1", "T1", "K1", "N2"}
 
 
 def _cli(case: Case, tmp_path: Path, fmt: str, *flags: str) -> tuple[int, str]:

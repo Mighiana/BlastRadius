@@ -116,6 +116,8 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
       {section('report-change', <GitCompare size={20} aria-hidden="true" />, 'What changed', <>
         <ul className="hero-metrics" aria-label="Change in the model">{metrics.map(([count, label, detail]) => <li key={label} className={count ? 'hit' : ''}>
           <strong>{atLeast && <><span aria-hidden="true">≥</span><span className="sr-only">at least </span></>}{count}</strong><span>{label}</span><small>{detail}</small></li>)}</ul>
+        {!!report.new_public_ingress?.length && <><h3>New public ingress</h3><ul className="findings">{report.new_public_ingress.map(item =>
+          <li key={item.summary}><strong>{item.outcome === 'block' ? 'Blocked' : item.outcome === 'review' ? 'Needs review' : 'Below the review limit'}:</strong> {item.summary}</li>)}</ul></>}
         {explanation && <><h3>The path in words</h3><p>{explanation}</p></>}
         <h3>Source changes</h3>
         {pairs && <ChangeLines pairs={pairs} />}

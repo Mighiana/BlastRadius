@@ -14,7 +14,7 @@ from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.policy import Policy, load_policy_data
 from blastradius.report import build_report, responsible_change
 from blastradius.sarif import build_sarif
-from blastradius.security.decision import decide
+from blastradius.security.decision import decide, ingress_payloads
 from blastradius.security.remediation import generate_safer_config, recommend
 from blastradius.security.verify_fix import verify_fix
 from blastradius.server.failures import FailureCode, syntax_failure
@@ -199,6 +199,8 @@ def analyze_input(
             {"kind": f.kind, "severity": f.severity.value, "resource": f.resource, "title": f.title}
             for f in diff.new_findings
         ],
+        "new_public_ingress": ingress_payloads(diff, policy),
+        "network_policy": policy.network_limits(),
         "newly_exposed": diff.newly_exposed,
         "newly_reachable_sensitive": diff.newly_reachable_sensitive,
         "new_nodes": diff.new_nodes,

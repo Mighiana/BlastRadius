@@ -17,6 +17,7 @@ from blastradius.graph.graph_builder import node_of
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.security import explain
+from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
 from blastradius.security.exposures import (
     ALL_REMOVED,
     MARKER_REMOVED,
@@ -58,6 +59,9 @@ class GraphDiff:
 
     new_attack_paths: List[AttackPath] = field(default_factory=list)
     removed_attack_paths: List[AttackPath] = field(default_factory=list)
+
+    # Public ranges this change lets in that the earlier side did not; the policy decides what they mean.
+    new_ingress_facts: List[NewPublicIngress] = field(default_factory=list)
 
     # Named single-resource exposures that this change introduced.
     new_findings: List[ExposureFinding] = field(default_factory=list)
@@ -307,6 +311,10 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
         *new_findings(before.exposures, after.exposures), *map(marker_removed_finding, unmarked),
         *_removal_findings(before, after),
     ]
+
+    diff.new_ingress_facts = new_public_ingress(
+        before.graph.graph.get("ingress_groups", {}), after.ingress_facts, renamed,
+        unreaching=set(before.graph.graph.get("ingress_groups", {})) - before.reaching_groups)
 
     _settle_unchanged_trust(diff)
     diff.verdict = _determine_verdict(diff)

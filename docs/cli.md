@@ -57,11 +57,58 @@ trust:
   own_accounts: ["123456789012"]
   trusted_accounts: ["111122223333"]
   trusted_organizations: ["o-abcdef1234"]
+network:
+  block_public_ipv4_prefix: 8
+  review_public_ipv4_prefix: 23
+  block_public_ipv6_prefix: 16
+  review_public_ipv6_prefix: 47
+  trusted_cidrs: ["203.0.113.0/24"]
 ```
 
 `trust` lists the accounts and organizations an IAM role may name without
 needing review; see [role trust](coverage.md#iam-role-trust). A role that names
 your own account root needs review until the account is in `own_accounts`.
+The same holds for a KMS key or SNS topic policy: a new key that names a literal
+account root gives REVIEW until the account is listed. This is intended.
+
+`network` sets when a new public range in a security group blocks or needs
+review. A prefix `p` means at least 2^(32-p) IPv4 or 2^(128-p) IPv6 **new
+public addresses** on one port, counted after merging every rule of the group
+that covers that port. Private and reserved space is not counted, and a range
+that is narrowed or only rewritten is not new.
+
+| Setting | Allowed | Default |
+|---|---|---|
+| `block_public_ipv4_prefix` | 8 to 32 | 8 |
+| `review_public_ipv4_prefix` | 8 to 32, or `null` for no review | 23 (512 addresses) |
+| `block_public_ipv6_prefix` | 16 to 128 | 16 |
+| `review_public_ipv6_prefix` | 16 to 128, or `null` | 47 |
+| `trusted_cidrs` | up to 200 ranges, IPv4 no wider than `/16`, IPv6 no wider than `/32` | `[]` |
+
+The block limits can only be made stricter than `/8` and `/16`, never looser. A
+review prefix smaller than its block prefix is rejected, and so is an unknown
+key. `trusted_cidrs` are taken out of the review count only, never the block
+count.
+
+| New public range | Result |
+|---|---|
+| at or above the block limit, and the group reaches sensitive data | BLOCK, if `block_new_sensitive_exposure` |
+| at or above the block limit on SSH, RDP or all ports | BLOCK if `block_public_admin_ports`, otherwise REVIEW |
+| at or above the review limit on SSH, RDP or all ports | REVIEW |
+| at or above the review limit, and the group reaches sensitive data | REVIEW |
+| below the review limit, or another port on a group that reaches nothing sensitive | a note, no effect |
+
+A range is new when the earlier version of the group did not allow it. All of a
+group's public ranges are also new when the group reaches sensitive data after
+the change and did not before, for example when its server gets an instance
+profile or the group is attached to another server. An ICMP rule counts for the
+whole protocol, whatever its type and code.
+
+With the defaults one new `/24` office range stays SAFE and two adjacent `/24`
+ranges need review. These limits never change the attack graph or the score,
+which still use the fixed `/8` and `/16` limits. JSON output lists the ranges in
+`new_public_ingress` and the limits in effect in `network_policy`; SARIF uses
+rule `BR006`.
 
 Confirm schema changes against `blastradius/policy.py` and its tests.
 Policy does not remove edges, hide findings or change scores. Public HTTPS is

@@ -20,8 +20,10 @@ New critical attack path(s):
       aws_instance.web_server -> aws_iam_role.app: IAM role attached through instance profile (aws_iam_instance_profile.app.name); compromised compute may obtain metadata credentials
       aws_iam_role.app -> aws_s3_bucket.customer_data: Role allows s3:GetObject, s3:ListBucket on the bucket
       aws_s3_bucket.customer_data -> sensitive_data.customer_data: Bucket is tagged as holding sensitive data
+Policy: Network limits in effect: IPv4 block /8, review /23; IPv6 block /16, review /47; 0 trusted range(s)
 Policy: New critical attack paths are prohibited
 Policy: New sensitive resource exposure is prohibited
+Policy: New public ingress at or above the block limit is prohibited: aws_security_group.web opens port 22/tcp (SSH) to 3,702,390,784 new public addresses (1.0.0.0/8, 2.0.0.0/7, 4.0.0.0/6, 8.0.0.0/7 and more)
 Policy: New public administrative ingress (SSH/RDP/all ports) is prohibited
 
 Analysis coverage: complete within documented model

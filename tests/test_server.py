@@ -1761,6 +1761,10 @@ def test_policy_snapshot_worker_normalization_history_and_export_gates(client, a
         {"ignored_rule": False},
         {"gate": {"block_new_critical_paths": "false"}},
         {"thresholds": {"minimum_security_score": 101}},
+        {"network": {"block_public_ipv4_prefix": 7}},
+        {"network": {"block_public_ipv4_prefix": 24}},
+        {"network": {"trusted_cidrs": ["8.0.0.0/8"]}},
+        {"network": {"review": 20}},
     ):
         assert client.put(policy_url, json=invalid).status_code == 422
     before = terminal(client, submit(client, project_id).json()["id"])
@@ -1778,6 +1782,12 @@ def test_policy_snapshot_worker_normalization_history_and_export_gates(client, a
     assert after["result"]["after"]["attack_paths"] == before["result"]["after"]["attack_paths"]
     assert after["policy_snapshot"]["version"] == 1
     assert after["policy_snapshot"]["rules"]["gate"]["block_new_critical_paths"] is False
+    assert after["policy_snapshot"]["rules"]["network"]["review_public_ipv4_prefix"] == 23
+    assert after["result"]["network_policy"] == {
+        "block_public_ipv4_prefix": 8, "review_public_ipv4_prefix": 23, "block_public_ipv6_prefix": 16,
+        "review_public_ipv6_prefix": 47, "trusted_cidrs": []}
+    assert before["result"]["network_policy"] == after["result"]["network_policy"]
+    assert isinstance(after["result"]["new_public_ingress"], list)
     assert submit(client, project_id, policy=policy).status_code == 422
     assert submit(client, project_id, policy_snapshot={"rules": policy}).status_code == 422
     analysis_id = after["id"]

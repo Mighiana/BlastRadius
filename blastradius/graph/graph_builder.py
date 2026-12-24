@@ -31,6 +31,7 @@ from blastradius.parser.models import (
 )
 from blastradius.parser.coverage import config_diagnostics, safe_source
 from blastradius.parser.limits import MAX_RESOURCES, InputLimitError, check_structure
+from blastradius.parser.values import as_list
 from blastradius.parser.terraform_parser import references
 from blastradius.security import exposures, resource_policy, rules
 
@@ -166,6 +167,11 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     graph.graph["diagnostics"].extend(dict.fromkeys(
         d for d in [*resource_policy.trust_diagnostics(config), *resource_policy.access_diagnostics(config)]
         if (d.code, d.resource, d.attribute, d.message) not in known))
+    every = [*config.resources, *config.exposure_resources]
+    graph.graph["ingress_groups"] = {
+        g.module_address or g.address: as_list(g.get("ingress"))
+        for g in exposures.with_standalone_ingress([r for r in every if r.type == "aws_security_group"], every)
+        if g.get("count") not in (0, "0")}   # Terraform creates no group for `count = 0`
     graph.graph["trust_sources"] = resource_policy.trust_sources(config)
     graph.graph["exposures"] = exposures.exposure_findings(config)
     graph.graph["public_trust"] = {

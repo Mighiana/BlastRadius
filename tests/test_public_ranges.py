@@ -55,7 +55,7 @@ def test_wide_ssh_ranges_block(tmp_path, line):
 @pytest.mark.parametrize("line", [
     _list(["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]),
     _list(["203.0.113.7/32", "52.95.110.0/24"]),
-    'ipv6_cidr_blocks = ["fc00::/7", "2001:db8::/32"]',
+    'ipv6_cidr_blocks = ["fc00::/7", "2001:db8::/48"]',
 ], ids=["private", "office", "v6-private"])
 def test_private_and_narrow_ranges_stay_safe(tmp_path, line):
     assert _decide(tmp_path, _ssh(line)).decision is Decision.SAFE
@@ -125,3 +125,8 @@ def test_partial_internet_is_not_called_the_whole_internet(tmp_path):
     group = 'resource "aws_security_group" "a" {{\n  ingress {{\n    from_port = 22\n    to_port = 22\n    protocol = "tcp"\n    cidr_blocks = ["{}"]\n  }}\n}}\n'
     decision = _decide(tmp_path, group.format("0.0.0.0/1"), group.format("10.0.0.0/8"))
     assert decision.decision is Decision.REVIEW and "a very large part of the internet" in decision.headline
+
+
+def test_a_whole_ipv6_allocation_on_ssh_needs_review(tmp_path):
+    # Until the network limits existed this was SAFE: a /32 is 2^96 addresses, far above the /47 review limit.
+    assert _decide(tmp_path, _ssh('ipv6_cidr_blocks = ["fc00::/7", "2001:db8::/32"]')).decision is Decision.REVIEW

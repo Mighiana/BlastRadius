@@ -15,8 +15,10 @@
 cidr\_blocks = \["10.0.0.0/24"\] -&gt; cidr\_blocks = \["0.0.0.0/0"\]
 
 **Policy:**
+- Network limits in effect: IPv4 block /8, review /23; IPv6 block /16, review /47; 0 trusted range(s)
 - New critical attack paths are prohibited
 - New sensitive resource exposure is prohibited
+- New public ingress at or above the block limit is prohibited: aws\_security\_group.web opens port 22/tcp (SSH) to 3,702,390,784 new public addresses (1.0.0.0/8, 2.0.0.0/7, 4.0.0.0/6, 8.0.0.0/7 and more)
 - New public administrative ingress (SSH/RDP/all ports) is prohibited
 
 **Recommendation:**

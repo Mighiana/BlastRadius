@@ -3,17 +3,29 @@ import { canManage, mutate, policyResponseSchema, type Organization, type Policy
 import { useAction, useResource } from '../hooks';
 import { ErrorNotice, Loading } from './UI';
 
+export const defaultNetwork: NonNullable<Policy['network']> = {
+  block_public_ipv4_prefix: 8, review_public_ipv4_prefix: 23, block_public_ipv6_prefix: 16, review_public_ipv6_prefix: 47, trusted_cidrs: [],
+};
+const prefixFields = [
+  ['block_public_ipv4_prefix', 'Block new public IPv4 ranges of this prefix or wider (8 to 32)', 8, 32, false],
+  ['review_public_ipv4_prefix', 'Review new public IPv4 ranges of this prefix or wider (blank for no review)', 8, 32, true],
+  ['block_public_ipv6_prefix', 'Block new public IPv6 ranges of this prefix or wider (16 to 128)', 16, 128, false],
+  ['review_public_ipv6_prefix', 'Review new public IPv6 ranges of this prefix or wider (blank for no review)', 16, 128, true],
+] as const;
 const explicitPolicy: Policy = {
   version: 1, gate: { block_new_critical_paths: true, block_new_sensitive_exposure: true, block_public_admin_ports: true },
   allowed: { public_https: true }, thresholds: { minimum_security_score: null },
 };
 function PolicyForm({ url, initial, editable, reload }: { url: string; initial: Policy; editable: boolean; reload: () => void }) {
   const [policy, setPolicy] = useState(initial);
+  const network = policy.network ?? defaultNetwork;
+  const setNetwork = (change: Partial<typeof network>) => setPolicy({ ...policy, network: { ...network, ...change } });
   const [confirmClear, setConfirmClear] = useState(false);
   const action = useAction();
   function save(event: FormEvent) {
     event.preventDefault();
-    void action.run(async () => { await mutate(url, 'PUT', policy); reload(); }, 'Policy saved.');
+    const body = policy.network ? { ...policy, network: { ...policy.network, trusted_cidrs: policy.network.trusted_cidrs.filter(Boolean) } } : policy;
+    void action.run(async () => { await mutate(url, 'PUT', body); reload(); }, 'Policy saved.');
   }
   return <form className="settings-form" onSubmit={save}>
     <fieldset disabled={!editable || action.busy}><legend>Trusted policy rules</legend>
@@ -24,6 +36,8 @@ function PolicyForm({ url, initial, editable, reload }: { url: string; initial: 
       ] as const).map(([key, label]) => <label className="check-field" key={key}><input type="checkbox" checked={policy.gate[key]} onChange={e => setPolicy({ ...policy, gate: { ...policy.gate, [key]: e.target.checked } })} />{label}</label>)}
       <label className="check-field"><input type="checkbox" checked={policy.allowed.public_https} onChange={e => setPolicy({ ...policy, allowed: { public_https: e.target.checked } })} />Allow public HTTPS (never exempts critical paths)</label>
       <label>Minimum security score (blank for no threshold)<input type="number" min={0} max={100} step={1} value={policy.thresholds.minimum_security_score ?? ''} onChange={e => setPolicy({ ...policy, thresholds: { minimum_security_score: e.target.value === '' ? null : Number(e.target.value) } })} /></label>
+      {prefixFields.map(([key, label, min, max, optional]) => <label key={key}>{label}<input type="number" inputMode="numeric" min={min} max={max} step={1} required={!optional} value={network[key] === null || Number.isNaN(network[key]) ? '' : network[key]} onChange={e => setNetwork({ [key]: e.target.value === '' ? (optional ? null : Number.NaN) : Number(e.target.value) })} /></label>)}
+      <label>Trusted CIDR ranges, one per line (not counted towards review; never lowers a block)<textarea rows={3} spellCheck={false} value={network.trusted_cidrs.join('\n')} onChange={e => setNetwork({ trusted_cidrs: e.target.value.split('\n').map(line => line.trim()).filter((line, index, all) => line || index === all.length - 1) })} /></label>
       {editable && <button className="button primary">Save policy</button>}
     </fieldset>
     <ErrorNotice error={action.error} />{action.notice && <p role="status">{action.notice}</p>}
