@@ -62,7 +62,7 @@ def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
                         "host / SSM Session Manager."
                     ),
                     current=f"cidr_blocks = {finding.cidr_list}",
-                    recommended=f'cidr_blocks = ["{RECOMMENDED_ADMIN_CIDR}"]',
+                    recommended=f'cidr_blocks = ["{RECOMMENDED_ADMIN_CIDR}"]  # example: use your own trusted ranges',
                     severity=finding.risk,
                     resource=sg.address,
                 )
