@@ -24,6 +24,7 @@ from blastradius.parser.models import (
 )
 from blastradius.security import explain
 from blastradius.security.exposures import ExposureFinding
+from blastradius.security.ingress_facts import PublicIngressFact, public_ingress_facts
 from blastradius.security.risk_score import score_analysis
 from blastradius.parser.limits import InputLimitError
 
@@ -57,6 +58,7 @@ class AnalysisResult:
     paths_truncated: bool = False
     path_work: int = 0
     exposures: list[ExposureFinding] = field(default_factory=list)
+    ingress_facts: list[PublicIngressFact] = field(default_factory=list)
 
     @property
     def complete(self) -> bool:
@@ -124,6 +126,11 @@ def analyze(graph: nx.DiGraph, label: str = "") -> AnalysisResult:
     result = AnalysisResult(graph=graph, label=label,
                             diagnostics=list(graph.graph.get("diagnostics", [])),
                             exposures=list(graph.graph.get("exposures", [])))
+
+    sensitive = nodes_of_type(graph, NodeType.SENSITIVE_DATA)
+    reaching = set().union(*(nx.ancestors(graph, n) for n in sensitive)) if sensitive else set()
+    result.ingress_facts, notes = public_ingress_facts(graph.graph.get("ingress_groups", {}), reaching)
+    result.diagnostics.extend(notes)
 
     if not graph.has_node(INTERNET_ID):
         return result

@@ -120,12 +120,32 @@ class TrustRules(StrictModel):
     trusted_organizations: list[OrganizationId] = Field(default_factory=list, max_length=200)
 
 
+class NetworkRules(StrictModel):
+    """Public network limits; the same rules as `network:` in a policy file."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    block_public_ipv4_prefix: int = Field(default=8, ge=8, le=32)
+    review_public_ipv4_prefix: int | None = Field(default=23, ge=8, le=32)
+    block_public_ipv6_prefix: int = Field(default=16, ge=16, le=128)
+    review_public_ipv6_prefix: int | None = Field(default=47, ge=16, le=128)
+    trusted_cidrs: list[Annotated[str, StringConstraints(max_length=64)]] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def _same_rules_as_the_policy_file(self) -> "NetworkRules":
+        from blastradius.policy import PolicyError, load_policy_data
+        try:
+            load_policy_data({"version": 1, "network": self.model_dump()})
+        except PolicyError as error:
+            raise ValueError(str(error)) from None
+        return self
+
+
 class PolicyInput(StrictModel):
     version: Literal[1] = 1
     gate: GateRules = Field(default_factory=GateRules)
     allowed: AllowedRules = Field(default_factory=AllowedRules)
     thresholds: ThresholdRules = Field(default_factory=ThresholdRules)
     trust: TrustRules = Field(default_factory=TrustRules)
+    network: NetworkRules = Field(default_factory=NetworkRules)
 
 
 class EnterpriseLimits(StrictModel):

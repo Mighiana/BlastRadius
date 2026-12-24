@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence, TextIO
 
 from blastradius import gitsource
-from blastradius.policy import PolicyError, discover_policy, load_policy_file
+from blastradius.policy import Policy, PolicyError, discover_policy, load_policy_file
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.diff_engine import GraphDiff
 from blastradius.parser.inputs import parse_input
@@ -35,7 +35,7 @@ from blastradius.report import build_report, build_pr_comment, coverage_lines
 from blastradius.actions_output import deliver_error, deliver_success, step_outputs
 from blastradius.github_context import GitHubContextError, PullRequestContext
 from blastradius.sarif import build_sarif
-from blastradius.security.decision import DeploymentDecision, decide
+from blastradius.security.decision import DeploymentDecision, decide, ingress_payloads
 
 EXIT_USAGE = 2
 
@@ -160,6 +160,8 @@ def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
         "newly_reachable_sensitive": diff.newly_reachable_sensitive,
         "nothing_to_analyze": diff.nothing_to_analyze,
         "new_findings": finding_payloads(diff),
+        "new_public_ingress": ingress_payloads(diff, decision.policy),
+        "network_policy": (decision.policy or Policy()).network_limits(),
         "reasons": [
             {"label": r.label, "detail": r.detail, "delta": r.delta, "severity": r.severity.value}
             for r in decision.reasons

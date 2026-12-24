@@ -74,6 +74,31 @@ describe('policy role and plan gates', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save policy' }));
     await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/projects/project/policy', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ ...policy, thresholds: { minimum_security_score: 80 } }) })));
   });
+  it('edits network limits and trusted ranges by keyboard, and sends them with the policy', async () => {
+    const fetcher = mockApi(account, () => ({ policy, version: 3 }));
+    render(<PolicyEditor organization={teamOrg} projectId="project" />);
+    const review = await screen.findByLabelText('Review new public IPv4 ranges of this prefix or wider (blank for no review)');
+    expect(review).toHaveValue(23);
+    expect(screen.getByLabelText('Block new public IPv4 ranges of this prefix or wider (8 to 32)')).toHaveValue(8);
+    expect(screen.getByLabelText('Block new public IPv6 ranges of this prefix or wider (16 to 128)')).toHaveValue(16);
+    await userEvent.clear(review);
+    const trusted = screen.getByLabelText(/^Trusted CIDR ranges/);
+    await userEvent.type(trusted, '203.0.113.0/24{Enter}198.51.100.0/24{Enter}');
+    await userEvent.click(screen.getByRole('button', { name: 'Save policy' }));
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/projects/project/policy', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ ...policy, network: {
+      block_public_ipv4_prefix: 8, review_public_ipv4_prefix: null, block_public_ipv6_prefix: 16, review_public_ipv6_prefix: 47, trusted_cidrs: ['203.0.113.0/24', '198.51.100.0/24'],
+    } }) })));
+  });
+  it('does not submit an empty block limit', async () => {
+    const fetcher = mockApi(account, () => ({ policy, version: 3 }));
+    render(<PolicyEditor organization={teamOrg} projectId="project" />);
+    const block = await screen.findByLabelText('Block new public IPv4 ranges of this prefix or wider (8 to 32)');
+    await userEvent.clear(block);
+    expect(block).toBeInvalid();
+    await userEvent.type(block, '12');
+    expect(block).toHaveValue(12);
+    expect(fetcher.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false);
+  });
   it('requires confirmation before removing a policy override', async () => {
     const fetcher = mockApi(account, () => ({ policy, version: 3 }));
     render(<PolicyEditor organization={teamOrg} projectId="project" />);

@@ -208,3 +208,83 @@ def _public_v4_addresses(network: IPv4Network) -> int:
     # CIDR ranges are nested or disjoint, so an overlap is always the smaller one.
     reserved = sum(min(network.num_addresses, r.num_addresses) for r in _NOT_PUBLIC_V4 if network.overlaps(r))
     return max(0, network.num_addresses - reserved)
+
+
+Intervals = tuple[tuple[int, int], ...]   # sorted, disjoint, inclusive address ranges
+_FAMILIES = {"ipv4": (IPv4Network, 32), "ipv6": (IPv6Network, 128)}
+
+
+def _span(network: IPv4Network | IPv6Network) -> tuple[int, int]:
+    return int(network.network_address), int(network.broadcast_address)
+
+
+def merge_intervals(intervals: Iterable[tuple[int, int]]) -> Intervals:
+    merged: list[tuple[int, int]] = []
+    for low, high in sorted(intervals):
+        if merged and low <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], high))
+        else:
+            merged.append((low, high))
+    return tuple(merged)
+
+
+def subtract_intervals(left: Intervals, right: Intervals) -> Intervals:
+    """The addresses in `left` that are not in `right`; both sorted and disjoint."""
+    result: list[tuple[int, int]] = []
+    index = 0
+    for low, high in left:
+        while index < len(right) and right[index][1] < low:
+            index += 1
+        cursor, position = low, index
+        while position < len(right) and right[position][0] <= high:
+            if right[position][0] > cursor:
+                result.append((cursor, right[position][0] - 1))
+            cursor = max(cursor, right[position][1] + 1)
+            position += 1
+        if cursor <= high:
+            result.append((cursor, high))
+    return tuple(result)
+
+
+def interval_size(intervals: Intervals) -> int:
+    return sum(high - low + 1 for low, high in intervals)
+
+
+_RESERVED_V4 = merge_intervals(map(_span, _NOT_PUBLIC_V4))
+_OUTSIDE_V6 = subtract_intervals(((0, 2 ** 128 - 1),), (_span(_PUBLIC_V6),))
+
+
+def cidr_intervals(cidrs: Iterable[object], family: str) -> Intervals:
+    """The addresses of one family that the valid CIDRs in `cidrs` cover, reserved space included."""
+    kind = _FAMILIES[family][0]
+    spans = []
+    for cidr in cidrs:
+        try:
+            network = ip_network(cidr.strip(), strict=False) if isinstance(cidr, str) else None
+        except ValueError:
+            continue
+        if isinstance(network, kind):
+            spans.append(_span(network))
+    return merge_intervals(spans)
+
+
+def public_intervals(cidrs: Iterable[object], family: str) -> Intervals:
+    """The public addresses of one family that `cidrs` cover (same reserved space as `broad_public_ranges`)."""
+    return subtract_intervals(cidr_intervals(cidrs, family), _RESERVED_V4 if family == "ipv4" else _OUTSIDE_V6)
+
+
+def interval_cidrs(intervals: Intervals, family: str, limit: int = 4) -> tuple[str, ...]:
+    """CIDR text for the first `limit` ranges; a last entry counts what is left out."""
+    width = _FAMILIES[family][1]
+    shown: list[str] = []
+    for low, high in intervals:
+        while low <= high:
+            if len(shown) == limit:
+                return (*shown, "more")
+            # Largest aligned block that starts at `low` and fits.
+            size = min(low & -low if low else 1 << width, 1 << (high - low + 1).bit_length() - 1)
+            prefix = width - (size.bit_length() - 1)
+            address = _FAMILIES[family][0]((low, prefix)).network_address
+            shown.append(f"{address}/{prefix}")
+            low += size
+    return tuple(shown)
