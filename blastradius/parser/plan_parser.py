@@ -31,7 +31,7 @@ import copy
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.plan_defaults import settle
@@ -72,6 +72,13 @@ _REFERENCE_ATTRS: Dict[Tuple[str, str], Tuple[Tuple[str, ...], str]] = {
 _IDENTITY_ATTRS = ("id", "arn", "name", "bucket")
 
 
+# Resource types whose settings the engine reads.
+KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYPES
+
+# Addresses with settings that `plan_export` left out because Terraform marks them as sensitive.
+HIDDEN_VALUES = "blastradius_hidden_values"
+
+
 class PlanParseError(ValueError):
     """The supplied file is not usable Terraform plan JSON."""
 
@@ -90,26 +97,35 @@ def load_plan(path: PathLike) -> Dict[str, Any]:
         raise PlanParseError("Plan file is not valid JSON") from error
     except InputLimitError as error:
         raise PlanParseError(str(error)) from error
-    if not isinstance(data, dict):
-        raise PlanParseError(f"Plan file is not a JSON object: {Path(path).name}")
-    if "planned_values" not in data and "resource_changes" not in data:
-        raise PlanParseError(
-            f"{Path(path).name} does not look like `terraform show -json` output "
-            "(no planned_values or resource_changes)"
-        )
+    check_plan(data, Path(path).name)
     return data
 
 
-def _validate_shape(data: dict) -> None:
+def check_plan(data: object, name: str = "The input") -> None:
+    """Raise unless `data` is the JSON of a plan that Terraform finished."""
+    if not isinstance(data, dict):
+        raise PlanParseError(f"Plan file is not a JSON object: {name}")
+    if "planned_values" not in data and "resource_changes" not in data:
+        raise PlanParseError(
+            f"{name} does not look like `terraform show -json` output "
+            "(no planned_values or resource_changes)"
+        )
+    if data.get("errored") is True:
+        raise PlanParseError(f"{name} is a plan that ended with an error, so it is not complete")
+
+
+def validate_shape(data: Mapping[str, Any], *, bounded: bool = True) -> None:
+    """Raise unless every part of the plan that is read has the right JSON type."""
     try:
-        check_structure(data)
+        if bounded:
+            check_structure(data)
     except InputLimitError as error:
         raise PlanParseError(str(error)) from error
     object_fields = {"planned_values", "prior_state", "values", "root_module",
                      "configuration", "expressions", "module_calls", "module", "change",
                      "proposed_unknown", "before", "after"}
     list_fields = {"resources", "resource_changes", "child_modules", "references"}
-    pending = [data]
+    pending: list[Mapping[str, Any]] = [data]
     entries = 0
     while pending:
         item = pending.pop()
@@ -120,7 +136,7 @@ def _validate_shape(data: dict) -> None:
                 raise PlanParseError(f"Plan {key} must be an array")
             if key in ("resources", "resource_changes"):
                 entries += len(value or [])
-                if entries > MAX_RESOURCES * 4:
+                if bounded and entries > MAX_RESOURCES * 4:
                     raise PlanParseError("Plan exceeds resource budget")
                 for entry in value or []:
                     if not isinstance(entry, dict):
@@ -441,7 +457,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
 
     if not isinstance(data, dict):
         raise PlanParseError("Plan must be a JSON object")
-    _validate_shape(data)
+    validate_shape(data)
     source = safe_source(source)
     resources: List[TerraformResource] = []
     exposure_resources: List[TerraformResource] = []
@@ -452,6 +468,16 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         diagnostics.append(Diagnostic("PARTIAL_PLAN_SNAPSHOT",
             "Full phase snapshot is absent; resource_changes alone may omit unchanged relationships.",
             source_file=source))
+
+    if phase == "after" and data.get("complete") is False:
+        diagnostics.append(Diagnostic(
+            "PARTIAL_PLAN_SNAPSHOT", "Terraform reports that this plan does not cover the whole change, "
+            "for example because of -target.", source_file=source))
+    hidden = data.get(HIDDEN_VALUES) if phase == "after" else None
+    diagnostics += [Diagnostic(
+        "SENSITIVE_PLAN_VALUE", "A setting that Terraform marks as sensitive was left out of the plan.",
+        resource=address, source_file=source)
+        for address in (hidden if isinstance(hidden, list) else []) if isinstance(address, str)]
 
     entries = _values_resources(data, phase)
     prior = _after_moves(data, _values_resources(data, "before"))

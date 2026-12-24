@@ -18,6 +18,44 @@ For a plan already generated in a trusted environment,
 `terraform show -json plan.out` produces JSON. This can expose secret values.
 Do not generate plans from untrusted PRs inside privileged workflows.
 
+### Files and a saved plan together
+
+With `--repo` or `--github-action`, `--plan` adds a saved plan to the check of the
+Terraform files. The plan shows what modules, variables, `count` and `for_each`
+really create.
+
+| Terraform files | Saved plan | Result |
+|---|---|---|
+| BLOCK | anything | BLOCK |
+| anything | BLOCK | BLOCK |
+| REVIEW because of a finding | SAFE | REVIEW |
+| REVIEW only because something could not be read | SAFE | SAFE |
+| SAFE | REVIEW | REVIEW |
+
+A plan is made by running the code of the change, so it can add a finding but never
+remove one. Someone who can change that code can also influence the plan: it is not
+independent proof, and a SAFE result still needs a normal code review.
+
+* The plan must declare the same resources and modules as the files at the head commit.
+  Otherwise the check ends with exit 2. Values inside them are not compared.
+* A plan that Terraform reports as failed is refused. A plan made with `-target` needs review.
+* With `--github-action`, a missing plan file is not an error: the files are checked alone and
+  the report says so. Pull requests from forks usually have no plan.
+* `result.json` lists both results under `checked`. The report also names what the other side found.
+
+`terraform show -json` prints secrets in plain text. Remove them before the plan leaves
+the job that made it:
+
+```bash
+terraform show -json tfplan | python -I -m blastradius.plan_export --output plan.json
+```
+
+The reduced plan keeps addresses, actions, references and only the settings that the
+checks read, such as network ranges, policies, names and tags. Settings that Terraform
+marks as sensitive are left out, and the result then needs review. A secret written
+directly into a policy, name or tag without that mark is kept. The analysis result is the same
+as for the full plan.
+
 ## Reports and exit codes
 
 ```bash
