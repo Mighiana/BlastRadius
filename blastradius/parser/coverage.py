@@ -272,6 +272,7 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = []
     for resource in [*config.resources, *config.exposure_resources]:
         relevant = SECURITY_ATTRIBUTES.get(resource.type) or RULE_ATTRIBUTES.get(resource.type) or (
+            ("policy",) if resource.type in POLICY_CHECKED_TYPES else
             _DATABASE_ATTRIBUTES if resource.type in DATABASE_TYPES else
             ("statement",) if resource.type == "data.aws_iam_policy_document" else ())
         for name in relevant:

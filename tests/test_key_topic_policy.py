@@ -280,3 +280,62 @@ def test_plan_with_a_policy_unknown_until_apply_needs_review(tmp_path):
 def test_plan_key_without_a_policy_is_quiet(tmp_path):
     result = _plan(tmp_path, [{"type": "aws_kms_key", "name": "k", "values": {"description": "d"}}])
     assert not _kinds(result) and not _codes(result)
+
+
+# --- review round 1
+def _new(tmp_path, before: str, after: str) -> list[str]:
+    diff = _diff(tmp_path, VPC + before, VPC + after)
+    return sorted(f.kind for f in diff.new_findings)
+
+
+@pytest.mark.parametrize("before, after, new", [
+    ('"kms:Decrypt"', '["kms:Decrypt", "kms:PutKeyPolicy"]', ["public_kms_policy"]),
+    ('"kms:Decrypt"', '"kms:*"', ["public_kms_policy"]),
+    ('"kms:*"', '"kms:Decrypt"', []),
+    ('["kms:Decrypt", "kms:PutKeyPolicy"]', '"kms:Decrypt"', []),
+    ('"kms:Decrypt"', '"KMS:decrypt"', []),
+])
+def test_a_public_key_that_gains_an_action_is_new(tmp_path, before, after, new):
+    assert _new(tmp_path, key(policy(ANYONE, before)), key(policy(ANYONE, after))) == new
+
+
+def test_an_external_grant_that_gains_an_action_is_new(tmp_path):
+    partner = '{ AWS = "arn:aws:iam::222233334444:root" }'
+    assert _new(tmp_path, key(policy(partner, '"kms:Decrypt"')),
+                key(policy(partner, '["kms:Decrypt", "kms:CreateGrant"]'))) == ["external_kms_policy"]
+    assert _new(tmp_path, key(policy(partner, '["kms:Decrypt", "kms:CreateGrant"]')),
+                key(policy(partner, '"kms:Decrypt"'))) == []
+
+
+def test_a_public_policy_moved_to_another_unmodeled_key_is_new(tmp_path):
+    one = key_policy(policy(ANYONE), '"arn:aws:kms:us-east-1:111122223333:key/1111"')
+    two = key_policy(policy(ANYONE), '"arn:aws:kms:us-east-1:111122223333:key/2222"')
+    assert _new(tmp_path, one, two) == ["public_kms_policy"]
+    assert _new(tmp_path, one, one) == []
+    assert decide(_diff(tmp_path, VPC + one, VPC + two)).decision is Decision.BLOCK
+
+
+@pytest.mark.parametrize("make", [key, topic])
+def test_a_policy_from_a_variable_default_needs_review(tmp_path, make):
+    document = '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"s3.amazonaws.com"},' \
+               '"Action":"kms:Decrypt","Resource":"*"}]}'
+    variable = 'variable "p" {\n  default = ' + json.dumps(document) + '\n}\n'
+    diff = _diff(tmp_path, VPC, VPC + variable + make("var.p"))
+    assert decide(diff).decision is Decision.REVIEW
+    assert _codes(diff.after) == ["VARIABLE_DEFAULT_ASSUMED"]
+
+
+@pytest.mark.parametrize("text", [
+    key(policy(ANYONE), more="  count = 0\n"),
+    topic(policy(ANYONE), more="  count = 0\n"),
+    key() + key_policy(policy(ANYONE)).replace("  key_id", "  count = 0\n  key_id"),
+])
+def test_a_key_or_topic_with_count_zero_is_not_created(tmp_path, text):
+    decision, kinds, codes = _added(tmp_path, text)
+    assert (decision, kinds, codes) == (Decision.SAFE, [], [])
+
+
+def test_an_unevaluated_policy_note_does_not_show_the_worker_path(tmp_path):
+    result = _result(tmp_path, VPC + 'resource "aws_ssm_parameter" "p" {\n  name = "p"\n  policy = "{}"\n}\n')
+    notes = [d for d in result.diagnostics if d.code == "UNSUPPORTED_CONTROL"]
+    assert [d.source_file for d in notes] == ["main.tf"]

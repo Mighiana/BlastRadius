@@ -215,7 +215,7 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
                         diagnostics.extend(
                             Diagnostic("UNSUPPORTED_CONTROL", f"A policy on {resource_type} is not evaluated.",
                                        resource=f"{resource_type}.{_unquote(name)}", attribute="policy",
-                                       source_file=str(file_path))
+                                       source_file=file_path.name)
                             for name, body in bodies.items() if isinstance(body, dict) and "policy" in body)
                     if resource_type not in EXPOSURE_TYPES:
                         continue

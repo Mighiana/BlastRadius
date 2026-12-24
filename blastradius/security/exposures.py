@@ -19,6 +19,7 @@ from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
 from blastradius.parser.values import as_list, parse_policy_document, policy_statements
 from blastradius.security import resource_policy, rules
 from blastradius.security.resource_policy import Audience
+from blastradius.security.rules import aws_pattern_matches
 
 PUBLIC_DATABASE = "public_database"
 PUBLIC_FUNCTION = "public_function"
@@ -63,6 +64,8 @@ class ExposureFinding:
     in_graph: bool = False
     # Account or organization IDs the finding is about (role trust).
     parties: tuple[str, ...] = ()
+    # Action patterns the finding covers; a later version that adds one is new.
+    grants: tuple[str, ...] = ()
 
 
 def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
@@ -94,8 +97,14 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
 
 def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFinding]) -> List[ExposureFinding]:
     """Exposures that are absent from `before`, or were less severe there."""
-    known = {(f.kind, f.subject, f.scope): f.severity.rank for f in before}
-    return [f for f in after if known.get((f.kind, f.subject, f.scope), -1) < f.severity.rank]
+    known = {(f.kind, f.subject, f.scope): f for f in before}
+
+    def added(finding: ExposureFinding) -> bool:
+        old = known.get((finding.kind, finding.subject, finding.scope))
+        return old is None or old.severity.rank < finding.severity.rank or any(
+            not any(aws_pattern_matches(grant.lower(), have.lower()) for have in old.grants)
+            for grant in finding.grants)
+    return [f for f in after if added(f)]
 
 
 def marker_removed_finding(bucket: str) -> ExposureFinding:
@@ -211,10 +220,13 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
         subject = policy.subject
 
         def finding(kind: str, title: str, detail: str, current: str, severity: Risk, how: str = fix,
-                    scope: str = "", parties: tuple[str, ...] = ()) -> ExposureFinding:
+                    scope: str = "", parties: tuple[str, ...] = (),
+                    statements: Iterable = ()) -> ExposureFinding:
+            grants = tuple(sorted({a for s in statements for a in s.actions}))
             return ExposureFinding(kind=f"{kind}_{policy.service}_policy", title=title, detail=detail,
                                    current=current, fix=how, severity=severity, resource=policy.address,
-                                   subject=subject, scope=scope, parties=parties)
+                                   subject=subject, scope=f"{policy.target} {scope}".strip(), parties=parties,
+                                   grants=grants)
 
         relevant = {s.audience for s in policy.statements}
         if Audience.PUBLIC in relevant:
@@ -222,13 +234,15 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                 "public", f"{thing} {subject} can be used by anyone with AWS credentials",
                 f"The policy lets anyone with AWS credentials {can}.",
                 '"Principal": "*" without a recognized narrowing condition',
-                Risk.CRITICAL if policy.service == "kms" else Risk.HIGH))
+                Risk.CRITICAL if policy.service == "kms" else Risk.HIGH,
+                statements=[s for s in policy.statements if s.audience is Audience.PUBLIC]))
         elif any(s.audience is Audience.PUBLIC for s in policy.any_action):
             findings.append(finding(
                 "open", f"{thing} {subject} allows some actions to anyone with AWS credentials",
                 "The policy is open to everyone for actions that do not read or change data by themselves. "
                 "Confirm that this is intended.",
-                '"Principal": "*" on low-impact actions', Risk.MEDIUM))
+                '"Principal": "*" on low-impact actions', Risk.MEDIUM,
+                statements=[s for s in policy.any_action if s.audience is Audience.PUBLIC]))
         for statement in policy.statements:
             if statement.audience is Audience.EXTERNAL:
                 for account in statement.parties:
@@ -239,7 +253,8 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                         f"Principal in account {account}", Risk.HIGH,
                         "Confirm the account is intended. If it is yours or a trusted partner, list it under "
                         "trust.own_accounts or trust.trusted_accounts in blastradius.yml.",
-                        scope=f"{account}:{statement.detail}", parties=(account, *statement.others)))
+                        scope=f"{account}:{statement.detail}", parties=(account, *statement.others),
+                        statements=[statement]))
             elif statement.audience is Audience.RESTRICTED:
                 limit = _shown(", ".join(statement.parties))
                 findings.append(finding(
@@ -249,7 +264,7 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     "Confirm the condition is as narrow as intended. Trusted accounts and organizations can be "
                     "listed under trust in blastradius.yml.",
                     scope=",".join([*statement.parties, statement.detail]),
-                    parties=(*statement.parties, *statement.others)))
+                    parties=(*statement.parties, *statement.others), statements=[statement]))
     return findings
 
 

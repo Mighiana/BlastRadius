@@ -540,10 +540,15 @@ class AccessPolicy:
     unresolved: str = ""
     deny: bool = False
     both: bool = False         # the same key or topic also has the other kind of policy
+    target: str = ""           # what an unlinked policy says it belongs to
 
     @property
     def address(self) -> str:
         return self.carrier.module_address or self.carrier.address
+
+
+def _disabled(resource: TerraformResource) -> bool:
+    return resource.get("count") in (0, "0")
 
 
 def _address(resource: TerraformResource) -> str:
@@ -566,8 +571,9 @@ def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
     resources = _all(config)
     results: list[AccessPolicy] = []
     for owner_type, (service, separate_type, link, actions) in POLICY_OWNERS.items():
-        owners = [r for r in resources if r.type == owner_type]
-        separate = [(r, _owners(r.get(link), owners)) for r in resources if r.type == separate_type]
+        owners = [r for r in resources if r.type == owner_type and not _disabled(r)]
+        separate = [(r, _owners(r.get(link), owners)) for r in resources
+                    if r.type == separate_type and not _disabled(r)]
         covered = Counter(_address(found[0]) for _, found in separate if len(found) == 1)
         entries = [(r, _address(r), True, bool(covered[_address(r)])) for r in owners if "policy" in r.attributes]
         for carrier, found in separate:
@@ -583,14 +589,16 @@ def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
                 else resolve_policy(carrier.get("policy"), config, own_known=not aliased)
             if document is not None and not as_list(document.get("Statement")):
                 reason = "the policy has no statements"
+            target = "" if linked else str(carrier.get(link))
             if reason:
-                results.append(AccessPolicy(service, carrier, subject, linked, unresolved=reason, both=both))
+                results.append(AccessPolicy(service, carrier, subject, linked, unresolved=reason, both=both,
+                                            target=target))
                 continue
             results.append(AccessPolicy(
                 service, carrier, subject, linked,
                 tuple(evaluate_audience(document, actions, (), known)),
                 tuple(evaluate_audience(document, None, (), known)),
-                deny=has_deny(document), both=both))
+                deny=has_deny(document), both=both, target=target))
     return results
 
 
