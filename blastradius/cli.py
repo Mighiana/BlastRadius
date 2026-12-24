@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence, TextIO
 
 from blastradius import gitsource
+from blastradius.brand import NAME
 from blastradius.policy import Policy, PolicyError, discover_policy, load_policy_file
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.diff_engine import GraphDiff
@@ -84,7 +85,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _summary_lines(diff: GraphDiff, decision: DeploymentDecision) -> List[str]:
     lines = [
-        "BlastRadius change-impact analysis",
+        f"{NAME} change-impact analysis",
         "=" * 40,
         f"Decision : {decision.decision.value}",
         f"Verdict  : {diff.verdict.value}",

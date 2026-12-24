@@ -1,6 +1,6 @@
 import { Component, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowUpRight, GitBranch, Menu, Moon, Radar, Sun, X } from 'lucide-react';
+import { ArrowUpRight, GitBranch, Menu, Moon, Sun, X } from 'lucide-react';
 import Landing from './pages/Landing';
 import Demo from './pages/Demo';
 import Workspace from './pages/Workspace';
@@ -14,6 +14,8 @@ import Integrations from './pages/Integrations';
 import Trust from './pages/Trust';
 import BetaInterest from './pages/BetaInterest';
 import Operator from './pages/Operator';
+import { brand } from './brand';
+import { BrandLink } from './components/BrandLink';
 import { mutate } from './api';
 import { useOrganization, useSession } from './session';
 import { ErrorNotice } from './components/UI';
@@ -36,8 +38,8 @@ function decodeFragment(fragment: string): string {
 function RouteFocus() {
   const { pathname, hash } = useLocation();
   useEffect(() => {
-    const title = pathname === '/' ? 'Stop risky Terraform changes' : pathname.slice(1).replace(/^\w/, c => c.toUpperCase());
-    document.title = `BlastRadius Beta — ${title}`;
+    const title = pathname === '/' ? brand.headline : pathname.slice(1).replace(/^\w/, c => c.toUpperCase());
+    document.title = `${brand.name} ${brand.stage} — ${title}`;
     const target = hash ? document.getElementById(decodeFragment(hash.slice(1))) : null;
     if (target) {
       target.scrollIntoView({ behavior: 'instant', block: 'start' });
@@ -118,7 +120,7 @@ function Header() {
     catch (err) { setError(err instanceof Error ? err : new Error('Sign-out failed.')); }
     finally { setBusy(false); }
   }
-  return <header className="site-header"><div className="container header-inner"><Link to="/" className="brand" aria-label="BlastRadius home"><span className="brand-icon"><Radar size={23} strokeWidth={1.8} /></span>BlastRadius <span className="tag">Beta</span></Link>
+  return <header className="site-header"><div className="container header-inner"><BrandLink label={`${brand.name} home`}><span className="tag">{brand.stage}</span></BrandLink>
     <button className="icon-button mobile-menu" aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open} aria-controls="main-navigation" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
     <nav className={open ? 'main-nav is-open' : 'main-nav'} id="main-navigation" aria-label="Main navigation"
       onClick={e => { if ((e.target as HTMLElement).closest('a')) setOpen(false); }}
@@ -144,5 +146,5 @@ export default function App() {
       <Route path="/security" element={<Trust kind="security" />} /><Route path="/privacy" element={<Trust kind="privacy" />} /><Route path="/terms" element={<Trust kind="terms" />} />
       <Route path="*" element={<div className="container page"><h1>Page not found</h1><p>This route does not exist.</p><Link to="/" className="button primary">Back to home</Link></div>} />
     </Routes></ErrorBoundary>
-  </main><footer className="site-footer"><div className="container footer-grid"><div><Link className="brand" to="/"><Radar size={23} aria-hidden="true" />BlastRadius</Link><p>Know the path before you merge.</p></div><nav aria-label="Footer navigation"><Link to="/demo">Product demo</Link><Link to="/guide">Documentation</Link><Link to="/pricing">Plans</Link><Link to="/security">Security</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><a href="https://github.com/Mighiana/BlastRadius" target="_blank" rel="noreferrer"><GitBranch size={15} aria-hidden="true" />GitHub<ArrowUpRight size={14} aria-hidden="true" /></a></nav></div><div className="container footer-bottom"><span>Beta · Payments disabled</span></div></footer></>;
+  </main><footer className="site-footer"><div className="container footer-grid"><div><BrandLink /><p>{brand.tagline}</p></div><nav aria-label="Footer navigation"><Link to="/demo">Product demo</Link><Link to="/guide">Documentation</Link><Link to="/pricing">Plans</Link><Link to="/security">Security</Link><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><a href="https://github.com/Mighiana/BlastRadius" target="_blank" rel="noreferrer"><GitBranch size={15} aria-hidden="true" />GitHub<ArrowUpRight size={14} aria-hidden="true" /></a></nav></div><div className="container footer-bottom"><span>{brand.stage} · Payments disabled</span></div></footer></>;
 }

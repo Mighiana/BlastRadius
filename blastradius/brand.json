@@ -1,0 +1,8 @@
+{
+  "name": "BlastRadius",
+  "stage": "Beta",
+  "tagline": "Know the path before you merge.",
+  "headline": "Stop risky Terraform changes",
+  "description": "{name} checks Terraform pull requests and shows when a change opens a path from the internet to sensitive data.",
+  "logo": "/favicon.svg"
+}

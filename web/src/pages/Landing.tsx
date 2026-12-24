@@ -1,5 +1,6 @@
 import { ArrowRight, Ban, Check, CircleAlert, CircleCheck, Database, FileCode2, GitPullRequest, KeyRound, Terminal } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { brand } from '../brand';
 import { SimulationNote, StageAction, StageStatus, StageSwitch, useDemo } from '../components/DemoWorkbench';
 import { PathWorkbench } from '../components/PathWorkbench';
 import { ErrorNotice, Loading } from '../components/UI';
@@ -23,7 +24,7 @@ const VERDICTS = [
   { kind: 'safe', icon: CircleCheck, name: 'SAFE TO MERGE', text: 'No new path found.' },
 ];
 const FAQ = [
-  ['Does SAFE TO MERGE mean my infrastructure is secure?', 'No. It means this change adds no new blocking finding that BlastRadius can model. Older exposure may remain, and every report lists what could not be checked.'],
+  ['Does SAFE TO MERGE mean my infrastructure is secure?', `No. It means this change adds no new blocking finding that ${brand.name} can model. Older exposure may remain, and every report lists what could not be checked.`],
   ['What happens to uploaded files?', 'The demo uses fixed examples and stores nothing. Workspace reports are stored and can include parts of your Terraform, so never upload secrets. To keep everything on your machine, use the command line.'],
   ['Is a path proof of an attack?', 'No. A path is evidence to review: it shows how your configuration connects, not that someone has used it.'],
 ];
@@ -33,16 +34,16 @@ export default function Landing() {
     <section className="landing-hero container">
       <div className="landing-intro">
         <h1>Stop risky Terraform changes <span>before they merge.</span></h1>
-        <div><p>BlastRadius checks each pull request and shows when a change opens a path from the internet to your data.</p>
+        <div><p>{brand.name} checks each pull request and shows when a change opens a path from the internet to your data.</p>
           <div className="button-row"><Link className="button primary large" to="/demo">Try the live demo<ArrowRight size={18} aria-hidden="true" /></Link><Link className="button secondary large" to="/guide#github"><GitPullRequest size={18} aria-hidden="true" />GitHub setup guide</Link></div></div>
       </div>
       <LandingDemo />
     </section>
     <section className="container landing-section landing-answer" id="how-it-works">
       <div><h2>One clear answer on every pull request.</h2>
-        <div className="check-card" role="img" aria-label="Example GitHub check: BlastRadius failed, one new path to sensitive data, merging is blocked">
+        <div className="check-card" role="img" aria-label={`Example GitHub check: ${brand.name} failed, one new path to sensitive data, merging is blocked`}>
           <p><GitPullRequest size={20} aria-hidden="true" /><strong>Allow SSH for debugging</strong></p>
-          <p><Ban size={20} aria-hidden="true" /><span><strong>BlastRadius</strong><small>1 new path to sensitive data</small></span><span className="check-state">Failed</span></p>
+          <p><Ban size={20} aria-hidden="true" /><span><strong>{brand.name}</strong><small>1 new path to sensitive data</small></span><span className="check-state">Failed</span></p>
         </div></div>
       <ul className="answer-list">{VERDICTS.map(item => <li key={item.name} className={item.kind}><item.icon size={30} strokeWidth={1.8} aria-hidden="true" /><span><strong>{item.name}</strong>{item.text}</span></li>)}</ul>
     </section>

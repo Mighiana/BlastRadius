@@ -38,3 +38,7 @@ web/test-results/
 *.db-shm
 *.db-wal
 reports/
+
+# Candidate names stay private until the owner decides.
+web/brand-previews/*
+!web/brand-previews/example.json
