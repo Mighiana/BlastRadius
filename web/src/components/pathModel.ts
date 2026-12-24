@@ -71,7 +71,7 @@ const humanize = (value: string) => value.toLowerCase().replaceAll('_', ' ').rep
 export const nodeLabel = (type: string) => NODE_LABEL[type] ?? humanize(type);
 
 const EDGE_LABEL: Record<string, string> = {
-  PUBLIC_ACCESS: 'Public access', PROTECTS: 'Attached to', ASSUMES_ROLE: 'Uses role', CAN_ACCESS: 'Can access', CONTAINS: 'Marked sensitive',
+  PUBLIC_ACCESS: 'Public access', PUBLIC_TRUST: 'Anyone can assume', PROTECTS: 'Attached to', ASSUMES_ROLE: 'Uses role', CAN_ACCESS: 'Can access', CONTAINS: 'Marked sensitive',
 };
 export function linkLabel(edge: Edge): string {
   if (edge.relationship === 'INGRESS_ALLOWS') {
@@ -97,6 +97,7 @@ export const nodeWhat = (type: string) => NODE_WHAT[type] ?? 'A resource in your
 const EDGE_WHY: Record<string, string> = {
   INGRESS_ALLOWS: 'Anyone in the allowed range can try to connect.',
   PUBLIC_ACCESS: 'No server or login stands between the internet and this resource.',
+  PUBLIC_TRUST: 'The trust policy lets anyone with AWS credentials use this role. No server has to be reached first.',
   PROTECTS: 'The server gets the inbound access that the security group allows.',
   ASSUMES_ROLE: 'Someone who takes over the server may be able to use the permissions of this role.',
   CAN_ACCESS: 'Anyone using the credentials of this role may get the same access.',

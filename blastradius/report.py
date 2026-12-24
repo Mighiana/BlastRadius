@@ -112,6 +112,8 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
         for edge in path.edges:
             if (edge.source, edge.target) not in changed:
                 continue
+            if edge.relationship.value == "PUBLIC_TRUST":
+                return "Restrict who can assume the role before merging."
             if edge.relationship.value == "PUBLIC_ACCESS":
                 return "Remove public bucket access before merging."
             if edge.relationship.value == "INGRESS_ALLOWS":

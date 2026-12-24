@@ -12,7 +12,7 @@ from blastradius.parser.values import as_list, broad_public_ranges, evaluate_pol
 SECURITY_ATTRIBUTES = {
     "aws_security_group": ("ingress",),
     "aws_instance": ("vpc_security_group_ids", "security_groups", "iam_instance_profile"),
-    "aws_iam_role": ("permissions_boundary", "inline_policy", "managed_policy_arns"),
+    "aws_iam_role": ("permissions_boundary", "inline_policy", "managed_policy_arns", "assume_role_policy"),
     "aws_iam_instance_profile": ("role",),
     "aws_iam_role_policy": ("role", "policy"),
     "aws_iam_policy": ("policy",),
@@ -268,7 +268,8 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = []
     for resource in [*config.resources, *config.exposure_resources]:
         relevant = SECURITY_ATTRIBUTES.get(resource.type) or RULE_ATTRIBUTES.get(resource.type) or (
-            _DATABASE_ATTRIBUTES if resource.type in DATABASE_TYPES else ())
+            _DATABASE_ATTRIBUTES if resource.type in DATABASE_TYPES else
+            ("statement",) if resource.type == "data.aws_iam_policy_document" else ())
         for name in relevant:
             for variable in config.assumed_defaults.get((resource.address, name), ()):
                 findings.append(diagnostic(resource, VARIABLE_DEFAULT,
@@ -309,6 +310,8 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
             if name not in resource.attributes:
                 continue
             value = resource.attributes[name]
+            if name == "assume_role_policy":
+                continue  # read by security.resource_policy
             if name == "policy":
                 findings.extend(policy_diagnostics(resource, value))
             else:

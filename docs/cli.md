@@ -53,7 +53,15 @@ allowed:
   public_https: true
 thresholds:
   minimum_security_score: 70
+trust:
+  own_accounts: ["123456789012"]
+  trusted_accounts: ["111122223333"]
+  trusted_organizations: ["o-abcdef1234"]
 ```
+
+`trust` lists the accounts and organizations an IAM role may name without
+needing review; see [role trust](coverage.md#iam-role-trust). A role that names
+your own account root needs review until the account is in `own_accounts`.
 
 Confirm schema changes against `blastradius/policy.py` and its tests.
 Policy does not remove edges, hide findings or change scores. Public HTTPS is

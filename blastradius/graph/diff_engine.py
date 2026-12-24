@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Dict, List, Tuple
 
+from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
@@ -143,6 +144,28 @@ def _settle_unchanged_defaults(before: AnalysisResult, after: AnalysisResult) ->
         ])
 
     return settle(before), settle(after)
+
+
+def _settle_unchanged_trust(diff: "GraphDiff") -> None:
+    """An unreadable trust policy that this change does not touch need not block it.
+
+    Only when the trust expression and everything it refers to are identical on both
+    sides, and the change adds no node, link or finding.
+    """
+    if diff.new_nodes or diff.new_edges or diff.new_findings:
+        return
+    old = diff.before.graph.graph.get("trust_sources", {})
+    new = diff.after.graph.graph.get("trust_sources", {})
+
+    def settle(result: AnalysisResult) -> AnalysisResult:
+        return replace(result, diagnostics=[
+            replace(d, blocks_analysis=False)
+            if d.code == TRUST_POLICY_UNRESOLVED and new.get(d.resource) is not None
+            and old.get(d.resource) == new.get(d.resource) else d
+            for d in result.diagnostics
+        ])
+
+    diff.before, diff.after = settle(diff.before), settle(diff.after)
 
 
 def _sensitive_buckets(result: AnalysisResult) -> set[str]:
@@ -285,6 +308,7 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
         *_removal_findings(before, after),
     ]
 
+    _settle_unchanged_trust(diff)
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(
         diff.new_attack_paths,

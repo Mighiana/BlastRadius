@@ -9,6 +9,7 @@ they also work for resources whose surroundings are outside the model.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import Iterable, List, Optional
 
@@ -16,7 +17,8 @@ from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
 from blastradius.parser.ingress_rules import linked_groups, standalone_ingress
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
 from blastradius.parser.values import as_list, parse_policy_document, policy_statements
-from blastradius.security import rules
+from blastradius.security import resource_policy, rules
+from blastradius.security.resource_policy import Audience
 
 PUBLIC_DATABASE = "public_database"
 PUBLIC_FUNCTION = "public_function"
@@ -25,6 +27,11 @@ PUBLIC_ADMIN_PORT = "public_admin_port"
 MARKER_REMOVED = "sensitive_marker_removed"
 ALL_REMOVED = "all_resources_removed"
 PROTECTED_REMOVED = "protected_resource_removed"
+PUBLIC_ROLE_TRUST = "public_role_trust"
+EXTERNAL_ROLE_TRUST = "external_role_trust"
+RESTRICTED_ROLE_TRUST = "restricted_role_trust"
+# Findings that name other parties; a policy may list those parties as trusted.
+PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST)
 
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
@@ -51,6 +58,8 @@ class ExposureFinding:
     scope: str = ""
     # The attack graph already scores this exposure through an edge.
     in_graph: bool = False
+    # Account or organization IDs the finding is about (role trust).
+    parties: tuple[str, ...] = ()
 
 
 def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
@@ -74,6 +83,7 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
             findings.extend(_function_url_findings(resource))
         else:
             findings.extend(_admin_permission_findings(resource))
+    findings.extend(_role_trust_findings(config))
     unique = {(f.kind, f.subject, f.scope): f for f in findings}
     return sorted(unique.values(), key=lambda f: (-f.severity.rank, f.kind, f.subject, f.scope))
 
@@ -120,6 +130,64 @@ def protected_removed_finding(address: str, what: str) -> ExposureFinding:
         fix="Confirm the removal is intended, or add a `moved` block if the resource was renamed.",
         severity=Risk.HIGH, resource=address, subject=address,
     )
+
+
+def _shown(text: str) -> str:
+    """Condition values come from the change under review: show plain characters only, bounded."""
+    plain = re.sub(r"[^A-Za-z0-9 ,:/.*?-]", "?", text)
+    return plain if len(plain) <= 160 else plain[:157] + "..."
+
+
+def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
+    """Roles that anyone, another account, or a conditioned public audience may assume."""
+    findings = []
+    for trust in resource_policy.role_trusts(config):
+        address = trust.address
+        for statement in trust.statements:
+            github = "GitHub Actions" in statement.principals
+            if statement.audience is Audience.PUBLIC:
+                who = ("any GitHub Actions workflow in any repository" if github
+                       else "anyone with AWS credentials")
+                findings.append(ExposureFinding(
+                    kind=PUBLIC_ROLE_TRUST,
+                    title=f"{address} can be assumed by {who}",
+                    detail=(f"The trust policy lets {who} use this role and everything it is allowed to do. "
+                            "No network access to your servers is needed."),
+                    current=('Federated GitHub provider without a ":sub" condition that names an owner' if github
+                             else '"Principal": "*" without a recognized narrowing condition'),
+                    fix=("Add a StringLike condition on token.actions.githubusercontent.com:sub for your "
+                         "organization or repository." if github
+                         else "Name the accounts, roles or services that need this role instead of \"*\"."),
+                    severity=Risk.CRITICAL, resource=address, subject=address, scope=statement.detail,
+                ))
+            elif statement.audience is Audience.EXTERNAL:
+                for account in statement.parties:
+                    findings.append(ExposureFinding(
+                        kind=EXTERNAL_ROLE_TRUST,
+                        title=f"{address} can be assumed from AWS account {account}",
+                        detail=("The trust policy names an account that is not known to be yours. Identities in "
+                                "that account can use this role if their own account allows it."),
+                        current=f"Principal in account {account}",
+                        fix=("Confirm the account is intended. If it is yours or a trusted partner, list it under "
+                             "trust.own_accounts or trust.trusted_accounts in blastradius.yml."),
+                        severity=Risk.HIGH, resource=address, subject=address, scope=f"{account}:{statement.detail}",
+                        parties=(account, *statement.others),
+                    ))
+            elif statement.audience is Audience.RESTRICTED:
+                parties = statement.parties
+                limit = _shown(", ".join(parties))
+                findings.append(ExposureFinding(
+                    kind=RESTRICTED_ROLE_TRUST,
+                    title=f"{address} can be assumed by any identity that meets a condition ({limit})",
+                    detail=("The trust policy is open to everyone and relies on a condition to narrow it. "
+                            "Everything inside that organization, account or repository owner can use the role."),
+                    current=f"Open principal limited by a condition: {limit}",
+                    fix=("Confirm the condition is as narrow as intended. Trusted accounts and organizations can "
+                         "be listed under trust in blastradius.yml."),
+                    severity=Risk.MEDIUM, resource=address, subject=address,
+                    scope=",".join([*parties, statement.detail]), parties=(*parties, *statement.others),
+                ))
+    return findings
 
 
 def _all(config: ParsedConfig) -> List[TerraformResource]:

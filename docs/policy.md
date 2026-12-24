@@ -13,9 +13,18 @@ organization default. The API rejects unknown fields and unsupported rules:
     "block_public_admin_ports": true
   },
   "allowed": {"public_https": true},
-  "thresholds": {"minimum_security_score": null}
+  "thresholds": {"minimum_security_score": null},
+  "trust": {"own_accounts": [], "trusted_accounts": [], "trusted_organizations": []}
 }
 ```
+
+`trust` is optional. Accounts are quoted 12-digit strings and organizations are
+`o-` IDs; wildcards and anything else are rejected. `own_accounts` and
+`trusted_accounts` stop an `external_role_trust` or `restricted_role_trust`
+finding that names only listed accounts from requiring review, and
+`trusted_organizations` does the same for a listed organization. The finding is
+still reported, with a "Trusted by policy" note. Public and undecided trust are
+never affected.
 
 Booleans must be actual booleans; minimum score is null or integer 0–100.
 These are the actual engine's `load_policy_data` fields. Resource exclusions,

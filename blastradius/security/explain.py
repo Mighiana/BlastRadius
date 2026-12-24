@@ -26,6 +26,9 @@ class RuleBasedExplainer:
     def _entry_sentence(
         self, nodes: Sequence[ResourceNode], edges: Sequence[GraphEdge]
     ) -> str:
+        trust = next((e for e in edges if e.relationship == Relationship.PUBLIC_TRUST), None)
+        if trust is not None:
+            return f"{trust.reason}; no network access to a server is needed."
         compute = next((n for n in nodes if n.type == NodeType.EC2), None)
         ingress = next((e for e in edges if e.relationship == Relationship.INGRESS_ALLOWS), None)
         if compute is None or ingress is None:
