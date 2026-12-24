@@ -6,13 +6,15 @@ way that must keep giving REVIEW.
 
 from __future__ import annotations
 
+import io
 import itertools
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from blastradius.cli import json_payload
+from blastradius.cli import json_payload, run
 from blastradius.graph.attack_paths import analyze
 from blastradius.graph.diff_engine import compare
 from blastradius.graph.graph_builder import build_graph
@@ -132,6 +134,88 @@ def test_an_override_file_inherits_nothing(tmp_path, name):
     settings = 'terraform {\n  required_version = ">= 1.5"\n}\n'
     diff = _diff(tmp_path, SAFE + LB, _retag(SAFE) + LB, extra={name: settings})
     assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
+
+
+# --- files and programs that Terraform reads without `file()`
+
+QUEUE = '\nresource "aws_sqs_queue_policy" "l" {\n  queue_url = "q"\n  policy    = %s\n}\n'
+READS_OUTSIDE = {
+    "local-file": 'data "local_file" "f" {\n  filename = "p"\n}\n' + QUEUE % "data.local_file.f.content",
+    "path-module": 'data "local_file" "f" {\n  filename = "${path.module}/p.json"\n}\n'
+                   + QUEUE % "data.local_file.f.content",
+    "sensitive-file": 'data "local_sensitive_file" "f" {\n  filename = "p"\n}\n'
+                      + QUEUE % "data.local_sensitive_file.f.content",
+    "external": 'data "external" "f" {\n  program = ["python3", "p"]\n}\n' + QUEUE % "data.external.f.result.policy",
+    "archive": 'data "archive_file" "f" {\n  type        = "zip"\n  source_dir  = "src"\n  output_path = "out"\n}\n'
+               + QUEUE % "data.archive_file.f.output_base64sha256",
+    "template": 'data "template_file" "f" {\n  template = "x"\n}\n' + QUEUE % "data.template_file.f.rendered",
+    "http": 'data "http" "f" {\n  url = "https://example.com/p"\n}\n' + QUEUE % "data.http.f.response_body",
+    "path-root": QUEUE % '"${path.root}/p"',
+    "path-cwd": QUEUE % 'path.cwd',
+    "object-source": '\nresource "aws_s3_object" "o" {\n  bucket = "b"\n  key    = "k"\n  source = "p"\n}\n',
+    "file-name": '\nresource "aws_lb" "front" {\n  name   = "front"\n  access = "rules.yaml"\n}\n',
+    "provisioner": '\nresource "aws_lb" "front" {\n  name = "front"\n  provisioner "local-exec" {\n'
+                   '    command = "run"\n  }\n}\n',
+    "through-a-local": 'data "local_file" "f" {\n  filename = "p"\n}\nlocals {\n  doc = data.local_file.f.content\n}\n'
+                       + QUEUE % "local.doc",
+}
+
+
+@pytest.mark.parametrize("name", sorted(READS_OUTSIDE))
+def test_a_gap_that_reads_outside_the_terraform_files_is_not_inherited(tmp_path, name):
+    extra = READS_OUTSIDE[name]
+    diff = _diff(tmp_path, SAFE + extra, _retag(SAFE) + extra)
+    assert not diff.complete, "the case needs a coverage gap"
+    assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
+
+
+def _repository(tmp_path, before: dict[str, str], after: dict[str, str]) -> Path:
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                       cwd=str(tmp_path), check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main", ".")
+    for message, files in (("before", before), ("after", after)):
+        for name, text in files.items():
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text(text, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-q", "-m", message)
+        if message == "before":
+            git("checkout", "-q", "-b", "change")
+    return tmp_path
+
+
+def _repo_result(tmp_path, before, after) -> dict:
+    repo = _repository(tmp_path, before, after)
+    stream = io.StringIO()
+    run(["--repo", str(repo), "--base", "main", "--head", "change", "--terraform-dir", "infra", "--format", "json"],
+        stream=stream)
+    return json.loads(stream.getvalue())
+
+
+OTHER_FILES = {
+    "policy-file": "infra/p.json",
+    "nested-file": "infra/policies/p.json",
+    "variable-file": "infra/terraform.tfvars",
+    "new-file": "infra/new.txt",
+}
+
+
+@pytest.mark.parametrize("name", sorted(OTHER_FILES))
+def test_in_git_mode_a_changed_file_beside_the_terraform_files_inherits_nothing(tmp_path, name):
+    path = OTHER_FILES[name]
+    before = {"infra/main.tf": SAFE + LB} | ({} if name == "new-file" else {path: "{}"})
+    after = {"infra/main.tf": _retag(SAFE) + LB, path: '{"Principal": "*"}'}
+    result = _repo_result(tmp_path, before, after)
+    assert result["decision"] == "REVIEW REQUIRED" and result["change_analysis_complete"] is False
+
+
+def test_in_git_mode_a_file_outside_the_terraform_folder_does_not_matter(tmp_path):
+    result = _repo_result(tmp_path,
+                          {"infra/main.tf": SAFE + LB, "infra/p.json": "{}", "README.md": "a"},
+                          {"infra/main.tf": _retag(SAFE) + LB, "README.md": "b"})
+    assert result["decision"] == "SAFE TO MERGE" and result["change_analysis_complete"] is True
 
 
 # --- section 5.4: which module calls can be inherited

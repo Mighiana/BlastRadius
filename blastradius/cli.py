@@ -289,7 +289,9 @@ def _run_analysis(args, out):
             print(f"error: invalid analysis input ({reason})", file=out)
             return EXIT_USAGE
 
-        return _report(args, compare(before, after), before_dir, after_dir, out)
+        # In Git mode a changed file beside the Terraform files means no gap counts as untouched.
+        inherit = not (git_mode and comparison.other_files_changed)
+        return _report(args, compare(before, after, inherit=inherit), before_dir, after_dir, out)
 
 
 def _report(

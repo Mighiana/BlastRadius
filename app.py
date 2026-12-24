@@ -956,6 +956,8 @@ def _run_git_comparison(repo: str, base: str, head: str, tf_dir: str) -> None:
         return
     st.session_state.git_summary = comparison.summary
     st.session_state.git_policy = (str(comparison.before_dir), str(comparison.after_dir), policy)
+    st.session_state.git_other_changed = (
+        str(comparison.before_dir), str(comparison.after_dir), comparison.other_files_changed)
     queue_scenario(comparison.before_dir, comparison.after_dir)
 
 
@@ -1233,7 +1235,9 @@ def render_app() -> None:
     with st.spinner("Analyzing Terraform…"):
         before = analyze_dir(before_dir, str(before_dir))
         after = analyze_dir(after_dir, str(after_dir))
-    diff = compare(before, after)
+    other = st.session_state.get("git_other_changed")
+    diff = compare(before, after, inherit=not (
+        other and other[:2] == (str(before_dir), str(after_dir)) and other[2]))
     try:
         binding = st.session_state.get("git_policy")
         policy = binding[2] if binding and binding[:2] == (str(before_dir), str(after_dir)) else discover_policy(before_dir)

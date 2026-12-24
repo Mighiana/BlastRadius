@@ -19,6 +19,14 @@ _KEYWORD = re.compile(r"(?<![\w.-])(?:var|local|module|data)\s*[.\[)]")
 _RESOURCE = re.compile(r"(?<![\w.\-/])([a-z][a-z0-9]*_[a-z0-9_]+)\s*\.\s*([A-Za-z_][\w-]*)")
 # Values that come from outside the Terraform files: other files and the selected workspace.
 _OUTSIDE = re.compile(r"(?<![\w.])(?:file\w*|templatefile)\s*\(|(?<![\w.-])terraform\s*\.\s*workspace")
+# Other ways a block reads something that is not in the Terraform files: the module's folder,
+# a provisioner, an attribute that names a local file, or a literal that looks like a file name.
+_PATH = re.compile(r"(?<![\w.-])path\s*\.\s*(?:module|root|cwd)\b")
+_FILE_KEY = re.compile(r"(?:^|_)(?:source|filename|file|path|script|template|archive|zip|package|body|content|command)(?:_|$)")
+_FILE_NAME = re.compile(r"\.(?:json|ya?ml|zip|jar|tar|t?gz|tpl|tmpl|tftpl|sh|bash|ps1|py|js|rb|txt|pem|crt|cer|key|pub|sql|xml|html?|conf|cfg|ini|toml|env|csv)$",
+                        re.IGNORECASE)
+# Data sources of these providers read files, run programs or fetch URLs when Terraform runs.
+_LOCAL_DATA = re.compile(r"(?:local|external|archive|template|http|null|terraform)(?:_|$)")
 _OVERRIDE = re.compile(r"(?:^|_)override\.tf(?:\.json)?$")
 _EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
 _REGISTRY = re.compile(r"(?:[a-z0-9.-]+/)?[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[a-z0-9]+(?://[A-Za-z0-9_./-]+)?")
@@ -65,6 +73,21 @@ def pinned_module(body: Mapping[str, Any]) -> bool:
                 and "${" not in version and _EXACT_VERSION.fullmatch(_unquote(version)))
 
 
+def _names_a_file(value: Any, key: str = "") -> bool:
+    if isinstance(value, dict):
+        return any(str(k) in ("provisioner", "connection") or _names_a_file(item, str(k)) for k, item in value.items())
+    if isinstance(value, list):
+        return any(_names_a_file(item, key) for item in value)
+    if not isinstance(value, str):
+        return False
+    text = _unquote(value)
+    if _FILE_NAME.search(text):
+        return True
+    # A reference is followed through the dependency chain; an IAM-style path (`/`, `/team/`) is not a file.
+    return bool(_FILE_KEY.search(_unquote(key).lower()) and text and not text.startswith(("${", "arn:"))
+                and not (text.startswith("/") and text.endswith("/")))
+
+
 def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> Block:
     body = _strip(raw)
     text = json.dumps(body, sort_keys=True, default=str)
@@ -72,7 +95,10 @@ def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> B
     data = {f"data.{t}.{n}" for t, n in _DATA.findall(text)}
     readable = len(_KEYWORD.findall(text)) == len(_NAMED.findall(text)) + len(_DATA.findall(text))
     resources = {f"{t}.{n}" for t, n in _RESOURCE.findall(text)}
-    outside = bool(_OUTSIDE.search(text)) or (kind == "module" and not (isinstance(body, dict) and pinned_module(body)))
+    outside = (bool(_OUTSIDE.search(text) or _PATH.search(text))
+               or (kind == "module" and not (isinstance(body, dict) and pinned_module(body)))
+               or (kind == "data" and bool(_LOCAL_DATA.match(type_)))
+               or (kind in ("resource", "data") and _names_a_file(body)))
     return Block(address, kind, type_, source_file, hashlib.sha256(text.encode()).hexdigest(),
                  frozenset(names | data | resources) - {address}, not readable, outside, body=body)
 

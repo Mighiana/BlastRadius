@@ -308,6 +308,12 @@ both sides. It is **not** inherited when that chain:
 
 * contains a variable (values can come from `.tfvars` or `-var`, which are not read);
 * reads `file()`, `templatefile()` or `terraform.workspace`;
+* uses `path.module`, `path.root` or `path.cwd`;
+* contains a data source of the `local`, `external`, `archive`, `template`, `http`, `null` or
+  `terraform` providers, which read files, run programs or fetch URLs;
+* contains a `provisioner` or `connection` block, an attribute that names a local file
+  (for example `source`, `filename`, `source_dir`, `content`), or a literal that ends in a
+  file extension such as `.json` or `.zip`;
 * contains a reference the reader cannot follow (it is treated as referring to everything);
 * contains a module call that is not pinned.
 
@@ -318,6 +324,11 @@ both sides. It is **not** inherited when that chain:
 | Registry with no version or a range (`~> 5.1`, `>= 5.1.0`) | no |
 | Git with a tag, a branch or no ref | no |
 | Local path (`./modules/x`) | no: module contents are not compared in this version |
+
+With `--repo`, nothing is inherited when any file under the Terraform folder other than its
+own `.tf` files differs between the two commits (a policy document, a `.tfvars` file, an
+archive, a file in a subfolder). With `--before`/`--after` folders and in the hosted service
+only `.tf` files are read, so the rules above are the only protection there.
 
 Only `UNSUPPORTED_RESOURCE` and `UNEXPANDED_MODULE` can be inherited. Every other
 diagnostic, such as an IAM policy or trust policy that could not be read, and a
