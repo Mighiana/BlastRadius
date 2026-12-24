@@ -6,6 +6,7 @@ change make reachable that was not reachable before?".
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Dict, List, Tuple
@@ -184,16 +185,34 @@ def _with_diagnostic(result: AnalysisResult, code: str, message: str, blocks: bo
     return replace(result, diagnostics=[*result.diagnostics, Diagnostic(code, message, blocks_analysis=blocks)])
 
 
+def _renames(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
+    """`moved` blocks that really rename: {old address: new address}.
+
+    The old address must be gone, and the target must be new in the change, of the
+    same type, and named by one `moved` block only.
+    """
+    old, new = _managed(before) or {}, _managed(after) or {}
+    moved = after.graph.graph.get("moved", {})
+    targets = Counter(moved.values())
+    return {
+        source: target for source, target in moved.items()
+        if source in old and source not in new and target in new and target not in old
+        and old[source] == new[target] and targets[target] == 1
+    }
+
+
 def _removal_findings(before: AnalysisResult, after: AnalysisResult) -> List[ExposureFinding]:
     """Resources that left the configuration; an absent resource is not a safe one."""
     old, new = _managed(before), _managed(after)
     if not old or new is None:
         return []
+    if any(d.code == "UNSUPPORTED_HCL_JSON" for d in after.diagnostics):
+        return []  # resources may have moved into a .tf.json file that is not read
     findings = [all_removed_finding(len(old))] if not new else []
-    moved = after.graph.graph.get("moved", {})
-    sensitive = _sensitive_buckets(before)
+    renamed = _renames(before, after)
+    sensitive = _sensitive_buckets(before) | set(before.graph.graph.get("sensitive_buckets", ()))
     for address, resource_type in sorted(old.items()):
-        if address in new or (moved.get(address) in new and new[moved[address]] == resource_type):
+        if address in new or address in renamed:
             continue
         if address in sensitive:
             findings.append(protected_removed_finding(address, "bucket marked sensitive"))
@@ -239,7 +258,9 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     diff.no_longer_reachable_sensitive = sorted(before_sensitive - after_sensitive)
 
     # Dropping a bucket's tag must not hide that this same change exposes it.
-    unmarked = sorted((_sensitive_buckets(before) - _sensitive_buckets(after)) & after_nodes)
+    renamed = _renames(before, after)
+    unmarked = sorted(
+        {renamed.get(b, b) for b in _sensitive_buckets(before)} & after_nodes - _sensitive_buckets(after))
     diff.newly_reachable_sensitive = sorted(
         {*diff.newly_reachable_sensitive, *(b for b in unmarked if b in diff.newly_exposed)}
     )

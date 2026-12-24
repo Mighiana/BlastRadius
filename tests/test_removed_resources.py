@@ -176,3 +176,74 @@ def test_tf_json_only_directory_keeps_its_diagnostic(tmp_path):
     diff = compare(*(analyze(build_graph(parse_directory(tmp_path / n))) for n in ("before", "after")))
     codes = {d.code for d in diff.after.diagnostics}
     assert {"UNSUPPORTED_HCL_JSON", "NOTHING_TO_ANALYZE"} <= codes
+
+
+SAFE = (EXAMPLES / "safe" / "main.tf").read_text(encoding="utf-8")
+
+
+def _bucket(name: str, sensitive: bool = True, extra: str = "") -> str:
+    tags = '  tags = { Sensitive = "true" }\n' if sensitive else ""
+    return f'resource "aws_s3_bucket" "{name}" {{\n{tags}{extra}}}\n'
+
+
+def _moved(source: str, target: str) -> str:
+    return f"moved {{\n  from = aws_s3_bucket.{source}\n  to   = aws_s3_bucket.{target}\n}}\n"
+
+
+def test_moved_to_a_resource_that_already_existed_is_a_removal(tmp_path):
+    diff = _diff(tmp_path, SAFE + _bucket("a") + _bucket("b"), SAFE + _bucket("b") + _moved("a", "b"))
+    assert [f.resource for f in diff.new_findings if f.kind == "protected_resource_removed"] == ["aws_s3_bucket.a"]
+    assert decide(diff).decision is Decision.REVIEW
+
+
+def test_two_sources_moved_to_one_target_exempt_neither(tmp_path):
+    diff = _diff(tmp_path, SAFE + _bucket("a") + _bucket("b"),
+                 SAFE + _bucket("c") + _moved("a", "c") + _moved("b", "c"))
+    assert [f.resource for f in diff.new_findings if f.kind == "protected_resource_removed"] == [
+        "aws_s3_bucket.a", "aws_s3_bucket.b"]
+    assert decide(diff).decision is Decision.REVIEW
+
+
+def test_rename_does_not_hide_a_dropped_sensitive_tag(tmp_path):
+    diff = _diff(tmp_path, SAFE + _bucket("a"), SAFE + _bucket("c", sensitive=False) + _moved("a", "c"))
+    assert [(f.kind, f.resource) for f in diff.new_findings] == [("sensitive_marker_removed", "aws_s3_bucket.c")]
+    assert decide(diff).decision is Decision.REVIEW
+
+
+def test_renamed_bucket_made_public_without_its_tag_is_blocked(tmp_path):
+    diff = _diff(tmp_path, SAFE + _bucket("a"),
+                 SAFE + _bucket("c", sensitive=False, extra='  acl = "public-read"\n') + _moved("a", "c"))
+    assert "aws_s3_bucket.c" in diff.newly_reachable_sensitive
+    assert decide(diff).decision is Decision.BLOCK
+
+
+def test_valid_rename_that_keeps_the_tag_is_safe(tmp_path):
+    diff = _diff(tmp_path, SAFE + _bucket("a"), SAFE + _bucket("c") + _moved("a", "c"))
+    assert not diff.new_findings and decide(diff).decision is Decision.SAFE
+
+
+def test_resources_behind_tf_json_are_not_reported_as_removed(tmp_path):
+    for name, text in (("before", OTHER + KEY), ("after", OTHER)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "main.tf").write_text(text, encoding="utf-8")
+    (tmp_path / "after" / "keys.tf.json").write_text("{}", encoding="utf-8")
+    diff = compare(*(analyze(build_graph(parse_directory(tmp_path / n))) for n in ("before", "after")))
+    assert not diff.new_findings and not diff.complete
+    assert decide(diff).decision is Decision.REVIEW
+
+
+def test_plan_module_bucket_marked_sensitive_is_protected():
+    bucket = {"address": "module.data.aws_s3_bucket.b", "mode": "managed", "type": "aws_s3_bucket", "name": "b",
+              "values": {"bucket": "b", "tags": {"Sensitive": "true"}}}
+    vpc = _entry("aws_vpc", "main")
+    diff = _plan_diff([bucket, vpc], [vpc])
+    assert [f.resource for f in diff.new_findings if f.kind == "protected_resource_removed"] == [
+        "module.data.aws_s3_bucket.b"]
+
+
+def test_plan_module_call_without_instances_counts():
+    data = _plan([], [])
+    data["configuration"]["root_module"]["module_calls"] = {"empty": {"source": "./empty"}}
+    after = analyze(build_graph(parse_plan(data, "after")))
+    diff = compare(analyze(build_graph(parse_plan(data, "before"))), after)
+    assert not diff.nothing_to_analyze

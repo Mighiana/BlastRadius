@@ -154,6 +154,10 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     graph.graph["assumed_defaults"] = dict(config.assumed_defaults)
     graph.graph["managed"] = dict(config.managed)
     graph.graph["moved"] = dict(config.moved)
+    graph.graph["sensitive_buckets"] = sorted(
+        r.module_address or r.address for r in [*config.resources, *config.exposure_resources]
+        if r.type == "aws_s3_bucket" and rules.is_sensitive_bucket(r)
+    )
     graph.graph["exposures"] = exposures.exposure_findings(config)
     counts = Counter(r.address for r in config.resources)
     unique = [r for r in config.resources if counts[r.address] == 1]

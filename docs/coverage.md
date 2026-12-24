@@ -151,8 +151,14 @@ empty configuration says nothing about safety. Git mode still exits 2 when no
 sensitive, a database (`aws_db_instance`, `aws_rds_cluster_instance`,
 `aws_redshift_cluster`) or an `aws_kms_key` is in the baseline and not in the
 change. The only exemption is a literal `moved` block in the change whose `from`
-is the old address and whose `to` is a resource of the same type that exists in
-the change. A `removed` block, including one with `destroy = false`, gives no
+is the old address and whose `to` is a resource of the same type that is new in
+the change (it must not exist in the baseline) and is the target of that one
+`moved` block only. A bucket renamed this way keeps its identity for the
+sensitive-tag check, so dropping the tag during a rename is still reported.
+Nothing is reported as removed when the change contains a `.tf.json` file,
+because its resources are not read; that input already needs review. In plan
+mode, module calls in the candidate configuration count even with no instances,
+and buckets in modules are checked for the sensitive tag. A `removed` block, including one with `destroy = false`, gives no
 exemption. `moved` blocks are read from HCL only; in plan mode a renamed
 protected resource is reported and needs review.
 

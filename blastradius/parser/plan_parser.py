@@ -396,6 +396,10 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         str(entry.get("address") or f"{entry.get('type', '')}.{entry.get('name', '')}"): str(entry.get("type") or "")
         for entry in entries if entry.get("mode", "managed") == "managed"
     }
+    if phase == "after":
+        # A module call counts even when it produces no resource instance.
+        calls = ((data.get("configuration") or {}).get("root_module") or {}).get("module_calls") or {}
+        inventory.update({f"module.{name}": "module" for name in calls})
     for entry in entries:
         if entry.get("mode", "managed") == "data":
             continue
