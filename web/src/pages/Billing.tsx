@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { brand } from '../brand';
-import { Check, Minus } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { planHistorySchema, plansSchema, usageHistorySchema, usageSchema } from '../api';
 import { useResource } from '../hooks';
 import { useOrganization, useSession } from '../session';
@@ -12,42 +12,46 @@ import '../usage.css';
 
 const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
-const values: Record<string, string> = {
-  free: 'Evaluate a first Terraform workflow with stored evidence.',
-  pro: 'Review changes across several repositories with longer history.',
-  team: 'Share review workflows, organization policy and audit visibility.',
-  enterprise: 'Everything in Team, plus configurable limits.',
+const audience: Record<string, string> = {
+  free: 'For trying it on one Terraform project.',
+  pro: 'For one person who looks after several projects.',
+  team: 'For a group that reviews changes together.',
+  enterprise: 'For larger groups.',
 };
-const plural = (n: number, word: string) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
 export function PlanCards() {
   const catalog = useResource('/api/plans', plansSchema);
   const { session, originMismatch } = useSession();
   return <>
     <ErrorNotice error={catalog.error} retry={catalog.reload} />
-    {catalog.loading && <Loading>Loading plan catalog…</Loading>}
-    <div className="pricing-grid">{catalog.data?.plans.map(plan => <article className={`price-card ${plan.code === 'pro' ? 'featured' : ''}`} key={plan.code}>
-      <span className="eyebrow">{plan.code}</span>
-      <h2>{plan.monthly_price_usd === null ? 'Custom' : `$${plan.monthly_price_usd}`}<small>{plan.code === 'free' ? 'Free plan' : plan.monthly_price_usd === null ? 'Contact the operator' : 'Proposed / month · USD'}</small></h2>
-      <p>{values[plan.code]}</p>
-      <ul>{(plan.configurable ? [
-        { text: 'Everything in Team', ok: true },
-        { text: `Configurable limits (defaults: ${plan.limits.analyses_per_month.toLocaleString()} analyses, ${plural(plan.limits.projects, 'project')}, ${plural(plan.limits.members, 'member')}, ${plan.limits.retention_days} days)`, ok: true },
-        { text: 'Deployment and scale discussed with the operator', ok: true },
-      ] : [
-        { text: `${plan.limits.analyses_per_month.toLocaleString()} analyses / month`, ok: true },
-        { text: plural(plan.limits.projects, 'project'), ok: true }, { text: `${plural(plan.limits.members, 'workspace member')}`, ok: true },
-        { text: `${plan.limits.retention_days} days of evidence retention`, ok: true }, { text: 'JSON & Markdown reports', ok: true },
-        plan.features.sarif ? { text: 'SARIF exports', ok: true } : { text: 'No SARIF exports (Pro and above)', ok: false },
-        ...(plan.features.advanced_policy ? [{ text: 'Project policy controls', ok: true }] : []),
-        ...(plan.features.team ? [{ text: 'Team roles & invitations', ok: true }] : []),
-        ...(plan.features.organization_policy ? [{ text: 'Workspace policy', ok: true }] : []),
-        ...(plan.features.audit ? [{ text: 'Audit visibility', ok: true }] : []),
-      ]).map(item => <li key={item.text} className={item.ok ? undefined : 'limitation'}>{item.ok ? <Check size={17} aria-hidden="true" /> : <Minus size={17} aria-hidden="true" />}{item.text}</li>)}</ul>
-      {plan.assignment === 'signup' ? originMismatch && session ? <a className="button primary" href={`${new URL(session.auth.public_url).origin}/dashboard`}>Get started at configured origin</a> : <Link className="button primary" to="/dashboard">Get started</Link>
-        : <Link className={`button ${plan.code === 'pro' ? 'primary' : 'secondary'}`} to="/beta">Request early access</Link>}
-    </article>)}</div>
-    {catalog.data && <p className="pricing-footnote">Paid plans are operator-granted beta entitlements: self-service checkout is coming later, and a beta request does not guarantee access. Prices are proposed.</p>}
+    {catalog.loading && <Loading>Loading plans…</Loading>}
+    {catalog.data && <div className="plan-sheet">{catalog.data.plans.map(plan => {
+      const id = `plan-${plan.code}`;
+      const extras = [
+        plan.features.sarif && 'SARIF reports for code scanning',
+        plan.features.advanced_policy && 'Your own rules for each project',
+        plan.features.organization_policy && 'Shared rules for the whole workspace',
+        plan.features.team && 'Invitations and roles',
+        plan.features.audit && 'A log of who changed what',
+      ].filter((text): text is string => Boolean(text));
+      return <article key={plan.code} aria-labelledby={id}>
+        <h2 id={id}>{plan.code}</h2>
+        <p className="plan-price"><strong>{plan.monthly_price_usd === null ? 'By agreement' : `$${plan.monthly_price_usd}`}</strong>
+          <span>{plan.assignment === 'signup' ? 'Available now' : plan.monthly_price_usd === null ? 'Not on sale yet' : 'a month, proposed price'}</span></p>
+        <p className="plan-for">{audience[plan.code]}{plan.configurable && ' These limits can be changed.'}</p>
+        <dl>
+          <div><dt>Checks a month</dt><dd>{plan.limits.analyses_per_month.toLocaleString('en-US')}</dd></div>
+          <div><dt>Projects</dt><dd>{plan.limits.projects.toLocaleString('en-US')}</dd></div>
+          <div><dt>Members</dt><dd>{plan.limits.members.toLocaleString('en-US')}</dd></div>
+          <div><dt>Results kept</dt><dd>{plan.limits.retention_days} days</dd></div>
+        </dl>
+        {extras.length > 0 ? <ul>{extras.map(text => <li key={text}><Check size={17} aria-hidden="true" />{text}</li>)}</ul>
+          : <p className="plan-basic">The same checks and verdicts as every other plan.</p>}
+        {plan.assignment === 'signup' ? originMismatch && session ? <a className="button primary" href={`${new URL(session.auth.public_url).origin}/dashboard`}>Get started at configured origin</a> : <Link className="button primary" to="/dashboard">Get started</Link>
+          : <Link className="button secondary" aria-describedby={id} to="/beta">Request early access</Link>}
+      </article>;
+    })}</div>}
+    {catalog.data && <p className="plan-foot">Every plan includes the full analysis with JSON and Markdown reports. Pro, Team and Enterprise cannot be bought yet: we give access by hand during the beta, and a request does not guarantee it.</p>}
   </>;
 }
 function History({ orgId, manager }: { orgId: string; manager: boolean }) {
@@ -85,15 +89,16 @@ function Usage() {
     </section>}</>;
 }
 export function Pricing() {
-  return <div className="container page"><PageHeading title="Start free. Grow when you need to.">Paid plans are granted by the operator during the beta.</PageHeading><PlanCards />
-    <section className="panel pricing-note"><h2>Before you start</h2><div className="faq">{[
-      ['What counts as an analysis?', 'A job accepted for processing counts toward the monthly UTC quota, including a job that later fails. Rejected submissions and public demos do not count.'],
-      ['Do I need AWS credentials?', 'No. Bring baseline and candidate Terraform files, or a Terraform plan JSON generated in your trusted environment. Static analysis does not require AWS access.'],
-      [`Does ${brand.name} deploy or execute anything?`, 'It does not deploy infrastructure, run Terraform or providers, or execute candidate repository scripts. Suggested patches require human review.'],
-      ['What does SAFE TO MERGE mean?', 'No new modeled blocking findings were detected under the selected model and policy. It is not proof that infrastructure is secure: existing exposure and coverage gaps may remain.'],
-      ['Can I use GitHub Actions without the SaaS?', 'Yes. Use the documented CLI and Actions workflow in your own environment. A SaaS account and GitHub App installation are not required; CI results do not automatically enter workspace history.'],
-      ['How long are results retained?', 'The server catalog above is authoritative. Reports become unavailable after the current plan’s retention window. Operators manage physical cleanup and backups; deleting a report does not erase copies already exported.'],
-      ['What does private beta mean?', 'The product is still being evaluated with Terraform teams. Proposed paid prices are subject to validation, payments are disabled, and beta interest does not create an account, promise an invitation or send email.'],
+  return <div className="container page"><PageHeading title="Start free. Grow when you need to.">Only the Free plan is open today. The other prices are proposals, and nobody can be charged yet.</PageHeading><PlanCards />
+    <section className="plan-local"><h2>Prefer to run it yourself?</h2><p>The command line tool and the GitHub Actions workflow run in your own environment. They need no account and have no monthly limit. Their results stay there and do not appear in your workspace here.</p><Link className="button secondary" to="/guide">Read the setup guide</Link></section>
+    <section className="plan-questions"><h2>Questions about plans</h2><div className="faq">{[
+      ['What counts as a check?', 'Each change that is accepted for analysis counts once, also if it later fails because of its files. A rejected upload or a public demo does not count. A check that our own service interrupts is given back.'],
+      ['What happens when I reach the limit?', 'New checks are refused until the count starts again on the first day of the next month (UTC). Nothing is charged, and your existing results stay available for as long as your plan keeps them.'],
+      ['Do I need to share AWS credentials?', `No. You upload Terraform files, or a plan in JSON format that you made yourself. ${brand.name} never connects to your AWS account.`],
+      [`Does ${brand.name} change my infrastructure?`, 'No. It reads your files. It does not run Terraform, and it does not deploy anything. A suggested fix is only a suggestion until you apply it.'],
+      ['What does SAFE TO MERGE mean?', 'No new blocking problem was found in the parts that were checked. It does not prove that your infrastructure is secure: older problems, or services that are not covered, can remain.'],
+      ['How long are results kept?', 'For the number of days shown in your plan. After that you can no longer open them. Reports that you downloaded stay with you.'],
+      ['When can I buy a paid plan?', 'There is no date yet. The prices can still change, and payments are switched off. A request for early access does not create an account and does not send an email.'],
     ].map(([question, answer]) => <details key={question}><summary>{question}</summary><p>{answer}</p></details>)}</div></section>
   </div>;
 }
