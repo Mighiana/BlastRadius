@@ -19,6 +19,7 @@ _KEYWORD = re.compile(r"(?<![\w.-])(?:var|local|module|data)\s*[.\[)]")
 _RESOURCE = re.compile(r"(?<![\w.\-/])([a-z][a-z0-9]*_[a-z0-9_]+)\s*\.\s*([A-Za-z_][\w-]*)")
 # Values that come from outside the Terraform files: other files and the selected workspace.
 _OUTSIDE = re.compile(r"(?<![\w.])(?:file\w*|templatefile)\s*\(|(?<![\w.-])terraform\s*\.\s*workspace")
+_OVERRIDE = re.compile(r"(?:^|_)override\.tf(?:\.json)?$")
 _EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
 _REGISTRY = re.compile(r"(?:[a-z0-9.-]+/)?[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[a-z0-9]+(?://[A-Za-z0-9_./-]+)?")
 _COMMIT_REF = re.compile(r"[?&]ref=[0-9a-f]{40}(?:&|$)")
@@ -82,11 +83,14 @@ def read_blocks(documents: Iterable[tuple[str, dict]]) -> dict[str, Block]:
 
     def add(address: str, kind: str, type_: str, source_file: str, raw: Any) -> None:
         block = _block(address, kind, type_, source_file, raw)
+        # An override file replaces parts of other blocks; that merge is not modeled.
+        block.duplicate = _OVERRIDE.search(source_file) is not None
         old = found.get(address)
         if old is not None and kind == "terraform":   # settings may be split over several blocks
             both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
             block = Block(address, kind, type_, old.source_file, both, old.references | block.references,
-                          old.everything or block.everything, old.outside or block.outside, False, None)
+                          old.everything or block.everything, old.outside or block.outside,
+                          old.duplicate or block.duplicate, None)
         elif old is not None:   # two blocks under one address: keep both fingerprints, in a stable order
             both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
             block = Block(address, kind, type_, old.source_file, both, old.references | block.references,

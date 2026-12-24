@@ -81,6 +81,8 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
     """Stage A: the same blocks on both sides, differing only in allowlisted literal attributes."""
     if before is None or after is None or before.keys() != after.keys():
         return False
+    if any(block.duplicate for side in (before, after) for block in side.values()):
+        return False   # an address defined twice, or an override file: which definition applies is not modeled
     tags_changed = description_changed = False
     for address, new in after.items():
         old = before[address]

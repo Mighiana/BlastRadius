@@ -295,6 +295,7 @@ This applies only when the whole change is neutral:
 | Rule | Detail |
 |---|---|
 | Something changed | two identical inputs keep REVIEW for every gap |
+| No address is defined twice and there is no override file | `override.tf`, `*_override.tf` |
 | No block is added, removed or renamed | resources, data sources, modules, locals, variables, providers, outputs, `moved`, `terraform` |
 | Only resources change, and only in `tags` / `tags_all` or `description` | `description` only on `aws_iam_role`, `aws_kms_key`, `aws_lambda_function`; a security group description forces replacement and is not neutral |
 | New and old values are literals | a reference or function call in a changed value gives REVIEW |

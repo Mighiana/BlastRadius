@@ -127,6 +127,13 @@ def test_terraform_settings_split_over_two_blocks(tmp_path):
     assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + changed) is Decision.REVIEW
 
 
+@pytest.mark.parametrize("name", ["override.tf", "backend_override.tf"])
+def test_an_override_file_inherits_nothing(tmp_path, name):
+    settings = 'terraform {\n  required_version = ">= 1.5"\n}\n'
+    diff = _diff(tmp_path, SAFE + LB, _retag(SAFE) + LB, extra={name: settings})
+    assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
+
+
 # --- section 5.4: which module calls can be inherited
 
 @pytest.mark.parametrize("source, version, pinned", [
