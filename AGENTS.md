@@ -112,7 +112,7 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
 * Invoke tests with `python -m pytest`, not the standalone pytest entry point.
   Without an installed project, standalone pytest fails importing blastradius
   from conftest (exit 4); this was reproduced during hosted CI bring-up.
-* Published, install-verified analyzer pin: 86dc719175ee59d0a0b35203562e6f40bdb5592d.
+* Published, install-verified analyzer pin: e309bb3a4f812e773c72f9f774b97595cab741cb.
   The consumer workflow uses this immutable default; overrides must be full SHAs.
   Move it after engine fixes; `test_every_workflow_copy_pins_the_same_analyzer` lists
   the files. The hosted runs below used an earlier revision.
