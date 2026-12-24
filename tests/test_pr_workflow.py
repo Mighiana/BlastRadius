@@ -1,3 +1,4 @@
+import re
 import io
 from pathlib import Path
 
@@ -96,3 +97,16 @@ def test_hosted_acceptance_uses_pinned_production_path():
 def test_failed_report_write_is_not_a_pass(tmp_path):
     assert run(['--before', str(ROOT / 'examples/safe'), '--after', str(ROOT / 'examples/safe'),
                 '--comment-file', str(tmp_path / 'missing' / 'report.md')], stream=io.StringIO()) == 2
+
+
+def test_every_workflow_copy_pins_the_same_analyzer():
+    pins = {}
+    for name in ("docs/github-action.yml", "examples/github-action/blastradius-pr-check.yml",
+                 ".github/workflows/blastradius-hosted-test.yml"):
+        line = next(x for x in (ROOT / name).read_text(encoding="utf-8").splitlines()
+                    if x.strip().startswith("BLASTRADIUS_REVISION:"))
+        pins[name] = re.search(r"\b[0-9a-f]{40}\b", line).group()
+    assert len(set(pins.values())) == 1, pins
+    pin = pins["docs/github-action.yml"]
+    for name in ("README.md", "docs/github-actions.md", "AGENTS.md"):
+        assert pin in (ROOT / name).read_text(encoding="utf-8"), name
