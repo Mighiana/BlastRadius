@@ -5,7 +5,7 @@ import json
 import sys
 import unicodedata
 from pathlib import Path
-from typing import Any, NoReturn, TypedDict
+from typing import Any, NoReturn, NotRequired, TypedDict
 
 from blastradius.security.decision import Decision
 
@@ -14,6 +14,78 @@ class Statement(TypedDict):
     kind: str
     sentence: str
     pointers: list[str]
+    role: str
+    finding: NotRequired[int]
+
+
+_FINDINGS = {
+    "public_role_trust": ("The role has a public trust rule.", "Check who can use the role."),
+    "external_role_trust": ("The role trusts an external account.", "Check the named account."),
+    "restricted_role_trust": (
+        "A condition limits who can use the role.",
+        "Check the trust condition.",
+    ),
+    "public_admin_port": (
+        "An administration port is open to the internet.",
+        "Check which addresses need access to the port.",
+    ),
+    "public_database": (
+        "A database is configured for public access.",
+        "Check the database network settings.",
+    ),
+    "public_function": (
+        "A function address does not require sign-in.",
+        "Check whether the function should require sign-in.",
+    ),
+    "admin_permissions": (
+        "The change grants administrator permissions.",
+        "Check whether full administrator access is needed.",
+    ),
+    "protected_resource_removed": (
+        "A protected resource left the configuration.",
+        "Check whether the removal was intended.",
+    ),
+    "sensitive_marker_removed": (
+        "A bucket lost its sensitive data label.",
+        "Check whether the label should be restored.",
+    ),
+    "all_resources_removed": (
+        "The configuration no longer lists any managed resources or module calls.",
+        "Check the directory and the intended removals.",
+    ),
+}
+for service, subject in {
+    "kms": "encryption key",
+    "sns": "notification topic",
+    "secret": "secret",
+    "sqs": "message queue",
+    "ecr": "container image repository",
+}.items():
+    for audience, (description, check) in {
+        "public": ("grants public access", "who needs access"),
+        "open": ("allows some actions publicly", "which actions need public access"),
+        "external": ("names an external account", "the named account"),
+        "restricted": ("limits access through a condition", "the access condition"),
+    }.items():
+        _FINDINGS[f"{audience}_{service}_policy"] = (
+            f"The {subject} policy {description}.",
+            f"Check {check} in the {subject} policy.",
+        )
+
+_INPUTS = {
+    "VARIABLE_DEFAULT_ASSUMED": "The analysis assumed a default value for a variable.",
+    "UNKNOWN_PLAN_VALUE": "The plan leaves a setting’s value unknown.",
+    "UNKNOWN_VALUE": "A setting has an unknown or missing value.",
+    "UNRESOLVED_EXPRESSION": "The analysis could not determine a setting’s value.",
+    "IAM_POLICY_EXPRESSION_UNRESOLVED": "The analysis could not determine the full access policy.",
+}
+SUMMARY_LIMIT = 8
+_SEVERITIES = {"CRITICAL": 4, "HIGH": 3, "MEDIUM": 2, "LOW": 1}
+_FIX_ACTIONS = {
+    "verified": "Review the checked patch before using it.",
+    "partial": "Check what remains after the partial fix.",
+    "unresolved": "Revise the proposed fix and check it again.",
+}
 
 
 def _clean(value: object, limit: int = 100) -> str:
@@ -25,27 +97,51 @@ def _clean(value: object, limit: int = 100) -> str:
     return clean if len(clean) <= limit else clean[: limit - 1] + "…"
 
 
-def _coverage_gaps(entries: list[Any]) -> list[Statement]:
+def _coverage_gaps(entries: list[Any], field: str, summary: bool) -> list[Statement]:
     gaps: dict[tuple[Any, Any], Statement] = {}
     for i, entry in enumerate(entries):
-        if not isinstance(entry, dict) or entry.get("blocks_analysis") is not True:
+        if not isinstance(entry, dict):
+            continue
+        code = _clean(entry.get("code"))
+        explanation = _INPUTS.get(code)
+        if (
+            not explanation
+            and entry.get("blocks_analysis") is not True
+            and code not in ("unsupported", "model_limitations")
+        ):
             continue
         raw_resource = entry.get("resource") or entry.get("resource_type")
         raw_message = entry.get("message")
         resource = _clean(raw_resource)
         message = _clean(raw_message, 500)
-        if not resource and not message:
+        if not resource and not message and not explanation:
             continue
         subject = resource or "part of the configuration"
         reason = f" The report says “{message}”." if message else ""
-        key = (raw_resource if resource else "", raw_message if message else "")
+        sentence = explanation or "Some settings were outside the analysis."
+        key = (
+            (explanation or "", "")
+            if summary
+            else ((explanation, raw_resource if resource else ""), raw_message if message else "")
+        )
+        if not summary:
+            if explanation:
+                sentence = explanation + (f" Resource: {resource}." if resource else "")
+            elif code in ("unsupported", "model_limitations"):
+                sentence = "The report notes a coverage limit."
+            else:
+                sentence = f"BlastRadius could not analyze {subject}."
+            sentence += reason
+        elif code in ("model_limitations", "unsupported"):
+            sentence = "The report lists limits on what the analysis covers."
         if key not in gaps:
             gaps[key] = Statement(
                 kind="coverage",
-                sentence=f"BlastRadius could not analyze {subject}.{reason}",
+                sentence=sentence,
+                role="uncertain",
                 pointers=[],
             )
-        gaps[key]["pointers"].append(f"/coverage_diagnostics/{i}")
+        gaps[key]["pointers"].append(f"/{field}/{i}")
 
     shown = list(gaps.values())[:10]
     if len(gaps) > 10:
@@ -53,7 +149,8 @@ def _coverage_gaps(entries: list[Any]) -> list[Statement]:
             Statement(
                 kind="coverage",
                 sentence=f"This list omits {len(gaps) - 10} more coverage gaps.",
-                pointers=["/coverage_diagnostics"],
+                pointers=[f"/{field}"],
+                role="uncertain",
             )
         )
     return shown
@@ -76,8 +173,47 @@ def _ports(meta: dict[str, Any]) -> str:
     return f" on ports {low} to {high}"
 
 
-def explain(payload: dict[str, Any]) -> list[Statement]:
+def _short(rows: list[Statement], findings: list[Any]) -> list[Statement]:
+    """At most eight statements. The most serious ones come first and nothing is left out silently."""
+
+    def severity(row: Statement) -> int:
+        finding = findings[row["finding"]]
+        return _SEVERITIES.get(_clean(finding.get("severity")).upper(), 0)
+
+    head = rows[:3]
+    routes = [row for row in rows if row["kind"] in ("new path", "removed path")]
+    fixes = [row for row in rows if row["kind"] == "fix"]
+    gaps = [row for row in rows[3:] if row["kind"] == "coverage"]
+    reasons = sorted(
+        (row for row in rows if row["role"] != "action" and "finding" in row),
+        key=severity,
+        reverse=True,
+    )
+    distinct = list({row["sentence"]: row for row in reversed(reasons)}.values())[::-1]
+    room = SUMMARY_LIMIT - len(head) - len(routes) - len(fixes) - len(gaps[:1])
+    shown = distinct
+    if len(distinct) > room or len(reasons) > len(distinct):
+        total = Statement(
+            kind="exposure",
+            role="evidence",
+            sentence=f"The report lists {len(reasons)} new findings in all.",
+            pointers=["/new_findings"],
+        )
+        shown = [*distinct[: max(room - 1, 0)], total]
+    result = [*head, *routes, *shown, *fixes, *gaps[:1]]
+    # Advice about a finding is only useful next to the finding.
+    named = {row["finding"] for row in shown if "finding" in row}
+    others = [row for row in rows if row["kind"] == "policy" and row.get("finding") in named]
+    others = [*gaps[1:], *others]
+    others += [row for row in rows[3:] if "finding" not in row and row["kind"] in ("decision", "exposure")]
+    return [*result, *others][:SUMMARY_LIMIT]
+
+
+def explain(payload: dict[str, Any], style: str = "technical") -> list[Statement]:
     """Return statements in reading order, with JSON pointers into payload."""
+    if style not in ("technical", "summary"):
+        raise ValueError("Unknown explanation style")
+    summary = style == "summary"
     decision = Decision(payload["decision"])
     complete = payload["analysis_complete"]
     if not isinstance(complete, bool):
@@ -92,17 +228,23 @@ def explain(payload: dict[str, Any]) -> list[Statement]:
             raise ValueError(field)
         return values
 
-    def add(kind: str, sentence: str, *refs: str) -> None:
-        result.append(Statement(kind=kind, sentence=sentence, pointers=list(refs)))
+    def add(
+        kind: str, sentence: str, *refs: str, role: str = "evidence", finding: int | None = None
+    ) -> None:
+        row = Statement(kind=kind, sentence=sentence, pointers=list(refs), role=role)
+        if finding is not None:
+            row["finding"] = finding
+        result.append(row)
 
     if complete:
         add(
             "coverage",
             "The analysis finished within its documented coverage.",
             "/analysis_complete",
+            role="result",
         )
     else:
-        add("coverage", "The analysis is incomplete.", "/analysis_complete")
+        add("coverage", "The analysis is incomplete.", "/analysis_complete", role="uncertain")
     if decision == Decision.SAFE:
         if complete:
             add(
@@ -110,6 +252,7 @@ def explain(payload: dict[str, Any]) -> list[Statement]:
                 "SAFE TO MERGE applies only within the documented coverage.",
                 "/decision",
                 "/analysis_complete",
+                role="result",
             )
         else:
             add(
@@ -117,13 +260,92 @@ def explain(payload: dict[str, Any]) -> list[Statement]:
                 "SAFE TO MERGE applies to this change only. Other parts were not analyzed.",
                 "/decision",
                 "/analysis_complete",
+                role="result",
             )
     elif decision == Decision.REVIEW:
-        add("decision", "REVIEW REQUIRED means someone must check the change.", "/decision")
+        add(
+            "decision",
+            "REVIEW REQUIRED means someone must check the change.",
+            "/decision",
+            role="result",
+        )
     else:
-        add("decision", "The decision is BLOCK CHANGE.", "/decision")
+        add("decision", "The decision is BLOCK CHANGE.", "/decision", role="result")
 
-    result.extend(_coverage_gaps(items("coverage_diagnostics")))
+    findings = items("new_findings")
+    fix = payload.get("fix")
+    fix_ref = "/fix"
+    remediation = payload.get("remediation")
+    if fix is None and isinstance(remediation, dict):
+        fix = remediation.get("verification")
+        fix_ref = "/remediation/verification"
+    status = fix.get("status") if isinstance(fix, dict) else None
+    if not isinstance(status, str) or status not in _FIX_ACTIONS:
+        status = None
+
+    advice = {
+        Decision.BLOCK: "Keep the change on hold and check the reported issues.",
+        Decision.REVIEW: "Have a reviewer check the change.",
+        Decision.SAFE: "Check any areas outside the analysis before merging.",
+    }[decision]
+    refs = ["/decision"]
+    if status:
+        advice += " " + _FIX_ACTIONS[status]
+        refs.append(fix_ref + "/status")
+    if summary or status or "new_findings" in payload:
+        add("policy", advice, *refs, role="action")
+
+    if status and isinstance(fix, dict):
+        message = _clean(fix.get("summary"), 500)
+        sentence = f"The reported fix status is {status}."
+        if message:
+            sentence += f" The report says “{message}”"
+            if "SAFE" in message:
+                sentence += " That decision covers only the checks performed on the patch."
+        add("fix", sentence, fix_ref, role="result" if status == "verified" else "uncertain")
+
+    field = "coverage_diagnostics" if "coverage_diagnostics" in payload else "diagnostics"
+    diagnostics = items(field)
+    gaps = _coverage_gaps(diagnostics, field, summary)
+    if not any(isinstance(d, dict) and d.get("code") == "model_limitations" for d in diagnostics):
+        for i, limit in enumerate(items("limitations")):
+            if message := _clean(limit, 500):
+                gaps.append(
+                    Statement(
+                        kind="coverage",
+                        role="uncertain",
+                        pointers=[f"/limitations/{i}"],
+                        sentence="The report lists limits on what the analysis covers."
+                        if summary
+                        else f"The report notes a coverage limit: “{message}”",
+                    )
+                )
+                if summary:
+                    break
+    result.extend(gaps[:1] if summary else gaps)
+
+    for i, item in enumerate(findings):
+        if not isinstance(item, dict):
+            continue
+        ref = f"/new_findings/{i}"
+        known = _FINDINGS.get(_clean(item.get("kind")))
+        title = _clean(item.get("title"), 500)
+        detail = _clean(item.get("detail"), 500)
+        if known:
+            description, check = known
+            add("exposure", description, ref + "/kind", role="reason", finding=i)
+            if summary:
+                add("policy", check, ref + "/kind", role="action", finding=i)
+                continue
+            resource = _clean(item.get("resource"))
+            if resource and resource not in title:
+                add("exposure", f"The finding names {resource}.", ref + "/resource", finding=i)
+        if title or detail:
+            add("exposure", " ".join(filter(None, (title, detail))), ref, finding=i)
+        if known:
+            add("policy", known[1], ref + "/kind", role="action", finding=i)
+    if summary:
+        result.extend(gaps[1:])
 
     score = payload.get("score")
     if isinstance(score, dict) and all(type(score.get(k)) is int for k in ("before", "after")):
@@ -132,6 +354,7 @@ def explain(payload: dict[str, Any]) -> list[Statement]:
             f"The score was {score['before']} before and {score['after']} after.",
             "/score/before",
             "/score/after",
+            role="changed",
         )
 
     for field, kind, action in (
@@ -139,14 +362,21 @@ def explain(payload: dict[str, Any]) -> list[Statement]:
         ("removed_critical_paths", "removed path", "no longer finds this"),
     ):
         for i, path in enumerate(items(field)):
+            if isinstance(path, dict):
+                path = path.get("labels") or path.get("nodes")
             if isinstance(path, list) and len(path) >= 2:
                 names = [_clean(node) for node in path]
                 if all(names):
-                    add(
-                        kind,
-                        f"The analysis {action} critical route through {' → '.join(names)}.",
-                        f"/{field}/{i}",
-                    )
+                    sentence = f"The analysis {action} critical route through {' → '.join(names)}."
+                    if summary:
+                        sentence = (
+                            "The analysis found a new critical route."
+                            if kind == "new path"
+                            else "A previous critical route no longer appears in the analysis."
+                        )
+                    add(kind, sentence, f"/{field}/{i}", role="changed")
+                    if summary:
+                        break
 
     for i, edge in enumerate(items("edge_evidence")):
         if not isinstance(edge, dict) or edge.get("relationship") != "INGRESS_ALLOWS":
@@ -157,6 +387,14 @@ def explain(payload: dict[str, Any]) -> list[Statement]:
             continue
         cidr = _clean(meta.get("cidr"))
         if not cidr:
+            continue
+        if summary:
+            source = "the internet" if cidr in ("0.0.0.0/0", "::/0") else cidr
+            add(
+                "exposure",
+                f"A rule allows connections from {source}{_ports(meta)}.",
+                f"/edge_evidence/{i}",
+            )
             continue
         if cidr in ("0.0.0.0/0", "::/0"):
             cidr += " (any address on the internet)"
@@ -180,7 +418,18 @@ def explain(payload: dict[str, Any]) -> list[Statement]:
         for i, value in enumerate(items(field)):
             name = _clean(value)
             if name:
+                if summary:
+                    target = (
+                        "a resource from the internet"
+                        if field == "newly_exposed"
+                        else "a sensitive resource"
+                    )
+                    add("exposure", f"The analysis now shows a route to {target}.", f"/{field}/{i}")
+                    break
                 add("exposure", sentence.format(name), f"/{field}/{i}")
+
+    if summary:
+        return _short(result, findings)
 
     for i, note in enumerate(items("policy_notes")):
         if cleaned := _clean(note, 500):
@@ -196,20 +445,21 @@ def markdown(statements: list[Statement]) -> str:
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
-        self.exit(2, "Expected a result file or - and optional --format text, markdown or json.\n")
+        self.exit(2, "Expected a result file or - and optional --format and --style.\n")
 
 
 def main() -> int:
     parser = _Parser(description=__doc__)
     parser.add_argument("result", help="JSON file or - for stdin")
     parser.add_argument("--format", choices=("text", "markdown", "json"), default="text")
+    parser.add_argument("--style", choices=("technical", "summary"), default="technical")
     args = parser.parse_args()
     try:
         raw = sys.stdin.read() if args.result == "-" else Path(args.result).read_text("utf-8")
         payload = json.loads(raw)
         if not isinstance(payload, dict):
             raise ValueError
-        statements = explain(payload)
+        statements = explain(payload, args.style)
     except OSError as error:
         print(f"Cannot read result ({error.strerror}).", file=sys.stderr)
         return 2
