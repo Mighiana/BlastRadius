@@ -166,6 +166,51 @@ protected resource is reported and needs review.
 CLI JSON and the server result add `nothing_to_analyze` (boolean) and
 `new_findings` (`kind`, `severity`, `resource`, `title`).
 
+### IAM role trust
+
+`assume_role_policy` of every `aws_iam_role` (root, module and indexed) is read
+by one shared evaluator, `blastradius.security.resource_policy.evaluate_audience`.
+It gives one audience per Allow statement:
+
+| Audience | Meaning | Result |
+| --- | --- | --- |
+| public | `"*"`, `{AWS = "*"}`, or a GitHub Actions provider with no `:sub` condition that names an owner | `public_role_trust`, critical, BLOCK, and an `INTERNET → role` link (`PUBLIC_TRUST`) for root roles |
+| external | an account ID, or a root, role or user ARN in an account not known to be yours | `external_role_trust`, high, REVIEW |
+| restricted | open principal narrowed by a recognized condition; GitHub `:sub` naming an owner | `restricted_role_trust`, medium, REVIEW |
+| unknown | anything else | `TRUST_POLICY_UNRESOLVED`, REVIEW |
+| own | AWS services, a role or user in the same input, your own account | nothing |
+
+An account is yours only if it is in `trust.own_accounts` of the policy file, or
+comes from `data.aws_caller_identity.<name>.account_id` where that data block has
+no `provider` argument. A literal account ID is never assumed to be yours, also
+not in plan mode: a role that names your own account root needs review until the
+account is listed.
+
+Recognized narrowing conditions are `StringEquals`, `StringLike`, `ArnEquals`
+and `ArnLike` on `aws:PrincipalOrgID`, `aws:PrincipalAccount`,
+`aws:PrincipalArn`, `aws:SourceAccount`, `aws:SourceArn` and `kms:CallerAccount`
+with literal values. A `*` value or a wildcard account cancels the narrowing.
+Everything else gives unknown: `...IfExists`, negated operators, `Null`,
+`ForAllValues`/`ForAnyValue`, `aws:SourceIp`, MFA keys, `kms:ViaService`,
+`aws:SourceOwner`, and `sts:ExternalId` on its own. `NotPrincipal`, `NotAction`,
+partial wildcards in a principal, SAML and other OIDC providers are unknown too.
+Deny statements do not lower an Allow; `IAM_DENY_NOT_EVALUATED` is reported.
+
+Source forms: heredoc JSON, literal JSON, `jsonencode`, and
+`data.aws_iam_policy_document` with `statement`, `principals`, `condition`,
+`effect` and `actions`. `source_policy_documents`,
+`override_policy_documents`, `dynamic` blocks, `minified_json`, variables,
+locals, module outputs and functions give `TRUST_POLICY_UNRESOLVED`. A variable
+default is used only when the whole attribute is the variable. In a plan, a
+trust policy that is unknown until apply is unresolved. A role with no
+`assume_role_policy` attribute at all gets no note.
+
+An unreadable trust policy does not block a change that leaves it alone: when
+the expression and every variable, local, data block and resource it refers to
+are identical on both sides and the change adds no node, link or finding, the
+note stays visible but does not require review. This cannot be shown for plans
+or for a trust built from a module output.
+
 ### Inert (non-blocking) types
 
 These resource types have no edge in the reachability model and remain listed

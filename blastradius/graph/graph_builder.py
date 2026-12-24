@@ -32,7 +32,7 @@ from blastradius.parser.models import (
 from blastradius.parser.coverage import config_diagnostics, safe_source
 from blastradius.parser.limits import MAX_RESOURCES, InputLimitError, check_structure
 from blastradius.parser.terraform_parser import references
-from blastradius.security import exposures, rules
+from blastradius.security import exposures, resource_policy, rules
 
 # Words that should stay upper-case when we prettify Terraform names for display.
 _ACRONYMS = {"sg": "SG", "iam": "IAM", "s3": "S3", "ec2": "EC2", "db": "DB", "ssh": "SSH", "vpc": "VPC"}
@@ -107,6 +107,9 @@ _RELATIONSHIP_METADATA: Dict[Relationship, _RelationshipMetadata] = {
     Relationship.PUBLIC_ACCESS: _RelationshipMetadata(
         "exposure", "Remove public ACL/policy grants or apply effective public access controls."
     ),
+    Relationship.PUBLIC_TRUST: _RelationshipMetadata(
+        "exposure", "Name the accounts, roles or services that may assume this role instead of \"*\"."
+    ),
     Relationship.CONTAINS: _RelationshipMetadata(
         "impact", "Verify sensitivity classification and restrict access to this bucket."
     ),
@@ -136,6 +139,7 @@ def build_graph(config: ParsedConfig) -> nx.DiGraph:
     _add_role_bucket_edges(graph, roles, buckets, config.resources, index)
     _add_public_bucket_edges(graph, buckets, config.resources, index)
     _add_sensitive_data_edges(graph, buckets)
+    _add_public_trust_edges(graph, roles)
     _annotate_edges(graph)
     if graph.graph.get("edge_limit_reached"):
         graph.graph["diagnostics"].append(Diagnostic("GRAPH_TRUNCATED", f"Graph exceeded {MAX_GRAPH_EDGES} edges."))
@@ -158,7 +162,14 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
         r.module_address or r.address for r in [*config.resources, *config.exposure_resources]
         if r.type == "aws_s3_bucket" and rules.is_sensitive_bucket(r)
     )
+    known = {(d.code, d.resource, d.attribute, d.message) for d in graph.graph["diagnostics"]}
+    graph.graph["diagnostics"].extend(dict.fromkeys(
+        d for d in resource_policy.trust_diagnostics(config)
+        if (d.code, d.resource, d.attribute, d.message) not in known))
+    graph.graph["trust_sources"] = resource_policy.trust_sources(config)
     graph.graph["exposures"] = exposures.exposure_findings(config)
+    graph.graph["public_trust"] = {
+        f.subject: f.title for f in graph.graph["exposures"] if f.kind == exposures.PUBLIC_ROLE_TRUST}
     counts = Counter(r.address for r in config.resources)
     unique = [r for r in config.resources if counts[r.address] == 1]
     groups = exposures.with_standalone_ingress(
@@ -363,6 +374,18 @@ def _add_public_bucket_edges(
                     confidence="conditional" if public_access.conditional else "modeled",
                 ),
             )
+
+
+def _add_public_trust_edges(graph: nx.DiGraph, roles: List[TerraformResource]) -> None:
+    """INTERNET -> IAM_ROLE (a role that anyone may assume)."""
+    for role in roles:
+        reason = graph.graph["public_trust"].get(role.address)
+        if reason:
+            _add_edge(graph, GraphEdge(
+                source=INTERNET_ID, target=role.address, relationship=Relationship.PUBLIC_TRUST,
+                reason=reason, risk=Risk.CRITICAL, terraform_resource=role.address,
+                evidence="assume_role_policy",
+            ))
 
 
 def _add_sensitive_data_edges(graph: nx.DiGraph, buckets: List[TerraformResource]) -> None:

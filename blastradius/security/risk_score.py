@@ -43,6 +43,7 @@ PENALTIES = {
     "public_database": (15, 30, "Database with a public address"),
     "public_function": (15, 30, "Lambda URL without sign-in"),
     "admin_permissions": (20, 40, "Full administrator permissions"),
+    "public_role_trust": (40, 40, "IAM role that anyone with AWS credentials can assume"),
 }
 
 SCORE_BANDS = ((85, Risk.LOW), (65, Risk.MEDIUM), (40, Risk.HIGH))
@@ -79,7 +80,7 @@ def _count_findings(result: "AnalysisResult") -> Dict[str, int]:
             counts["admin_port"] += 1
         elif finding.kind == exposures.PUBLIC_DATABASE and finding.severity is Risk.CRITICAL:
             counts["open_database"] += 1
-        else:
+        elif finding.kind in counts:
             counts[finding.kind] += 1
     return counts
 

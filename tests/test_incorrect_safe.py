@@ -314,34 +314,36 @@ RETAG_SWAP, RETAG_EDIT = retag()
 
 CASES = [
     # --- section 1: IAM trust ---------------------------------------------
-    Case("T1", BASE, BASE.plus(role(OPEN_TRUST)), "BLOCK", True, "public_role_trust", 1, BOTH),
+    Case("T1", BASE, BASE.plus(role(OPEN_TRUST)), "BLOCK", True, "public_role_trust", 1),
     Case("T2", BASE,
          Side({"main.tf": SAFE.replace(EC2_HCL, '"Principal": { "AWS": "*" }')},
               _safe_plan(lambda v: v["aws_iam_role.app"].update(assume_role_policy=json.dumps(OPEN_TRUST)))),
-         "BLOCK", True, "public_role_trust", 1, BOTH),
-    Case("T3", BASE, BASE.plus(role(trust("*"))), "BLOCK", True, "public_role_trust", 1, BOTH),
+         "BLOCK", True, "public_role_trust", 1),
+    Case("T3", BASE, BASE.plus(role(trust("*"))), "BLOCK", True, "public_role_trust", 1),
     Case("T4", BASE, BASE.plus(role(trust({"AWS": [f"arn:aws:iam::{OTHER}:root", "*"]}))),
-         "BLOCK", True, "public_role_trust", 1, BOTH),
+         "BLOCK", True, "public_role_trust", 1),
     Case("T5", BASE,
          BASE.plus(role(trust(ANYONE, condition={"StringEquals": {"sts:ExternalId": "partner-7"}}))),
-         "REVIEW", False, "TRUST_POLICY_UNRESOLVED", 1, BOTH),
+         "REVIEW", False, "TRUST_POLICY_UNRESOLVED", 1),
     Case("T6", BASE,
          BASE.plus(role(trust(ANYONE, condition={"StringEquals": {"aws:PrincipalOrgID": "o-abcd123456"}}))),
-         "REVIEW", True, "restricted_role_trust", 1, BOTH),
-    Case("T7", BASE, BASE.plus(role(trust(ROOT_OTHER))), "REVIEW", True, "external_role_trust", 1, BOTH),
+         "REVIEW", True, "restricted_role_trust", 1),
+    Case("T7", BASE, BASE.plus(role(trust(ROOT_OTHER))), "REVIEW", True, "external_role_trust", 1),
     Case("T8", BASE,
          BASE.plus(role(trust(GITHUB, "sts:AssumeRoleWithWebIdentity", {"StringEquals": {
              "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"}}))),
-         "BLOCK", True, "public_role_trust", 1, BOTH),
+         "BLOCK", True, "public_role_trust", 1),
     Case("T9", BASE, BASE.plus(role(trust(ROOT_OTHER, key="NotPrincipal"))),
-         "REVIEW", False, "TRUST_POLICY_UNRESOLVED", 1, BOTH),
+         "REVIEW", False, "TRUST_POLICY_UNRESOLVED", 1),
     Case("T10", BASE,
          BASE.plus(role(Raw("var.trust"), unknown={"assume_role_policy": True}), hcl=VAR_TRUST),
-         "REVIEW", False, "TRUST_POLICY_UNRESOLVED", 1, BOTH),
+         "REVIEW", False, "TRUST_POLICY_UNRESOLVED", 1),
     Case("T11", BASE,
          BASE.plus(role(Raw("data.aws_iam_policy_document.open.json"),
                         plan={"assume_role_policy": json.dumps(OPEN_TRUST)}), hcl=DATA_TRUST),
-         "BLOCK", True, "public_role_trust", 1, BOTH),
+         "BLOCK", True, "public_role_trust", 1),
+    Case("T12", BASE.plus(role(OPEN_TRUST)), base(RETAG_SWAP, RETAG_EDIT).plus(role(OPEN_TRUST)),
+         "SAFE", True, "existing:public_role_trust", 1, absent=("public_role_trust",)),
     # --- section 2: KMS and SNS -------------------------------------------
     Case("K1", BASE, BASE.plus(key(access(ANYONE))), "BLOCK", True, "public_kms_policy", 2, BOTH),
     Case("K2", BASE.plus(key(access(ANYONE))),
@@ -383,7 +385,7 @@ CASES = [
 # One module case each for T, K and S (plan JSON: HCL modules are not expanded).
 IN_MODULE = {"module": "module.shared"}
 MODULE_CASES = [
-    Case("TM", BASE, BASE.plus(role(OPEN_TRUST, **IN_MODULE)), "BLOCK", False, "public_role_trust", 1, ("plan",)),
+    Case("TM", BASE, BASE.plus(role(OPEN_TRUST, **IN_MODULE)), "BLOCK", False, "public_role_trust", 1),
     Case("KM", BASE, BASE.plus(key(access(ANYONE), **IN_MODULE)), "BLOCK", False, "public_kms_policy", 2, ("plan",)),
     Case("SM", BASE, BASE.plus(topic(access(ANYONE), **IN_MODULE)), "REVIEW", False, "public_sns_policy", 2, ("plan",)),
 ]
@@ -519,7 +521,7 @@ def test_twin(case, mode, tmp_path):
 
 def test_table_is_whole():
     ids = [c.id for c in CASES]
-    expected = ([f"T{i}" for i in range(1, 12)] + [f"K{i}" for i in range(1, 5)] + ["S1", "S2"]
+    expected = ([f"T{i}" for i in range(1, 13)] + [f"K{i}" for i in range(1, 5)] + ["S1", "S2"]
                 + [f"N{i}" for i in range(1, 7)] + [f"E{i}" for i in range(1, 7)]
                 + [f"R{i}" for i in range(1, 8)])
     assert sorted(ids) == sorted(expected) and len(set(ids)) == len(ids)
@@ -540,7 +542,7 @@ E2E = {  # case id -> text every output must carry
 EXIT = {"SAFE": 0, "REVIEW": 0, "BLOCK": 1}
 WORDS = {"SAFE": "SAFE TO MERGE", "REVIEW": "REVIEW REQUIRED", "BLOCK": "BLOCK CHANGE"}
 BY_ID = {c.id: c for c in CASES}
-E2E_FIXED = {"E1"}
+E2E_FIXED = {"E1", "T1"}
 
 
 def _cli(case: Case, tmp_path: Path, fmt: str, *flags: str) -> tuple[int, str]:

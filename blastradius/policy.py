@@ -25,6 +25,7 @@ standalone administrative-ingress blocking by default.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional
@@ -65,6 +66,10 @@ class Policy:
     source: Optional[str] = None
     warnings: List[str] = field(default_factory=list)
     terraform_dir: Optional[str] = None
+    # Accounts and organizations a role trust finding may name without needing review.
+    own_accounts: tuple[str, ...] = ()
+    trusted_accounts: tuple[str, ...] = ()
+    trusted_organizations: tuple[str, ...] = ()
 
     @property
     def is_default(self) -> bool:
@@ -94,6 +99,36 @@ def _coerce_bool(value: Any, key: str, warnings: List[str], fallback: bool) -> b
     raise PolicyError(f"{key}: expected true/false, got {value!r}")
 
 
+_TRUST_KEYS = {
+    "own_accounts": re.compile(r"\d{12}"),
+    "trusted_accounts": re.compile(r"\d{12}"),
+    "trusted_organizations": re.compile(r"o-[a-z0-9]{10,32}"),
+}
+
+
+def _trust_section(section: Any) -> Dict[str, tuple[str, ...]]:
+    """`trust:` lists of 12-digit account IDs and `o-` organization IDs; nothing else."""
+    if section is None:
+        return {}
+    if not isinstance(section, dict):
+        raise PolicyError(f"'trust' must be a mapping, got {type(section).__name__}")
+    unknown = set(section) - set(_TRUST_KEYS)
+    if unknown:
+        raise PolicyError(f"Unknown trust keys: {sorted(unknown)}")
+    result = {}
+    for key, values in section.items():
+        if values is None:
+            continue
+        if not isinstance(values, list):
+            raise PolicyError(f"trust.{key} must be a list")
+        for value in values:
+            if not isinstance(value, str) or not _TRUST_KEYS[key].fullmatch(value):
+                expected = "an o- organization ID" if key == "trusted_organizations" else "a quoted 12-digit account ID"
+                raise PolicyError(f"trust.{key}: expected {expected}, got {value!r}")
+        result[key] = tuple(dict.fromkeys(values))
+    return result
+
+
 def load_policy_data(data: Any, source: Optional[str] = None) -> Policy:
     """Build a `Policy` from an already-parsed mapping."""
     if data is None:
@@ -102,7 +137,7 @@ def load_policy_data(data: Any, source: Optional[str] = None) -> Policy:
         raise PolicyError(f"Policy must be a mapping, got {type(data).__name__}")
 
     warnings: List[str] = []
-    unknown = set(data) - {"version", "gate", "allowed", "thresholds", "terraform_dir"}
+    unknown = set(data) - {"version", "gate", "allowed", "thresholds", "terraform_dir", "trust"}
     if unknown:
         raise PolicyError(f"Unknown policy keys: {sorted(unknown)}")
 
@@ -135,6 +170,7 @@ def load_policy_data(data: Any, source: Optional[str] = None) -> Policy:
     defaults = DEFAULTS["gate"]
     return Policy(
         terraform_dir=terraform_dir,
+        **_trust_section(data.get("trust")),
         block_new_critical_paths=_coerce_bool(
             gate.get("block_new_critical_paths", defaults["block_new_critical_paths"]),
             "block_new_critical_paths",

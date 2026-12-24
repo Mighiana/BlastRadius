@@ -170,6 +170,12 @@ def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
             continue
         for attribute, value in mask.items():
             if attribute in _unknown_attributes(resource_type) and _has_unknown(value):
+                if attribute == "assume_role_policy":
+                    findings.append(Diagnostic(
+                        "TRUST_POLICY_UNRESOLVED",
+                        "Who can assume this role could not be decided: the trust policy is not known until apply.",
+                        resource=address, attribute=attribute, source_file=source))
+                    continue
                 findings.append(Diagnostic("UNKNOWN_PLAN_VALUE", "Plan contains an unknown security-relevant value.",
                                            resource=address, attribute=attribute, source_file=source))
     return findings

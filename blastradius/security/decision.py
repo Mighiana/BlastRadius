@@ -23,7 +23,9 @@ from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.parser.models import Risk, NodeType, TerraformResource
 from blastradius.policy import Policy
-from blastradius.security.exposures import PUBLIC_ADMIN_PORT, ExposureFinding
+from blastradius.security.exposures import (
+    PARTY_KINDS, PUBLIC_ADMIN_PORT, PUBLIC_DATABASE, PUBLIC_ROLE_TRUST, ExposureFinding,
+)
 from blastradius.security.rules import public_ingress_findings
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -186,14 +188,25 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
 
     policy = policy or Policy()
     notes = list(policy.warnings)
+    # Parties the policy lists as trusted: the finding stays, only the gate changes.
+    trusted = {*policy.own_accounts, *policy.trusted_accounts, *policy.trusted_organizations}
+    accepted = [f for f in findings if f.kind in PARTY_KINDS and f.parties and set(f.parties) <= trusted]
+    notes.extend(f"Trusted by policy, not gated: {f.title}" for f in accepted)
+    findings = [f for f in findings if f not in accepted]
     violations = []
     if new_critical and policy.block_new_critical_paths:
         violations.append("New critical attack paths are prohibited")
     if new_sensitive and policy.block_new_sensitive_exposure:
         violations.append("New sensitive resource exposure is prohibited")
-    open_databases = any(f.severity is Risk.CRITICAL for f in diff.new_findings)
-    if open_databases and policy.block_new_sensitive_exposure:
-        violations.append("Opening a database to the internet is prohibited")
+    critical = [f for f in diff.new_findings if f.severity is Risk.CRITICAL]
+    open_databases = bool(critical)
+    if critical and policy.block_new_sensitive_exposure:
+        if any(f.kind == PUBLIC_DATABASE for f in critical):
+            violations.append("Opening a database to the internet is prohibited")
+        if any(f.kind == PUBLIC_ROLE_TRUST for f in critical):
+            violations.append("Letting anyone assume an IAM role is prohibited")
+        if any(f.kind not in (PUBLIC_DATABASE, PUBLIC_ROLE_TRUST) for f in critical):
+            violations.append("New critical exposure is prohibited")
 
     def ingress_facts(result):
         facts = set()

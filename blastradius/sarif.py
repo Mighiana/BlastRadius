@@ -32,6 +32,8 @@ RULES = [
 
 
 def recommendation(edges):
+    if any(e.relationship == Relationship.PUBLIC_TRUST for e in edges):
+        return "Name the accounts, roles or services that may assume the role instead of a wildcard principal."
     if any(e.relationship == Relationship.PUBLIC_ACCESS for e in edges):
         return "Remove public bucket access and review bucket ACLs and policy."
     if any(e.relationship == Relationship.CAN_ACCESS for e in edges):

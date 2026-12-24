@@ -12,7 +12,7 @@ from blastradius.parser.values import as_list, broad_public_ranges, evaluate_pol
 SECURITY_ATTRIBUTES = {
     "aws_security_group": ("ingress",),
     "aws_instance": ("vpc_security_group_ids", "security_groups", "iam_instance_profile"),
-    "aws_iam_role": ("permissions_boundary", "inline_policy", "managed_policy_arns"),
+    "aws_iam_role": ("permissions_boundary", "inline_policy", "managed_policy_arns", "assume_role_policy"),
     "aws_iam_instance_profile": ("role",),
     "aws_iam_role_policy": ("role", "policy"),
     "aws_iam_policy": ("policy",),
@@ -309,6 +309,8 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
             if name not in resource.attributes:
                 continue
             value = resource.attributes[name]
+            if name == "assume_role_policy":
+                continue  # read by security.resource_policy
             if name == "policy":
                 findings.extend(policy_diagnostics(resource, value))
             else:

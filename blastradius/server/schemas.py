@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import re
 import string
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, field_validator, model_validator
 
 
 def email_identity(value: str) -> str | None:
@@ -109,11 +109,23 @@ class ThresholdRules(StrictModel):
     minimum_security_score: int | None = Field(default=None, ge=0, le=100)
 
 
+AccountId = Annotated[str, StringConstraints(pattern=r"^\d{12}$")]
+OrganizationId = Annotated[str, StringConstraints(pattern=r"^o-[a-z0-9]{10,32}$")]
+
+
+class TrustRules(StrictModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    own_accounts: list[AccountId] = Field(default_factory=list, max_length=200)
+    trusted_accounts: list[AccountId] = Field(default_factory=list, max_length=200)
+    trusted_organizations: list[OrganizationId] = Field(default_factory=list, max_length=200)
+
+
 class PolicyInput(StrictModel):
     version: Literal[1] = 1
     gate: GateRules = Field(default_factory=GateRules)
     allowed: AllowedRules = Field(default_factory=AllowedRules)
     thresholds: ThresholdRules = Field(default_factory=ThresholdRules)
+    trust: TrustRules = Field(default_factory=TrustRules)
 
 
 class EnterpriseLimits(StrictModel):

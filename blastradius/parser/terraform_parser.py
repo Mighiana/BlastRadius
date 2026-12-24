@@ -9,6 +9,7 @@ about HCL again.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any, Iterable, List, Union
@@ -165,6 +166,7 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
     documents: list[tuple[Path, dict]] = []
     inventory: dict[str, str] = {}
     moved: dict[str, str] = {}
+    definitions: dict[str, str] = {}
     total_bytes = 0
     resource_count = 0
     for file_count, file_path in enumerate(files, 1):
@@ -185,6 +187,7 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
         documents.append((file_path, document))
     defaults = variable_defaults([document for _, document in documents])
     for file_path, document in documents:
+        _record_definitions(document, definitions)
         if document.get("module"):
             diagnostics.append(Diagnostic("UNEXPANDED_MODULE", "HCL modules are not downloaded or expanded.",
                                           source_file=file_path.name))
@@ -219,12 +222,12 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
                     assumed.update({(resource.address, name): names for name, names in used.items()})
         for block in document.get("data", []):
             for raw_type, bodies in block.items():
-                if _unquote(raw_type) != "aws_iam_policy_document":
+                if _unquote(raw_type) not in ("aws_iam_policy_document", "aws_caller_identity"):
                     continue
                 for raw_name, body in bodies.items():
                     filled, _ = apply_defaults(body, defaults)
                     exposure_resources.append(TerraformResource(
-                        type="data.aws_iam_policy_document", name=_unquote(raw_name),
+                        type=f"data.{_unquote(raw_type)}", name=_unquote(raw_name),
                         attributes=_normalize(filled), source_file=file_path.name,
                     ))
     # Deterministic ordering keeps graphs and screenshots stable across runs.
@@ -232,9 +235,29 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
     config = ParsedConfig(resources=resources, source_dir=source_dir,
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, assumed_defaults=assumed,
-                          inventory=inventory, moved=moved)
+                          inventory=inventory, moved=moved, definitions=definitions)
     config.diagnostics = config_diagnostics(config)
     return config
+
+
+def _record_definitions(document: dict, definitions: dict[str, str]) -> None:
+    """Raw text of each named block; a name defined twice has no single definition."""
+    def record(name: str, body: object) -> None:
+        text = json.dumps(body, sort_keys=True, default=str)
+        definitions[name] = text if name not in definitions else definitions[name] + "\n" + text
+
+    for block in document.get("variable", []):
+        for name, body in block.items():
+            record(f"var.{_unquote(name)}", body)
+    for block in document.get("locals", []):
+        for name, body in block.items():
+            if not name.startswith("__"):
+                record(f"local.{_unquote(name)}", body)
+    for kind, prefix in (("data", "data."), ("resource", "")):
+        for block in document.get(kind, []):
+            for raw_type, bodies in block.items():
+                for name, body in bodies.items():
+                    record(f"{prefix}{_unquote(raw_type)}.{_unquote(name)}", body)
 
 
 _ADDRESS = re.compile(r"^\$\{([A-Za-z_][\w-]*\.[A-Za-z_][\w-]*)\}$")

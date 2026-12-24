@@ -1,0 +1,498 @@
+"""Who may assume an IAM role: the shared audience evaluator and the trust findings."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from blastradius import cli
+from blastradius.graph.attack_paths import analyze
+from blastradius.graph.diff_engine import compare
+from blastradius.graph.graph_builder import build_graph, edge_of
+from blastradius.parser.models import INTERNET_ID, Relationship
+from blastradius.parser.plan_parser import parse_plan_file
+from blastradius.parser.terraform_parser import parse_directory
+from blastradius.policy import PolicyError, load_policy_data
+from blastradius.security.decision import Decision, decide
+from blastradius.security.resource_policy import (
+    OWN_ACCOUNT, TRUST_ACTIONS, Audience, evaluate_audience, widest,
+)
+
+OWN, OTHER, THIRD = "123456789012", "111122223333", "444455556666"
+ORG = "o-abcdef1234"
+GITHUB = f"arn:aws:iam::{OWN}:oidc-provider/token.actions.githubusercontent.com"
+SUB = "token.actions.githubusercontent.com:sub"
+VPC = 'resource "aws_vpc" "main" {\n  cidr_block = "10.0.0.0/16"\n}\n'
+
+
+def allow(principal, action="sts:AssumeRole", condition=None, **more) -> dict:
+    statement = {"Effect": "Allow", "Principal": principal, "Action": action, **more}
+    if condition:
+        statement["Condition"] = condition
+    return statement
+
+
+def audience(*statements, own=()) -> list[Audience]:
+    return [a.audience for a in evaluate_audience({"Statement": list(statements)}, TRUST_ACTIONS, own)]
+
+
+def one(statement, own=()) -> Audience:
+    (result,) = audience(statement, own=own)
+    return result
+
+
+# --- the evaluator ----------------------------------------------------------
+
+@pytest.mark.parametrize("principal, expected", [
+    ("*", Audience.PUBLIC),
+    ({"AWS": "*"}, Audience.PUBLIC),
+    ({"AWS": [f"arn:aws:iam::{OWN}:root", "*"]}, Audience.PUBLIC),
+    ({"Service": "ec2.amazonaws.com"}, Audience.OWN),
+    ({"Service": ["ec2.amazonaws.com", "lambda.amazonaws.com"]}, Audience.OWN),
+    ({"AWS": OTHER}, Audience.EXTERNAL),
+    ({"AWS": f"arn:aws:iam::{OTHER}:root"}, Audience.EXTERNAL),
+    ({"AWS": f"arn:aws:iam::{OTHER}:role/deploy"}, Audience.EXTERNAL),
+    ({"AWS": f"arn:aws:iam::{OTHER}:user/alice"}, Audience.EXTERNAL),
+    ({"AWS": f"arn:aws:iam::{OTHER}:role/*"}, Audience.UNKNOWN),
+    ({"AWS": "arn:aws:iam::*:root"}, Audience.UNKNOWN),
+    ({"AWS": "${var.partner}"}, Audience.UNKNOWN),
+    ({"AWS": "${aws_iam_role.elsewhere.arn}"}, Audience.UNKNOWN),
+    ({"AWS": []}, Audience.UNKNOWN),
+    ({"CanonicalUser": "abc"}, Audience.UNKNOWN),
+    ({"Federated": "cognito-identity.amazonaws.com"}, Audience.UNKNOWN),
+    ({"Federated": f"arn:aws:iam::{OWN}:saml-provider/corp"}, Audience.UNKNOWN),
+    (None, Audience.UNKNOWN),
+    ("everyone", Audience.UNKNOWN),
+    ({}, Audience.UNKNOWN),
+])
+def test_principals(principal, expected):
+    statement = allow(principal)
+    if principal is None:
+        del statement["Principal"]
+    assert one(statement) is expected
+
+
+def test_a_literal_account_is_own_only_when_listed():
+    root = allow({"AWS": f"arn:aws:iam::{OWN}:root"})
+    assert one(root) is Audience.EXTERNAL
+    assert one(root, own=[OWN]) is Audience.OWN
+    assert one(allow({"AWS": OWN_ACCOUNT})) is Audience.OWN
+    assert one(allow({"AWS": f"arn:aws:iam::{OWN_ACCOUNT}:root"})) is Audience.OWN
+
+
+def test_a_role_in_the_same_input_is_own():
+    statement = allow({"AWS": "${aws_iam_role.app.arn}"})
+    (result,) = evaluate_audience({"Statement": [statement]}, TRUST_ACTIONS, (), ["aws_iam_role.app"])
+    assert result.audience is Audience.OWN
+
+
+def test_actions():
+    assert one(allow("*", action="s3:GetObject")) is Audience.NONE
+    assert one(allow("*", action="STS:assumerole")) is Audience.PUBLIC
+    assert one(allow("*", action="sts:*")) is Audience.PUBLIC
+    assert one(allow("*", action="*")) is Audience.PUBLIC
+    assert one(allow("*", action=["s3:GetObject", "sts:AssumeRoleWithWebIdentity"])) is Audience.PUBLIC
+    not_action = allow("*")
+    not_action["NotAction"] = not_action.pop("Action")
+    assert one(not_action) is Audience.UNKNOWN
+    assert one({"Effect": "Allow", "NotPrincipal": {"AWS": OTHER}, "Action": "sts:AssumeRole"}) is Audience.UNKNOWN
+
+
+def test_one_entry_per_allow_statement_and_deny_changes_nothing():
+    statements = [allow("*"), allow({"AWS": OTHER}), allow({"Service": "ec2.amazonaws.com"}),
+                  {"Effect": "Deny", "Principal": "*", "Action": "sts:AssumeRole"}]
+    assert audience(*statements) == [Audience.PUBLIC, Audience.EXTERNAL, Audience.OWN]
+    assert audience({"Effect": "Maybe"}, "text") == [Audience.UNKNOWN, Audience.UNKNOWN]
+    assert evaluate_audience(None, TRUST_ACTIONS, ()) == []
+
+
+def test_order_of_audiences():
+    order = [Audience.PUBLIC, Audience.UNKNOWN, Audience.EXTERNAL, Audience.RESTRICTED, Audience.OWN, Audience.NONE]
+    for index, wider in enumerate(order):
+        for narrower in order[index:]:
+            assert widest([narrower, wider]) is wider
+    assert widest([]) is Audience.NONE
+
+
+@pytest.mark.parametrize("condition, expected", [
+    ({"StringEquals": {"aws:PrincipalOrgID": ORG}}, Audience.RESTRICTED),
+    ({"StringLike": {"aws:PrincipalOrgID": [ORG, "o-zzzzzzzzzz"]}}, Audience.RESTRICTED),
+    ({"StringEquals": {"aws:PrincipalAccount": OTHER}}, Audience.RESTRICTED),
+    ({"StringEquals": {"aws:PrincipalAccount": [OWN, OTHER]}}, Audience.RESTRICTED),
+    ({"ArnLike": {"aws:PrincipalArn": f"arn:aws:iam::{OTHER}:role/*"}}, Audience.RESTRICTED),
+    ({"ArnEquals": {"aws:SourceArn": f"arn:aws:sns:eu-west-1:{OTHER}:topic"}}, Audience.RESTRICTED),
+    ({"StringEquals": {"aws:SourceAccount": OTHER}}, Audience.RESTRICTED),
+    ({"StringEquals": {"kms:CallerAccount": OTHER}}, Audience.RESTRICTED),
+    ({"StringEquals": {"aws:PrincipalAccount": OWN_ACCOUNT}}, Audience.OWN),
+    ({"StringEquals": {"aws:PrincipalOrgID": "*"}}, Audience.PUBLIC),
+    ({"StringLike": {"aws:PrincipalAccount": "*"}}, Audience.PUBLIC),
+    ({"ArnLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/deploy"}}, Audience.PUBLIC),
+    ({"ArnLike": {"aws:PrincipalArn": "*"}}, Audience.PUBLIC),
+    ({"StringEquals": {"aws:PrincipalAccount": [OTHER, "*"]}}, Audience.PUBLIC),
+    ({"StringEquals": {"sts:ExternalId": "secret"}}, Audience.UNKNOWN),
+    ({"StringEqualsIfExists": {"aws:PrincipalOrgID": ORG}}, Audience.UNKNOWN),
+    ({"StringNotEquals": {"aws:PrincipalAccount": OTHER}}, Audience.UNKNOWN),
+    ({"Null": {"aws:PrincipalOrgID": "false"}}, Audience.UNKNOWN),
+    ({"ForAnyValue:StringEquals": {"aws:PrincipalOrgID": ORG}}, Audience.UNKNOWN),
+    ({"ForAllValues:StringLike": {"aws:PrincipalOrgPaths": f"{ORG}/*"}}, Audience.UNKNOWN),
+    ({"IpAddress": {"aws:SourceIp": "203.0.113.0/24"}}, Audience.UNKNOWN),
+    ({"Bool": {"aws:MultiFactorAuthPresent": "true"}}, Audience.UNKNOWN),
+    ({"StringEquals": {"kms:ViaService": "s3.eu-west-1.amazonaws.com"}}, Audience.UNKNOWN),
+    ({"StringEquals": {"aws:SourceOwner": OTHER}}, Audience.UNKNOWN),
+    ({"StringEquals": {"aws:PrincipalOrgID": "my-org"}}, Audience.UNKNOWN),
+    ({"StringEquals": {"aws:PrincipalAccount": "${var.account}"}}, Audience.UNKNOWN),
+    ({"StringEquals": {"aws:PrincipalOrgID": ORG}, "StringEquals2": {"x": "y"}}, Audience.UNKNOWN),
+    ({"StringEquals": {"aws:PrincipalOrgID": []}}, Audience.UNKNOWN),
+    ({"StringEquals": "aws:PrincipalOrgID"}, Audience.UNKNOWN),
+    ("text", Audience.UNKNOWN),
+])
+def test_conditions_on_an_open_principal(condition, expected):
+    assert one(allow("*", condition=condition)) is expected
+
+
+def test_conditions_never_turn_a_named_account_into_own():
+    condition = {"StringEquals": {"aws:PrincipalAccount": OWN_ACCOUNT}}
+    assert one(allow({"AWS": OTHER}, condition=condition)) is Audience.EXTERNAL
+    assert one(allow("*", condition={"StringEquals": {"aws:PrincipalAccount": OWN}}), own=[OWN]) is Audience.OWN
+    assert one(allow("*", condition={"StringEquals": {"aws:PrincipalAccount": OWN}})) is Audience.RESTRICTED
+
+
+def test_parties_and_bounded_reason():
+    (result,) = evaluate_audience({"Statement": [allow("*", condition={
+        "StringEquals": {"aws:PrincipalOrgID": ORG, "aws:PrincipalAccount": [OTHER, OWN]}})]}, TRUST_ACTIONS, [OWN])
+    assert result.audience is Audience.RESTRICTED and set(result.parties) == {ORG, OTHER}
+    (result,) = evaluate_audience({"Statement": [allow({"AWS": "x" * 5000})]}, TRUST_ACTIONS, ())
+    assert len(result.reason) < 100 and all(len(p) <= 120 for p in result.principals)
+
+
+@pytest.mark.parametrize("condition, expected", [
+    (None, Audience.PUBLIC),
+    ({"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"}}, Audience.PUBLIC),
+    ({"StringLike": {SUB: "*"}}, Audience.PUBLIC),
+    ({"StringLike": {SUB: "repo:*"}}, Audience.PUBLIC),
+    ({"StringLike": {SUB: ["repo:acme/app:*", "repo:*"]}}, Audience.PUBLIC),
+    ({"StringLike": {SUB: "repo:acme/*"}}, Audience.RESTRICTED),
+    ({"StringEquals": {SUB: "repo:acme/app:ref:refs/heads/main"}}, Audience.RESTRICTED),
+    ({"StringLike": {SUB: "repo:ac*/app:*"}}, Audience.UNKNOWN),
+    ({"StringLike": {SUB: "repo:*/app:*"}}, Audience.UNKNOWN),
+    ({"StringLike": {SUB: "organization:acme"}}, Audience.UNKNOWN),
+    ({"StringNotLike": {SUB: "repo:evil/*"}}, Audience.UNKNOWN),
+    ({"StringLike": {SUB: "repo:acme/*"}, "IpAddress": {"aws:SourceIp": "1.2.3.4/32"}}, Audience.UNKNOWN),
+])
+def test_github_actions(condition, expected):
+    statement = allow({"Federated": GITHUB}, "sts:AssumeRoleWithWebIdentity", condition)
+    assert one(statement) is expected
+
+
+OPEN_JSON = json.dumps({"Statement": [allow({"AWS": "*"})]})
+EC2_JSON = json.dumps({"Statement": [allow({"Service": "ec2.amazonaws.com"})]})
+
+
+# --- Terraform source forms -------------------------------------------------
+
+def role_block(expression: str, name: str = "x") -> str:
+    return f'resource "aws_iam_role" "{name}" {{\n  name = "{name}"\n  assume_role_policy = {expression}\n}}\n'
+
+
+def encoded(principal: str, extra: str = "") -> str:
+    return ('jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", '
+            f'Principal = {principal}, Action = "sts:AssumeRole"{extra} }}] }})')
+
+
+def document(body: str, name: str = "t") -> str:
+    return f'data "aws_iam_policy_document" "{name}" {{\n{body}\n}}\n'
+
+
+def statement(principals: str, more: str = "") -> str:
+    return f'  statement {{\n    actions = ["sts:AssumeRole"]\n    {principals}\n    {more}\n  }}'
+
+
+DATA = "data.aws_iam_policy_document.t.json"
+ANY = 'principals {\n      type = "*"\n      identifiers = ["*"]\n    }'
+ANY_AWS = 'principals {\n      type = "AWS"\n      identifiers = ["*"]\n    }'
+SERVICE = 'principals {\n      type = "Service"\n      identifiers = ["ec2.amazonaws.com"]\n    }'
+CALLER = 'data "aws_caller_identity" "me" {}\n'
+OPEN = encoded('{ AWS = "*" }')
+EC2 = encoded('{ Service = "ec2.amazonaws.com" }')
+
+
+def _config(tmp_path, text: str, name: str = "c"):
+    directory = tmp_path / name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.tf").write_text(text, encoding="utf-8")
+    return parse_directory(directory)
+
+
+def _result(tmp_path, text: str, name: str = "c"):
+    return analyze(build_graph(_config(tmp_path, text, name)))
+
+
+def _diff(tmp_path, before: str, after: str):
+    return compare(_result(tmp_path, before, "before"), _result(tmp_path, after, "after"))
+
+
+def _kinds(result) -> list[str]:
+    return sorted(f.kind for f in result.graph.graph["exposures"] if "role_trust" in f.kind)
+
+
+def _codes(result) -> list[str]:
+    return sorted({d.code for d in result.diagnostics if d.blocks_analysis})
+
+
+HEREDOC = '<<EOF\n{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"sts:AssumeRole"}]}\nEOF'
+LITERAL = json.dumps(json.dumps({"Statement": [{"Effect": "Allow", "Principal": {"AWS": "*"},
+                                                "Action": "sts:AssumeRole"}]}))
+
+
+@pytest.mark.parametrize("text, kinds, codes", [
+    (role_block(HEREDOC), ["public_role_trust"], []),
+    (role_block(LITERAL), ["public_role_trust"], []),
+    (role_block(OPEN), ["public_role_trust"], []),
+    (role_block(DATA) + document(statement(ANY)), ["public_role_trust"], []),
+    (role_block(DATA) + document(statement(ANY_AWS)), ["public_role_trust"], []),
+    (role_block(DATA) + document(statement(SERVICE)), [], []),
+    (role_block(DATA) + document(statement(ANY, 'effect = "Deny"') + "\n" + statement(SERVICE)), [],
+     ["IAM_DENY_NOT_EVALUATED"]),
+    (role_block(DATA) + document(statement(ANY, 'condition {\n      test = "StringEquals"\n      '
+                                                'variable = "aws:PrincipalOrgID"\n      values = ["%s"]\n    }' % ORG)),
+     ["restricted_role_trust"], []),
+    (role_block(DATA) + document(statement(
+        'principals {\n      type = "AWS"\n      identifiers = ["arn:aws:iam::%s:root"]\n    }' % OTHER)),
+     ["external_role_trust"], []),
+    (role_block(DATA) + CALLER + document(statement(
+        'principals {\n      type = "AWS"\n      identifiers = [data.aws_caller_identity.me.account_id]\n    }')),
+     [], []),
+    (role_block(DATA) + document(statement(SERVICE) + '\n  source_policy_documents = [data.x.y.json]'), [],
+     ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block(DATA) + document(statement(SERVICE) + '\n  override_policy_documents = ["{}"]'), [],
+     ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block(DATA) + document('  dynamic "statement" {\n    for_each = var.x\n    content {\n'
+                                 '      actions = ["sts:AssumeRole"]\n    }\n  }'), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block(DATA) + document(statement(
+        'principals {\n      type = "AWS"\n      identifiers = var.partners\n    }')), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block(DATA) + document(statement(SERVICE, "not_actions = [\"sts:TagSession\"]").replace(
+        'actions = ["sts:AssumeRole"]\n', "")), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block(DATA), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block("data.aws_iam_policy_document.t.minified_json") + document(statement(SERVICE)), [],
+     ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block("var.trust"), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block("local.trust") + f"locals {{\n  trust = {OPEN}\n}}\n", [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block("module.trust.json"), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block('file("trust.json")'), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block('templatefile("trust.json", {})'), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block('jsonencode({ Statement = [] })'), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block('"not json"'), [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block(encoded('{ AWS = "arn:aws:iam::${data.aws_caller_identity.me.account_id}:root" }')) + CALLER, [], []),
+    (role_block(encoded("{ AWS = data.aws_caller_identity.me.account_id }")) + CALLER, [], []),
+    (role_block(encoded('{ AWS = "arn:aws:iam::${data.aws_caller_identity.me.account_id}:root" }'))
+     + 'data "aws_caller_identity" "me" {\n  provider = aws.other\n}\n', [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block(encoded('{ AWS = "arn:aws:iam::${data.aws_caller_identity.me.account_id}:root" }')), [],
+     ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block(encoded("{ AWS = aws_iam_role.other.arn }")) + role_block(EC2, "other"), [], []),
+    (role_block(encoded("{ AWS = aws_iam_role.missing.arn }")), [], ["TRUST_POLICY_UNRESOLVED"]),
+], ids=[f"form{i}" for i in range(30)])
+def test_source_forms(tmp_path, text, kinds, codes):
+    result = _result(tmp_path, text)
+    assert (_kinds(result), _codes(result)) == (kinds, codes)
+
+
+def test_a_dangerous_variable_default_counts_and_a_safe_one_stays_an_assumption(tmp_path):
+    variable = 'variable "trust" {\n  default = %s\n}\n'
+    text = role_block("var.trust")
+    assert _kinds(_result(tmp_path, text + variable % LITERAL, "open")) == ["public_role_trust"]
+    safe = _result(tmp_path, text + variable % json.dumps(EC2_JSON), "safe")
+    assert _kinds(safe) == [] and "VARIABLE_DEFAULT_ASSUMED" in {d.code for d in safe.diagnostics}
+    # Inside jsonencode a variable is not filled in: the trust stays unreadable.
+    inside = _result(tmp_path, role_block(encoded("{ AWS = var.who }")) + 'variable "who" {\n  default = "*"\n}\n', "in")
+    assert _codes(inside) == ["TRUST_POLICY_UNRESOLVED"]
+
+
+# --- findings, gate and graph -----------------------------------------------
+
+def test_public_trust_blocks_with_its_own_headline_and_a_graph_link(tmp_path):
+    diff = _diff(tmp_path, VPC + role_block(EC2), VPC + role_block(OPEN))
+    decision = decide(diff)
+    assert decision.decision is Decision.BLOCK
+    text = " ".join([decision.headline, *(str(r) for r in decision.reasons)])
+    assert "anyone with AWS credentials" in text and "database" not in text.lower()
+    edge = edge_of(diff.after.graph, INTERNET_ID, "aws_iam_role.x")
+    assert edge.relationship is Relationship.PUBLIC_TRUST
+    assert [(e.source, e.target) for e in diff.new_edges] == [(INTERNET_ID, "aws_iam_role.x")]
+    assert diff.after.score <= 60
+
+
+def test_public_trust_reaches_what_the_role_can_read(tmp_path):
+    bucket = ('resource "aws_s3_bucket" "data" {\n  bucket = "data"\n  tags = { Sensitive = "true" }\n}\n'
+              'resource "aws_iam_role_policy" "read" {\n  role = aws_iam_role.x.id\n  policy = jsonencode({ '
+              'Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "s3:GetObject", '
+              'Resource = "${aws_s3_bucket.data.arn}/*" }] })\n}\n')
+    diff = _diff(tmp_path, bucket + role_block(EC2), bucket + role_block(OPEN))
+    assert [p.nodes[:2] for p in diff.new_attack_paths] == [[INTERNET_ID, "aws_iam_role.x"]]
+    assert decide(diff).decision is Decision.BLOCK
+
+
+@pytest.mark.parametrize("expression, kind", [
+    (encoded('{ AWS = "arn:aws:iam::%s:root" }' % OTHER), "external_role_trust"),
+    (encoded('{ AWS = "*" }', ', Condition = { StringEquals = { "aws:PrincipalOrgID" = "%s" } }' % ORG),
+     "restricted_role_trust"),
+], ids=["external", "restricted"])
+def test_external_and_restricted_need_review_until_the_policy_trusts_them(tmp_path, expression, kind):
+    diff = _diff(tmp_path, VPC + role_block(EC2), VPC + role_block(expression))
+    assert [f.kind for f in diff.new_findings] == [kind]
+    assert decide(diff).decision is Decision.REVIEW
+    other = load_policy_data({"trust": {"trusted_accounts": [THIRD], "trusted_organizations": ["o-zzzzzzzzzz"]}})
+    assert decide(diff, other).decision is Decision.REVIEW
+    trusted = load_policy_data({"trust": {"trusted_accounts": [OTHER], "trusted_organizations": [ORG]}})
+    decision = decide(diff, trusted)
+    assert decision.decision is Decision.SAFE
+    assert [f.kind for f in diff.new_findings] == [kind]
+    assert any("Trusted by policy" in note for note in decision.policy_notes)
+
+
+def test_own_accounts_in_the_policy_also_stop_the_review(tmp_path):
+    diff = _diff(tmp_path, VPC + role_block(EC2),
+                 VPC + role_block(encoded('{ AWS = "arn:aws:iam::%s:root" }' % OWN)))
+    assert decide(diff).decision is Decision.REVIEW
+    assert decide(diff, load_policy_data({"trust": {"own_accounts": [OWN]}})).decision is Decision.SAFE
+
+
+def test_trusted_entries_never_change_public_or_unknown(tmp_path):
+    everything = load_policy_data({"trust": {"own_accounts": [OWN], "trusted_accounts": [OTHER],
+                                             "trusted_organizations": [ORG]}})
+    public = _diff(tmp_path, VPC + role_block(EC2), VPC + role_block(OPEN))
+    assert decide(public, everything).decision is Decision.BLOCK
+    unknown = _diff(tmp_path, VPC + role_block(EC2), VPC + role_block(encoded(
+        '{ AWS = "*" }', ', Condition = { StringEquals = { "sts:ExternalId" = "x" } }')))
+    assert decide(unknown, everything).decision is Decision.REVIEW
+
+
+def test_two_accounts_need_both_trusted(tmp_path):
+    expression = encoded('{ AWS = ["arn:aws:iam::%s:root", "arn:aws:iam::%s:root"] }' % (OTHER, THIRD))
+    diff = _diff(tmp_path, VPC + role_block(EC2), VPC + role_block(expression))
+    assert len(diff.new_findings) == 2
+    assert decide(diff, load_policy_data({"trust": {"trusted_accounts": [OTHER]}})).decision is Decision.REVIEW
+    both = load_policy_data({"trust": {"trusted_accounts": [OTHER, THIRD]}})
+    assert decide(diff, both).decision is Decision.SAFE
+
+
+def test_existing_public_trust_is_shown_but_does_not_block_another_edit(tmp_path):
+    before = VPC + role_block(OPEN)
+    diff = _diff(tmp_path, before, before.replace("10.0.0.0/16", "10.1.0.0/16"))
+    assert not diff.new_findings and decide(diff).decision is Decision.SAFE
+    assert _kinds(diff.after) == ["public_role_trust"]
+
+
+# --- avoiding new noise (1.5) -----------------------------------------------
+
+UNREADABLE = role_block("var.trust") + 'variable "trust" {\n  type = string\n}\n'
+
+
+def test_an_untouched_unreadable_trust_does_not_block_another_edit(tmp_path):
+    diff = _diff(tmp_path, VPC + UNREADABLE, VPC.replace("10.0.0.0/16", "10.1.0.0/16") + UNREADABLE)
+    assert decide(diff).decision is Decision.SAFE and diff.complete
+    assert "TRUST_POLICY_UNRESOLVED" in {d.code for d in diff.after.diagnostics}
+
+
+@pytest.mark.parametrize("after", [
+    VPC + UNREADABLE.replace("type = string", 'type = string\n  default = "x"'),
+    VPC + role_block("local.trust") + 'locals {\n  trust = "a"\n}\n',
+    VPC + UNREADABLE + role_block(EC2, "new"),
+    VPC + UNREADABLE + role_block("var.trust", "second"),
+], ids=["variable-changed", "expression-changed", "new-node", "new-unreadable-role"])
+def test_a_touched_unreadable_trust_needs_review(tmp_path, after):
+    diff = _diff(tmp_path, VPC + UNREADABLE, after)
+    assert decide(diff).decision is Decision.REVIEW
+
+
+def test_a_changed_definition_behind_a_chain_needs_review(tmp_path):
+    def text(value: str) -> str:
+        return VPC + role_block("local.trust") + f'locals {{\n  trust = local.inner\n  inner = "{value}"\n}}\n'
+    assert decide(_diff(tmp_path, text("a"), text("a"))).decision is Decision.SAFE
+    assert decide(_diff(tmp_path, text("a"), text("b"))).decision is Decision.REVIEW
+
+
+def test_a_trust_built_from_a_module_output_always_needs_review(tmp_path):
+    text = VPC + role_block("module.trust.json")
+    assert decide(_diff(tmp_path, text, text)).decision is Decision.REVIEW
+
+
+# --- plans ------------------------------------------------------------------
+
+def _plan(tmp_path, resources: list[dict], name: str = "plan.json"):
+    changes = [{
+        "address": r["address"], "mode": "managed", "type": "aws_iam_role", "name": r.get("name", "x"),
+        **({"module_address": r["module"]} if r.get("module") else {}),
+        **({"index": r["index"]} if "index" in r else {}),
+        "change": {"actions": ["create"], "before": None, "after": r.get("after", {}),
+                   "after_unknown": r.get("unknown", {})},
+    } for r in resources]
+    path = tmp_path / name
+    path.write_text(json.dumps({"format_version": "1.2", "resource_changes": changes}), encoding="utf-8")
+    return path
+
+
+
+
+@pytest.mark.parametrize("resource, kinds, codes", [
+    ({"address": "aws_iam_role.x", "after": {"assume_role_policy": OPEN_JSON}}, ["public_role_trust"], []),
+    ({"address": "aws_iam_role.x", "after": {"assume_role_policy": EC2_JSON}}, [], []),
+    ({"address": "aws_iam_role.x", "unknown": {"assume_role_policy": True}}, [], ["TRUST_POLICY_UNRESOLVED"]),
+    ({"address": "module.app.aws_iam_role.x", "module": "module.app", "after": {"assume_role_policy": OPEN_JSON}},
+     ["public_role_trust"], []),
+    ({"address": "aws_iam_role.x[0]", "index": 0, "after": {"assume_role_policy": OPEN_JSON}},
+     ["public_role_trust"], []),
+    ({"address": 'aws_iam_role.x["a"]', "index": "a", "unknown": {"assume_role_policy": True}}, [],
+     ["TRUST_POLICY_UNRESOLVED"]),
+    ({"address": "module.app.aws_iam_role.x", "module": "module.app", "unknown": {"assume_role_policy": True}}, [],
+     ["TRUST_POLICY_UNRESOLVED"]),
+], ids=["open", "service", "unknown", "module-open", "indexed-open", "indexed-unknown", "module-unknown"])
+def test_plans(tmp_path, resource, kinds, codes):
+    path = _plan(tmp_path, [resource])
+    before, after = parse_plan_file(path, "before"), parse_plan_file(path)
+    result = analyze(build_graph(after))
+    assert _kinds(result) == kinds
+    assert [c for c in _codes(result) if c == "TRUST_POLICY_UNRESOLVED"] == codes
+    decision = decide(compare(analyze(build_graph(before)), result))
+    assert decision.decision is (Decision.BLOCK if kinds else Decision.REVIEW if codes else decision.decision)
+    if not kinds and not codes:
+        assert "TRUST_POLICY_UNRESOLVED" not in {d.code for d in result.diagnostics}
+
+
+def test_a_plan_does_not_treat_any_literal_account_as_own(tmp_path):
+    documents = json.dumps({"Statement": [allow({"AWS": f"arn:aws:iam::{OWN}:root"})]})
+    after = parse_plan_file(_plan(tmp_path, [{"address": "aws_iam_role.x", "after": {
+        "assume_role_policy": documents, "arn": f"arn:aws:iam::{OWN}:role/x"}}]))
+    assert _kinds(analyze(build_graph(after))) == ["external_role_trust"]
+
+
+# --- the policy file --------------------------------------------------------
+
+@pytest.mark.parametrize("trust", [
+    {"own_accounts": ["*"]}, {"own_accounts": [123456789012]}, {"own_accounts": ["12345678901"]},
+    {"own_accounts": ["1234567890123"]}, {"own_accounts": "123456789012"}, {"trusted_accounts": ["12345678901*"]},
+    {"trusted_accounts": [f"arn:aws:iam::{OWN}:root"]}, {"trusted_organizations": ["o-*"]},
+    {"trusted_organizations": ["*"]}, {"trusted_organizations": [OWN]}, {"trusted_organizations": ["O-ABCDEF1234"]},
+    {"trusted_roles": []}, ["123456789012"], "all",
+], ids=[f"bad{i}" for i in range(14)])
+def test_invalid_trust_sections_are_rejected(trust):
+    with pytest.raises(PolicyError):
+        load_policy_data({"trust": trust})
+
+
+def test_valid_trust_section():
+    policy = load_policy_data({"trust": {"own_accounts": [OWN, OWN], "trusted_accounts": [OTHER],
+                                         "trusted_organizations": [ORG]}})
+    assert (policy.own_accounts, policy.trusted_accounts, policy.trusted_organizations) == ((OWN,), (OTHER,), (ORG,))
+    assert load_policy_data({"trust": {}}).own_accounts == ()
+    assert load_policy_data({}).trusted_accounts == ()
+
+
+def test_cli_rejects_an_invalid_trust_section_with_exit_2(tmp_path, capsys):
+    examples = Path(__file__).resolve().parents[1] / "examples"
+    policy = tmp_path / "blastradius.yml"
+    policy.write_text('version: 1\ntrust:\n  trusted_accounts: ["*"]\n', encoding="utf-8")
+    code = cli.run(["--before", str(examples / "safe"), "--after", str(examples / "safe"), "--policy", str(policy)])
+    assert code == 2
+    capsys.readouterr()

@@ -28,6 +28,7 @@ class Relationship(str, Enum):
 
     INGRESS_ALLOWS = "INGRESS_ALLOWS"
     PUBLIC_ACCESS = "PUBLIC_ACCESS"
+    PUBLIC_TRUST = "PUBLIC_TRUST"
     PROTECTS = "PROTECTS"
     ASSUMES_ROLE = "ASSUMES_ROLE"
     CAN_ACCESS = "CAN_ACCESS"
@@ -115,6 +116,9 @@ class ParsedConfig:
     inventory: Optional[dict[str, str]] = None
     # Literal `moved` blocks: {old address: new address}.
     moved: dict[str, str] = field(default_factory=dict)
+    # Raw text of every variable, local, data block and resource by name, for
+    # comparing two versions of one expression. None when the input has no source (plans).
+    definitions: Optional[dict[str, str]] = None
 
     @property
     def managed(self) -> dict[str, str]:
