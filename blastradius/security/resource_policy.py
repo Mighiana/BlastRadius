@@ -80,6 +80,20 @@ _GITHUB = "token.actions.githubusercontent.com"
 _GITHUB_OWNER = re.compile(r"repo:[A-Za-z0-9][A-Za-z0-9-]*/.+")
 
 
+# A value taken from a policy is used only when it looks like what it should be: text
+# such as `toset(["sts:AssumeRole"])` is an expression that was not evaluated, not an action.
+_ACTION = re.compile(r"\*|[A-Za-z0-9-]+:[A-Za-z0-9*?]+")
+_SERVICE = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.amazonaws\.com(?:\.cn)?")
+_OPERATOR = re.compile(r"[A-Za-z]+(?::[A-Za-z]+)?")
+_CONDITION_KEY = re.compile(r"[A-Za-z0-9:/._-]+")
+_EXPRESSION = re.compile(r"[()\[\]{}?]|(?<![\w.:/-])(?:var|local|module|data|each|count|self|path|terraform|aws_[a-z0-9_]+)\.")
+
+
+def _computed(value: str) -> bool:
+    """Whether a value read from a policy document block is an expression rather than a literal."""
+    return bool(_EXPRESSION.search(_CALLER_TEMPLATE.sub("", value).replace(OWN_ACCOUNT, "")))
+
+
 def _strings(value: object) -> Optional[list[str]]:
     """A non-empty list of non-empty strings, or None."""
     items = as_list(value)
@@ -137,6 +151,8 @@ def _conditions(raw: object) -> Optional[dict[tuple[str, str], list[str]]]:
             strings = _strings(items)
             if strings is None or any("${" in value for value in strings):
                 return None
+            if not _OPERATOR.fullmatch(str(operator)) or not _CONDITION_KEY.fullmatch(str(key)):
+                return None
             result[(str(operator).lower(), str(key).lower())] = strings
     return result
 
@@ -183,7 +199,7 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
     actions = _strings(statement.get("Action"))
     if "NotAction" in statement:
         return unknown("NotAction is not evaluated")
-    if actions is None or any("${" in action for action in actions):
+    if actions is None or not all(_ACTION.fullmatch(action) for action in actions):
         return unknown("Action is missing or not literal")
     matched = tuple(a for a in actions
                     if relevant == ("*",) or any(aws_pattern_matches(r.lower(), a.lower()) for r in relevant))
@@ -210,7 +226,7 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
                 audience, account = _aws_principal(value, own, local)
                 found.append((audience, value, (account,) if account else ()))
             elif kind == "Service":
-                found.append((Audience.UNKNOWN if "${" in value or "*" in value else Audience.OWN, value, ()))
+                found.append((Audience.OWN if _SERVICE.fullmatch(value) else Audience.UNKNOWN, value, ()))
             elif kind == "Federated" and (value == _GITHUB or value.endswith(":oidc-provider/" + _GITHUB)):
                 found.append((_github(conditions), "GitHub Actions", tuple(
                     "GitHub " + value for (_, key), values in conditions.items()
@@ -313,7 +329,7 @@ def _data_value(value: object, callers: frozenset[str]) -> object:
     caller = re.fullmatch(r"data\.aws_caller_identity\.([A-Za-z_][\w-]*)\.account_id", value)
     if caller and caller[1] in callers:
         return OWN_ACCOUNT
-    if re.match(r"(?:var|local|module|data|each|count)\.", value):
+    if _computed(value):
         return "${" + value + "}"  # an expression: stays unresolved
     return _CALLER_TEMPLATE.sub(lambda m: OWN_ACCOUNT if m[1] in callers else m[0], value)
 
@@ -327,6 +343,8 @@ def _data_document(block: TerraformResource, callers: frozenset[str]) -> tuple[O
     for raw in as_list(block.get("statement")):
         if not isinstance(raw, dict) or set(raw) - _STATEMENT_KEYS:
             return None, "policy document statement uses a construct that is not evaluated"
+        if not all(isinstance(raw.get(k, ""), str) and not _computed(raw.get(k, "")) for k in ("effect", "sid")):
+            return None, "policy document statement uses a value that is not literal"
         statement: dict = {"Effect": raw.get("effect", "Allow")}
         for source, target in (("actions", "Action"), ("not_actions", "NotAction"),
                                ("resources", "Resource"), ("not_resources", "NotResource")):
@@ -337,7 +355,7 @@ def _data_document(block: TerraformResource, callers: frozenset[str]) -> tuple[O
                 continue
             principal: dict[str, list] = {}
             for entry in as_list(raw[source]):
-                if not isinstance(entry, dict) or not isinstance(entry.get("type"), str):
+                if not isinstance(entry, dict) or not isinstance(entry.get("type"), str) or _computed(entry["type"]):
                     return None, "policy document principals block is malformed"
                 identifiers = _data_value(as_list(entry.get("identifiers")), callers)
                 principal.setdefault(entry["type"], []).extend(identifiers if isinstance(identifiers, list) else [])
@@ -345,7 +363,8 @@ def _data_document(block: TerraformResource, callers: frozenset[str]) -> tuple[O
         if "condition" in raw:
             condition: dict[str, dict] = {}
             for entry in as_list(raw["condition"]):
-                if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) for k in ("test", "variable")):
+                if not isinstance(entry, dict) or not all(
+                        isinstance(entry.get(k), str) and not _computed(entry[k]) for k in ("test", "variable")):
                     return None, "policy document condition block is malformed"
                 values = _data_value(as_list(entry.get("values")), callers)
                 # Blocks with the same test and variable add up: the provider appends their values.
@@ -467,6 +486,72 @@ _NAMES = re.compile(r"(?<![\w.])(var\.[A-Za-z_][\w-]*|local\.[A-Za-z_][\w-]*|dat
 
 
 _CALLS = re.compile(r"(?<![\w.])([a-z][a-z0-9_]*)\s*\(")
+_READ = re.compile(_NAMES.pattern + r"(?:\.[A-Za-z_][\w-]*|\[\d+\])*")
+_KEY = re.compile(r"(?<![\w.])[A-Za-z_][\w-]*\s*(?:=(?![=>])|:)")
+_WORD = re.compile(r"(?<![\w.])(?:jsonencode|true|false|null)(?![\w.])")
+
+
+def _expression(text: str, start: int) -> tuple[bool, int]:
+    """Read one expression from `start` to its closing brace: (fully recognized, index after it)."""
+    code, depth, index, fine = [], 0, start, True
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            index += 1
+            while index < len(text) and text[index] != '"':
+                if text[index] == "\\":
+                    index += 1
+                elif text.startswith("${", index) and not text.startswith("$${", index - 1):
+                    inner, index = _expression(text, index + 2)
+                    fine = fine and inner
+                    continue
+                index += 1
+            code.append(" ")
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            if depth == 0:
+                break
+            depth -= 1
+        else:
+            code.append(char)
+        index += 1
+    else:
+        return False, index
+    rest = _WORD.sub(" ", _KEY.sub(" ", _READ.sub(" ", "".join(code))))
+    return fine and not re.search(r"[A-Za-z_]", rest), index + 1
+
+
+def references_recognized(value: object) -> bool:
+    """Whether every `${...}` in a raw HCL value holds only references this module reads.
+
+    Other spellings of a reference, such as `local["p"]` or `(local).p`, are valid
+    Terraform that `_NAMES` does not find, so a value that contains one is not known.
+    """
+    if isinstance(value, dict):
+        return all(references_recognized(item) for item in value.values())
+    if isinstance(value, list):
+        return all(references_recognized(item) for item in value)
+    if not isinstance(value, str):
+        return True
+    index = value.find("${")
+    while index >= 0:
+        if index and value[index - 1] == "$":
+            index = value.find("${", index + 2)
+            continue
+        fine, end = _expression(value, index + 2)
+        if not fine:
+            return False
+        index = value.find("${", end)
+    return True
+
+
+def _raw(text: Optional[str]) -> object:
+    """The parsed form of a recorded definition; unreadable text is not recognized."""
+    try:
+        return json.loads(text) if text is not None else "${?}"
+    except ValueError:
+        return "${?}"  # a name defined twice
 
 
 def trust_sources(config: ParsedConfig) -> dict[str, Optional[str]]:
@@ -489,7 +574,8 @@ def trust_sources(config: ParsedConfig) -> dict[str, Optional[str]]:
             continue
         seen: dict[str, str] = {}
         pending = [text]
-        known = True
+        own = _raw(definitions.get(address))
+        known = references_recognized(own.get("assume_role_policy") if isinstance(own, dict) else own)
         while pending and known:
             current = pending.pop()
             if any(name != "jsonencode" for name in _CALLS.findall(current)):
@@ -506,6 +592,10 @@ def trust_sources(config: ParsedConfig) -> dict[str, Optional[str]]:
                     break
                 seen[name] = definitions[name]
                 pending.append(definitions[name])
+                # A resource is named for its ARN only; a local or a document is read in full.
+                if name.startswith(("local.", "data.")) and not references_recognized(_raw(definitions[name])):
+                    known = False
+                    break
         result[address] = json.dumps([text, sorted(seen.items())]) if known else None
     return result
 

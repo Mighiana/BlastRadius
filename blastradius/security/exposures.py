@@ -191,7 +191,7 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     fix=("Add a StringLike condition on token.actions.githubusercontent.com:sub for your "
                          "organization or repository." if github
                          else "Name the accounts, roles or services that need this role instead of \"*\"."),
-                    severity=Risk.CRITICAL, resource=address, subject=address,
+                    severity=Risk.CRITICAL, resource=address, subject=address, scope=statement.detail,
                 ))
             elif statement.audience is Audience.EXTERNAL:
                 for account in statement.parties:
