@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ArrowRight, Boxes, ChevronDown, Download, Gauge, GitCompare, ScanSearch, Wrench } from 'lucide-react';
+import { ArrowRight, Boxes, ChevronDown, Download, Gauge, GitCompare, ScanSearch, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
 import { download, exportReport, type Report } from '../api';
 import { ErrorNotice } from './UI';
 import { PathWorkbench } from './PathWorkbench';
@@ -9,6 +9,21 @@ import type { Path } from './pathModel';
 import { CODE_HELP, CODE_LABEL, UNSUPPORTED_RESOURCE_HELP, blockingDiagnosticGroups, unsupportedBreakdown, type Diagnostic } from './diagnostics';
 
 type SectionId = 'remediation' | 'report-change' | 'report-resources' | 'report-coverage' | 'report-score' | 'report-export';
+
+const FIX_TITLE = {
+  verified: 'Fix checked: safe to merge',
+  partial: 'This patch helps, but does not solve everything',
+  unresolved: 'This patch does not solve the problem',
+};
+
+function FixCheck({ check }: { check: NonNullable<Report['remediation']['verification']> }) {
+  const Icon = check.status === 'verified' ? ShieldCheck : TriangleAlert;
+  return <div className="notice fix-check" data-status={check.status}>
+    <Icon size={20} aria-hidden="true" />
+    <div><strong>{FIX_TITLE[check.status]}</strong><p>{check.summary}</p>
+      {check.critical_paths_before > 0 && check.decision && <p>Critical paths: {check.critical_paths_before} before the patch, {check.critical_paths_after} after it.</p>}</div>
+  </div>;
+}
 
 export function ReportView({ report, jobId, toolbar, action, footer, dock, reference }: {
   report: Report; jobId?: string; toolbar?: ReactNode; action?: ReactNode; footer?: ReactNode; dock?: boolean;
@@ -91,9 +106,12 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
           <div className="code-pair"><div><h3>Current</h3><pre><code>{item.current}</code></pre></div><div><h3>Recommended</h3><pre><code>{item.recommended}</code></pre></div></div>
         </details>)}
         {!report.remediation.recommendations.length && <p>No remediation recommendations for this snapshot.</p>}
+        {report.remediation.can_autofix && report.remediation.verification && <FixCheck check={report.remediation.verification} />}
         {report.remediation.can_autofix && <details id="remediation-patch"><summary>Inspect supported patch</summary><pre><code>{report.remediation.diff}</code></pre>
           <button className="button secondary" onClick={() => download(report.remediation.diff, 'blastradius.patch', 'text/plain')}><Download size={16} aria-hidden="true" />Download patch</button>
-          <p className="muted">Merge the patch into your candidate files and submit another analysis to verify the result.</p>
+          <p className="muted">{report.remediation.verification
+            ? 'If the patch adds 10.0.0.0/24, replace it with your own private range. After you edit anything, submit another analysis.'
+            : 'Merge the patch into your candidate files and submit another analysis to verify the result.'}</p>
         </details>}</>)}
       {section('report-change', <GitCompare size={20} aria-hidden="true" />, 'What changed', <>
         <ul className="hero-metrics" aria-label="Change in the model">{metrics.map(([count, label, detail]) => <li key={label} className={count ? 'hit' : ''}>

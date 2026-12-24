@@ -5,6 +5,29 @@ import { ReportView } from './ReportView';
 import { risky, safe } from '../test/fixtures';
 import { validateFiles, validatePlan } from './AnalysisForm';
 
+describe('fix check', () => {
+  const check = { status: 'verified' as const, decision: 'SAFE TO MERGE', analysis_complete: true, critical_paths_before: 1, critical_paths_after: 0, summary: 'Checked again: SAFE TO MERGE.' };
+  const show = async (verification: NonNullable<typeof risky.remediation.verification> | null | undefined) => {
+    render(<ReportView report={{ ...risky, remediation: { ...risky.remediation, verification } }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'How to fix it' }));
+  };
+  it('says a patch is safe only when it was verified', async () => {
+    await show(check);
+    expect(screen.getByText('Fix checked: safe to merge')).toBeVisible();
+    expect(screen.getByText('Critical paths: 1 before the patch, 0 after it.')).toBeVisible();
+  });
+  it.each([['partial', /does not solve everything/], ['unresolved', /does not solve the problem/]] as const)('warns when the patch is %s', async (status, text) => {
+    await show({ ...check, status, decision: 'REVIEW REQUIRED' });
+    expect(screen.getByText(text)).toBeVisible();
+    expect(screen.queryByText('Fix checked: safe to merge')).not.toBeInTheDocument();
+  });
+  it('asks for another analysis when an older report has no check', async () => {
+    await show(undefined);
+    expect(screen.queryByText('Fix checked: safe to merge')).not.toBeInTheDocument();
+    expect(screen.getByText(/submit another analysis to verify/)).toBeInTheDocument();
+  });
+});
+
 describe('report evidence and graph', () => {
   it('summarizes blocking coverage diagnostics for incomplete reports', () => {
     const report = {

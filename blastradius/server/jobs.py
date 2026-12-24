@@ -22,6 +22,7 @@ from blastradius.server.events import analysis_event, terminal_events
 from blastradius.server.failures import FailureCode, failure_code
 from blastradius.server.models import Analysis, AnalysisStatus, GitHubRun, RunStatus
 from blastradius.server.persistence import persist_result
+from blastradius.server.quotas import refund_interrupted
 from blastradius.server.results import worker_response
 from blastradius.server.schemas import AnalysisInput, WorkerInput
 
@@ -142,6 +143,7 @@ class JobManager:
                     )
                     job.result, job.decision = None, None
                     terminal_events(session, job)
+                    refund_interrupted(session, job)
             if len(rows) < 100:
                 break
         directory = self.settings.data_dir / "jobs"
@@ -184,6 +186,7 @@ class JobManager:
                     job.status = AnalysisStatus.FAILED if job.error else AnalysisStatus.SUCCEEDED
                     job.completed_at = time.time()
                     terminal_events(session, job)
+                    refund_interrupted(session, job)
                     if run_id:
                         run = session.get(GitHubRun, run_id)
                         if run:

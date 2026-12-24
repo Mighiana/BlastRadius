@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from blastradius.security.decision import Decision
@@ -35,12 +37,23 @@ class Finding(BaseModel):
     severity: str
 
 
+class Verification(BaseModel):
+    model_config = ConfigDict(strict=True)
+    status: Literal["verified", "partial", "unresolved"]
+    decision: str | None
+    analysis_complete: bool
+    critical_paths_before: int = Field(ge=0)
+    critical_paths_after: int = Field(ge=0)
+    summary: str
+
+
 class Remediation(BaseModel):
     model_config = ConfigDict(strict=True)
     recommendations: list[dict]
     patched_files: dict[str, str]
     diff: str
     can_autofix: bool
+    verification: Verification | None = None
 
 
 class Result(BaseModel):
@@ -88,6 +101,14 @@ def validate_result(result: dict) -> None:
         or parsed.score.delta != parsed.score.after - parsed.score.before
     ):
         raise ValueError("inconsistent_result")
+    fix = parsed.remediation.verification
+    if fix and fix.status == "verified" and (
+        not parsed.remediation.can_autofix
+        or fix.decision != Decision.SAFE.value
+        or not fix.analysis_complete
+        or fix.critical_paths_after
+    ):
+        raise ValueError("inconsistent_fix_verification")
     markdown = parsed.reports["markdown"]
     if not isinstance(markdown, str) or [
         line for line in markdown.splitlines() if line.startswith("Decision: ")

@@ -16,6 +16,7 @@ from blastradius.report import build_report, responsible_change
 from blastradius.sarif import build_sarif
 from blastradius.security.decision import decide
 from blastradius.security.remediation import generate_safer_config, recommend
+from blastradius.security.verify_fix import verify_fix
 from blastradius.server.failures import FailureCode, syntax_failure
 from blastradius.server.schemas import AnalysisInput
 
@@ -140,6 +141,10 @@ def analyze_input(
         )
     decision = decide(diff, policy)
     remediation = generate_safer_config(after_dir) if after_dir else None
+    verification = (
+        verify_fix(before, after, remediation, after_dir, workdir / "patched", policy)
+        if remediation and after_dir else None
+    )
     advice = recommend(after_config, after.graph)
     unsupported = sorted(set(before_config.unsupported + after_config.unsupported))
     diagnostics = [
@@ -223,6 +228,7 @@ def analyze_input(
             "patched_files": remediation.patched_files if remediation else {},
             "diff": remediation.diff if remediation else "",
             "can_autofix": remediation.can_autofix if remediation else False,
+            "verification": verification.payload() if verification else None,
         },
         "reports": {
             "markdown": build_report(diff, decision, before_dir, after_dir),

@@ -641,3 +641,8 @@ fieldset .check-field+.check-field{margin-top:-8px}
 .steps li[aria-current=step]{font-weight:600}
 .steps li span{height:24px;width:24px}
 @media(max-width:767px){.steps li{flex-direction:row}}
+.fix-check[data-status="verified"]{background:var(--ok-soft);border-color:var(--ok-line)}
+.fix-check[data-status="verified"]>svg{color:var(--ok)}
+.fix-check:not([data-status="verified"]){background:var(--warn-soft);border-color:var(--warn-line)}
+.fix-check:not([data-status="verified"])>svg{color:var(--warn)}
+.fix-check>svg{flex:none;margin-top:2px}

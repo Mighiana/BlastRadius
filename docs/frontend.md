@@ -99,7 +99,8 @@ There is no web plan assignment or cleanup action. See the
 members, pending invitations, exports, limits and entitlements. Read-time
 evidence retention defaults to 7/90/365 days for Free/Pro/Team and is configurable
 for Enterprise. Physical cleanup and backups remain operator responsibilities.
-Accepted jobs count toward UTC monthly usage even if they fail; rejected requests
+Accepted jobs count toward UTC monthly usage even if they fail, except uploads
+that the service itself interrupted (see [metering](billing.md#metering)); rejected requests
 and public demos do not. Deleting an analysis does not refund usage.
 
 All four lowercase roles are supported: `owner`, `admin`, `developer`, `viewer`.

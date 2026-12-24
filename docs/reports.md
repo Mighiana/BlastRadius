@@ -5,6 +5,17 @@ added/removed paths, coverage diagnostics, edge evidence and remediation guidanc
 Saved analyses also record input type, refs/SHAs when known, timestamps, status,
 trusted policy snapshot and normalized findings/path hops.
 
+When the engine can generate a patch from uploaded `.tf` files, it applies the patch
+to a temporary copy and analyses it again. `remediation.verification.status` is:
+
+- `verified`: the patched project is SAFE against the baseline, fully analysed, and
+  has no critical path left, including older ones.
+- `partial`: the patch helps, but the result is not solved.
+- `unresolved`: no measurable improvement, or the patched files are not readable.
+
+It is `null` without a patch, and absent from results saved by older versions. The
+decision always describes the submitted change, never the patched copy.
+
 SAFE means no new modeled blocking findings under the selected policy.
 Incomplete/unknown coverage requires review independently of score or path count.
 See [decision semantics](security-model.md) and [coverage](coverage.md).
