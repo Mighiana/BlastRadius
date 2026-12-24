@@ -625,3 +625,84 @@ def test_cli_rejects_an_invalid_trust_section_with_exit_2(tmp_path, capsys):
     code = cli.run(["--before", str(examples / "safe"), "--after", str(examples / "safe"), "--policy", str(policy)])
     assert code == 2
     capsys.readouterr()
+
+
+# --- second review of step 3 ------------------------------------------------
+
+@pytest.mark.parametrize("line", [
+    'actions = toset(["sts:AssumeRole"])',
+    'actions = concat(["sts:AssumeRole"], [])',
+    'actions = [format("sts:%s", "AssumeRole")]',
+    'actions = [lower("sts:AssumeRole")]',
+    'actions = ["sts:AssumeRole"]\n    effect = lower("Allow")',
+], ids=["toset", "concat", "format", "lower", "effect"])
+def test_a_computed_action_or_effect_does_not_hide_public_trust(tmp_path, line):
+    body = f'  statement {{\n    {line}\n    principals {{\n      type = "AWS"\n      identifiers = ["*"]\n    }}\n  }}'
+    diff = _diff(tmp_path, VPC, VPC + role_block(DATA) + document(body))
+    assert decide(diff).decision is not Decision.SAFE and not diff.complete
+
+
+@pytest.mark.parametrize("statement, expected", [
+    (allow("*", 'toset(["sts:AssumeRole"])'), Audience.UNKNOWN),
+    (allow("*", "sts:Assume Role"), Audience.UNKNOWN),
+    (allow("*", "sts:AssumeRole"), Audience.PUBLIC),
+    (allow("*", "*"), Audience.PUBLIC),
+    (allow("*", "s3:GetObject"), Audience.NONE),
+    (allow({"Service": 'lower("ec2.amazonaws.com")'}), Audience.UNKNOWN),
+    (allow({"Service": "ec2.amazonaws.com.cn"}), Audience.OWN),
+    (allow("*", condition={'lower("StringEquals")': {"aws:PrincipalOrgID": ORG}}), Audience.UNKNOWN),
+    (allow("*", condition={"StringEquals": {'lower("aws:PrincipalOrgID")': ORG}}), Audience.UNKNOWN),
+], ids=["call", "space", "action", "star", "other", "service-call", "service-cn", "operator", "key"])
+def test_values_are_used_only_when_they_look_right(statement, expected):
+    assert one(statement) is expected
+
+
+@pytest.mark.parametrize("block", [
+    'principals {\n      type = lower("AWS")\n      identifiers = ["*"]\n    }',
+    'principals {\n      type = "AWS"\n      identifiers = [format("%s", "*")]\n    }',
+    'principals {\n      type = "AWS"\n      identifiers = ["*"]\n    }\n    condition {\n      test = "StringEquals"\n'
+    '      variable = "aws:PrincipalOrgID"\n      values = [lower("o-abcdef1234")]\n    }',
+    'principals {\n      type = "AWS"\n      identifiers = ["*"]\n    }\n    condition {\n      test = title("stringEquals")\n'
+    '      variable = "aws:PrincipalOrgID"\n      values = ["o-abcdef1234"]\n    }',
+], ids=["type", "identifier", "condition-value", "condition-test"])
+def test_computed_document_values_need_review(tmp_path, block):
+    diff = _diff(tmp_path, VPC, VPC + role_block(DATA) + document(statement(block)))
+    assert decide(diff).decision is not Decision.SAFE and not diff.complete
+
+
+@pytest.mark.parametrize("spelling", [
+    "${local.p}", "${local . p}", '${local["p"]}', "${(local).p}", "${local./*c*/p}",
+], ids=["plain", "spaces", "index", "parentheses", "comment"])
+def test_any_spelling_of_a_changed_local_needs_review(tmp_path, spelling):
+    def text(value: str) -> str:
+        trust = ('<<EOT\n{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":'
+                 + '{"AWS":"' + spelling + '"},"Action":"sts:AssumeRole"}]}\nEOT')
+        return VPC + role_block(trust) + f'locals {{\n  p = "{value}"\n}}\n'
+    assert decide(_diff(tmp_path, text(f"arn:aws:iam::{OWN}:root"), text("*"))).decision is not Decision.SAFE
+
+
+@pytest.mark.parametrize("value, fine", [
+    ("${local.p}", True), ('"x-${local.p}-${aws_iam_role.a.arn}"', True),
+    ("${jsonencode({ Statement = [{ Effect = \"Allow\", Principal = { AWS = local.p } }] })}", True),
+    ('"a $${local[0]} b"', True), ('"literal"', True), (5, True),
+    ("${local . p}", False), ('${local["p"]}', False), ("${(local).p}", False), ("${local./*c*/p}", False),
+    ('"x-${lookup(local.m, "p")}"', False), ("${local.a ? each.value : local.c}", False), ("${local.a ? local.b : \"c\"}", True),
+    ('${jsonencode({ a = "${local["p"]}" })}', False), ("${local.p", False),
+    ({"a": ["${local.p}", "${each.value}"]}, False),
+])
+def test_only_recognized_references_count_as_read(value, fine):
+    from blastradius.security.resource_policy import references_recognized
+    assert references_recognized(value) is fine
+
+
+CONDITIONED = ', Condition = { ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/Deploy" } }'
+
+
+def test_removing_a_limit_from_trust_that_already_counts_as_public_is_new(tmp_path):
+    before = VPC + role_block(encoded('"*"', CONDITIONED))
+    diff = _diff(tmp_path, before, VPC + role_block(OPEN))
+    assert [f.kind for f in diff.new_findings] == ["public_role_trust"]
+    assert decide(diff).decision is Decision.BLOCK
+    same = _diff(tmp_path, before, before.replace("10.0.0.0/16", "10.1.0.0/16"))
+    assert not same.new_findings and decide(same).decision is Decision.SAFE
+    assert _kinds(same.after) == ["public_role_trust"]

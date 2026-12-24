@@ -212,7 +212,22 @@ stays visible but does not require review. This is never assumed when the
 expression, or anything it refers to, uses a variable (a `.tfvars` file or
 `-var` can set it), a function other than `jsonencode` (`file`,
 `templatefile`), any other data source such as `local_file`, or a module
-output, and never for plans. Those always need review.
+output, and never for plans. Those always need review. The same holds when a
+`${...}` contains anything other than a plain `local.name`, resource or policy
+document reference: `local["p"]`, `(local).p` and similar spellings are valid
+Terraform that is not followed, so they are never treated as unchanged.
+
+A value is used only when it looks like what it should be. An action must be `*`
+or `service:Name`, a service principal must end in `.amazonaws.com`, and a
+condition operator and key must be plain names. `toset([...])`, `concat(...)`,
+`format(...)`, `lower(...)` and any other computed action, effect, principal or
+condition value in a policy document gives unknown, never "no relevant action".
+
+A public trust finding is identified by its principals and condition values too,
+so removing a condition from a trust that already counted as public is new.
+
+Not covered: removing `aws:SourceArn` or `aws:SourceAccount` from a **service**
+principal's trust is not reported, because a service principal counts as your own.
 
 Each finding is identified by the role and by the exact principals and
 condition values of its statement, so a wider grant to a party that was already
