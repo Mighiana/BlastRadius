@@ -84,8 +84,8 @@ _GITHUB_OWNER = re.compile(r"repo:[A-Za-z0-9][A-Za-z0-9-]*/.+")
 _ACTION = re.compile(r"\*|[A-Za-z0-9-]+:[A-Za-z0-9*?]+")
 _SERVICE = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.amazonaws\.com(?:\.cn)?")
 _OPERATOR = re.compile(r"[A-Za-z]+(?::[A-Za-z]+)?")
-_CONDITION_KEY = re.compile(r"[A-Za-z0-9:/._-]+")
-_EXPRESSION = re.compile(r"[()\[\]{}?]|(?<![\w.:/-])(?:var|local|module|data|each|count|self|path|terraform|aws_[a-z0-9_]+)\.")
+_CONDITION_KEY = re.compile(r"[A-Za-z0-9:._-]+(?:/[A-Za-z0-9 _.:/=+@-]+)?")  # a tag key may hold spaces
+_EXPRESSION = re.compile(r"[()\[\]{}]|\s\?|\?[\s\"]|(?<![\w.:/-])(?:var|local|module|data|each|count|self|path|terraform|aws_[a-z0-9_]+)\.")
 
 
 def _computed(value: str) -> bool:
@@ -243,7 +243,7 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
     others = tuple(dict.fromkeys(
         p for audience, name, ps in result if audience not in (overall, Audience.OWN, Audience.NONE)
         for p in (ps or (name,)) if p not in parties))
-    exact = json.dumps([sorted(name for _, name, _ in result), sorted(conditions.items())], sort_keys=True)
+    exact = json.dumps([sorted(name for _, name, _ in result), sorted((key, sorted(values)) for key, values in conditions.items())], sort_keys=True)
     return PolicyAudience(overall, names, matched, _REASONS[overall], parties,
                           hashlib.sha256(exact.encode()).hexdigest()[:12], others)
 
