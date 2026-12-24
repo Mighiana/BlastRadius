@@ -42,6 +42,14 @@
   "newly_reachable_sensitive": [],
   "nothing_to_analyze": false,
   "new_findings": [],
+  "new_public_ingress": [],
+  "network_policy": {
+    "block_public_ipv4_prefix": 8,
+    "review_public_ipv4_prefix": 23,
+    "block_public_ipv6_prefix": 16,
+    "review_public_ipv6_prefix": 47,
+    "trusted_cidrs": []
+  },
   "reasons": [
     {
       "label": "New critical attack paths",

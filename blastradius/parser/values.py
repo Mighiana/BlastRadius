@@ -263,7 +263,7 @@ def cidr_intervals(cidrs: Iterable[object], family: str) -> Intervals:
             network = ip_network(cidr.strip(), strict=False) if isinstance(cidr, str) else None
         except ValueError:
             continue
-        if isinstance(network, kind):
+        if network is not None and isinstance(network, kind):
             spans.append(_span(network))
     return merge_intervals(spans)
 
@@ -284,7 +284,8 @@ def interval_cidrs(intervals: Intervals, family: str, limit: int = 4) -> tuple[s
             # Largest aligned block that starts at `low` and fits.
             size = min(low & -low if low else 1 << width, 1 << (high - low + 1).bit_length() - 1)
             prefix = width - (size.bit_length() - 1)
-            address = _FAMILIES[family][0]((low, prefix)).network_address
+            address = IPv4Network((low, prefix)).network_address if family == "ipv4" \
+                else IPv6Network((low, prefix)).network_address
             shown.append(f"{address}/{prefix}")
             low += size
     return tuple(shown)

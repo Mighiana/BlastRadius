@@ -38,8 +38,10 @@
   ],
   "passed": false,
   "policy_notes": [
+    "Network limits in effect: IPv4 block /8, review /23; IPv6 block /16, review /47; 0 trusted range(s)",
     "New critical attack paths are prohibited",
     "New sensitive resource exposure is prohibited",
+    "New public ingress at or above the block limit is prohibited: aws_security_group.web opens port 22/tcp (SSH) to 3,702,390,784 new public addresses (1.0.0.0/8, 2.0.0.0/7, 4.0.0.0/6, 8.0.0.0/7 and more)",
     "New public administrative ingress (SSH/RDP/all ports) is prohibited"
   ],
   "verdict": "SECURITY REGRESSION",
@@ -80,6 +82,45 @@
       "title": "SSH access is open to the whole internet on aws_security_group.web"
     }
   ],
+  "new_public_ingress": [
+    {
+      "group": "aws_security_group.web",
+      "family": "ipv4",
+      "protocol": "tcp",
+      "from_port": 22,
+      "to_port": 22,
+      "ranges": [
+        "1.0.0.0/8",
+        "2.0.0.0/7",
+        "4.0.0.0/6",
+        "8.0.0.0/7",
+        "more"
+      ],
+      "addresses": 3702390784,
+      "new_ranges": [
+        "1.0.0.0/8",
+        "2.0.0.0/7",
+        "4.0.0.0/6",
+        "8.0.0.0/7",
+        "more"
+      ],
+      "new_addresses": 3702390784,
+      "admin_port": true,
+      "reaches_sensitive": true,
+      "sources": [
+        "aws_security_group.web"
+      ],
+      "outcome": "block",
+      "summary": "aws_security_group.web opens port 22/tcp (SSH) to 3,702,390,784 new public addresses (1.0.0.0/8, 2.0.0.0/7, 4.0.0.0/6, 8.0.0.0/7 and more)"
+    }
+  ],
+  "network_policy": {
+    "block_public_ipv4_prefix": 8,
+    "review_public_ipv4_prefix": 23,
+    "block_public_ipv6_prefix": 16,
+    "review_public_ipv6_prefix": 47,
+    "trusted_cidrs": []
+  },
   "reasons": [
     {
       "label": "New critical attack paths",

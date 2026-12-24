@@ -90,7 +90,7 @@ def _rules(group: str, ingress: object) -> list[_Rule]:
         if low > high:
             continue
         cidrs = as_list(rule.get("cidr_blocks")) + as_list(rule.get("ipv6_cidr_blocks"))
-        public = {family: public_intervals(cidrs, family) for family in FAMILIES}
+        public: dict[str, Intervals] = {family: public_intervals(cidrs, family) for family in FAMILIES}
         if any(public.values()):
             found.append(_Rule(protocol, low, high, public, str(rule.get(RULE_SOURCE) or group)))
     return found

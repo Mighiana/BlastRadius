@@ -407,6 +407,17 @@ UI/service consumers must display incompleteness independently of the score or
 path count. A REVIEW result has legacy `passed=True` and exit 0 unless strict
 review gating is selected; do not equate `passed` with coverage completeness.
 
+## Public network ranges
+
+Every public range a security group lets in is recorded as a fact per port,
+including ranges split over several `ingress` blocks or standalone rules. The
+graph and the score still treat a rule as public only from `/8` (IPv4) or `/16`
+(IPv6); smaller new ranges are gated by the `network` limits in
+[repository policy](cli.md#repository-policy). Not covered: prefix lists,
+security-group-to-security-group rules, network ACLs and `aws_vpc_security_group_ingress_rule`
+ranges that are not literal. A group with more than 200 public rules gives
+`INGRESS_FACT_LIMIT` and REVIEW.
+
 ## Verification and integration boundary
 
 Meaningful regression cases live in `tests/test_engine_hardening.py` and
