@@ -121,16 +121,17 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
 
     def added(finding: ExposureFinding) -> bool:
         old = known.get((finding.kind, finding.subject, finding.scope))
-        if old is None and finding.kind.startswith(("public_", "open_")) and finding.grants:
-            # A grant to everyone that an unconditional grant to everyone already allowed adds nothing.
-            had = [g.lower() for f in known.values() if f.subject == finding.subject and f.kind.endswith("_policy")
-                   and f.scope.rpartition(" ")[2] == resource_policy.ANYONE
-                   and f.scope.rpartition(" ")[0] == finding.scope.rpartition(" ")[0] for g in f.grants]
-            if all(any(_covers(have, grant.lower()) for have in had) for grant in finding.grants):
+        had = [g.lower() for g in old.grants] if old else []
+        if finding.kind.startswith(("public_", "open_")) and finding.kind.endswith("_policy"):
+            # What an unconditional grant to everyone already allowed on the same key or topic adds nothing.
+            had += [g.lower() for f in known.values() if f.subject == finding.subject and f.kind.endswith("_policy")
+                    and f.scope.rpartition(" ")[2] == resource_policy.ANYONE
+                    and f.scope.rpartition(" ")[0] == finding.scope.rpartition(" ")[0] for g in f.grants]
+            if old is None and finding.grants and all(
+                    any(_covers(have, grant.lower()) for have in had) for grant in finding.grants):
                 return False
         return old is None or old.severity.rank < finding.severity.rank or any(
-            not any(_covers(have.lower(), grant.lower()) for have in old.grants)
-            for grant in finding.grants)
+            not any(_covers(have, grant.lower()) for have in had) for grant in finding.grants)
     return [f for f in after if added(f)]
 
 
