@@ -11,6 +11,7 @@ reader in `blastradius.parser.values`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -55,6 +56,9 @@ class PolicyAudience:
     reason: str                # short and bounded; never raw policy text
     # Account and organization IDs that the statement names (EXTERNAL, RESTRICTED).
     parties: tuple[str, ...] = ()
+    # A digest of the exact principals and condition values, so that a wider grant
+    # to the same party is a different result. Never the values themselves.
+    detail: str = ""
 
 
 _ACCOUNT = re.compile(r"\d{12}")
@@ -215,7 +219,10 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
     overall = widest(audience for audience, _, _ in result)
     names = tuple(dict.fromkeys(_short(name) for audience, name, _ in result if audience is overall))
     parties = tuple(dict.fromkeys(p for audience, _, ps in result if audience is overall for p in ps))
-    return PolicyAudience(overall, names, matched, _REASONS[overall], parties)
+    exact = json.dumps([sorted(name for audience, name, _ in result if audience is overall),
+                        sorted(conditions.items())], sort_keys=True)
+    return PolicyAudience(overall, names, matched, _REASONS[overall], parties,
+                          hashlib.sha256(exact.encode()).hexdigest()[:12])
 
 
 _REASONS = {

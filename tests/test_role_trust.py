@@ -372,6 +372,20 @@ def test_external_and_restricted_need_review_until_the_policy_trusts_them(tmp_pa
     assert any("Trusted by policy" in note for note in decision.policy_notes)
 
 
+@pytest.mark.parametrize("before, after", [
+    (encoded('{ AWS = "arn:aws:iam::%s:role/deploy" }' % OTHER), encoded('{ AWS = "arn:aws:iam::%s:root" }' % OTHER)),
+    (encoded('{ Federated = "%s" }' % GITHUB, ', Condition = { StringLike = { "%s" = "repo:acme/app:*" } }' % SUB),
+     encoded('{ Federated = "%s" }' % GITHUB, ', Condition = { StringLike = { "%s" = "repo:acme/*" } }' % SUB)),
+    (encoded('{ AWS = "*" }', ', Condition = { ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::%s:role/ci" } }' % OTHER),
+     encoded('{ AWS = "*" }', ', Condition = { ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::%s:role/*" } }' % OTHER)),
+], ids=["role-to-root", "github-repo-to-owner", "arn-to-wildcard"])
+def test_a_wider_grant_to_the_same_party_is_a_new_finding(tmp_path, before, after):
+    same = _diff(tmp_path, VPC + role_block(before), VPC.replace("10.0.0.0/16", "10.1.0.0/16") + role_block(before))
+    assert not same.new_findings and decide(same).decision is Decision.SAFE
+    wider = _diff(tmp_path, VPC + role_block(before), VPC + role_block(after))
+    assert len(wider.new_findings) == 1 and decide(wider).decision is Decision.REVIEW
+
+
 def test_own_accounts_in_the_policy_also_stop_the_review(tmp_path):
     diff = _diff(tmp_path, VPC + role_block(EC2),
                  VPC + role_block(encoded('{ AWS = "arn:aws:iam::%s:root" }' % OWN)))

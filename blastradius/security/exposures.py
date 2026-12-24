@@ -163,7 +163,8 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                         current=f"Principal in account {account}",
                         fix=("Confirm the account is intended. If it is yours or a trusted partner, list it under "
                              "trust.own_accounts or trust.trusted_accounts in blastradius.yml."),
-                        severity=Risk.HIGH, resource=address, subject=address, scope=account, parties=(account,),
+                        severity=Risk.HIGH, resource=address, subject=address, scope=f"{account}:{statement.detail}",
+                        parties=(account,),
                     ))
             elif statement.audience is Audience.RESTRICTED:
                 parties = statement.parties
@@ -176,7 +177,8 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     current=f"Open principal limited by a condition: {limit}",
                     fix=("Confirm the condition is as narrow as intended. Trusted accounts and organizations can "
                          "be listed under trust in blastradius.yml."),
-                    severity=Risk.MEDIUM, resource=address, subject=address, scope=",".join(parties), parties=parties,
+                    severity=Risk.MEDIUM, resource=address, subject=address,
+                    scope=",".join([*parties, statement.detail]), parties=parties,
                 ))
     return findings
 
