@@ -67,6 +67,7 @@ EXPOSURE_TYPES = (
     "aws_sns_topic",
     "aws_kms_key_policy",
     "aws_sns_topic_policy",
+    "aws_s3_bucket_server_side_encryption_configuration",
 )
 
 _HEREDOC_RE = re.compile(r"^<<[-~]?(?P<marker>\w+)\r?\n(?P<body>.*?)\r?\n?(?P=marker)\s*$", re.DOTALL)
@@ -245,8 +246,12 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     )
                     exposure_resources.append(policy_document)
                     assumed.update({(policy_document.address, name): names for name, names in used.items()})
-    if variable_files is not None and assumed:
+    blocks = read_blocks((path.name, document) for path, document in documents)
+    if variable_files is not None and (assumed or any(b.kind == "provider" and b.references for b in blocks.values())):
         overrides = variable_file_values(variable_files, defaults)
+        for block in blocks.values():
+            if block.kind == "variable":
+                block.overrides = {**overrides.get(block.address.partition(".")[2], {}), **overrides.get(ANY_VARIABLE, {})}
         # What may override a default is part of the assumption: changing it is a change.
         for names in assumed.values():
             for name in names:
@@ -255,7 +260,6 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     names[name] += f" set by {json.dumps(found, sort_keys=True)}"
     # Deterministic ordering keeps graphs and screenshots stable across runs.
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
-    blocks = read_blocks((path.name, document) for path, document in documents)
     config = ParsedConfig(resources=resources, source_dir=source_dir,
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, assumed_defaults=assumed,

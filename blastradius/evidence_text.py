@@ -61,6 +61,10 @@ _FINDINGS = {
         "A server no longer requires session tokens for its login keys.",
         "Check why the protection was switched off.",
     ),
+    "bucket_encryption_changed": (
+        "The encryption key of a storage bucket changed.",
+        "Check who controls the key that protects new objects.",
+    ),
     "startup_script_changed": (
         "The script that a server runs at startup changed.",
         "Read the script before you apply the change.",

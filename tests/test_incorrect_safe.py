@@ -637,6 +637,7 @@ INERT_REASONS = {
     "aws_ecr_repository": "access is granted by aws_ecr_repository_policy, which is not inert",
     "aws_ssm_parameter": "no resource policy attribute; access needs IAM",
     "aws_acm_certificate": "a certificate; grants nothing",
+    "aws_s3_bucket_server_side_encryption_configuration": "grants nothing; a changed key is reported on its own",
     "aws_acm_certificate_validation": "a certificate check; grants nothing",
     "aws_route53_zone": "DNS only",
     "aws_route53_record": "DNS only",

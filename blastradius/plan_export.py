@@ -31,13 +31,15 @@ KEPT_ATTRIBUTES = frozenset(
     | {"id", "arn", "name", "bucket", "tags", "url",
        "security_group_id", "source_security_group_id", "referenced_security_group_id",
        "prefix_list_id", "prefix_list_ids", "self",
-       "metadata_options", "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type"}
+       "metadata_options", "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type", "rule"}
 )
 # Fields inside settings that are lists of blocks.
 _KEPT_FIELDS = {
     "ingress": ("from_port", "to_port", "protocol", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
                 "prefix_list_ids", "self"),
     "metadata_options": ("http_tokens",),
+    "rule": ("apply_server_side_encryption_by_default",),
+    "apply_server_side_encryption_by_default": ("sse_algorithm", "kms_master_key_id"),
     "grant": ("id", "type", "permissions", "uri"),
     "inline_policy": ("name", "policy"),
 }
@@ -103,7 +105,7 @@ def _fields(name: str, value: Any) -> Any:
         return value
     if isinstance(value, list):
         return [_fields(name, item) for item in value]
-    return {field: value[field] for field in fields if field in value} if isinstance(value, dict) else value
+    return {field: _fields(field, value[field]) for field in fields if field in value} if isinstance(value, dict) else value
 
 
 def _values(values: object, hidden: set[str]) -> dict[str, Any]:

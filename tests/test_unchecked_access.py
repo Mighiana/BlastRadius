@@ -366,6 +366,96 @@ SETTINGS = [
 ]
 
 
+PROFILE = 'provider "aws" {\n  profile = %s\n}\n'
+LOGIN = 'locals {\n  login = "%s"\n  other = "%s"\n}\n'
+CHAIN = 'locals {\n  login = local.team\n  team = "%s"\n}\n'
+VAR = 'variable "login" {\n  description = "%s"\n  default = "%s"\n}\n'
+ROLE_ARN = ' assume_role {\n role_arn = "arn:aws:iam::${local.login}:role/deploy"\n }\n'
+OPEN_WRITE = """resource "aws_s3_bucket_policy" "p" {
+  bucket = %s
+  policy = jsonencode({ Statement = [{ Effect = "Allow", Principal = "*", Action = "s3:PutObject",
+    Resource = "${aws_s3_bucket.d.arn}/*" }] })
+}
+"""
+GUARD = 'resource "aws_s3_bucket_public_access_block" "g" {\n  bucket = %s\n  restrict_public_buckets = true\n}\n'
+OTHER = 'resource "aws_s3_bucket" "e" {\n  bucket = "other-e"\n}\n'
+OWN = srv(None, cidr="10.0.0.0/8")
+MOVED = 'moved {\n  from = aws_iam_role.r\n  to = aws_iam_role.now\n}\n'
+COMMAND = """resource "null_resource" "n" {
+%s  provisioner "local-exec" {
+    command = "echo ready"
+  }
+}
+"""
+
+
+def renamed(text):
+    return MOVED + text.replace("aws_iam_role.r.", "aws_iam_role.now.").replace('"aws_iam_role" "r"', '"aws_iam_role" "now"')
+
+
+SETTINGS += [
+    ("provider local changes", "REVIEW", PROFILE % "local.login" + LOGIN % ("dev", "a") + OWN,
+     PROFILE % "local.login" + LOGIN % ("production", "a") + OWN),
+    ("provider local through a local", "REVIEW", PROFILE % "local.login" + CHAIN % "dev" + OWN,
+     PROFILE % "local.login" + CHAIN % "production" + OWN),
+    ("provider account in a local", "REVIEW", AWS % ROLE_ARN + LOGIN % ("111122223333", "a") + OWN,
+     AWS % ROLE_ARN + LOGIN % ("999988887777", "a") + OWN),
+    ("provider variable default changes", "REVIEW", PROFILE % "var.login" + VAR % ("a", "dev") + OWN,
+     PROFILE % "var.login" + VAR % ("a", "production") + OWN),
+    ("provider with another local", "SAFE", PROFILE % "local.login" + LOGIN % ("dev", "a") + OWN,
+     PROFILE % "local.login" + LOGIN % ("dev", "b") + OWN),
+    ("tokens block removed", "REVIEW", srv(None, extra=TOKENS % "required"), srv(None)),
+    ("tokens never set", "SAFE", srv(None), srv(None, extra=' monitoring = true')),
+    ("guard by id, policy by name", "SAFE", B + GUARD % "aws_s3_bucket.d.id",
+     B + GUARD % "aws_s3_bucket.d.id" + OPEN_WRITE % "aws_s3_bucket.d.bucket"),
+    ("guard by literal name", "REVIEW", B + GUARD % '"customer-d"',
+     B + GUARD % '"customer-d"' + OPEN_WRITE % "aws_s3_bucket.d.id"),
+    ("guard on another bucket", "BLOCK", B + OTHER + GUARD % "aws_s3_bucket.e.id",
+     B + OTHER + GUARD % "aws_s3_bucket.e.id" + OPEN_WRITE % "aws_s3_bucket.d.bucket"),
+    ("literal guard removed", "REVIEW", B + GUARD % '"customer-d"', B),
+    ("guard written in another way", "SAFE", B + GUARD % "aws_s3_bucket.d.id", B + GUARD % "aws_s3_bucket.d.bucket"),
+    ("role renamed", "SAFE", srv('["dynamodb:Scan"]'), renamed(srv('["dynamodb:Scan"]'))),
+    ("role renamed and widened", "REVIEW", srv('["dynamodb:Scan"]'), renamed(srv('["dynamodb:*"]'))),
+    ("role renamed without a moved block", "REVIEW", srv('["dynamodb:Scan"]'),
+     renamed(srv('["dynamodb:Scan"]')).replace(MOVED, "")),
+    ("command without copies", "SAFE", OWN, OWN + COMMAND % "  count = 0\n"),
+    ("command switched on", "REVIEW", OWN + COMMAND % "  count = 0\n", OWN + COMMAND % "  count = 1\n"),
+    ("command with an unknown count", "REVIEW", OWN, OWN + COMMAND % "  count = var.n\n"),
+    ("command with a disabled neighbour", "REVIEW", OWN, OWN + COMMAND % "" + COMMAND.replace('"n"', '"m"') % "  count = 0\n"),
+]
+
+
+ENC = """resource "aws_s3_bucket_server_side_encryption_configuration" "e" {
+  bucket = aws_s3_bucket.d.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "%s"
+      %s
+    }
+    bucket_key_enabled = true
+  }
+}
+"""
+KEY = 'resource "aws_kms_key" "%s" {\n  enable_key_rotation = true\n}\n'
+KMS = ENC % ("aws:kms", "kms_master_key_id = aws_kms_key.k.arn")
+FOREIGN = ENC % ("aws:kms", 'kms_master_key_id = "arn:aws:kms:eu-west-1:999988887777:key/1"')
+SETTINGS += [
+    ("default encryption added", "SAFE", B, B + ENC % ("AES256", "")),
+    ("AWS managed key added", "SAFE", B, B + ENC % ("aws:kms", "")),
+    ("own key added", "SAFE", B, B + KEY % "k" + KMS),
+    ("default encryption removed", "SAFE", B + ENC % ("AES256", ""), B),
+    ("default encryption to own key", "SAFE", B + KEY % "k" + ENC % ("AES256", ""), B + KEY % "k" + KMS),
+    ("own key removed", "REVIEW", B + KEY % "k" + KMS, B + KEY % "k"),
+    ("own key to default", "REVIEW", B + KEY % "k" + KMS, B + KEY % "k" + ENC % ("AES256", "")),
+    ("own key to another", "REVIEW", B + KEY % "k" + KEY % "j" + KMS,
+     B + KEY % "k" + KEY % "j" + KMS.replace("key.k.", "key.j.")),
+    ("foreign key added", "REVIEW", B, B + FOREIGN),
+    ("foreign key kept", "SAFE", B + FOREIGN, B + FOREIGN + OTHER),
+    ("unreadable algorithm", "REVIEW", B, B + 'variable "a" {}\n' + ENC % ("${var.a}", "")),
+    ("encrypted bucket with new open policy", "BLOCK", B, B + ENC % ("AES256", "") + OPEN_WRITE % "aws_s3_bucket.d.id"),
+]
+
+
 @pytest.mark.parametrize("expected, before, after", [case[1:] for case in SETTINGS], ids=[case[0] for case in SETTINGS])
 def test_provider_and_server_settings(tmp_path, expected, before, after):
     _, decision = result(tmp_path, before, after)
@@ -429,3 +519,45 @@ def test_a_provisioner_in_a_plan_is_named_without_its_command(reduced):
     assert not reduced or "secret" not in json.dumps(data)
     decision = plan_decision(data)
     assert decision.decision.value.startswith("REVIEW") and "null_resource.n runs a command" in decision.headline
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+@pytest.mark.parametrize("key", ['"a]b"', '"a[0]"', '"say \\"hi\\"]"', "0"])
+def test_a_provisioner_is_found_under_any_instance_key(key, reduced):
+    data = plan({"null_resource.n": {"id": "1"}}, provisioner=True)
+    for entry in (data["resource_changes"][0], data["planned_values"]["root_module"]["resources"][0]):
+        entry["address"] = f"null_resource.n[{key}]"
+    assert plan_decision(reduce_plan(data) if reduced else data).decision.value.startswith("REVIEW")
+
+
+@pytest.mark.parametrize("name, old, new, expected", [
+    ("prod.tfvars", 'login = "dev"', 'login = "production"', "REVIEW"),
+    ("prod.tfvars", 'login = "dev"', 'login = "dev"\nsize = 3', "SAFE"),
+])
+def test_a_login_in_a_variable_file(tmp_path, name, old, new, expected):
+    sides = []
+    for side, text in (("before", old), ("after", new)):
+        folder = tmp_path / side
+        folder.mkdir()
+        (folder / "main.tf").write_text(PROFILE % "var.login" + 'variable "login" {}\nvariable "size" {}\n' + OWN, "utf-8")
+        (folder / name).write_text(text + "\n", "utf-8")
+        sides.append(analyze(build_graph(parse_directory(folder)), side))
+    decision = decide(compare(*sides))
+    assert decision.decision.value.startswith(expected), decision.headline
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+@pytest.mark.parametrize("algorithm, key, expected", [
+    ("AES256", None, "SAFE"), ("aws:kms", "arn:aws:kms:eu-west-1:111122223333:key/own", "SAFE"),
+    ("aws:kms", "arn:aws:kms:eu-west-1:999988887777:key/1", "REVIEW"),
+])
+def test_bucket_encryption_in_a_plan(algorithm, key, expected, reduced):
+    own = "arn:aws:kms:eu-west-1:111122223333:key/own"
+    data = plan({"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"},
+                 "aws_kms_key.k": {"arn": own, "id": "own", "key_id": "own"},
+                 "aws_s3_bucket_server_side_encryption_configuration.e": {"bucket": "d", "rule": [
+                     {"apply_server_side_encryption_by_default": [
+                         {"sse_algorithm": algorithm, "kms_master_key_id": key}]}]}})
+    decision = plan_decision(reduce_plan(data) if reduced else data)
+    assert decision.decision.value.startswith(expected), decision.headline
+    assert "999988887777" not in decision.headline

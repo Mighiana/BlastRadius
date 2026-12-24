@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, replace
 from typing import Iterable, List, Mapping, Optional
 
 from blastradius.brand import NAME
-from blastradius.parser.blocks import Block
+from blastradius.parser.blocks import Block, value_digest
 from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
 from blastradius.parser.ingress_rules import linked_groups, standalone_ingress
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
@@ -39,6 +39,7 @@ DENY_REMOVED = "deny_removed"
 PROVIDER_TARGET_CHANGED = "provider_target_changed"
 SERVER_TOKENS_OPTIONAL = "server_tokens_optional"
 STARTUP_SCRIPT_CHANGED = "startup_script_changed"
+BUCKET_ENCRYPTION_CHANGED = "bucket_encryption_changed"
 PUBLIC_ROLE_TRUST = "public_role_trust"
 EXTERNAL_ROLE_TRUST = "external_role_trust"
 RESTRICTED_ROLE_TRUST = "restricted_role_trust"
@@ -201,6 +202,21 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
     return [f for f in after if added(f)]
 
 
+def with_new_names(findings: Iterable[ExposureFinding], renamed: Mapping[str, str]) -> List[ExposureFinding]:
+    """The baseline findings under the addresses that `moved` blocks give their resources."""
+    if not renamed:
+        return list(findings)
+    old = re.compile(r"(?<![\w.-])(" + "|".join(
+        re.escape(a) for a in sorted(renamed, key=len, reverse=True)) + r")(?![\w-])")
+
+    def now(text: str) -> str:
+        return old.sub(lambda match: renamed[match[1]], text)
+
+    return [replace(f, subject=now(f.subject), resource=now(f.resource), scope=now(f.scope),
+                    allows=tuple(replace(g, resources=tuple(map(now, g.resources))) for g in f.allows))
+            for f in findings]
+
+
 def _is_open(group: TerraformResource) -> bool:
     return bool(rules.public_ingress_findings(group))
 
@@ -216,14 +232,74 @@ def permission_notes(config: ParsedConfig) -> list:
 GUARD_FLAGS = ("block_public_acls", "ignore_public_acls", "block_public_policy", "restrict_public_buckets")
 
 
+def _bucket_of(value: object, config: ParsedConfig) -> str:
+    """The one bucket in the configuration that a `bucket` setting names, or an empty string."""
+    named = references(value)
+    if not named and isinstance(value, str):
+        named = [r.module_address or r.address for r in _all(config)
+                 if r.type == "aws_s3_bucket" and value and r.get("bucket") == value]
+    return named[0] if len(named) == 1 else ""
+
+
 def bucket_guards(config: ParsedConfig) -> dict[str, list[str]]:
     """{bucket: public access block settings that are on}."""
     found: dict[str, set[str]] = {}
     for block in _all(config):
         if block.type == "aws_s3_bucket_public_access_block" and not _disabled(block):
-            for bucket in references(block.get("bucket")):
+            bucket = _bucket_of(block.get("bucket"), config)
+            if bucket:
                 found.setdefault(bucket, set()).update(f for f in GUARD_FLAGS if block.get(f) is True)
     return {bucket: sorted(flags) for bucket, flags in found.items()}
+
+
+_ENCRYPTION = "aws_s3_bucket_server_side_encryption_configuration"
+_OTHER_KEY = "other key "
+
+
+def bucket_encryption(config: ParsedConfig) -> dict[str, tuple[str, str]]:
+    """{bucket: (algorithm, key)}. The key is an address in this configuration, or a digest of any other key."""
+    keys = {str(r.get(name)): r.module_address or r.address for r in _all(config) if r.type == "aws_kms_key"
+            for name in ("arn", "id", "key_id") if r.get(name)}
+    found = {}
+    for setting in _all(config):
+        if setting.type != _ENCRYPTION or _disabled(setting):
+            continue
+        used = [d for rule in as_list(setting.get("rule")) if isinstance(rule, dict)
+                for d in as_list(rule.get("apply_server_side_encryption_by_default")) if isinstance(d, dict)]
+        algorithm = str(used[0].get("sse_algorithm") or "").strip().lower() if len(used) == 1 else "unknown" if used else ""
+        key = used[0].get("kms_master_key_id") if used else None
+        named = [ref for ref in references(key) if ref.startswith("aws_kms_key.")]
+        text = named[0] if len(named) == 1 else keys.get(str(key), "") if key else ""
+        if key and not text:
+            text = _OTHER_KEY + hashlib.sha256(str(key).encode()).hexdigest()
+        found[_bucket_of(setting.get("bucket"), config) or setting.module_address or setting.address] = (algorithm, text)
+    return found
+
+
+def encryption_finding(bucket: str, old: Optional[tuple[str, str]],
+                       new: Optional[tuple[str, str]]) -> Optional[ExposureFinding]:
+    """Adding encryption is harmless. Losing a KMS key, or depending on an unknown one, is not."""
+    algorithm, key = new or ("", "")
+    had_key = old is not None and old[0].startswith("aws:kms")
+    if new == old:
+        return None
+    if algorithm not in ("", "aes256", "aws:kms", "aws:kms:dsse"):
+        title, detail = "uses an encryption setting that could not be read", "The algorithm is not a known literal value."
+    elif had_key and not algorithm.startswith("aws:kms"):
+        title = "is no longer encrypted with a KMS key"
+        detail = "New objects get the default encryption of S3. Permissions of the key no longer protect them."
+    elif key.startswith(_OTHER_KEY):
+        title = "is encrypted with a key that is not in this configuration"
+        detail = "Whoever controls that key can stop access to new objects."
+    elif had_key and old is not None and key != old[1]:
+        title, detail = "is encrypted with another key", "The permissions of the new key decide who can read new objects."
+    else:
+        return None
+    return ExposureFinding(
+        kind=BUCKET_ENCRYPTION_CHANGED, title=f"{bucket} {title}", detail=detail,
+        current=f"Algorithm: {_shown(algorithm) or 'not set'}",
+        fix="Confirm that this change of the encryption is intended.",
+        severity=Risk.MEDIUM, resource=bucket, subject=bucket)
 
 
 _DENY_TARGETS = ("role", "user", "group", "bucket", "queue_url", "secret_arn", "repository", "key_id", "arn")
@@ -274,7 +350,7 @@ def provider_targets(blocks: Optional[Mapping[str, Block]]) -> dict[str, str]:
         if block.kind == "provider" and address.startswith("provider.aws"):
             body = block.body if isinstance(block.body, dict) else {"duplicate": block.fingerprint}
             kept = {k: v for k, v in body.items() if k in _PROVIDER_TARGET or k == "duplicate"}
-            found[address] = hashlib.sha256(json.dumps(kept, sort_keys=True, default=str).encode()).hexdigest() if kept else ""
+            found[address] = value_digest(kept, blocks or {}) if kept else ""
     return found
 
 
@@ -297,13 +373,14 @@ def _tokens(server: Mapping) -> str:
 def server_findings(address: str, old: Mapping, new: Mapping, scripts: bool) -> List[ExposureFinding]:
     """What a change weakens on a server that exists on both sides. `scripts`: the input shows whole scripts."""
     findings = []
-    if _tokens(old) == "required" and _tokens(new) not in ("", "required"):
+    # A plan can leave the setting out because it is not known yet, so only files show that it was removed.
+    if _tokens(old) == "required" and _tokens(new) != "required" and (_tokens(new) or scripts):
         findings.append(ExposureFinding(
             kind=SERVER_TOKENS_OPTIONAL,
             title=f"{address} no longer protects its login keys with session tokens",
             detail=("Without required tokens (IMDSv2), a flaw in an application on this server can be enough to read "
                     "the keys of its role."),
-            current=f'http_tokens = "{_shown(_tokens(new))}"', fix='Keep http_tokens = "required".',
+            current=f'http_tokens = "{_shown(_tokens(new))}"' if _tokens(new) else "http_tokens is no longer set", fix='Keep http_tokens = "required".',
             severity=Risk.HIGH, resource=address, subject=address))
     names = ("user_data", "user_data_base64")
     if scripts and any(new.get(n) and new.get(n) != old.get(n) for n in names):
@@ -485,9 +562,12 @@ _POLICY_WORDS = {
 
 def _bucket_policy(policy: resource_policy.AccessPolicy, config: ParsedConfig) -> resource_policy.AccessPolicy:
     """The statements that the attack graph and the public access block do not already settle."""
+    carrier = policy.carrier.get("bucket")
+    bucket = _bucket_of(carrier, config)
     guarded = any(
         r.type == "aws_s3_bucket_public_access_block" and not _disabled(r)
-        and policy.carrier.get("bucket") == r.get("bucket") and r.get("restrict_public_buckets") is True
+        and r.get("restrict_public_buckets") is True
+        and (carrier == r.get("bucket") or bucket and bucket == _bucket_of(r.get("bucket"), config))
         for r in _all(config))
 
     def left(statements: tuple) -> tuple:

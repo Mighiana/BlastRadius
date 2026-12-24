@@ -391,8 +391,8 @@ need review for every role. Removing or narrowing permissions gives no finding.
 These give REVIEW when a change adds them: a `provisioner` or `data "external"`
 that is new or different (the command itself is never read or run), a public access
 block setting that is no longer on, and a deny statement that was removed or
-changed. So do an AWS provider whose account, role or login settings differ,
-`http_tokens` that is no longer `required`, and a different `user_data` script on an
+changed. So do an AWS provider whose account, role or login settings differ
+(directly, or through a local, a variable or a `.tfvars` file), `http_tokens` that is no longer `required`, and a different `user_data` script on an
 existing server. Scripts are compared only in Terraform files: a plan does not show
 them reliably, and a script loaded with `file()` can change without a visible
 difference. A policy that contains only deny statements does not need review by itself.
@@ -469,10 +469,15 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 `aws_cloudwatch_log_group`, `aws_cloudwatch_metric_alarm`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
 `aws_ebs_snapshot`, `aws_volume_attachment`, `aws_placement_group`,
 `aws_db_subnet_group`, `aws_db_parameter_group`, `aws_db_option_group`,
-`aws_ecr_repository`, `aws_ssm_parameter`, `aws_acm_certificate`,
+`aws_ecr_repository`, `aws_ssm_parameter`, `aws_s3_bucket_server_side_encryption_configuration`,
+`aws_acm_certificate`,
 `aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`,
 `random_string`, `random_id`, `random_password`, `random_pet`, `null_resource`,
 `time_sleep`, `local_file`, `tls_private_key`.
+
+One setting of a bucket's encryption is checked: a bucket that loses its KMS key, gets
+another key, or gets a key that is not in the analyzed configuration needs review.
+Adding encryption, or removing the default `AES256` setting, does not.
 
 ### Explicit exclusions
 

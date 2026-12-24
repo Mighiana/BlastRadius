@@ -63,6 +63,11 @@ def _segments(text: str) -> Optional[list[tuple[str, Key]]]:
         position += 1
 
 
+def without_keys(address: str) -> str:
+    """The address as written in the configuration: `module.a["x]y"].b_c.d[0]` is `module.a.b_c.d`."""
+    return _INDEX.sub("", address)
+
+
 def parse_address(text: str) -> Optional[Address]:
     """A managed resource instance address, or None when it has another form."""
     segments = _segments(text)

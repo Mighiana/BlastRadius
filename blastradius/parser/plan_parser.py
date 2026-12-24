@@ -36,7 +36,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.plan_defaults import settle
-from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore
+from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
     ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
     RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source,
@@ -577,7 +577,7 @@ def _commands(data: Dict[str, Any]) -> Dict[str, str]:
     return {
         str(entry["address"]): "created" for entry in data.get("resource_changes") or []
         if entry.get("address") and "create" in ((entry.get("change") or {}).get("actions") or [])
-        and re.sub(r"\[[^\]]*\]", "", str(entry["address"])) in configured
+        and without_keys(str(entry["address"])) in configured
     }
 
 

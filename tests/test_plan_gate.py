@@ -276,7 +276,9 @@ def test_every_setting_that_a_check_reads_is_kept():
     read = set(re.findall(r'\b(?:resource|rule|group|database|url|role|values|attributes|r|p)\.get\("([a-z_0-9]+)"', source))
     # Not settings of a planned resource: HCL only, or fields of a plan entry, policy or ingress row.
     other = {"count", "for_each", "provider", "statement", "root_module", "type",
-             "protocol", "from_port", "to_port", "cidr_blocks", "ipv6_cidr_blocks", "security_groups"}
+             "protocol", "from_port", "to_port", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
+             "apply_server_side_encryption_by_default"}
+    assert "apply_server_side_encryption_by_default" in plan_export._KEPT_FIELDS["rule"]   # inside `rule`
     assert {"policy", "publicly_accessible", "ingress"} <= read
     assert read - other <= KEPT_ATTRIBUTES
     assert "aws_db_instance" in plan_export.KNOWN_TYPES

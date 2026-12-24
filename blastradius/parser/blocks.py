@@ -46,6 +46,8 @@ class Block:
     outside: bool                   # its value depends on something that is not in the Terraform files
     duplicate: bool = False
     body: Any = field(default=None, repr=False, compare=False)
+    # Hashes of what .tfvars files set a variable to; see `variable_files.py`.
+    overrides: Mapping[str, str] = field(default_factory=dict, repr=False, compare=False)
 
 
 def _strip(value: Any) -> Any:
@@ -66,6 +68,8 @@ def command_blocks(blocks: Mapping[str, Block]) -> dict[str, str]:
     """{address: fingerprint} of blocks that make Terraform run a command: provisioners and `data "external"`."""
     found = {}
     for address, block in blocks.items():
+        if isinstance(block.body, dict) and str(block.body.get("count")) == "0":
+            continue   # no copies are made, so nothing runs
         if block.kind == "data" and block.type == "external":
             found[address] = block.fingerprint
         elif block.kind == "resource" and isinstance(block.body, dict) and block.body.get("provisioner"):
@@ -73,6 +77,27 @@ def command_blocks(blocks: Mapping[str, Block]) -> dict[str, str]:
                                block.body.get("triggers_replace")], sort_keys=True, default=str)
             found[address] = hashlib.sha256(text.encode()).hexdigest()[:12]
     return found
+
+
+def value_digest(value: Any, blocks: Mapping[str, Block]) -> str:
+    """Digest of a setting and of every local, variable, module and data source behind it."""
+    seen: dict[str, Any] = {}
+    pending = [value]
+    while pending:
+        text = json.dumps(pending.pop(), sort_keys=True, default=str)
+        for name in [f"{word}.{name}" for word, name in _NAMED.findall(text)] + [
+                f"data.{t}.{n}" for t, n in _DATA.findall(text)]:
+            if name in seen:
+                continue
+            block = blocks.get(name)
+            seen[name] = None if block is None else block.fingerprint
+            if block is not None and block.body is not None:
+                body = block.body
+                if block.kind == "variable" and isinstance(body, dict):
+                    body = [body.get("default"), dict(block.overrides)]   # a new description changes nothing
+                seen[name] = body
+                pending.append(body)
+    return hashlib.sha256(json.dumps([value, seen], sort_keys=True, default=str).encode()).hexdigest()
 
 
 def pinned_module(body: Mapping[str, Any]) -> bool:

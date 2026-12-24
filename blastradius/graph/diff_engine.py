@@ -33,7 +33,9 @@ from blastradius.security.exposures import (
     protected_removed_finding,
     provider_changed_finding,
     provider_targets,
+    encryption_finding,
     server_findings,
+    with_new_names,
 )
 
 NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
@@ -285,6 +287,13 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
         lost = set(flags) - set(new_guards.get(now, ()))
         if lost and now in present:
             findings.append(guard_removed_finding(now, lost, bucket in sensitive or now in sensitive))
+    new_encryption = after.graph.graph.get("bucket_encryption", {})
+    old_encryption = {renamed.get(b, b): (algorithm, renamed.get(key, key)) for b, (algorithm, key)
+                      in before.graph.graph.get("bucket_encryption", {}).items()}
+    for bucket in sorted(set(old_encryption) | set(new_encryption)):
+        found = encryption_finding(bucket, old_encryption.get(bucket), new_encryption.get(bucket))
+        if found and (bucket in present or bucket in new_encryption):
+            findings.append(found)
     new_denies = after.graph.graph.get("denies", {})
     for target, denies in sorted(before.graph.graph.get("denies", {}).items()):
         now = renamed.get(target, target)
@@ -339,7 +348,10 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
     if not diff.new_nodes and not diff.new_edges:
         diff.before, diff.after = _settle_unchanged_defaults(before, after)
 
-    before_exposed, after_exposed = set(before.exposed_resources), set(after.exposed_resources)
+    # A resource that only got a new name was already reachable.
+    renamed = _renames(before, after)
+    before_exposed = {renamed.get(name, name) for name in before.exposed_resources}
+    after_exposed = set(after.exposed_resources)
     diff.newly_exposed = sorted(after_exposed - before_exposed)
     diff.no_longer_exposed = sorted(before_exposed - after_exposed)
 
@@ -349,13 +361,11 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
     diff.no_longer_reachable_sensitive = sorted(before_sensitive - after_sensitive)
 
     # Dropping a bucket's tag must not hide that this same change exposes it.
-    renamed = _renames(before, after)
     unmarked = sorted(
         {renamed.get(b, b) for b in _sensitive_buckets(before)} & after_nodes - _sensitive_buckets(after))
-    was = {new: old for old, new in renamed.items()}
     diff.newly_reachable_sensitive = sorted(
         {*diff.newly_reachable_sensitive,
-         *(b for b in unmarked if b in diff.newly_exposed and was.get(b, b) not in before_exposed)}
+         *(b for b in unmarked if b in diff.newly_exposed)}
     )
 
     before_paths = {p.key: p for p in before.attack_paths}
@@ -372,7 +382,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
     diff.removed_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
 
     diff.new_findings = [
-        *new_findings(before.exposures, after.exposures), *map(marker_removed_finding, unmarked),
+        *new_findings(with_new_names(before.exposures, renamed), after.exposures), *map(marker_removed_finding, unmarked),
         *_removal_findings(before, after), *_weakened_findings(before, after),
     ]
     # Dropping the tag does not make opening the bucket less serious.
