@@ -6,7 +6,7 @@ from blastradius.server.config import Settings
 from blastradius.server.db import Database
 from blastradius.server.github_api import GitHubError
 from blastradius.server.github_routes import register_installation
-from blastradius.server.operator import RESOURCES, inspect_resource
+from blastradius.server.operator import RESOURCES, inspect_resource, workspace_diagnostics
 from blastradius.server.persistence import audit, cleanup
 from blastradius.server.plans import PLANS
 from blastradius.server.quotas import lock_org, usage_payload
@@ -56,6 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("resource", choices=RESOURCES)
     inspect.add_argument("--limit", type=int, default=100)
     inspect.add_argument("--offset", type=int, default=0)
+    workspace = commands.add_parser(
+        "inspect-workspace", help="Plan, usage, plan history and recent failures of one workspace"
+    )
+    workspace.add_argument("organization_id")
     clean = commands.add_parser("cleanup")
     clean.add_argument("--limit", type=int, default=100)
     commercial = commands.add_parser("cleanup-commercial")
@@ -78,6 +82,23 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "assign-plan":
             limits = EnterpriseLimits.model_validate_json(args.limits) if args.limits else None
             print(json.dumps(assign_plan(db, args.organization_id, args.plan, limits)))
+        elif args.command == "inspect-workspace":
+            with db.session(write=True) as session:
+                try:
+                    diagnostics = workspace_diagnostics(
+                        session, args.organization_id, trusted_cli=True
+                    )
+                except ValueError:
+                    parser.error("workspace not found")
+                audit(
+                    session,
+                    None,
+                    "operator",
+                    "operator.inspect",
+                    "workspace",
+                    {"organization_id": args.organization_id},
+                )
+                print(json.dumps(diagnostics))
         elif args.command == "cleanup":
             print(json.dumps({"removed": cleanup(db, args.limit)}))
         elif args.command == "cleanup-commercial":

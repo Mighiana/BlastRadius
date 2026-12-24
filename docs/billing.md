@@ -41,6 +41,39 @@ check (`server_restarted`, `service_lease_lost`) or cannot start it
 Interrupted GitHub checks rerun without a second charge instead. UTC calendar months reset naturally with a new usage row.
 There is no overage billing.
 
+`GET /api/organizations/{id}/usage` (any member) also returns what is left and
+when the month ends:
+
+```json
+{
+  "period": "2026-12",
+  "analyses": 20,
+  "limits": {"projects": 1, "analyses_per_month": 25, "retention_days": 7, "members": 1},
+  "remaining": {"analyses_per_month": 5, "projects": 0, "members": 0},
+  "resets_at": 1798761600.0
+}
+```
+
+`remaining.members` counts pending invitations as used seats, like the
+enforcement. A value is never negative: after a downgrade a workspace can hold
+more than its limit, and then nothing is left. `resets_at` is the first second
+of the next UTC month. Projects and seats do not reset; only the monthly
+counters do.
+
+`GET /api/organizations/{id}/usage/history?months=12` (any member, 1 to 36)
+lists stored months, newest first, as `{period, analyses, exports}`. A month
+without activity has no entry. Deleting an analysis does not change a month.
+
+`GET /api/organizations/{id}/plan-history?limit=20` (owner and admin, on every
+plan, 1 to 100) lists plan changes, newest first, as `{changed_at, before,
+after, limits}`. It reads the existing `plan.assigned` audit events; the full
+audit list stays a Team feature.
+
+The refund and a new reservation cannot overwrite each other: the refund runs
+in the transaction that records the check's final event, and that insert waits
+for a reservation that holds the workspace row. `tests/test_usage_quotas.py`
+runs both at the same time on SQLite and PostgreSQL.
+
 Active projects consume slots; archived projects release a slot and cannot run
 new analyses. Restoring a project checks capacity. Members and unexpired,
 unrevoked, unaccepted invitations share one seat budget. Each pending invitation
