@@ -45,6 +45,12 @@ export const reportSchema = z.object({
       severity: z.string(), resource: z.string(),
     })),
     patched_files: z.record(z.string(), z.string()), diff: z.string(), can_autofix: z.boolean(),
+    // Absent from results saved before patches were checked.
+    verification: z.object({
+      status: z.enum(['verified', 'partial', 'unresolved']), decision: z.string().nullable(),
+      analysis_complete: z.boolean(), critical_paths_before: z.number(), critical_paths_after: z.number(),
+      summary: z.string(),
+    }).nullish(),
   }),
   reports: z.object({ markdown: z.string(), sarif: z.record(z.string(), z.unknown()).optional() }),
   demo: z.object({
@@ -206,11 +212,11 @@ const errorMessages: Record<string, string> = {
   analysis_timeout: 'The analysis exceeded its time limit. Try a smaller Terraform scope.',
   resource_limit_exceeded: 'The input exceeds the resource limit. Split it into smaller scopes.',
   invalid_analysis_input: 'The engine could not analyze this input. Check your HCL or Terraform plan.',
-  server_restarted: 'The service restarted during analysis. Submit a new analysis.',
+  server_restarted: 'The service restarted during this check. The check was not counted. Submit it again.',
   analysis_failed: 'Analysis failed. Review the input and try again.',
   worker_failed: 'The analysis worker stopped. Try again with a smaller input.',
   invalid_worker_result: 'The analysis returned an invalid result. Submit a new analysis.',
-  dispatch_failed: 'The analysis could not start. Submit a new analysis.',
+  dispatch_failed: 'The analysis could not start. The check was not counted. Submit it again.',
   service_lease_lost: 'This service lost database ownership. Retry when the service is ready.',
   analysis_persistence_failed: 'Analysis incomplete: the service could not save an outcome. Ask the operator to restore database access and restart the service, then submit a new analysis.',
   result_too_large: 'The result is too large. Try a smaller Terraform scope.',

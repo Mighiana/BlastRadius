@@ -87,7 +87,7 @@ def test_invalid_worker_result_never_persists_safe(client, app, demo_results, mo
         assert stored.normalized_version is None
 
 
-def test_dispatch_failure_is_terminal_and_accounted(app, monkeypatch):
+def test_dispatch_failure_is_terminal_and_not_charged(app, monkeypatch):
     def unavailable(*_):
         raise RuntimeError("executor unavailable")
 
@@ -100,7 +100,7 @@ def test_dispatch_failure_is_terminal_and_accounted(app, monkeypatch):
             job = session.scalar(select(Analysis))
             assert job.status == "failed" and job.error == "dispatch_failed"
             assert job.completed_at and job.result is None
-            assert session.get(Usage, (proj["organization_id"], period())).analyses == 1
+            assert session.get(Usage, (proj["organization_id"], period())).analyses == 0
         reservations = [app.state.jobs.reserve() for _ in range(app.state.settings.max_jobs)]
         assert all(reservations)
         assert not app.state.jobs.reserve()
@@ -266,3 +266,48 @@ def test_persistence_bug_is_logged_before_normalizing_to_worker_failed(
         }
     ]
     assert not any(event.get("event") == "analysis.persistence_failed" for event in events)
+
+
+def used(app, organization_id, month=None):
+    with app.state.db.session() as session:
+        return session.get(Usage, (organization_id, month or period())).analyses
+
+
+@pytest.mark.parametrize("error, counted", [
+    ("server_restarted", 0),
+    ("service_lease_lost", 0),
+    ("analysis_timeout", 1),
+    ("worker_failed", 1),
+    ("invalid_analysis_input", 1),
+    ("result_too_large", 1),
+])
+def test_only_service_interruptions_return_the_check(client, app, monkeypatch, error, counted):
+    monkeypatch.setattr("blastradius.server.jobs.execute", lambda *_: {"error": error})
+    proj = project(client, login(client))
+    job = terminal(client, submit(client, proj["id"]).json()["id"])
+    assert job["error"] == error
+    assert used(app, proj["organization_id"]) == counted
+    # A repeated outcome or a restart must not return it again.
+    assert app.state.jobs.finish(job["id"], {"error": error}) == "deleted_or_terminal"
+    app.state.jobs.recover()
+    assert used(app, proj["organization_id"]) == counted
+
+
+@pytest.mark.parametrize("input_type, counted", [("hcl", 1), ("plan", 1), ("github", 2)])
+def test_restart_returns_interrupted_uploads_to_the_charged_month(client, app, input_type, counted):
+    me = login(client)
+    proj = project(client, me)
+    org_id = proj["organization_id"]
+    with app.state.db.session(write=True) as session:
+        session.add(Usage(organization_id=org_id, period="2026-01", analyses=2, exports=3))
+        session.add(Usage(organization_id=org_id, period="2026-02", analyses=5, exports=0))
+        session.add(Analysis(
+            project_id=proj["id"], organization_id=org_id, created_by=me["user"]["id"],
+            base_label="before", candidate_label="after", input_type=input_type,
+            status="running", created_at=1769903999.0,  # 2026-01-31 23:59:59 UTC
+        ))
+    app.state.jobs.recover()
+    app.state.jobs.recover()
+    assert (used(app, org_id, "2026-01"), used(app, org_id, "2026-02")) == (counted, 5)
+    with app.state.db.session() as session:
+        assert session.get(Usage, (org_id, "2026-01")).exports == 3

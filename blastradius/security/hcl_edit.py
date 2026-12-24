@@ -17,6 +17,7 @@ non-greedy block match is sufficient and much safer than a blind replace.
 from __future__ import annotations
 
 import re
+from ipaddress import ip_network
 from typing import Tuple
 
 from blastradius.parser.values import broad_public_ranges
@@ -26,7 +27,8 @@ DEFAULT_PUBLIC_CIDR = "0.0.0.0/0"
 DEFAULT_PRIVATE_CIDR = "10.0.0.0/24"
 
 _INGRESS_BLOCK_RE = re.compile(r"ingress\s*\{.*?\n\s*\}", re.DOTALL)
-_CIDR_LINE_RE = re.compile(r'(?P<indent>[ \t]*)cidr_blocks\s*=\s*\[[^\]]*\]')
+_CIDR_LINE_RE = re.compile(r'(?P<indent>[ \t]*)(?<!\w)cidr_blocks\s*=\s*\[[^\]]*\]')
+_SOURCE_LIST_RE = re.compile(r'(?<!\w)(?P<name>(?:ipv6_)?cidr_blocks)(?P<equals>\s*=\s*)\[(?P<items>[^\]]*)\]')
 _CIDR_VALUE_RE = re.compile(r'"([0-9A-Fa-f.:]+/\d+)"')
 _PORT_RE = re.compile(r"(?:from|to)_port\s*=\s*(\d+)")
 _ACL_RE = re.compile(r'(?P<prefix>acl\s*=\s*)"(?P<acl>[a-z-]+)"')
@@ -46,38 +48,75 @@ def _is_public(block: str) -> bool:
     return bool(broad_public_ranges(_CIDR_VALUE_RE.findall(block)))
 
 
-def _rewrite_admin_ingress(source: str, new_cidr: str, target_public: bool) -> Tuple[str, int]:
-    """Rewrite admin-port ingress CIDRs.
+def widen_admin_ingress(source: str, public_cidr: str = DEFAULT_PUBLIC_CIDR) -> Tuple[str, int]:
+    """Open administrative ingress to the internet (used by the simulator)."""
+    replacements = 0
 
-    `target_public=True` rewrites blocks that are currently public (restrict),
-    `False` rewrites blocks that are currently private (widen).
+    def rewrite_block(match: re.Match) -> str:
+        nonlocal replacements
+        block = match.group(0)
+        if not _reaches_admin_port(block) or _is_public(block):
+            return block
+        block, count = _CIDR_LINE_RE.subn(
+            lambda m: f'{m.group("indent")}cidr_blocks = ["{public_cidr}"]', block, count=1
+        )
+        replacements += count
+        return block
+
+    return _INGRESS_BLOCK_RE.sub(rewrite_block, source), replacements
+
+
+def _size(item: str) -> int:
+    """Addresses in a literal CIDR; -1 for a reference, which is always kept."""
+    literal = _CIDR_VALUE_RE.fullmatch(item)
+    try:
+        return ip_network(literal.group(1), strict=False).num_addresses if literal else -1
+    except ValueError:
+        return -1
+
+
+def _without_broad(items: list[str]) -> list[str]:
+    """Drop the widest literal ranges until what is left is no longer broadly public."""
+    kept = list(items)
+    while _is_public(" ".join(kept)):
+        kept.remove(max(kept, key=_size))
+    return kept
+
+
+def restrict_admin_ingress(source: str, private_cidr: str = DEFAULT_PRIVATE_CIDR) -> Tuple[str, int]:
+    """Restrict internet-open administrative ingress (used by remediation).
+
+    Only the ranges that open the port are removed. Office addresses and variable
+    references in the same rule stay, and IPv4 and IPv6 are both closed.
     """
     replacements = 0
 
     def rewrite_block(match: re.Match) -> str:
         nonlocal replacements
         block = match.group(0)
-        if not _reaches_admin_port(block) or _is_public(block) is not target_public:
+        if not _reaches_admin_port(block) or not _is_public(block):
             return block
+        lists = list(_SOURCE_LIST_RE.finditer(block))
+        # Indexes, calls, templates and comments need a real parser: leave the rule to a person.
+        if any(re.search(r"[\[({#]|//|/\*", found["items"]) for found in lists):
+            return block
+        has_ipv4 = any(found["name"] == "cidr_blocks" for found in lists)
 
-        def rewrite_cidr(cidr_match: re.Match) -> str:
+        def rewrite_list(found: re.Match) -> str:
             nonlocal replacements
+            items = [item.strip() for item in found["items"].split(",") if item.strip()]
+            kept = _without_broad(items)
+            if kept == items:
+                return found.group(0)
             replacements += 1
-            return f'{cidr_match.group("indent")}cidr_blocks = ["{new_cidr}"]'
+            name = found["name"]
+            if not kept and (name == "cidr_blocks" or not has_ipv4):
+                name, kept = "cidr_blocks", [f'"{private_cidr}"']
+            return f'{name}{found["equals"]}[{", ".join(kept)}]'
 
-        return _CIDR_LINE_RE.sub(rewrite_cidr, block, count=1)
+        return _SOURCE_LIST_RE.sub(rewrite_list, block)
 
     return _INGRESS_BLOCK_RE.sub(rewrite_block, source), replacements
-
-
-def widen_admin_ingress(source: str, public_cidr: str = DEFAULT_PUBLIC_CIDR) -> Tuple[str, int]:
-    """Open administrative ingress to the internet (used by the simulator)."""
-    return _rewrite_admin_ingress(source, public_cidr, target_public=False)
-
-
-def restrict_admin_ingress(source: str, private_cidr: str = DEFAULT_PRIVATE_CIDR) -> Tuple[str, int]:
-    """Restrict internet-open administrative ingress (used by remediation)."""
-    return _rewrite_admin_ingress(source, private_cidr, target_public=True)
 
 
 def broaden_s3_policy(source: str) -> Tuple[str, int]:
