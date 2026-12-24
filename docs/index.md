@@ -18,6 +18,7 @@ separates verified implementation, external configuration and launch blockers.
 | Private beta | [Tester welcome](beta-welcome.md), [per-tester checklist](private-beta-checklist.md), [tester tracking](beta-tester-tracking.md), [Google sign-in for testers](oidc-beta-testers.md), [eleven feedback questions](beta-feedback-form.md) |
 | Commercial beta | [Customer guide](beta-guide.md), [interest/feedback/operator API](beta-api.md) |
 | Customer validation | [Synthetic samples](customer-samples.md), [demo scripts](demo-sales.md), [interview](customer-interview.md), [buyer hypotheses](buyer-personas.md) |
+| Launch material | [One-page overview](launch/overview.md), [five-minute demo](launch/demo-script.md), [comparison](launch/comparison.md), [launch checklist](launch/checklist.md) |
 | Policies | [Trusted policy and inheritance](policy.md), [Preview a policy change](policy-preview.md) |
 | Reports | [JSON, SARIF and saved comparisons](report-format.md), [Evidence and exports](reports.md), [plain explanations](explanations.md), [sample report](sample-report.md) |
 | Deployment | [Containers, migration and ingress](deployment.md), [Backup and restore](backup-restore.md) |
