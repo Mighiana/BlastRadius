@@ -91,6 +91,24 @@ or a value that is unknown until apply. The plan does not name the owner of a
 bucket, so check the noted grant if another account may have been given access. The first plan of new infrastructure
 usually needs review, because many values are not known yet.
 
+### New resources in plans
+
+Before a resource exists, its plan marks many settings as unknown. Three kinds need no review:
+
+* **A link to another resource of the plan**, when the plan names exactly one target.
+* **A setting that the code does not set.** A plan lists every argument that is set, so this
+  is certain. AWS then uses a private default: a bucket without policy, ACL or grants, a
+  key, topic, queue or secret with access for its own account only, a role without managed
+  policies, a security group without incoming rules.
+* **A missing prior state**, when the plan only creates resources.
+
+A bucket's `grant` is included although it is a block: ACLs are off for every new bucket, so
+AWS refuses a grant while it creates one. `inline_policy` is not included. A plan does not
+show a `dynamic` block whose number of copies is unknown. The files show it, so the check
+of files and plan together (`--repo` with `--plan`) settles this for roles of the root
+module. A new role inside a module, or a check of the plan alone, still needs review. So
+does a server without a security group, because it gets the default group of its network.
+
 ## Supported resources
 
 | Resource | Modeled input |
@@ -463,17 +481,28 @@ analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.
 These resource types have no edge in the reachability model and remain listed
 as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 
-`aws_vpc`, `aws_subnet`, `aws_route_table`, `aws_route_table_association`,
-`aws_route`, `aws_internet_gateway`, `aws_nat_gateway`, `aws_eip`,
-`aws_vpc_dhcp_options`, `aws_vpc_dhcp_options_association`, `aws_flow_log`,
-`aws_cloudwatch_log_group`, `aws_cloudwatch_metric_alarm`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
-`aws_ebs_snapshot`, `aws_volume_attachment`, `aws_placement_group`,
-`aws_db_subnet_group`, `aws_db_parameter_group`, `aws_db_option_group`,
-`aws_ecr_repository`, `aws_ssm_parameter`, `aws_s3_bucket_server_side_encryption_configuration`,
-`aws_acm_certificate`,
-`aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`,
-`random_string`, `random_id`, `random_password`, `random_pet`, `null_resource`,
-`time_sleep`, `local_file`, `tls_private_key`.
+`aws_vpc`, `aws_subnet`, `aws_route_table`, `aws_route_table_association`, `aws_route`,
+`aws_internet_gateway`, `aws_nat_gateway`, `aws_eip`, `aws_vpc_dhcp_options`,
+`aws_vpc_dhcp_options_association`, `aws_flow_log`, `aws_cloudwatch_log_group`,
+`aws_cloudwatch_metric_alarm`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
+`aws_ebs_snapshot`, `aws_volume_attachment`, `aws_placement_group`, `aws_db_subnet_group`,
+`aws_db_parameter_group`, `aws_db_option_group`, `aws_ecr_repository`, `aws_ssm_parameter`,
+`aws_s3_bucket_server_side_encryption_configuration`, `aws_s3_bucket_versioning`,
+`aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_logging`, `aws_s3_bucket_metric`,
+`aws_s3_bucket_intelligent_tiering_configuration`, `aws_cloudwatch_composite_alarm`,
+`aws_cloudwatch_dashboard`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_log_metric_filter`,
+`aws_cloudwatch_log_stream`, `aws_dynamodb_table`, `aws_kinesis_stream`, `aws_ecs_cluster`,
+`aws_elasticache_subnet_group`, `aws_elasticache_parameter_group`,
+`aws_rds_cluster_parameter_group`, `aws_redshift_subnet_group`,
+`aws_secretsmanager_secret_version`, `aws_autoscaling_policy`, `aws_autoscaling_schedule`,
+`aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`,
+`aws_egress_only_internet_gateway`, `aws_main_route_table_association`, `aws_budgets_budget`,
+`aws_resourcegroups_group`, `random_integer`, `random_uuid`, `random_bytes`, `random_shuffle`,
+`time_static`, `time_offset`, `time_rotating`, `terraform_data`, `local_sensitive_file`,
+`tls_cert_request`, `tls_self_signed_cert`, `aws_acm_certificate`,
+`aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`, `random_string`,
+`random_id`, `random_password`, `random_pet`, `null_resource`, `time_sleep`, `local_file`,
+`tls_private_key`.
 
 One setting of a bucket's encryption is checked: a bucket that loses its KMS key, gets
 another key, or gets a key that is not in the analyzed configuration needs review.

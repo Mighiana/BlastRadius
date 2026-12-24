@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.plan_defaults import settle
+from blastradius.parser.plan_defaults import left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
     ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
@@ -46,7 +46,7 @@ from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES, SUPPORTED_TYPES
-from blastradius.parser.values import unique_object, DuplicateKeyError
+from blastradius.parser.values import DuplicateKeyError, named_resource, unique_object
 
 PathLike = str | Path
 
@@ -186,6 +186,8 @@ def _unknown_attributes(resource_type: str) -> tuple[str, ...]:
 def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
     findings = []
     masks = []
+    configuration = PlanReferences((data.get("configuration") or {}).get("root_module") or {}, ())
+    changes = {str(c.get("address")): c for c in data.get("resource_changes") or []}
     for entry in data.get("resource_changes") or []:
         masks.append((entry.get("address", ""), entry.get("type", ""),
                       (entry.get("change") or {}).get("after_unknown")))
@@ -199,6 +201,8 @@ def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
             continue
         for attribute, value in mask.items():
             if attribute in _unknown_attributes(resource_type) and _has_unknown(value):
+                if value is True and left_to_aws(changes.get(address) or {}, attribute, configuration.configured(address)):
+                    continue
                 if attribute == "assume_role_policy":
                     findings.append(Diagnostic(
                         "TRUST_POLICY_UNRESOLVED",
@@ -438,6 +442,12 @@ def _link_policy_documents(
     resource.attributes["policy"] = policy
 
 
+def _linked(value: object) -> bool:
+    """Whether every part of a link names a resource of this plan. Its id is unknown, its target is not."""
+    parts = value if isinstance(value, list) else [value]
+    return bool(parts) and all(named_resource(part) for part in parts)
+
+
 def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource],
                         configuration: Optional[PlanReferences]) -> None:
     """Fill in encryption settings that a plan leaves out because they are not known yet.
@@ -516,7 +526,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     unsupported: List[str] = []
     aliases: Dict[str, str] = {}
     diagnostics = _unknown_diagnostics(data, source) if phase == "after" else []
-    if (phase == "after" and "planned_values" not in data) or (phase == "before" and "prior_state" not in data):
+    if (phase == "after" and "planned_values" not in data) or (
+            phase == "before" and "prior_state" not in data and not starts_empty(data)):
         diagnostics.append(Diagnostic("PARTIAL_PLAN_SNAPSHOT",
             "Full phase snapshot is absent; resource_changes alone may omit unchanged relationships.",
             source_file=source))
@@ -602,6 +613,10 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     configuration = PlanReferences(
         (data.get("configuration") or {}).get("root_module") or {}, inventory) if phase == "after" else None
     _relink([*resources, *exposure_resources], configuration, aliases)
+    linked = {(aliases.get(r.address, r.address), attribute) for r in [*resources, *exposure_resources]
+              for (kind, attribute) in _REFERENCE_ATTRS if kind == r.type and _linked(r.get(attribute))}
+    diagnostics = [d for d in diagnostics
+                   if d.code != "UNKNOWN_PLAN_VALUE" or (d.resource, d.attribute) not in linked]
     if phase == "after":
         _unknown_encryption(data, exposure_resources, configuration)
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))

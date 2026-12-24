@@ -4,18 +4,40 @@ After an apply, AWS reports settings that the code never wrote: an empty bucket
 policy, the owner's own access to a bucket, or a role's list of the policies that
 separate resources give it. Reading them as unknown settings would make every real
 plan incomplete. A value is dropped here only when the plan itself proves that it
-adds nothing. Values that are unknown until apply are never dropped: a plan does not
-show `dynamic` blocks, so "not set in the code" cannot be proven for them.
+adds nothing.
+
+A new resource also has settings that are unknown until apply only because the code does
+not set them (`left_to_aws`). For a plain argument the plan proves that: it lists every
+argument that is set. It does not list `dynamic` blocks, so an unknown `inline_policy`
+stays unknown unless the Terraform files settle it (`without_unset_inline_policies`).
 """
 
 from __future__ import annotations
 
 import json
-from typing import Any, Iterable, Mapping
+from dataclasses import replace
+from typing import Any, Iterable, Mapping, Optional
 
+from blastradius.parser.coverage import POLICY_CHECKED_TYPES
+from blastradius.parser.models import Diagnostic, ParsedConfig
+from blastradius.parser.plan_addresses import without_keys
 from blastradius.parser.values import as_list
 
 Entry = dict[str, Any]
+
+# What AWS gives a new resource when the code does not set these: nothing, or access for the
+# owner's own account. `grant` is a block, but AWS refuses it while it creates a bucket,
+# because ACLs are off for every new bucket.
+_HARMLESS_DEFAULTS = {
+    "aws_s3_bucket": {"acl", "arn", "bucket", "grant", "policy"},
+    "aws_iam_role": {"managed_policy_arns"},
+    "aws_security_group": {"ingress"},
+    "aws_instance": {"iam_instance_profile", "security_groups"},
+    "aws_kms_key": {"policy"},
+    "aws_sns_topic": {"policy"},
+    "aws_secretsmanager_secret": {"policy"},
+    "aws_sqs_queue": {"policy", "redrive_policy", "redrive_allow_policy"},
+}
 
 _RULE_CIDRS = {
     "aws_security_group_rule": (("cidr_blocks", "cidr_blocks"), ("ipv6_cidr_blocks", "ipv6_cidr_blocks")),
@@ -54,6 +76,8 @@ def settle(
                 values["grant"] = []
                 owned.append(address)
             _settle_bucket(values, managed)
+        elif kind in POLICY_CHECKED_TYPES and values.get("policy") == "":
+            del values["policy"]   # how AWS reports that there is none
         elif kind == "aws_iam_role":
             _settle_role(values, managed)
         elif kind == "aws_security_group" and phase == "after" and actions.get(address) in ([], ["no-op"], ["read"]):
@@ -62,6 +86,51 @@ def settle(
             values["ingress"] = _without_changed_rules(values, changed)
         settled.append({**entry, "values": values})
     return settled, owned
+
+
+def left_to_aws(change: Mapping[str, Any], attribute: str, configured: Optional[Mapping[str, Any]]) -> bool:
+    """Whether an unknown setting of a new resource is only a harmless default.
+
+    `configured` holds the arguments that the code sets, or None when the plan does not say.
+    Terraform marks a setting that the code leaves out as unknown as a whole, without a value.
+    A `dynamic` block with unknown content has a value.
+    """
+    kind = change.get("type")
+    detail = change.get("change") or {}
+    after, unknown = detail.get("after"), detail.get("after_unknown")
+    if (configured is None or attribute in configured or "create" not in (detail.get("actions") or [])
+            or not isinstance(after, dict) or attribute in after
+            or not isinstance(unknown, dict) or unknown.get(attribute) is not True
+            or attribute not in _HARMLESS_DEFAULTS.get(str(kind), ())):
+        return False
+    if kind == "aws_instance":
+        # A launch template can bring a role, and a server without any group gets the network's default one.
+        return after.get("launch_template") == [] and (
+            attribute != "security_groups" or "vpc_security_group_ids" in configured)
+    return True
+
+
+def starts_empty(data: Mapping[str, Any]) -> bool:
+    """Whether Terraform left out the prior state because there is none yet."""
+    changes = data.get("resource_changes")
+    return (isinstance(data.get("terraform_version"), str) and "prior_state" not in data
+            and "planned_values" in data and isinstance(changes, list) and bool(changes)
+            and all((c.get("change") or {}).get("before") is None
+                    and set((c.get("change") or {}).get("actions") or ["?"]) <= {"create", "read"} for c in changes))
+
+
+def without_unset_inline_policies(plan: ParsedConfig, files: ParsedConfig) -> ParsedConfig:
+    """The plan without notes about inline policies that the Terraform files show are not set.
+
+    Only for roles of the root module: the files of other modules are not read.
+    """
+    def unset(note: Diagnostic) -> bool:
+        block = (files.blocks or {}).get(without_keys(note.resource))
+        return (note.code == "UNKNOWN_PLAN_VALUE" and note.attribute == "inline_policy"
+                and block is not None and not block.duplicate and block.type == "aws_iam_role"
+                and isinstance(block.body, dict) and not {"dynamic", "inline_policy"} & block.body.keys())
+
+    return replace(plan, diagnostics=[d for d in plan.diagnostics if not unset(d)])
 
 
 def _values(entry: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -89,6 +158,8 @@ def _settle_bucket(values: dict, managed: list[Entry]) -> None:
     # `acl` is never read back from AWS; `grant` holds the access that really exists.
     if "acl" in values and values["acl"] is None and "grant" in values:
         del values["acl"]
+    if "tags" in values and values["tags"] is None:
+        values["tags"] = {}
     policy = values.get("policy")
     names = [n for n in (values.get("id"), values.get("bucket")) if n]
     if "policy" in values and (policy == "" or any(

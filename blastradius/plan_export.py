@@ -31,13 +31,14 @@ KEPT_ATTRIBUTES = frozenset(
     | {"id", "arn", "name", "bucket", "tags", "url",
        "security_group_id", "source_security_group_id", "referenced_security_group_id",
        "prefix_list_id", "prefix_list_ids", "self",
-       "metadata_options", "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type", "rule"}
+       "metadata_options", "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type", "rule", "launch_template"}
 )
 # Fields inside settings that are lists of blocks.
 _KEPT_FIELDS = {
     "ingress": ("from_port", "to_port", "protocol", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
                 "prefix_list_ids", "self"),
     "metadata_options": ("http_tokens",),
+    "launch_template": ("id", "name"),
     "rule": ("apply_server_side_encryption_by_default",),
     "apply_server_side_encryption_by_default": ("sse_algorithm", "kms_master_key_id"),
     "grant": ("id", "type", "permissions", "uri"),
@@ -140,7 +141,7 @@ def _change(entry: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
     if unknown is True:
         kept["after_unknown"] = True
     elif isinstance(unknown, dict):
-        kept["after_unknown"] = {name: True for name in sorted(KEPT_ATTRIBUTES & unknown.keys())
+        kept["after_unknown"] = {name: unknown[name] is True or [True] for name in sorted(KEPT_ATTRIBUTES & unknown.keys())
                                  if _marked(unknown[name])}
         if entry.get("type") == ENCRYPTION and "rule" in kept["after_unknown"]:
             kept["after_unknown"]["rule"] = _unknown_fields("rule", unknown["rule"])
