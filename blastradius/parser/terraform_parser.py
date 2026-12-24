@@ -19,7 +19,7 @@ from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.blocks import read_blocks
-from blastradius.parser.coverage import INERT_TYPES, config_diagnostics
+from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
@@ -62,6 +62,7 @@ EXPOSURE_TYPES = (
     "aws_iam_group_policy",
     "aws_iam_user_policy_attachment",
     "aws_iam_group_policy_attachment",
+    *ACCESS_ATTRIBUTES,
     "aws_kms_key",
     "aws_sns_topic",
     "aws_kms_key_policy",

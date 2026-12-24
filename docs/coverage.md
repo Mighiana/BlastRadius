@@ -96,6 +96,9 @@ not graph nodes, so most of these resource types stay listed as outside path cov
 | Database open to the internet | `publicly_accessible = true` plus an attached security group open to the internet on the database port | BLOCK |
 | Database with a public address | `publicly_accessible = true` on `aws_db_instance`, `aws_rds_cluster_instance`, `aws_redshift_cluster` | REVIEW |
 | Lambda URL without sign-in | `aws_lambda_function_url` with `authorization_type = "NONE"` | REVIEW |
+| Public secret policy | Read or change a secret or its policy | BLOCK |
+| Public queue policy | Send, receive, delete or purge messages, or change the queue or its policy | REVIEW |
+| Public repository policy | Pull, push or delete images, delete a repository or change its policy | REVIEW |
 | Full administrator permissions | `Action *` on `Resource *` in IAM policies or `aws_iam_policy_document`, or an attached `AdministratorAccess` | REVIEW |
 | SSH/RDP open to the internet | inline ingress, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | REVIEW; BLOCK with `block_public_admin_ports` |
 
@@ -155,7 +158,7 @@ empty configuration says nothing about safety. Git mode still exits 2 when no
 
 `protected_resource_removed` (HIGH, REVIEW) is reported when a bucket marked
 sensitive, a database (`aws_db_instance`, `aws_rds_cluster_instance`,
-`aws_redshift_cluster`) or an `aws_kms_key` is in the baseline and not in the
+`aws_redshift_cluster`), an `aws_kms_key` or an `aws_secretsmanager_secret` is in the baseline and not in the
 change. The only exemption is a literal `moved` block in the change whose `from`
 is the old address and whose `to` is a resource of the same type that is new in
 the change (it must not exist in the baseline) and is the target of that one
@@ -284,6 +287,29 @@ policy needs review on every change, also one that leaves it alone.
 `aws_sns_topic_data_protection_policy` are not evaluated and require review. A
 `policy` attribute on any inert type gives `UNSUPPORTED_CONTROL` and requires
 review.
+
+### SQS, Secrets Manager and ECR policies
+
+These checks use the same audience and action matching rules as keys and topics.
+The findings below apply to the public actions in the table above.
+
+| Owner | Separate policy and link | Finding |
+|---|---|---|
+| `aws_sqs_queue` | `aws_sqs_queue_policy.queue_url` | `public_sqs_policy`, high, REVIEW |
+| `aws_secretsmanager_secret` | `aws_secretsmanager_secret_policy.secret_arn` | `public_secret_policy`, critical, BLOCK |
+| `aws_ecr_repository` | `aws_ecr_repository_policy.repository` | `public_ecr_policy`, high, REVIEW |
+
+Queues and secrets also support inline `policy`. Use the separate policy for ECR.
+The analyzer matches a direct reference or a unique queue URL, secret ARN or
+repository name. Missing or ambiguous links, unknown values, variable defaults,
+unexpanded blocks and module or indexed addresses need review. The same applies
+to SQS `redrive_policy` and `redrive_allow_policy` when they are set, and to
+`block_public_policy` on a secret policy when its value is not known.
+Only access is checked. Encryption, replication and image settings are not read.
+In a plan, a new queue or secret can show its own `policy` as "known after
+apply"; that needs review too.
+These checks add no graph paths. Only secrets get the protected removal check
+among these three types.
 
 ### Unchanged parts outside coverage (inherited)
 

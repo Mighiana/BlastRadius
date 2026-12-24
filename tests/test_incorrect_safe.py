@@ -399,14 +399,14 @@ def _other(kind: str, /, **values) -> dict:
 # Already REVIEW today; listed in section 0 as "must not regress" (HCL only).
 PUBLIC = access("*")
 KEEP_REVIEW = [
-    Case("Q1", BASE, hcl_only(render([_other("aws_sqs_queue", name="q", policy=PUBLIC)])),
+    Case("Q1", BASE, hcl_only(render([_other("aws_glacier_vault", name="q", policy=PUBLIC)])),
          "REVIEW", False, "UNSUPPORTED_RESOURCE", 0),
-    Case("Q2", BASE, hcl_only(render([_other("aws_ecr_repository_policy", repository="r", policy=PUBLIC)])),
+    Case("Q2", BASE, hcl_only(render([_other("aws_ecr_registry_policy", repository="r", policy=PUBLIC)])),
          "REVIEW", False, "UNSUPPORTED_RESOURCE", 0),
     Case("Q3", BASE, hcl_only(render([_other(
         "aws_lambda_permission", action="lambda:InvokeFunction", function_name="f", principal="*")])),
          "REVIEW", False, "UNSUPPORTED_RESOURCE", 0),
-    Case("Q4", BASE, hcl_only(render([_other("aws_secretsmanager_secret", name="s", policy=PUBLIC)])),
+    Case("Q4", BASE, hcl_only(render([_other("aws_backup_vault_policy", name="s", policy=PUBLIC)])),
          "REVIEW", False, "UNSUPPORTED_RESOURCE", 0),
     Case("Q5", BASE, hcl_only(render([_other(
         "aws_ami_launch_permission", image_id="ami-0123456789abcdef0", group="all")])),
