@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from blastradius.server.app import create_app
 from blastradius.server.config import Settings
 from blastradius.server.db import Database
+from blastradius.server.demos import DEMO_COUNT
 
 
 def _prepared_settings(tmp_path: Path, lease_wait_seconds: int) -> Settings:
@@ -41,7 +42,7 @@ def _held_lock(settings: Settings):
 def test_lease_wait_serves_liveness_until_old_owner_releases(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "blastradius.server.app.build_demos",
-        lambda _settings: {(str(index), "ready"): {} for index in range(9)},
+        lambda _settings: {(str(index), "ready"): {} for index in range(DEMO_COUNT)},
     )
     settings = _prepared_settings(tmp_path, 10)
     handle = _held_lock(settings)

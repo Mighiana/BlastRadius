@@ -117,9 +117,11 @@ with urllib.request.urlopen("http://localhost:8000/health/ready") as response:
 with urllib.request.urlopen("http://localhost:8000/") as response:
     assert b'<div id="root">' in response.read()
 demos = build_demos(Settings(data_dir=Path(os.environ["BR_DATA_DIR"])))
-assert len(demos) == 9
+assert len(demos) == 22
 for (scenario, stage), result in demos.items():
-    expected = Decision.BLOCK if stage == "risky" else Decision.SAFE
+    # The committed answers for these three examples are not a block.
+    risky = {"public_database": Decision.REVIEW, "unknown_range": Decision.REVIEW, "instance_size": Decision.SAFE}
+    expected = risky.get(scenario, Decision.BLOCK) if stage == "risky" else Decision.SAFE
     assert result["decision"] == expected.value, (scenario, stage, result["decision"])
 assert not list(Path("/app/.local/jobs").glob("job-*"))
 print(json.dumps({"psycopg": psycopg.__version__, "python": sys.version,

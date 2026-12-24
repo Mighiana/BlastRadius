@@ -7,6 +7,7 @@ import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/space-grotesk';
 import './styles.css';
 import './workbench.css';
+import './site.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Application root missing.');

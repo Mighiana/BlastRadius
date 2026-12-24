@@ -3,8 +3,8 @@
 FastAPI app: `blastradius.server.app:app`; factory: `create_app(settings=None)`.
 Run one API process with the existing in-memory bounded job executor. OpenAPI is
 at `/api/openapi.json`; development docs at `/api/docs`. `/health/live` is process
-liveness; `/health/ready` checks the actual packaged Alembic head and nine loaded
-real-engine demo results. There are no fake progress stages.
+liveness; `/health/ready` checks the actual packaged Alembic head and that all
+real-engine demo results are loaded. There are no fake progress stages.
 
 ## Configuration and migrations
 
@@ -189,6 +189,11 @@ version. Deleting analyses cascades all children.
 remain public synthetic samples; all formats including SARIF remain available.
 They do not create tenant analyses or consume usage. Supported scenarios are
 returned by the catalog. They use the same isolated engine and resource limits.
+
+Each catalog entry has `id`, `title`, `root_cause`, `change`, `limit` (what the
+example cannot tell you), `stages`, and the engine's `decision` and `headline`
+for the change. Both are null while the service is still computing the results.
+Examples without a fix have no `remediated` stage.
 
 ## Commercial beta and platform inspection
 

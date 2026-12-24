@@ -1,65 +1,99 @@
-import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Check, Copy, ExternalLink, GitPullRequest, Terminal, UploadCloud } from 'lucide-react';
-import { PageHeading } from '../components/UI';
+import { ExternalLink } from 'lucide-react';
+import { brand } from '../brand';
+import { CodeBlock } from '../components/CodeBlock';
+import { Decision, PageHeading } from '../components/UI';
 
 const repository = 'https://github.com/Mighiana/BlastRadius';
-const installCommand = 'python -m venv .venv\nsource .venv/bin/activate\npython -m pip install .';
-const compareCommand = 'python -m blastradius.cli \\\n  --before examples/safe \\\n  --after examples/vulnerable \\\n  --format pr';
-const planCommand = 'terraform show -json your-plan.tfplan > plan.json\npython -m blastradius.cli --plan plan.json --format sarif';
+const doc = (file: string) => `${repository}/blob/main/docs/${file}`;
+const install = `git clone ${repository}\ncd BlastRadius\npython -m venv .venv\nsource .venv/bin/activate\npython -m pip install .`;
+const example = 'python -m blastradius.cli \\\n  --before examples/safe \\\n  --after examples/vulnerable \\\n  --format pr';
+const branches = 'python -m blastradius.cli \\\n  --repo /path/to/your/repository \\\n  --base main --head my-branch \\\n  --terraform-dir infra --format pr';
+const plan = 'terraform show -json your-plan.tfplan > plan.json\npython -m blastradius.cli --plan plan.json --format json';
+const mcpInstall = 'python -m venv .venv-mcp\n. .venv-mcp/bin/activate\npython -m pip install ".[mcp]"';
+const claude = 'claude mcp add --transport stdio blastradius -- \\\n  /opt/venv/bin/blastradius-mcp --root /work/project';
+const codex = '[mcp_servers.blastradius]\ncommand = "/opt/venv/bin/blastradius-mcp"\nargs = ["--root", "/work/project"]';
+const cursor = '{\n  "mcpServers": {\n    "blastradius": {\n      "command": "/opt/venv/bin/blastradius-mcp",\n      "args": ["--root", "/work/project"]\n    }\n  }\n}';
 
-export function CodeBlock({ code, label }: { code: string; label: string }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setState('copied');
-    } catch {
-      setState('failed');
-    }
-    window.setTimeout(() => setState('idle'), 1800);
-  };
-  return <div className="code-block">
-    <pre><code>{code}</code></pre>
-    <button type="button" className="copy-button" onClick={copy} aria-label={`Copy ${label}`}>
-      {state === 'copied' ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
-      {state === 'copied' ? 'Copied' : state === 'failed' ? 'Select & copy' : 'Copy'}
-    </button>
-  </div>;
-}
+const External = ({ href, children }: { href: string; children: ReactNode }) => <a className="text-link" href={href} target="_blank" rel="noreferrer">{children}<ExternalLink size={15} aria-hidden="true" /></a>;
+
+type Guide = { id: string; title: string; body: ReactNode };
+const START: Guide[] = [
+  { id: 'first', title: 'Your first check', body: <>
+    <p>You need Python 3.11 or newer and Git. No account and no AWS keys. Everything runs on your machine.</p>
+    <CodeBlock code={install} label="install commands" />
+    <p>Compare the two bundled examples. One line differs, and it opens SSH to the internet:</p>
+    <CodeBlock code={example} label="example command" />
+    <p>You should see <Decision decision="BLOCK CHANGE" /> with the path from the internet to the customer data. Now compare two branches of your own repository:</p>
+    <CodeBlock code={branches} label="branch command" />
+    <p>Your working folder is not touched. Prefer clicking? <Link className="inline-link" to="/dashboard">Open a workspace</Link> and upload the files from before and after the change.</p></> },
+  { id: 'actions', title: 'GitHub Actions', body: <>
+    <p>Best choice for a first team setup. The check runs inside your own GitHub account.</p>
+    <ol><li>Copy the workflow file into your repository as <code>.github/workflows/blastradius.yml</code> and merge it.</li>
+      <li>If you have several Terraform folders, set the repository variable <code>BLASTRADIUS_TERRAFORM_DIR</code>, for example to <code>infra</code>.</li>
+      <li>Open a pull request that changes Terraform. It gets one check and one comment.</li>
+      <li>In the branch protection settings, make the check required. Without this step GitHub shows the result but does not stop the merge.</li></ol>
+    <p>The workflow reads the proposed Terraform as text. It does not run it.</p>
+    <External href={doc('github-action.yml')}>Workflow file</External> <External href={doc('github-actions.md')}>Full instructions</External></> },
+  { id: 'app', title: 'GitHub App', body: <>
+    <p>The App also saves each result in a workspace, so a team can look back. During the beta it needs a manual step: after you install it, the operator of this service confirms that the GitHub account belongs to you.</p>
+    <p>An owner or admin then connects a repository to a project. <Link className="inline-link" to="/integrations">Open the GitHub page</Link></p></> },
+  { id: 'cli', title: 'Command line', body: <>
+    <p>Besides folders and branches you can check a saved plan. Create it where you normally run Terraform:</p>
+    <CodeBlock code={plan} label="plan command" />
+    <p>A plan can contain secrets, so handle the file with care.</p>
+    <table className="exit-codes" aria-label="Exit codes"><thead><tr><th scope="col">Exit code</th><th scope="col">Meaning</th></tr></thead><tbody>
+      <tr><td><code>0</code></td><td>SAFE TO MERGE or REVIEW REQUIRED</td></tr><tr><td><code>1</code></td><td>BLOCK CHANGE</td></tr><tr><td><code>2</code></td><td>Something was wrong with the input</td></tr></tbody></table>
+    <p>Add <code>--fail-on-review</code> to get 1 for REVIEW REQUIRED too. Formats: <code>pr</code>, <code>summary</code>, <code>json</code> and <code>sarif</code>.</p>
+    <External href={doc('cli.md')}>All options</External></> },
+  { id: 'assistants', title: 'AI assistants (MCP)', body: <>
+    <p>An assistant can ask for a check while it works on your Terraform. The server runs on your machine, only reads, and sees only the folders you allow. The assistant receives the report, so your AI provider may process what is in it.</p>
+    <CodeBlock code={mcpInstall} label="assistant install commands" />
+    <p>Replace both paths below with your own.</p>
+    <h3 id="claude-code">Claude Code</h3><CodeBlock code={claude} label="Claude Code command" />
+    <h3 id="codex">Codex</h3><p>Add to <code>~/.codex/config.toml</code>:</p><CodeBlock code={codex} label="Codex configuration" />
+    <h3 id="cursor">Cursor</h3><p>Add to <code>.cursor/mcp.json</code>. We have not tested this one ourselves yet.</p><CodeBlock code={cursor} label="Cursor configuration" />
+    <p>Then ask: “Check main against HEAD and explain any new exposure.” The assistant can explain the decision, but it cannot change it.</p>
+    <External href={doc('mcp.md')}>Limits and details</External></> },
+];
+const REFERENCE: Guide[] = [
+  { id: 'decisions', title: 'What the decisions mean', body: <>
+    <dl className="guide-decisions"><div><dt><Decision decision="BLOCK CHANGE" /></dt><dd>The change opens a new path to data marked sensitive, or does something your policy forbids.</dd></div>
+      <div><dt><Decision decision="REVIEW REQUIRED" /></dt><dd>There is new exposure that is not clearly wrong, or an important value could not be read. This is not an approval.</dd></div>
+      <div><dt><Decision decision="SAFE TO MERGE" /></dt><dd>The change adds nothing new in the parts that are covered. Older problems may remain.</dd></div></dl>
+    <p>The score from 0 to 100 helps to compare two versions. It is not a probability of an attack.</p>
+    <Link className="text-link" to="/demo">See each decision in the demo</Link></> },
+  { id: 'fixes', title: 'Checked fixes', body: <>
+    <p>For open SSH or RDP and for public bucket access lists, the report includes a patch. {brand.name} applies it to a temporary copy, analyses the copy again and tells you the result.</p>
+    <ul><li><strong>Checked: safe to merge.</strong> The second analysis is complete and found no new problem.</li><li><strong>Helps, but does not solve everything.</strong> Something still needs review.</li></ul>
+    <p>Always read a patch before you use it. If it contains <code>10.0.0.0/24</code>, replace that with your own private range.</p></> },
+  { id: 'model', title: 'What is covered', body: <>
+    <p>AWS only: security groups, EC2, IAM roles and policies, S3, KMS keys, SNS topics, public databases and Lambda URLs. How deeply each one is checked is in the coverage list.</p>
+    <p>Data counts as sensitive when a bucket has a tag such as <code>DataClassification = "sensitive"</code>, or a name that suggests it.</p>
+    <External href={doc('coverage.md')}>Coverage list</External></> },
+  { id: 'limits', title: 'Known limits', body: <>
+    <ul><li>Modules, <code>count</code> and <code>for_each</code> are not expanded.</li><li>Values from outside the files are unknown. If they matter, the answer is REVIEW REQUIRED.</li><li>Routes, network ACLs and account-wide rules are not included, so a path can look open that your network still blocks.</li><li>It reads code, not your live account.</li></ul>
+    <External href={doc('limitations.md')}>All limits</External></> },
+  { id: 'privacy', title: 'Where your data goes', body: <>
+    <table className="exit-codes"><thead><tr><th scope="col">You use</th><th scope="col">Your Terraform</th></tr></thead><tbody>
+      <tr><td>Command line</td><td>Stays on your machine</td></tr><tr><td>GitHub Actions</td><td>Stays in your GitHub account</td></tr><tr><td>AI assistant</td><td>Is read on your machine. The report goes to your assistant.</td></tr><tr><td>Workspace or GitHub App</td><td>Is sent to this service. Reports are stored and can include parts of it.</td></tr><tr><td>Public demo</td><td>None. It uses fixed examples.</td></tr></tbody></table>
+    <Link className="text-link" to="/privacy">Privacy and deletion</Link></> },
+  { id: 'help', title: 'Troubleshooting', body: <>
+    <dl className="guide-help"><div><dt>Everything is REVIEW REQUIRED</dt><dd>Open “Coverage” in the report. It names the value or module that could not be read. A saved plan often resolves variables.</dd></div>
+      <div><dt>“Multiple Terraform directories found”</dt><dd>Name the folder with <code>--terraform-dir infra</code>, or set <code>terraform_dir</code> in <code>blastradius.yml</code>.</dd></div>
+      <div><dt>No comment on the pull request</dt><dd>GitHub gives pull requests from forks a read-only token. The result is still in the check summary.</dd></div>
+      <div><dt>The failed check does not stop the merge</dt><dd>Make it required in the branch protection settings.</dd></div>
+      <div><dt>The website is slow at first</dt><dd>The beta server sleeps when nobody uses it and needs about a minute to wake up.</dd></div></dl>
+    <External href={`${repository}/issues`}>Report a problem</External></> },
+];
+
+const Nav = ({ title, items }: { title: string; items: Guide[] }) => <div><h2>{title}</h2><ul>{items.map(item => <li key={item.id}><a href={`#${item.id}`}>{item.title}</a></li>)}</ul></div>;
+const Section = ({ item }: { item: Guide }) => <section id={item.id} aria-labelledby={`${item.id}-title`}><h2 id={`${item.id}-title`}>{item.title}</h2>{item.body}</section>;
 
 export default function Guide() {
-  return <div className="container page guide"><PageHeading title="Three ways to run it.">Pick one. Each gives the same decision on the same Terraform change.</PageHeading>
-    <div className="guide-grid"><aside className="panel guide-nav"><span className="guide-nav-label">Ways to run</span><a href="#cli">Local CLI</a><a href="#github">Pull request check</a><a href="#workspace">Workspace upload</a><span className="guide-nav-label">Reference</span><a href="#model">What the model covers</a><a href="#privacy">Data handling</a></aside><div className="report-stack">
-      <section className="panel" id="cli"><span className="eyebrow guide-kind"><Terminal size={14} aria-hidden="true" />LOCAL CLI · SOURCE STAYS ON YOUR MACHINE</span><h2>Local CLI</h2>
-        <p className="muted">Python 3.11+ and Git, from a reviewed checkout of this repository.</p>
-        <CodeBlock code={installCommand} label="install commands" />
-        <p>Compare two Terraform directories:</p>
-        <CodeBlock code={compareCommand} label="compare command" />
-        <p>Or analyze a plan generated in your trusted environment:</p>
-        <CodeBlock code={planCommand} label="plan command" />
-        <table className="exit-codes" aria-label="CLI exit codes"><thead><tr><th>Exit code</th><th>Meaning</th></tr></thead><tbody>
-          <tr><td><code>0</code></td><td><span className="decision safe">SAFE TO MERGE</span> or REVIEW — passes the gate</td></tr>
-          <tr><td><code>1</code></td><td><span className="decision block">BLOCK CHANGE</span> — new sensitive path or policy violation</td></tr>
-          <tr><td><code>2</code></td><td>Invalid input or usage</td></tr>
-        </tbody></table>
-        <p className="muted">Add <code>--fail-on-review</code> to make REVIEW exit 1 too.</p></section>
-      <section className="panel" id="github"><span className="eyebrow guide-kind"><GitPullRequest size={14} aria-hidden="true" />PULL REQUEST CHECK · GITHUB ACTIONS</span><h2>Pull request check</h2>
-        <p>The reviewed Actions workflow installs a pinned analyzer, compares base and head, posts one bot comment and a check.</p>
-        <ul className="guide-points"><li>Copy the consumer workflow into your repository.</li><li>Point it at your Terraform root from trusted base configuration.</li><li>Use the <code>pull_request</code> event with minimal permissions; candidate providers and scripts never run.</li><li>Require the check before merging.</li></ul>
-        <div className="button-row"><a className="button primary" href={`${repository}#github-actions`} target="_blank" rel="noreferrer">Actions workflow<ExternalLink size={16} aria-hidden="true" /></a><Link className="button secondary" to="/integrations">GitHub App (operator-enabled)</Link></div>
-        <p className="muted">The GitHub App additionally stores PR analyses in a workspace. It needs operator-configured credentials and a verified installation before a repository can be connected.</p></section>
-      <section className="panel" id="workspace"><span className="eyebrow guide-kind"><UploadCloud size={14} aria-hidden="true" />WORKSPACE UPLOAD · STORED EVIDENCE</span><h2>Workspace upload</h2>
-        <ul className="guide-points"><li>Sign in and create a project.</li><li>Upload baseline and candidate <code>.tf</code> files, or one <code>terraform show -json</code> plan.</li><li>Open the report: decision, path, evidence, remediation.</li><li>Fix, re-upload, export JSON / Markdown (SARIF on Pro and above).</li></ul>
-        <Link to="/dashboard" className="button primary">Open workspace<ArrowRight size={16} aria-hidden="true" /></Link>
-        <p className="muted">No repository connection required. Uploads are read as data; nothing is executed.</p></section>
-      <section className="panel" id="model"><span className="eyebrow">REFERENCE</span><h2>What the model covers</h2>
-        <p>A static graph from supported Terraform relationships: public ingress → compute → assumed roles → storage tagged sensitive.</p>
-        <ul className="guide-points"><li>Coverage is bounded: modules, unresolved values and IAM conditions can lower accuracy. Every report lists its coverage gaps.</li><li>The decision judges the <em>change</em>. SAFE TO MERGE can coexist with exposure that already existed.</li><li>The 0–100 score is a capped heuristic for comparison, not a probability of compromise.</li></ul>
-        <Link to="/demo" className="text-link">Inspect a real example<ArrowRight size={16} aria-hidden="true" /></Link></section>
-      <section className="panel" id="privacy"><span className="eyebrow">REFERENCE</span><h2>Data handling</h2>
-        <ul className="guide-points"><li>Public demos use fixed fixtures.</li><li>Workspace uploads are processed by your configured backend; reports can retain source diffs and patched Terraform. Keep secrets out of uploads.</li><li>Credentials live in backend-managed HttpOnly cookies, never in browser storage.</li><li>Deleting a history entry removes the stored analysis; it does not refund quota or erase backups. Evidence expires per plan: Free 7 days, Pro 90, Team 365, Enterprise configurable.</li></ul>
-        <div className="link-row"><Link to="/security" className="text-link">Security and limitations<ArrowRight size={16} aria-hidden="true" /></Link><Link to="/privacy" className="text-link">Privacy and retention<ArrowRight size={16} aria-hidden="true" /></Link></div></section>
-    </div></div>
+  return <div className="container page"><PageHeading title="Documentation">Start with your first check. It takes a few minutes and needs no account.</PageHeading>
+    <div className="docs"><nav className="docs-nav" aria-label="Guides"><Nav title="Set up" items={START} /><Nav title="Understand" items={REFERENCE} /></nav>
+      <div className="docs-body">{START.map(item => <Section key={item.id} item={item} />)}{REFERENCE.map(item => <Section key={item.id} item={item} />)}</div></div>
   </div>;
 }
