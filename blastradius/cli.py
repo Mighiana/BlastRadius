@@ -36,7 +36,7 @@ from blastradius.github_context import GitHubContextError, PullRequestContext
 from blastradius.sarif import build_sarif
 from blastradius.security.decision import Decision, DeploymentDecision, decide, ingress_payloads
 from blastradius.security.remediation import generate_safer_config
-from blastradius.security.verify_fix import prefix_sources, verify_fix
+from blastradius.security.verify_fix import disabled_safeguards, prefix_sources, verify_fix
 
 EXIT_USAGE = 2
 
@@ -308,9 +308,10 @@ def _report(
         return EXIT_USAGE
     decision = decide(diff, policy)
     fix = None
-    if decision.decision is not Decision.SAFE and patched_dir and after_dir and after_dir.is_dir():
+    if (patched_dir and after_dir and after_dir.is_dir()
+            and (decision.decision is not Decision.SAFE or disabled_safeguards(before, after))):
         try:
-            plan = generate_safer_config(after_dir, prefix or Path("."))
+            plan = generate_safer_config(after_dir, prefix or Path("."), before_dir)
             if plan.can_autofix:
                 check = verify_fix(before, after, plan, after_dir, patched_dir, policy,
                                    inherit=inherit, prefix=prefix)
