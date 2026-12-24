@@ -84,8 +84,8 @@ def _names_a_file(value: Any, key: str = "") -> bool:
     if not isinstance(value, str):
         return False
     text = _unquote(value)
-    if _FILE_NAME.search(text):
-        return True
+    if _FILE_NAME.search(text) or text.startswith(("./", "../", "~/", ".\\", "..\\")):
+        return True   # a file extension, or a relative path under any attribute name
     # In a file attribute only a reference to a managed resource, an ARN or an IAM-style path
     # (`/`, `/team/`) is known not to be a file: a local, a variable or a module output may hold a path.
     return bool(_FILE_KEY.search(_unquote(key).lower()) and text and not text.startswith("arn:")
@@ -102,7 +102,7 @@ def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> B
     outside = (bool(_OUTSIDE.search(text) or _PATH.search(text))
                or (kind == "module" and not (isinstance(body, dict) and pinned_module(body)))
                or (kind == "data" and bool(_LOCAL_DATA.match(type_)))
-               or (kind in ("resource", "data") and _names_a_file(body)))
+               or (kind in ("resource", "data", "local") and _names_a_file(body)))
     return Block(address, kind, type_, source_file, hashlib.sha256(text.encode()).hexdigest(),
                  frozenset(names | data | resources) - {address}, not readable, outside, body=body)
 

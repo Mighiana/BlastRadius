@@ -162,6 +162,12 @@ READS_OUTSIDE = {
                          '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = "${local.d}/p"\n}\n',
     "indexed-local": 'locals {\n  p = { a = "../policies/p" }\n}\n'
                      '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = local.p["a"]\n}\n',
+    "relative-folder": '\nresource "helm_release" "l" {\n  name  = "x"\n  chart = "../charts/app"\n}\n',
+    "build-context": '\nresource "docker_image" "l" {\n  name = "x"\n  build {\n    context = "./app"\n  }\n}\n',
+    "folder-in-a-local-only": 'locals {\n  c = "../charts/app"\n}\n'
+                              '\nresource "helm_release" "l" {\n  name  = "x"\n  chart = local.c\n}\n',
+    "folder-in-a-local-map": 'locals {\n  c = { app = ["./app"] }\n}\n'
+                             '\nresource "helm_release" "l" {\n  name  = "x"\n  chart = local.c.app[0]\n}\n',
     "provisioner": '\nresource "aws_lb" "front" {\n  name = "front"\n  provisioner "local-exec" {\n'
                    '    command = "run"\n  }\n}\n',
     "through-a-local": 'data "local_file" "f" {\n  filename = "p"\n}\nlocals {\n  doc = data.local_file.f.content\n}\n'

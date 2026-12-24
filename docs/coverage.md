@@ -314,7 +314,8 @@ both sides. It is **not** inherited when that chain:
 * contains a `provisioner` or `connection` block, a file attribute (for example `source`,
   `filename`, `source_dir`, `output_path`) that holds anything other than a reference to a
   managed resource, an ARN or an IAM-style path, or a literal that ends in a file extension
-  such as `.json` or `.zip`. A file name held in a local, a variable or a module output counts;
+  such as `.json` or `.zip`, or any string that starts with `./`, `../` or `~/`, under any
+  attribute name and also in a local. A file name held in a local, a variable or a module output counts;
 * contains a reference the reader cannot follow (it is treated as referring to everything);
 * contains a module call that is not pinned.
 
