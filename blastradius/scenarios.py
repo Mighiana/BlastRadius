@@ -24,6 +24,7 @@ class Scenario:
     change: str
     before: Path
     after: Path
+    limit: str = ""
 
     @property
     def label(self) -> str:
@@ -38,6 +39,7 @@ SCENARIOS: List[Scenario] = [
         change='SSH ingress CIDR 10.0.0.0/24 -> 0.0.0.0/0',
         before=EXAMPLES / "safe",
         after=EXAMPLES / "vulnerable",
+        limit="It shows that the port is open, not whether the server accepts a login.",
     ),
     Scenario(
         id="broad_iam",
@@ -46,6 +48,7 @@ SCENARIOS: List[Scenario] = [
         change='IAM policy s3:PutObject on one bucket -> s3:* on "*"',
         before=EXAMPLES / "scenarios" / "broad_iam" / "before",
         after=EXAMPLES / "scenarios" / "broad_iam" / "after",
+        limit="Organization rules and permission boundaries in the account are not visible here.",
     ),
     Scenario(
         id="public_bucket",
@@ -54,7 +57,30 @@ SCENARIOS: List[Scenario] = [
         change='Bucket ACL private -> public-read',
         before=EXAMPLES / "scenarios" / "public_bucket" / "before",
         after=EXAMPLES / "scenarios" / "public_bucket" / "after",
+        limit="An account-wide S3 public access block could still prevent this; it is not in these files.",
     ),
+]
+
+
+def _extra(scenario_id: str, title: str, root_cause: str, change: str, limit: str) -> Scenario:
+    folder = EXAMPLES / "scenarios" / scenario_id
+    return Scenario(scenario_id, title, root_cause, change, folder / "before", folder / "after", limit)
+
+
+# The website shows these as well. They do not all end in BLOCK CHANGE.
+WEB_SCENARIOS: List[Scenario] = [
+    *SCENARIOS,
+    _extra("role_trust", "Role anyone can assume", "identity", 'Trusted principal: EC2 service -> "*"',
+           "Whether somebody used the role is not visible in Terraform."),
+    _extra("kms_key", "Encryption key open to everyone", "identity", 'kms:Decrypt principal: one role -> "*"',
+           "Reading data also needs access to the encrypted data itself."),
+    _extra("public_database", "Database with a public address", "network", "publicly_accessible: false -> true",
+           "The security group still limits who can connect, so a person has to decide."),
+    _extra("unknown_range", "Address range set somewhere else", "unknown",
+           'cidr_blocks: ["10.0.0.0/24"] -> var.office_ranges',
+           "The value is not in the files. It may be fine, but that cannot be checked."),
+    _extra("instance_size", "Larger server", "none", "instance_type: t3.micro -> t3.large",
+           "Cost and performance are not checked."),
 ]
 
 

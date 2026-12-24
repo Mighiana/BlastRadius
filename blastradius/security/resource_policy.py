@@ -1,7 +1,7 @@
 """Who a resource policy lets in.
 
 One evaluator for every policy that names its callers: IAM role trust first,
-KMS key and SNS topic policies next. It answers a single question per Allow
+then resource access policies. It answers a single question per Allow
 statement, "which audience may use these actions?", and fails closed: anything
 it does not fully understand is UNKNOWN, never OWN.
 
@@ -608,7 +608,7 @@ def trust_sources(config: ParsedConfig) -> dict[str, Optional[str]]:
     return result
 
 
-# --- KMS key and SNS topic policies ----------------------------------------
+# --- Resource access policies ----------------------------------------
 
 RESOURCE_POLICY_UNRESOLVED = "RESOURCE_POLICY_UNRESOLVED"
 KMS_ACTIONS = tuple("kms:" + name for name in (
@@ -617,35 +617,53 @@ KMS_ACTIONS = tuple("kms:" + name for name in (
     "ScheduleKeyDeletion", "DisableKey"))
 SNS_ACTIONS = tuple("sns:" + name for name in (
     "Subscribe", "Publish", "AddPermission", "SetTopicAttributes", "DeleteTopic"))
+SECRET_ACTIONS = tuple("secretsmanager:" + name for name in (
+    "GetSecretValue", "BatchGetSecretValue", "PutSecretValue", "UpdateSecret", "UpdateSecretVersionStage",
+    "DeleteSecret", "RestoreSecret", "RotateSecret", "CancelRotateSecret", "PutResourcePolicy",
+    "GetResourcePolicy", "DeleteResourcePolicy", "ReplicateSecretToRegions", "RemoveRegionsFromReplication",
+    "StopReplicationToReplica", "TagResource", "UntagResource"))
+SQS_ACTIONS = tuple("sqs:" + name for name in (
+    "SendMessage", "SendMessageBatch", "ReceiveMessage", "DeleteMessage", "DeleteMessageBatch",
+    "PurgeQueue", "DeleteQueue", "ChangeMessageVisibility", "ChangeMessageVisibilityBatch",
+    "SetQueueAttributes", "AddPermission", "RemovePermission", "StartMessageMoveTask",
+    "CancelMessageMoveTask", "TagQueue", "UntagQueue"))
+ECR_ACTIONS = tuple("ecr:" + name for name in (
+    "BatchGetImage", "GetDownloadUrlForLayer", "BatchCheckLayerAvailability", "InitiateLayerUpload",
+    "UploadLayerPart", "CompleteLayerUpload", "PutImage", "BatchDeleteImage", "DeleteRepository",
+    "SetRepositoryPolicy", "DeleteRepositoryPolicy", "PutLifecyclePolicy", "DeleteLifecyclePolicy",
+    "BatchImportUpstreamImage", "ReplicateImage"))
 
 
 def has_relevant_action(service: str, actions: Iterable[str]) -> bool:
     """Whether any of the action patterns covers an action on the service's list."""
-    relevant = KMS_ACTIONS if service == "kms" else SNS_ACTIONS
+    relevant = next(grants for key, _, _, grants in POLICY_OWNERS.values() if key == service)
     return any(a == "*" or aws_pattern_matches(r.lower(), a.lower()) for a in actions for r in relevant)
 
 
 # owner type -> (short name, separate policy type, attribute that names the owner, relevant actions)
 POLICY_OWNERS = {
+    "aws_sqs_queue": ("sqs", "aws_sqs_queue_policy", "queue_url", SQS_ACTIONS),
+    "aws_secretsmanager_secret": ("secret", "aws_secretsmanager_secret_policy", "secret_arn", SECRET_ACTIONS),
+    "aws_ecr_repository": ("ecr", "aws_ecr_repository_policy", "repository", ECR_ACTIONS),
     "aws_kms_key": ("kms", "aws_kms_key_policy", "key_id", KMS_ACTIONS),
     "aws_sns_topic": ("sns", "aws_sns_topic_policy", "arn", SNS_ACTIONS),
 }
 POLICY_TYPES = frozenset(POLICY_OWNERS) | {separate for _, separate, _, _ in POLICY_OWNERS.values()}
-_OWNER_REFERENCE = re.compile(r"(?:\$\{)?\s*(aws_(?:kms_key|sns_topic)\.[A-Za-z_][\w-]*)\.(?:id|arn|key_id)\s*\}?")
+_OWNER_REFERENCE = re.compile(r"(?:\$\{)?\s*(aws_[a-z0-9_]+\.[A-Za-z_][\w-]*)\.(id|arn|key_id|url|name)\s*\}?")
 
 
 @dataclass(frozen=True)
 class AccessPolicy:
-    """One `policy` attribute on a key, a topic, or their separate policy resource."""
-    service: str               # "kms" or "sns"
+    """One inline or separate resource policy."""
+    service: str
     carrier: TerraformResource  # the resource that has the `policy` attribute
-    subject: str               # the key or topic address, or the carrier when the link is not known
+    subject: str               # the owner address, or the carrier when the link is not known
     linked: bool
     statements: tuple[PolicyAudience, ...] = ()   # audiences for the relevant actions
     any_action: tuple[PolicyAudience, ...] = ()   # audiences when every action counts
     unresolved: str = ""
     deny: bool = False
-    both: bool = False         # the same key or topic also has the other kind of policy
+    both: bool = False         # the same resource also has the other kind of policy
     target: str = ""           # what an unlinked policy says it belongs to
 
     @property
@@ -661,31 +679,43 @@ def _address(resource: TerraformResource) -> str:
     return resource.module_address or resource.address
 
 
-def _owners(value: object, candidates: list[TerraformResource]) -> list[TerraformResource]:
-    """The keys or topics that a `key_id` / `arn` value names."""
+_IDENTIFIERS = {
+    "queue_url": ("url", "id"),
+    "secret_arn": ("arn", "id"),
+    "repository": ("name", "id"),
+}
+
+
+def _owners(value: object, link: str, candidates: list[TerraformResource]) -> list[TerraformResource]:
+    """Match the owner by a direct reference or a known identifier."""
     if not isinstance(value, str) or not value:
         return []
     reference = _OWNER_REFERENCE.fullmatch(value.strip())
+    identifiers = _IDENTIFIERS.get(link, ("id", "arn", "key_id"))
     if reference:
-        return [c for c in candidates if c.address == reference[1]]
+        return [c for c in candidates if c.address == reference[1] and reference[2] in identifiers]
+    if link in _IDENTIFIERS and _EXPRESSION.search(value):
+        return []
     return [c for c in candidates
-            if value in {str(c.get(name)) for name in ("id", "arn", "key_id") if c.get(name)}]
+            if value in {str(c.get(name)) for name in identifiers if c.get(name)}]
 
 
 def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
-    """Every key and topic policy in the input, with who it lets in."""
+    """Every resource access policy in the input, with who it lets in."""
     resources = _all(config)
     results: list[AccessPolicy] = []
     for owner_type, (service, separate_type, link, actions) in POLICY_OWNERS.items():
         owners = [r for r in resources if r.type == owner_type and not _disabled(r)]
-        separate = [(r, _owners(r.get(link), owners)) for r in resources
+        separate = [(r, _owners(r.get(link), link, owners)) for r in resources
                     if r.type == separate_type and not _disabled(r)]
         covered = Counter(_address(found[0]) for _, found in separate if len(found) == 1)
-        entries = [(r, _address(r), True, bool(covered[_address(r)])) for r in owners if "policy" in r.attributes]
+        # ECR only accepts a separate policy. The parser diagnoses an inline policy.
+        inline = {_address(r) for r in owners if service != "ecr" and "policy" in r.attributes}
+        entries = [(r, _address(r), True, bool(covered[_address(r)])) for r in owners if _address(r) in inline]
         for carrier, found in separate:
             linked = len(found) == 1
             subject = _address(found[0]) if linked else _address(carrier)
-            both = linked and ("policy" in found[0].attributes or covered[subject] > 1)
+            both = linked and (subject in inline or covered[subject] > 1)
             entries.append((carrier, subject, linked, both))
         for carrier, subject, linked, both in entries:
             aliased = _aliased(carrier)
@@ -695,21 +725,26 @@ def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
                 else resolve_policy(carrier.get("policy"), config, own_known=not aliased)
             if document is not None and not as_list(document.get("Statement")):
                 reason = "the policy has no statements"
+            # A service or named principal can bypass condition narrowing. Still
+            # flag unknown conditions on these policies, even for those principals.
+            if document is not None and link in _IDENTIFIERS:
+                for statement in as_list(document.get("Statement")):
+                    if isinstance(statement, dict) and "Condition" in statement:
+                        conditions = _conditions(statement["Condition"])
+                        if not conditions or _narrow(conditions, frozenset())[0] is Audience.UNKNOWN:
+                            reason = "the policy condition is not understood"
+                            break
             target = "" if linked else str(carrier.get(link))
-            if reason:
-                results.append(AccessPolicy(service, carrier, subject, linked, unresolved=reason, both=both,
-                                            target=target))
-                continue
             results.append(AccessPolicy(
                 service, carrier, subject, linked,
                 tuple(evaluate_audience(document, actions, (), known)),
                 tuple(evaluate_audience(document, None, (), known)),
-                deny=has_deny(document), both=both, target=target))
+                unresolved=reason or "", deny=has_deny(document), both=both, target=target))
     return results
 
 
 def access_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
-    """Notes for key and topic policies that could not be decided or linked."""
+    """Notes for access policies that could not be decided or linked."""
     findings = []
     for policy in access_policies(config):
         def note(code: str, message: str, attribute: str = "policy", blocks: bool = True) -> Diagnostic:
@@ -720,11 +755,12 @@ def access_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         for reason in reasons:
             findings.append(note(RESOURCE_POLICY_UNRESOLVED, f"Who this policy lets in could not be decided: {reason}."))
         public = any(s.audience is Audience.PUBLIC for s in policy.any_action)
-        if not policy.linked and not public:
-            findings.append(note("UNRESOLVED_RELATIONSHIP", "The key or topic this policy belongs to is not in the "
+        owner = "key or topic" if policy.service in ("kms", "sns") else "resource"
+        if not policy.linked and (not public or policy.service not in ("kms", "sns")):
+            findings.append(note("UNRESOLVED_RELATIONSHIP", f"The {owner} this policy belongs to is not in the "
                                  "model, or more than one matches.", POLICY_OWNERS_LINK[policy.carrier.type]))
         if policy.both:
-            findings.append(note("AMBIGUOUS_CONTROL", "This key or topic has more than one policy; each one is "
+            findings.append(note("AMBIGUOUS_CONTROL", f"This {owner} has more than one policy; each one is "
                                  "evaluated, but only one of them applies in AWS."))
         if policy.deny:
             findings.append(note("IAM_DENY_NOT_EVALUATED", "Explicit deny precedence is not evaluated; the allow "

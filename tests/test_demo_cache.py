@@ -7,6 +7,7 @@ from blastradius.server.config import Settings
 from blastradius.server.demos import (
     build_demos,
     demo_fingerprint,
+    DEMO_COUNT,
     load_demo_cache,
     write_demo_cache,
 )
@@ -23,10 +24,10 @@ def test_demo_cache_miss_reasons_are_logged(tmp_path, demo_results, monkeypatch,
     cache = tmp_path / "demos.json"
     try:
         write_demo_cache(cache, settings)
-        assert len(load_demo_cache(cache, settings)) == 9
+        assert len(load_demo_cache(cache, settings)) == DEMO_COUNT
         assert json.loads(caplog.records[-1].getMessage()) == {
             "event": "demo.cache_loaded",
-            "count": 9,
+            "count": DEMO_COUNT,
         }
 
         cache.write_text("not-json", encoding="utf-8")
@@ -42,10 +43,10 @@ def test_demo_cache_miss_reasons_are_logged(tmp_path, demo_results, monkeypatch,
             job_timeout_seconds=settings.job_timeout_seconds + 1,
             max_body_bytes=settings.max_body_bytes + 1,
         )
-        assert len(load_demo_cache(cache, runtime_overrides)) == 9
+        assert len(load_demo_cache(cache, runtime_overrides)) == DEMO_COUNT
         assert json.loads(caplog.records[-1].getMessage()) == {
             "event": "demo.cache_loaded",
-            "count": 9,
+            "count": DEMO_COUNT,
         }
 
         write_demo_cache(cache, settings)

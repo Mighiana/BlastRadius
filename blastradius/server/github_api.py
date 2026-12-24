@@ -23,9 +23,11 @@ from blastradius.server.github_types import (
     Blob,
     GitCommit,
     Installation,
+    ListedRepository,
     Pull,
     Repositories,
     Repository,
+    RepositoryPage,
     Token,
     Tree,
 )
@@ -38,13 +40,37 @@ WRITE_PERMISSIONS = {
     "checks": "write",
     "metadata": "read",
 }
+LIST_PERMISSIONS = {"metadata": "read"}
 MAX_RESPONSE = 2 * 1024 * 1024
+MAX_LISTED_REPOSITORIES = 2000
 
 
 class GitHubError(Exception):
-    def __init__(self, code: str, retryable: bool = False, uncertain: bool = False):
+    def __init__(
+        self,
+        code: str,
+        retryable: bool = False,
+        uncertain: bool = False,
+        rate_limited: bool = False,
+        retry_after: int | None = None,
+        status: int | None = None,
+    ):
         super().__init__(code)
         self.code, self.retryable, self.uncertain = code, retryable, uncertain
+        self.rate_limited, self.retry_after = rate_limited, retry_after
+        self.status = status
+
+
+def _waiting_time(headers: httpx.Headers) -> int:
+    """Seconds GitHub asks us to wait, between 1 second and 1 hour."""
+    try:
+        if "retry-after" in headers:
+            seconds = int(headers["retry-after"])
+        else:
+            seconds = int(headers["x-ratelimit-reset"]) - int(time.time())
+    except (KeyError, ValueError):
+        seconds = 60
+    return max(1, min(seconds, 3600))
 
 
 class GitHubAPI:
@@ -100,10 +126,27 @@ class GitHubAPI:
                     },
                     json=body,
                 ) as response:
+                    limited = response.status_code in {403, 429} and (
+                        response.headers.get("x-ratelimit-remaining") == "0"
+                        or "retry-after" in response.headers
+                    )
+                    limited = limited or response.status_code == 429
+                    wait = _waiting_time(response.headers) if limited else None
                     if response.status_code in {429, 500, 502, 503, 504}:
-                        raise GitHubError("github_unavailable", True, method != "GET")
+                        raise GitHubError(
+                            "github_unavailable",
+                            True,
+                            method != "GET",
+                            rate_limited=limited,
+                            retry_after=wait,
+                        )
                     if response.status_code in {401, 403, 404, 422}:
-                        raise GitHubError("github_access_denied")
+                        raise GitHubError(
+                            "github_access_denied",
+                            rate_limited=limited,
+                            retry_after=wait,
+                            status=response.status_code,
+                        )
                     if not 200 <= response.status_code < 300:
                         raise GitHubError("github_response_invalid", uncertain=method != "GET")
                     if response.headers.get("content-encoding", "identity") != "identity":
@@ -127,7 +170,8 @@ class GitHubAPI:
                 raise GitHubError("github_response_invalid", uncertain=method != "GET") from None
             except GitHubError as exc:
                 error = exc
-            if not error.retryable or method != "GET" or attempt == 2:
+            # GitHub said when to come back; asking again at once only costs quota.
+            if not error.retryable or error.rate_limited or method != "GET" or attempt == 2:
                 raise error from None
             time.sleep(0.25 * (attempt + 1))
         raise GitHubError("github_unavailable", True)
@@ -180,6 +224,71 @@ class GitHubAPI:
         ):
             raise GitHubError("github_installation_unavailable")
         return record
+
+    def installation_problem(self, installation_id: int, account_id: int) -> str | None:
+        """Why this installation cannot be used, or None. Network errors are raised."""
+        try:
+            record = self.model(
+                Installation, "GET", f"/app/installations/{installation_id}", self.app_token()
+            )
+        except GitHubError as exc:
+            # Only 404 says the installation is gone; 401 is our own credentials.
+            if exc.status == 404 and not exc.rate_limited:
+                return "installation_removed"
+            raise
+        if (
+            record.id != installation_id
+            or record.app_id != self.settings.github_app_id
+            or record.account.id != account_id
+        ):
+            return "installation_removed"
+        if record.suspended_at is not None:
+            return "installation_suspended"
+        if any(record.permissions.get(k) != v for k, v in WRITE_PERMISSIONS.items()):
+            return "permissions_missing"
+        return None
+
+    def listing_token(self, installation_id: int) -> str:
+        """A token that can only read repository metadata of this installation."""
+        record = self.model(
+            Token,
+            "POST",
+            f"/app/installations/{installation_id}/access_tokens",
+            self.app_token(),
+            {"permissions": dict(LIST_PERMISSIONS)},
+        )
+        try:
+            expires = datetime.fromisoformat(record.expires_at.replace("Z", "+00:00"))
+            seconds = (expires - datetime.now(timezone.utc)).total_seconds()
+        except (ValueError, TypeError):
+            raise GitHubError("github_token_invalid") from None
+        if not 60 < seconds <= 3660 or record.permissions != LIST_PERMISSIONS:
+            raise GitHubError("github_token_invalid")
+        return record.token
+
+    def repositories(
+        self, token: str, account_id: int, limit: int = MAX_LISTED_REPOSITORIES
+    ) -> tuple[list[ListedRepository], bool]:
+        """Repositories this installation can access, and whether the list was cut at `limit`."""
+        found: dict[int, ListedRepository] = {}
+        page, read = 1, 0
+        while True:
+            response = self.model(
+                RepositoryPage,
+                "GET",
+                f"/installation/repositories?per_page=100&page={page}",
+                token,
+            )
+            for repository in response.repositories:
+                read += 1
+                if repository.owner.id == account_id and len(found) < limit:
+                    found[repository.id] = repository
+            if len(response.repositories) < 100 or read >= response.total_count:
+                return list(found.values()), read > limit
+            # The limit counts records read, so a long list of filtered records ends too.
+            if read >= limit:
+                return list(found.values()), True
+            page += 1
 
     def installation_token(
         self, installation_id: int, repository_id: int, write: bool = False

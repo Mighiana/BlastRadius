@@ -3,9 +3,12 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import sysconfig
+import tomllib
 
 import pytest
 
@@ -148,6 +151,8 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
         assert report["decision"] == "BLOCK CHANGE"
         return report
 
+    plan = root / "plan.json"
+    shutil.copy("examples/plans/ssh_open_plan.json", plan)
     faults: list[Exception] = []
 
     async def record_fault(message: object) -> None:
@@ -156,7 +161,12 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
 
     async def exercise() -> None:
         params = StdioServerParameters(
-            command=sys.executable, args=["-m", "blastradius.mcp_server", "--root", str(root)]
+            command=str(
+                Path(sysconfig.get_path("scripts"))
+                / ("blastradius-mcp.exe" if os.name == "nt" else "blastradius-mcp")
+            ),
+            args=["--root", str(root)],
+            cwd=tmp_path,
         )
         async with (
             stdio_client(params) as (reader, writer),
@@ -164,11 +174,36 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
         ):
             await client.initialize()
             tools = (await client.list_tools()).tools
-            assert {tool.name for tool in tools} == {"check_directories", "check_git_change"}
+            assert {tool.name for tool in tools} == {
+                "check_directories",
+                "check_git_change",
+                "check_plan",
+                "get_coverage",
+            }
             for tool in tools:
                 assert tool.annotations and tool.annotations.read_only_hint
                 assert tool.description and "REVIEW REQUIRED" in tool.description
                 assert "SAFE TO MERGE" in tool.description
+
+            from blastradius.parser.terraform_parser import EXPOSURE_TYPES, SUPPORTED_TYPES
+
+            result = await client.call_tool("get_coverage", {})
+            assert isinstance(result, types.CallToolResult) and not result.is_error, result
+            assert result.structured_content == {
+                "supported_types": list(SUPPORTED_TYPES),
+                "exposure_types": list(EXPOSURE_TYPES),
+                "limits": mcp_server.COVERAGE.strip(),
+            }
+            result = await client.call_tool("check_plan", {"plan": str(plan)})
+            assert isinstance(result, types.CallToolResult) and not result.is_error, result
+            assert result.structured_content == expected("--plan", str(plan))
+            result = await client.call_tool("check_plan", {"plan": [str(outside)]})
+            assert isinstance(result, types.CallToolResult) and result.is_error
+            assert "schema" in str(result) and str(outside) not in str(result)
+
+            result = await client.call_tool("check_plan", {"plan": str(outside)})
+            assert isinstance(result, types.CallToolResult) and result.is_error
+            assert "outside the allowed roots" in str(result) and str(outside) not in str(result)
 
             folders = dict(before=str(root / "safe"), after=str(root / "vulnerable"))
             refs = dict(repo=str(repo), base="HEAD^", head="HEAD")
@@ -199,6 +234,11 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
     if stdio:
         asyncio.run(asyncio.wait_for(exercise(), timeout=45))
     else:
+        policy = root / "policy.yml"
+        policy.write_text("{}")
+        assert mcp_server._check([root], "plan", str(plan), str(policy)) == expected(
+            "--plan", str(plan), "--policy", str(policy)
+        )
         before, after = str(root / "safe"), str(root / "vulnerable")
         assert mcp_server._check([root], "directories", before, after, None) == expected(
             "--before", before, "--after", after
@@ -213,3 +253,65 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
         git("rev-parse", "HEAD"),
         git("branch", "--show-current"),
     )
+
+
+def test_plan_errors(tmp_path: Path) -> None:
+    pytest.importorskip("mcp")
+    from blastradius.parser.limits import MAX_INPUT_BYTES
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    root = tmp_path / "allowed"
+    root.mkdir()
+    outside = tmp_path / "private"
+    outside.write_text("secret contents")
+    link = root / "link"
+    link.symlink_to(outside)
+    invalid = root / "invalid"
+    invalid.write_text("secret contents")
+    large = root / "large"
+    large.write_bytes(b" " * (MAX_INPUT_BYTES + 1))
+    plan = root / "plan.json"
+    shutil.copy("examples/plans/ssh_open_plan.json", plan)
+    (root / "blastradius.yml").symlink_to(outside)
+    for source, policy, reason in (
+        (root, None, "regular file"),
+        (large, None, "4 MiB"),
+        (root / "missing", None, "existing file"),
+        (outside, None, "outside"),
+        (link, None, "outside"),
+        (plan, str(outside), "outside"),
+        (plan, None, "outside"),
+        (invalid, str(invalid), "Invalid policy"),
+    ):
+        with pytest.raises(ToolError, match=reason) as caught:
+            mcp_server._check([root], "plan", str(source), policy)
+        assert str(tmp_path) not in str(caught.value)
+        assert "secret contents" not in str(caught.value)
+    (root / "blastradius.yml").unlink()
+    with pytest.raises(ToolError, match="terraform show") as caught:
+        mcp_server._check([root], "plan", str(invalid), None)
+    assert "secret contents" not in str(caught.value)
+
+
+def test_server_extra_warning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pytest.importorskip("mcp")
+    from mcp.server import MCPServer
+
+    monkeypatch.setattr(mcp_server, "find_spec", lambda name: object())
+    monkeypatch.setattr(sys, "argv", ["blastradius-mcp"])
+    monkeypatch.setattr(MCPServer, "run", lambda self, transport: None)
+    mcp_server.main()
+    out, err = capsys.readouterr()
+    assert not out and len(err.splitlines()) == 1
+    assert "separate environments" in err
+
+
+def test_client_examples() -> None:
+    page = Path("docs/mcp.md").read_text(encoding="utf-8")
+    for language, parse in (("json", json.loads), ("toml", tomllib.loads)):
+        examples = re.findall(rf"^```{language}\n(.*?)^```", page, re.M | re.S)
+        assert examples
+        for example in examples:
+            parse(example)

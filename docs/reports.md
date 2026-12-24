@@ -50,7 +50,10 @@ and [Actions delivery](github-actions.md).
 CLI JSON and `result.json` include `fix`. It is null when no check is available.
 Otherwise it contains the status, patched decision, analysis completeness,
 critical path counts before and after the patch, a summary and the full unified
-diff. A verified patch passed complete analysis with no critical paths left.
+diff. `removed_findings`, `remaining_findings` and `introduced_findings` list
+each finding by kind and resource. `coverage_regressed` marks new blocking
+diagnostics. Verification requires complete analysis, no critical paths, no
+remaining findings from the change and no new findings.
 A partial patch helps, but the change still needs
 review or is blocked, or an older problem or unchecked part remains. An unresolved
 patch does not help. Text reports hide

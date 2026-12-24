@@ -11,8 +11,9 @@ import difflib
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
+from blastradius.parser.limits import read_bounded
 from blastradius.parser.models import INTERNET_ID, NodeType, ParsedConfig, Relationship, Risk
 from blastradius.parser.variable_files import variable_file_paths
 from blastradius.security import exposures, hcl_edit, rules
@@ -44,6 +45,17 @@ class RemediationPlan:
     @property
     def can_autofix(self) -> bool:
         return bool(self.patched_files)
+
+
+def guidance(finding: exposures.ExposureFinding) -> str:
+    """Policy changes require the owner to confirm the intended access."""
+    if finding.kind == exposures.ADMIN_PERMISSIONS:
+        return "Check who receives administrator access and limit each grant to required actions and resources."
+    if finding.kind.endswith("_role_trust"):
+        return finding.fix + " Check who can assume the role and which conditions apply."
+    if finding.kind.endswith(("_kms_policy", "_sns_policy")):
+        return finding.fix + " Check each principal, allowed action and source condition."
+    return finding.fix
 
 
 def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
@@ -88,6 +100,16 @@ def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
                 )
             )
 
+    for control in config.of_type(hcl_edit.ACCESS_BLOCK):
+        for flag in hcl_edit.ACCESS_FLAGS:
+            if control.get(flag) is False:
+                recommendations.append(Recommendation(
+                    title=f"Review {flag} on {control.address}",
+                    detail="Check the bucket ACL and policy for public grants before disabling this safeguard.",
+                    current=f"{flag} = false", recommended=f"Review the previous value of {flag}.",
+                    resource=control.address,
+                ))
+
     for policy in config.of_type("aws_iam_role_policy", "aws_iam_policy"):
         for s3_access in rules.s3_access_findings(policy.get("policy")):
             if not (s3_access.targets_all_buckets or s3_access.has_wildcard_action):
@@ -113,7 +135,7 @@ def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
         recommendations.append(
             Recommendation(
                 title=exposure.title, detail=exposure.detail, current=exposure.current,
-                recommended=exposure.fix, severity=exposure.severity, resource=exposure.resource,
+                recommended=guidance(exposure), severity=exposure.severity, resource=exposure.resource,
             )
         )
 
@@ -167,26 +189,39 @@ def patch_public_admin_cidrs(
     return hcl_edit.restrict_admin_ingress(source, replacement_cidr)
 
 
-# Patchers applied, in order, by `generate_safer_config`.
-PATCHERS = (patch_public_admin_cidrs, hcl_edit.make_bucket_acls_private)
-
-
-def generate_safer_config(source_dir: str | Path, prefix: Path = Path(".")) -> RemediationPlan:
+def generate_safer_config(
+    source_dir: str | Path, prefix: Path = Path("."), baseline_dir: str | Path | None = None,
+) -> RemediationPlan:
     """Build a remediation plan (recommendations + patched Terraform) for a dir."""
     from blastradius.parser.terraform_parser import parse_directory
 
     directory = Path(source_dir)
     config = parse_directory(directory)
     plan = RemediationPlan(recommendations=recommend(config))
+    baseline = {}
+    previous = []
+    ingress: dict[str, list[str]] = {}
+    if baseline_dir and Path(baseline_dir).is_dir() and any(Path(baseline_dir).glob("*.tf")):
+        before = parse_directory(baseline_dir)
+        baseline = hcl_edit.baseline_values(Path(baseline_dir), before)
+        ingress = hcl_edit.baseline_ingress(Path(baseline_dir), before)
+        previous = exposures.exposure_findings(before)
+    targets: dict[str, set[str]] = {}
+    for finding in exposures.new_findings(previous, exposures.exposure_findings(config)):
+        if finding.kind == exposures.PUBLIC_ADMIN_PORT:
+            # The finding scope starts with the open ranges for one IP family.
+            names = ("ipv6_cidr_blocks", "cidr_ipv6") if ":" in finding.scope else ("cidr_blocks", "cidr_ipv4")
+            targets.setdefault(finding.resource, set()).update(names)
+        elif finding.kind == exposures.PUBLIC_DATABASE:
+            targets[finding.resource] = {"publicly_accessible"}
+        elif finding.kind == exposures.PUBLIC_FUNCTION:
+            targets[finding.resource] = {"authorization_type"}
 
     diff_chunks: List[str] = []
     for tf_file in sorted(directory.glob("*.tf")):
-        original = tf_file.read_text(encoding="utf-8")
-        patched, count = original, 0
-        for patcher in PATCHERS:
-            patched, applied = patcher(patched)
-            count += applied
-        if not count:
+        original = read_bounded(tf_file)
+        patched = hcl_edit.restore_settings(original, config, baseline, targets, ingress)
+        if patched == original:
             continue
         plan.patched_files[tf_file.name] = patched
         path = (prefix / tf_file.name).as_posix()
@@ -212,8 +247,8 @@ def write_plan(plan: RemediationPlan, target_dir: str | Path, source_dir: str | 
     target = Path(target_dir)
     target.mkdir(parents=True, exist_ok=True)
     for tf_file in sorted(Path(source_dir).glob("*.tf")):
-        content = plan.patched_files.get(tf_file.name, tf_file.read_text(encoding="utf-8"))
-        (target / tf_file.name).write_text(content, encoding="utf-8")
+        content = plan.patched_files.get(tf_file.name, read_bounded(tf_file))
+        (target / tf_file.name).write_bytes(content.encode("utf-8"))
     source = Path(source_dir)
     for path in variable_file_paths(source):
         destination = target / path.relative_to(source)

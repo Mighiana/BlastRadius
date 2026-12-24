@@ -86,11 +86,30 @@ Registration is local operator administration, not an HTTP route or a tenant
 capability. The operator flag must not be delegated to tenants.
 
 An owner/admin can then connect one verified installation repository to a project.
-Each numeric repository ID belongs to one project globally. An installation maps
-to one workspace. Disconnect preserves the mapping/tombstone; reconnecting that
-project revalidates the same installation and repository. Use a new project for a
-different repository. The project metadata's repository name is descriptive;
-editing it does not change the authorized connection.
+The owner/admin picks the repository by name from the list on the GitHub page;
+no GitHub number has to be typed. Each repository belongs to one project
+globally. An installation maps to one workspace. Disconnect preserves the
+mapping/tombstone; reconnecting that project revalidates the installation and
+repository. A disconnected project can be connected to a different repository
+only while it has no pull request runs and no GitHub analyses (for example
+after choosing the wrong repository); otherwise the answer is 409
+`github_project_has_results` and a new project is needed, so results of one
+repository never read as results of another. On such a switch the old
+connection row is deleted, a `github.repository_replaced` audit event is
+written, and a job that was already claimed for the old connection is
+rejected. A delivery that was not claimed yet is matched by its repository
+when it is dispatched, so its result always belongs to the repository it came
+from. When the App was installed again, the same repository under the new
+verified installation of the workspace keeps the connection and its history
+(`github.installation_changed`). A repository belongs to its project also
+while that connection is disconnected or revoked; the list shows the holding
+project of the same workspace. An active connection must be disconnected first. The project metadata's
+repository name is descriptive; editing it does not change the authorized
+connection.
+
+How customers could later prove ownership of an installation themselves is
+described, without code, in
+[github-installation-ownership-proposal.md](github-installation-ownership-proposal.md).
 
 After suspension/deletion, connections remain revoked even if an old event is
 replayed or an `unsuspend` event arrives. A verified operator must re-register
@@ -130,6 +149,8 @@ the existing CSRF token, Origin checks and owner/admin role.
 | Route | Contract |
 | --- | --- |
 | `GET /api/organizations/{id}/github/installations` | Any member; `installations` array, at most 100, with `id`, `account_id`, `account_login`, `status`, `verified_at` |
+| `GET /api/organizations/{id}/github/installations/{installation_id}/repositories` | Owner/admin; query `q` (at most 100 characters, every word must occur in `owner/name`, case-insensitive), `page` (from 1), `per_page` (1 to 100, default 30), `refresh` (`true` asks GitHub again). Returns `repositories` (`id`, `full_name`, `owner`, `name`, `private`, `connected_project` nullable `{id, name}`), `total` (matches), `available`, `page`, `per_page`, `truncated`, `fetched_at` |
+| `GET /api/projects/{id}/github/health` | Any member; `{ "state", "checked_at" }`, always 200. Asks GitHub live and changes nothing stored |
 | `PUT /api/projects/{id}/github` | Owner/admin; exact JSON `{ "installation_id": 123, "repository_id": 456 }`; must use a workspace's operator-verified active installation |
 | `GET /api/projects/{id}/github` | Any member; `connection` and `latest_run`, both nullable |
 | `DELETE /api/projects/{id}/github` | Owner/admin; 204, sets connection `disconnected` |
@@ -150,6 +171,30 @@ SHAs, scores, paths, decision and snapshotted trusted policy. Analysis links are
 Normal workspace authorization and current retention apply to reports and
 evidence. The GitHub comment only includes summary data, not source, full paths,
 findings or policy secrets; it is visible to anyone who can view that PR.
+
+The repository list is read with an installation token limited to
+`metadata: read`, which is never sent to the browser or logged. Only the fields
+above leave the server, and repositories whose owner is not the verified account
+are dropped. The list is kept in memory for at most 60 seconds per installation
+(never on disk), keyed by workspace and installation, and dropped on any
+installation webhook; `refresh=true` asks GitHub again, at most once every 5
+seconds. Health asks GitHub at most once every 15 seconds per connection.
+At most 2000 repositories are read per installation; `truncated` says when the
+list was cut. The list is a convenience: `PUT` still checks the installation and
+the repository with GitHub before it stores anything.
+
+Health `state` is one of `healthy`, `not_connected`, `disconnected`, `revoked`,
+`installation_suspended`, `installation_removed`, `permissions_missing`,
+`repository_unavailable`, `rate_limited`, `github_unavailable`,
+`github_not_configured`. `rate_limited` and `github_unavailable` mean the check
+could not be done, not that the connection is broken.
+
+The list and `PUT` answer 429 `github_rate_limited` with GitHub's waiting time
+in `Retry-After` when GitHub limits requests,
+503 `github_unavailable` on a GitHub timeout or outage, 409
+`github_installation_inactive` or `github_installation_unavailable` when the
+installation is suspended, removed or no longer readable, and 409
+`github_repository_unavailable` when the repository cannot be reached.
 
 Errors include 401 for missing login, 403 for role/CSRF/Origin violations, 404
 for unavailable/cross-workspace resources, 409 for provider/mapping conflicts,

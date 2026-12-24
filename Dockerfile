@@ -9,6 +9,7 @@ WORKDIR /build/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY web/ ./
+COPY blastradius/brand.json /build/blastradius/brand.json
 RUN npm run lint && npm run typecheck && npm run build
 
 FROM python:3.12.14-alpine3.24@sha256:c4634f578a412db396771b61b064c6e546c9d6414c7fb5b1b05d5871f1885f7b AS python-build

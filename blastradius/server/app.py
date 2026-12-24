@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from blastradius.brand import NAME
 from blastradius.server.auth import (
     COOKIE,
     create_session,
@@ -33,7 +34,7 @@ from blastradius.server.auth import (
 from blastradius.server.config import Settings, provider_name
 from blastradius.server.beta import beta_router
 from blastradius.server.db import Database, LeaseLost
-from blastradius.server.demos import DEMO_COUNT, build_demos, load_demo_cache
+from blastradius.server.demos import DEMO_COUNT, build_demos, demo_stages, load_demo_cache
 from blastradius.server.failures import failure_code, failure_location
 from blastradius.server.fixtures import FIXTURES
 from blastradius.server.events import record_event
@@ -327,7 +328,7 @@ def create_app(
             db.engine.dispose()
 
     app = FastAPI(
-        title="BlastRadius API",
+        title=f"{NAME} API",
         version="1",
         lifespan=lifespan,
         docs_url=None if settings.production else "/api/docs",
@@ -524,7 +525,11 @@ def create_app(
                     "title": value["title"],
                     "root_cause": value["root_cause"],
                     "change": value["change"],
-                    "stages": ["safe", "risky", "remediated"],
+                    "limit": value["limit"],
+                    "stages": demo_stages(key),
+                    # The engine's answer for the change, or null while it is still computed.
+                    "decision": demos[key, "risky"]["decision"] if (key, "risky") in demos else None,
+                    "headline": demos[key, "risky"]["headline"] if (key, "risky") in demos else None,
                 }
                 for key, value in FIXTURES.items()
             ]

@@ -55,6 +55,20 @@
     "before": "LOW",
     "after": "CRITICAL"
   },
+  "new_critical_path_details": [
+    {
+      "nodes": [
+        "INTERNET",
+        "aws_security_group.web",
+        "aws_instance.web_server",
+        "aws_iam_role.app",
+        "aws_s3_bucket.customer_data",
+        "sensitive_data.customer_data"
+      ],
+      "id": "br1-a86f7f6484f45c38388d7423"
+    }
+  ],
+  "removed_critical_path_details": [],
   "new_critical_paths": [
     [
       "Internet",
@@ -80,7 +94,12 @@
       "kind": "public_admin_port",
       "severity": "HIGH",
       "resource": "aws_security_group.web",
-      "title": "SSH access is open to the whole internet on aws_security_group.web"
+      "title": "SSH access is open to the whole internet on aws_security_group.web",
+      "subject": "aws_security_group.web",
+      "scope": "0.0.0.0/0 tcp 22-22",
+      "parties": [],
+      "grants": [],
+      "id": "br1-cd6a35bf037fbdbdf75f54aa"
     }
   ],
   "new_public_ingress": [
@@ -155,6 +174,15 @@
     "critical_paths_before": 1,
     "critical_paths_after": 0,
     "summary": "BlastRadius applied this patch to a copy and checked it again: SAFE TO MERGE.",
+    "removed_findings": [
+      {
+        "kind": "public_admin_port",
+        "resource": "aws_security_group.web"
+      }
+    ],
+    "remaining_findings": [],
+    "introduced_findings": [],
+    "coverage_regressed": false,
     "diff": "--- a/main.tf\n+++ b/main.tf\n@@ -9,7 +9,7 @@\n     from_port   = 22\n     to_port     = 22\n     protocol    = \"tcp\"\n-    cidr_blocks = [\"0.0.0.0/0\"]\n+    cidr_blocks = [\"10.0.0.0/24\"]\n   }\n \n   ingress {\n"
   },
   "security_score_before": 100,

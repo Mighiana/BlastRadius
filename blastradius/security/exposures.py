@@ -33,9 +33,14 @@ EXTERNAL_ROLE_TRUST = "external_role_trust"
 RESTRICTED_ROLE_TRUST = "restricted_role_trust"
 # Findings that name other parties; a policy may list those parties as trusted.
 PUBLIC_KMS_POLICY = "public_kms_policy"
+PUBLIC_SECRET_POLICY = "public_secret_policy"
+PUBLIC_SQS_POLICY = "public_sqs_policy"
+PUBLIC_ECR_POLICY = "public_ecr_policy"
 PUBLIC_SNS_POLICY = "public_sns_policy"
-PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST, "external_kms_policy", "restricted_kms_policy",
-               "external_sns_policy", "restricted_sns_policy")
+PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST) + tuple(
+    f"{kind}_{service}_policy" for service, _, _, _ in resource_policy.POLICY_OWNERS.values()
+    for kind in ("external", "restricted")
+)
 
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
@@ -232,6 +237,12 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
 
 
 _POLICY_WORDS = {
+    "secret": ("Secrets Manager secret", "read or change the secret or its policy",
+               "Limit access to the roles and services that need the secret."),
+    "sqs": ("SQS queue", "send, receive or delete messages or change the queue",
+            "Limit access to the producers and consumers of the queue."),
+    "ecr": ("ECR repository", "pull, push or delete images or change repository access",
+            "Limit access to the roles that publish or pull images."),
     "kms": ("KMS key", "decrypt data, create grants or change the key policy",
             "Name the accounts, roles or services that use the key instead of \"*\"."),
     "sns": ("SNS topic", "publish to, subscribe to or reconfigure the topic",
@@ -241,7 +252,7 @@ _POLICY_WORDS = {
 
 
 def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
-    """KMS key and SNS topic policies that let in anyone, another account, or a conditioned public audience."""
+    """Resource policies that let in anyone, another account, or a conditioned public audience."""
     findings = []
     for policy in resource_policy.access_policies(config):
         thing, can, fix = _POLICY_WORDS[policy.service]
@@ -273,7 +284,7 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                 "public", f"{thing} {subject} can be used by anyone with AWS credentials",
                 f"The policy lets anyone with AWS credentials {can}.",
                 '"Principal": "*" without a recognized narrowing condition',
-                Risk.CRITICAL if policy.service == "kms" else Risk.HIGH,
+                Risk.CRITICAL if policy.service in ("kms", "secret") else Risk.HIGH,
                 statements=group))
         shown = {s.detail for group in listed for s in group}
         for group in by_detail(s for s in policy.any_action if s.detail not in shown):

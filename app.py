@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, TypeVar, cast
+from urllib.parse import quote
 
 import networkx as nx
 import streamlit as st
@@ -27,6 +28,7 @@ from blastradius.report import build_report, responsible_change
 from blastradius.policy import Policy, PolicyError, discover_policy
 from blastradius.parser.models import AttackPath, GraphEdge, NodeType, ResourceNode, Risk
 from blastradius import gitsource, scenarios, simulation
+from blastradius.brand import NAME
 from blastradius.security import remediation
 from blastradius.security.decision import Decision, DeploymentDecision, decide
 from blastradius.security.risk_score import PENALTIES
@@ -728,7 +730,7 @@ def section_pr_report(exports: ReportExports, decision: DeploymentDecision) -> N
     heading("Report & exports")
     status_color = "#34d399" if decision.passed else "#f87171"
     st.markdown(
-        f'<span class="br-note">This is the check BlastRadius would post on the PR. '
+        f'<span class="br-note">This is the check {NAME} would post on the PR. '
         f'Status: <b style="color:{status_color}">'
         f'{"PASSED" if decision.passed else "FAILED"}</b>.</span>',
         unsafe_allow_html=True,
@@ -854,8 +856,8 @@ def section_details(diff: GraphDiff) -> None:
 
     with st.expander("Model scope and limitations"):
         st.markdown(
-            """
-BlastRadius uses a **simplified, intentionally incomplete** model of AWS reachability.
+            f"""
+{NAME} uses a **simplified, intentionally incomplete** model of AWS reachability.
 
 * Supported resources: security groups, EC2 instances, IAM roles / instance profiles, S3 buckets.
 * Reachability is `INTERNET -> SECURITY_GROUP -> EC2 -> IAM_ROLE -> S3_BUCKET -> SENSITIVE_DATA`.
@@ -1035,7 +1037,7 @@ def render_security() -> None:
         st.markdown(esc(answer))
     heading("Limitations")
     st.markdown("\n".join(f"- {esc(item)}" for item in LIMITATIONS))
-    heading("Public demo vs BlastRadius platform")
+    heading(f"Public demo vs {NAME} platform")
     st.markdown(
         "The public demo runs bundled scenarios only and does not provide accounts or uploads. "
         "The platform, including workspaces, history, RBAC and the GitHub App, is in private beta."
@@ -1054,7 +1056,7 @@ def render_beta_access() -> None:
     if contact.email:
         st.link_button(
             "Email us to join the beta",
-            f"mailto:{contact.email}?subject=BlastRadius%20beta%20access",
+            f"mailto:{contact.email}?subject={quote(NAME)}%20beta%20access",
         )
         st.caption(contact.email)
     if not contact.configured:
@@ -1260,7 +1262,7 @@ def render_app() -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="BlastRadius", page_icon=":material/radar:", layout="wide")
+    st.set_page_config(page_title=NAME, page_icon=":material/radar:", layout="wide")
     st.markdown(CSS, unsafe_allow_html=True)
     try:
         render_app()

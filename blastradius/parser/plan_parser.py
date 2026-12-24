@@ -32,7 +32,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.coverage import DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source
+from blastradius.parser.coverage import (
+    ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
+    RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source,
+)
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
@@ -426,6 +429,9 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
                     unsupported.append(f"{rule_address} (module/indexed address not modeled)")
             elif resource_type not in unsupported:
                 unsupported.append(resource_type)
+            if resource_type in ACCESS_ATTRIBUTES and entry.get("values") is None:
+                diagnostics.append(Diagnostic("UNKNOWN_PLAN_VALUE", "Resource values are missing.",
+                                              resource=str(entry.get("address") or ""), source_file=source))
             if resource_type in INERT_TYPES and "policy" in (entry.get("values") or {}):
                 diagnostics.append(Diagnostic(
                     "UNSUPPORTED_CONTROL", f"A policy on {resource_type} is not evaluated.",

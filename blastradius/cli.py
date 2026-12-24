@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence, TextIO
 
 from blastradius import gitsource
+from blastradius.brand import NAME
 from blastradius.policy import Policy, PolicyError, discover_policy, load_policy_file
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.diff_engine import GraphDiff
@@ -33,10 +34,11 @@ from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.report import build_report, build_pr_comment, coverage_lines, fix_summary
 from blastradius.actions_output import deliver_error, deliver_success, step_outputs
 from blastradius.github_context import GitHubContextError, PullRequestContext
+from blastradius.report_compare import finding_id, path_id
 from blastradius.sarif import build_sarif
 from blastradius.security.decision import Decision, DeploymentDecision, decide, ingress_payloads
 from blastradius.security.remediation import generate_safer_config
-from blastradius.security.verify_fix import prefix_sources, verify_fix
+from blastradius.security.verify_fix import disabled_safeguards, prefix_sources, verify_fix
 
 EXIT_USAGE = 2
 
@@ -84,7 +86,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _summary_lines(diff: GraphDiff, decision: DeploymentDecision) -> List[str]:
     lines = [
-        "BlastRadius change-impact analysis",
+        f"{NAME} change-impact analysis",
         "=" * 40,
         f"Decision : {decision.decision.value}",
         f"Verdict  : {diff.verdict.value}",
@@ -120,10 +122,13 @@ def _summary_lines(diff: GraphDiff, decision: DeploymentDecision) -> List[str]:
 
 def finding_payloads(diff: GraphDiff) -> list[dict]:
     """Named findings this change introduces, by stable kind."""
-    return [
-        {"kind": f.kind, "severity": f.severity.value, "resource": f.resource, "title": f.title}
-        for f in diff.new_findings
-    ]
+    items = []
+    for f in diff.new_findings:
+        item = {"kind": f.kind, "severity": f.severity.value, "resource": f.resource, "title": f.title,
+                "subject": f.subject or None, "scope": f.scope or None,
+                "parties": list(f.parties), "grants": list(f.grants)}
+        items.append({**item, "id": finding_id(item)})
+    return items
 
 
 def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
@@ -154,6 +159,12 @@ def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
             "before": diff.before.risk_level.value,
             "after": diff.after.risk_level.value,
         },
+        "new_critical_path_details": [
+            {"nodes": p.nodes, "id": path_id(p.nodes)} for p in diff.new_critical_paths
+        ],
+        "removed_critical_path_details": [
+            {"nodes": p.nodes, "id": path_id(p.nodes)} for p in diff.removed_critical_paths
+        ],
         "new_critical_paths": [diff.display_path(p) for p in diff.new_critical_paths],
         "removed_critical_paths": [
             diff.display_path(p, "before") for p in diff.removed_critical_paths
@@ -308,9 +319,10 @@ def _report(
         return EXIT_USAGE
     decision = decide(diff, policy)
     fix = None
-    if decision.decision is not Decision.SAFE and patched_dir and after_dir and after_dir.is_dir():
+    if (patched_dir and after_dir and after_dir.is_dir()
+            and (decision.decision is not Decision.SAFE or disabled_safeguards(before, after))):
         try:
-            plan = generate_safer_config(after_dir, prefix or Path("."))
+            plan = generate_safer_config(after_dir, prefix or Path("."), before_dir)
             if plan.can_autofix:
                 check = verify_fix(before, after, plan, after_dir, patched_dir, policy,
                                    inherit=inherit, prefix=prefix)

@@ -42,6 +42,8 @@
     "before": "LOW",
     "after": "LOW"
   },
+  "new_critical_path_details": [],
+  "removed_critical_path_details": [],
   "new_critical_paths": [],
   "removed_critical_paths": [],
   "newly_exposed": [],
