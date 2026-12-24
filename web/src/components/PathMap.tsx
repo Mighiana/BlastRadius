@@ -1,6 +1,6 @@
 import { Fragment, type KeyboardEvent } from 'react';
 import { ArrowRight, Tag, Unlink } from 'lucide-react';
-import { linkLabel, nodeLabel, type PathLink, type PathStep } from './pathModel';
+import { certainty, linkLabel, nodeLabel, type PathLink, type PathStep } from './pathModel';
 
 export type Selection = { kind: 'step' | 'link'; index: number };
 export const sameSelection = (a: Selection | null, b: Selection | null) => a?.kind === b?.kind && a?.index === b?.index;
@@ -55,11 +55,35 @@ export function PathMap({ steps, links, selected, unreachable, onSelect }: {
 function LinkButton({ link, from, to, selected, onClick }: { link: PathLink; from: string; to: string; selected: boolean; onClick: (opener: HTMLElement) => void }) {
   const gone = link.state === 'removed' || link.state === 'absent';
   const label = link.state === 'removed' ? 'Link removed' : link.state === 'absent' ? 'No link' : linkLabel(link.edge);
+  const assumed = !gone && !certainty(link.edge).certain;
   return <button type="button" aria-expanded={selected}
-    className={`wb-link${gone ? ' broken' : link.state === 'new' ? ' new' : link.reachable ? '' : ' muted'}${selected ? ' selected' : ''}`}
-    aria-label={`${from} to ${to}. ${link.state === 'new' ? 'New link. ' : ''}${label}${gone ? '' : `. ${link.edge.severity}`}`}
+    className={`wb-link${assumed ? ' assumed' : ''}${gone ? ' broken' : link.state === 'new' ? ' new' : link.reachable ? '' : ' muted'}${selected ? ' selected' : ''}`}
+    aria-label={`${from} to ${to}. ${link.state === 'new' ? 'New link. ' : ''}${label}${gone ? '' : `. ${link.edge.severity}`}${assumed ? `. ${certainty(link.edge).label}` : ''}`}
     onClick={event => onClick(event.currentTarget)}>
     <span className="wb-badge" aria-hidden="true">{link.state === 'new' && <span className="wb-flag">NEW</span>}{gone ? <Unlink size={20} /> : <ArrowRight size={17} />}</span>
     <span className="wb-link-note" aria-hidden="true">{label}</span>
   </button>;
+}
+
+/** Explains only the lines that this map really contains. */
+export function PathLegend({ links }: { links: PathLink[] }) {
+  const drawn = links.filter(link => link.state === 'new' || link.state === 'existing');
+  const items: Array<[string, string]> = [];
+  if (drawn.some(link => certainty(link.edge).certain)) items.push(['solid', 'Read from the code']);
+  if (drawn.some(link => !certainty(link.edge).certain)) items.push(['assumed', 'Possible, not fully checked']);
+  if (drawn.some(link => link.state === 'new')) items.push(['new', 'Added by this change']);
+  if (links.some(link => link.state === 'removed')) items.push(['gone', 'Removed by this change']);
+  return <ul className="wb-legend" aria-label="What the lines mean">{items.map(([kind, label]) => <li key={kind}><i className={kind} aria-hidden="true" />{label}</li>)}</ul>;
+}
+
+const STATE_WORDS: Record<PathLink['state'], string> = { new: 'Added by this change', existing: 'Already there', removed: 'Removed by this change', absent: 'Not in this configuration' };
+
+/** The same path as text, for reading aloud, copying and small screens. */
+export function PathText({ steps, links }: { steps: PathStep[]; links: PathLink[] }) {
+  return <details className="wb-words"><summary>Read this path as text</summary>
+    <ol>{links.map((link, index) => <li key={index}>
+      <p><strong>{steps[index]!.name}</strong> to <strong>{steps[index + 1]!.name}</strong>: {linkLabel(link.edge)}</p>
+      <p className="muted">{STATE_WORDS[link.state]}. {(link.state === 'new' || link.state === 'existing') && `${certainty(link.edge).label}. `}{link.edge.source_file && <>File: <code>{link.edge.source_file}</code></>}</p>
+    </li>)}</ol>
+  </details>;
 }

@@ -42,7 +42,9 @@ Every graph-builder edge retains `terraform_resource`, `evidence`, `reason`,
 `risk`, and `metadata`, and adds `confidence`, `category`, `source_file`, and
 `remediation`. `source_file` is a relative filename/path, never an absolute
 worker path. `confidence` is `modeled`, `conditional`, or `conservative`; these
-are qualitative labels, not numeric probability estimates. Categories include
+are qualitative labels, not numeric probability estimates. The path map
+draws only `modeled` links as solid lines; the other two, and any unknown label,
+are dashed ("Possible, not fully checked"). Categories include
 `exposure`, `reachability`, `privilege`, `data_access`, and `impact`.
 
 The graph remains a `networkx.DiGraph`: parallel reasons for one source/target
