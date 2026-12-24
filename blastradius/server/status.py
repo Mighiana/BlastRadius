@@ -196,9 +196,15 @@ def status_router(db: Database, settings: Settings) -> APIRouter:
     return router
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        return None
+
+
 def _ready(url: str) -> bool:
+    """Only a direct 200 counts; a redirect to a login or error page does not."""
     try:
-        with urllib.request.urlopen(url, timeout=10) as response:  # noqa: S310
+        with urllib.request.build_opener(_NoRedirect).open(url, timeout=10) as response:
             return response.status == 200
     except (urllib.error.URLError, OSError, ValueError):
         return False

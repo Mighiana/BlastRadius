@@ -253,3 +253,31 @@ def test_cli_reports_a_service_that_is_down_and_an_unreachable_database(
     error = capsys.readouterr().err
     assert error.startswith("PROBLEM: database unreachable (")
     assert "hunter2" not in error and "127.0.0.1" not in error
+
+
+def test_a_redirect_to_another_page_is_not_readiness():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/health/ready":
+                self.send_response(302)
+                self.send_header("Location", "/login")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_port}"
+        assert status_module._ready(f"{base}/login") is True
+        assert status_module._ready(f"{base}/health/ready") is False
+    finally:
+        server.shutdown()
+        server.server_close()
