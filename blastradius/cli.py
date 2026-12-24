@@ -13,7 +13,6 @@ This is what a CI pipeline would call on a pull request.
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import os
 import sys
 import tempfile
@@ -31,11 +30,13 @@ from blastradius.parser.limits import InputLimitError
 from blastradius.parser.coverage import safe_source
 from blastradius.parser.plan_parser import PlanParseError, parse_plan_pair
 from blastradius.parser.terraform_parser import TerraformSyntaxError
-from blastradius.report import build_report, build_pr_comment, coverage_lines
+from blastradius.report import build_report, build_pr_comment, coverage_lines, fix_summary
 from blastradius.actions_output import deliver_error, deliver_success, step_outputs
 from blastradius.github_context import GitHubContextError, PullRequestContext
 from blastradius.sarif import build_sarif
-from blastradius.security.decision import DeploymentDecision, decide, ingress_payloads
+from blastradius.security.decision import Decision, DeploymentDecision, decide, ingress_payloads
+from blastradius.security.remediation import generate_safer_config
+from blastradius.security.verify_fix import prefix_sources, verify_fix
 
 EXIT_USAGE = 2
 
@@ -247,7 +248,7 @@ def _run_analysis(args, out):
             )
         before = analyze(build_graph(before_config), f"{safe_source(args.plan)} (prior state)")
         after = analyze(build_graph(after_config), f"{safe_source(args.plan)} (planned)")
-        return _report(args, compare(before, after), None, None, out)
+        return _report(args, before, after, None, None, out)
 
     with tempfile.TemporaryDirectory(prefix="blastradius-") as workdir:
         if git_mode:
@@ -268,20 +269,10 @@ def _run_analysis(args, out):
         try:
             before_config = parse_input(before_dir)
             after_config = parse_input(after_dir)
-            if git_mode:
-                for config in (before_config, after_config):
-                    prefix = Path(comparison.terraform_dir)
-                    for resource in [*config.resources, *config.exposure_resources]:
-                        resource.source_file = (prefix / Path(resource.source_file).name).as_posix()
-                    config.diagnostics = [
-                        dataclasses.replace(
-                            diagnostic,
-                            source_file=(prefix / Path(diagnostic.source_file).name).as_posix(),
-                        )
-                        if diagnostic.source_file
-                        else diagnostic
-                        for diagnostic in config.diagnostics
-                    ]
+            prefix = Path(comparison.terraform_dir) if git_mode else None
+            if prefix is not None:
+                prefix_sources(before_config, prefix)
+                prefix_sources(after_config, prefix)
             before = analyze(build_graph(before_config), str(before_dir))
             after = analyze(build_graph(after_config), str(after_dir))
         except (OSError, TerraformSyntaxError, PlanParseError, InputLimitError, UnicodeError) as error:
@@ -291,16 +282,23 @@ def _run_analysis(args, out):
 
         # In Git mode a changed file beside the Terraform files means no gap counts as untouched.
         inherit = not (git_mode and comparison.other_files_changed)
-        return _report(args, compare(before, after, inherit=inherit), before_dir, after_dir, out)
+        return _report(args, before, after, before_dir, after_dir, out,
+                       patched_dir=Path(workdir) / "patched", inherit=inherit, prefix=prefix)
 
 
 def _report(
     args,
-    diff: GraphDiff,
+    before,
+    after,
     before_dir: Optional[Path],
     after_dir: Optional[Path],
     out: TextIO,
+    *,
+    patched_dir: Optional[Path] = None,
+    inherit: bool = True,
+    prefix: Optional[Path] = None,
 ) -> int:
+    diff = compare(before, after, inherit=inherit)
     try:
         policy = args.resolved_policy or discover_policy(
             before_dir or Path(args.plan).parent, Path.cwd()
@@ -309,9 +307,21 @@ def _report(
         print(f"error: {error}", file=out)
         return EXIT_USAGE
     decision = decide(diff, policy)
+    fix = None
+    if decision.decision is not Decision.SAFE and patched_dir and after_dir and after_dir.is_dir():
+        try:
+            plan = generate_safer_config(after_dir, prefix or Path("."))
+            if plan.can_autofix:
+                check = verify_fix(before, after, plan, after_dir, patched_dir, policy,
+                                   inherit=inherit, prefix=prefix)
+                if check:
+                    fix = {**check.payload(), "diff": plan.diff}
+        except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:
+            print(f"warning: patch verification failed ({type(error).__name__})", file=sys.stderr)
+
     if args.comment_file:
         try:
-            args.comment_file.write_text(build_pr_comment(diff, decision, before_dir, after_dir), encoding="utf-8")
+            args.comment_file.write_text(build_pr_comment(diff, decision, before_dir, after_dir, fix=fix), encoding="utf-8")
         except OSError as error:
             print(f"error: cannot write PR report: {error}", file=sys.stderr)
             return EXIT_USAGE
@@ -321,6 +331,7 @@ def _report(
 
     exit_code = (0 if decision.decision.value == "SAFE TO MERGE" else 1) if args.fail_on_review else decision.exit_code
     payload = json_payload(diff, decision)
+    payload["fix"] = fix
     payload.update(step_outputs(diff, decision, exit_code))
     payload["diagnostics"] = args.diagnostics
     payload["unsupported_resource_types"] = sorted(set(diff.before.graph.graph.get("unsupported", [])) | set(diff.after.graph.graph.get("unsupported", [])))
@@ -328,13 +339,15 @@ def _report(
         deliver_success(args, diff, decision, payload, before_dir, after_dir, exit_code)
 
     if args.format == "pr":
-        print(build_report(diff, decision, before_dir, after_dir), file=out)
+        print(build_report(diff, decision, before_dir, after_dir, fix=fix), file=out)
     elif args.format == "json":
         print(json.dumps(payload, indent=2), file=out)
     elif args.format == "sarif":
         print(json.dumps(build_sarif(diff, decision), indent=2), file=out)
     else:
         print("\n".join(_summary_lines(diff, decision)), file=out)
+        if fix:
+            print(fix_summary(fix), file=out)
 
     return exit_code
 

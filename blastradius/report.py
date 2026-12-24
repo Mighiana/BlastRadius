@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import difflib
 import html
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.security.decision import Decision, DeploymentDecision, decide, named_findings
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, read_bounded, InputLimitError
+from blastradius.parser.variable_files import variable_file_paths
 from blastradius.github_pr import MARKER
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -44,7 +46,16 @@ def responsible_change(before_dir: Optional[Path], after_dir: Optional[Path]) ->
         return f"{removed[0]} -> {added[0]}"
     if removed or added:
         return f"{len(removed)} line(s) removed, {len(added)} line(s) added"
+    names = _changed_variable_files(Path(before_dir), Path(after_dir))
+    if names:   # names only: the values can be secret
+        return "Only variable files changed: " + ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
     return "Baseline and candidate configurations are identical."
+
+
+def _changed_variable_files(before: Path, after: Path) -> list[str]:
+    sides = [{path.relative_to(folder).as_posix(): path.read_bytes() for path in variable_file_paths(folder)}
+             for folder in (before, after)]
+    return sorted(name for name in {*sides[0], *sides[1]} if sides[0].get(name) != sides[1].get(name))
 
 
 def _terraform_text(directory: Path) -> str:
@@ -137,11 +148,43 @@ def _score_caveat(diff: "GraphDiff") -> str:
     return ""
 
 
+def fix_summary(fix: dict) -> str:
+    if fix["status"] == "verified":
+        message = "Checked fix (verified). The patched copy passed."
+    elif fix["decision"] == Decision.SAFE.value:
+        message = f"Patch ({fix['status']}). {fix['summary']}"
+    else:
+        message = f"Patch ({fix['status']}). This patch does not solve the change."
+    return message + " The owner must review the patch before using it."
+
+
+def _patch_section(fix: dict) -> str:
+    summary = fix_summary(fix)
+    if fix["status"] == "unresolved":
+        return summary
+
+    clean = "".join(c for c in fix["diff"].expandtabs(4) if c == "\n" or c.isprintable())
+    preview = "\n".join(clean[:6000].split("\n")[:60]).rstrip("\n")
+    truncated = preview != clean.rstrip("\n")
+    preview = "\n".join(line.rstrip() for line in preview.split("\n"))
+    longest = max((len(match[0]) for match in re.finditer(r"`+", clean)), default=0)
+    fence = "`" * max(3, longest + 1)
+    note = "The full diff is in result.json."
+    if len(fence) * 2 + len(preview) > 50000:
+        return summary + " " + note
+    lines = [summary, "", "<details>", "<summary>Proposed patch</summary>", "",
+             fence + "diff", preview, fence, ""]
+    if truncated:
+        lines.extend(["Preview truncated. " + note, ""])
+    return "\n".join([*lines, "</details>"])
+
+
 def build_report(
     diff: "GraphDiff",
     decision: Optional[DeploymentDecision] = None,
     before_dir: Optional[Path] = None,
     after_dir: Optional[Path] = None,
+    fix: Optional[dict] = None,
 ) -> str:
     """Render the full PR comment as markdown-ish plain text."""
     decision = decision or decide(diff)
@@ -212,6 +255,8 @@ def build_report(
     if unsupported:
         lines.extend(["", "Outside current model coverage: " + unsupported])
     lines.extend(coverage_lines(diff))
+    if fix:
+        lines.extend(["", _patch_section(fix)])
     lines.append("")
     lines.append(
         "-- BlastRadius static attack-path analysis. Simplified AWS model; "
@@ -227,7 +272,7 @@ def _safe_markdown(value):
     return text.replace('\r', ' ').replace('\n', ' ')
 
 
-def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None):
+def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None, fix=None):
     decision = decision or decide(diff)
     paths = diff.new_critical_paths or diff.new_attack_paths
     unsupported = _unsupported_coverage(diff)
@@ -263,4 +308,9 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None):
     lines.extend(coverage_lines(diff))
     lines.extend(['', '_Simplified static AWS model, not proof of infrastructure safety. '
                   'Unsupported relationships and unknown values can hide paths. No AWS access or deployment._'])
-    return '\n'.join(lines)
+    report = "\n".join(lines)
+    section = "\n\n" + _patch_section(fix) if fix else ""
+    if len(report) + len(section) > 60000:
+        note = "\n\nReport truncated. See artifacts."
+        report = report[:60000 - len(section) - len(note)] + note
+    return report + section

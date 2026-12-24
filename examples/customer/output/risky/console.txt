@@ -27,3 +27,4 @@ Policy: New public ingress at or above the block limit is prohibited: aws_securi
 Policy: New public administrative ingress (SSH/RDP/all ports) is prohibited
 
 Analysis coverage: complete within documented model
+Checked fix (verified). The patched copy passed. The owner must review the patch before using it.

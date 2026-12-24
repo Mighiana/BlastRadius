@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from blastradius.github_pr import MARKER
-from blastradius.report import build_pr_comment
+from blastradius.report import build_pr_comment, fix_summary
 from blastradius.sarif import build_sarif
 
 
@@ -19,11 +19,12 @@ def step_outputs(diff, decision, exit_code):
     }
 
 
-def job_summary(diff, decision, exit_code):
+def job_summary(diff, decision, exit_code, fix=None):
     status = 'BLOCKED' if exit_code else 'REVIEW REQUIRED' if decision.decision.value == 'REVIEW REQUIRED' else 'PASSED'
     count = len(diff.new_critical_paths)
     detail = f'{count} critical attack path' + ('s' if count != 1 else '') + ' introduced' if count else 'No new modeled critical attack paths detected.'
-    return f'## BlastRadius — {status}\n\n{detail}\n\nSecurity score: {diff.before.score} → {diff.after.score}\n'
+    summary = f'## BlastRadius — {status}\n\n{detail}\n\nSecurity score: {diff.before.score} → {diff.after.score}\n'
+    return summary + ('\n' + fix_summary(fix) + '\n' if fix else '')
 
 
 def write_delivery(args, outputs, summary, report, payload, sarif):
@@ -45,10 +46,11 @@ def write_delivery(args, outputs, summary, report, payload, sarif):
 
 
 def deliver_success(args, diff, decision, payload, before_dir, after_dir, exit_code):
-    report = build_pr_comment(diff, decision, before_dir, after_dir)
+    fix = payload.get("fix")
+    report = build_pr_comment(diff, decision, before_dir, after_dir, fix=fix)
     outputs = step_outputs(diff, decision, exit_code)
     payload.update(outputs)
-    write_delivery(args, outputs, job_summary(diff, decision, exit_code), report,
+    write_delivery(args, outputs, job_summary(diff, decision, exit_code, fix), report,
                    payload, build_sarif(diff, decision))
 
 
@@ -64,4 +66,4 @@ def deliver_error(args):
         'runs': [{'tool': {'driver': {'name': 'BlastRadius'}}, 'results': [],
                   'invocations': [{'executionSuccessful': False}]}],
     }
-    write_delivery(args, outputs, summary, report, {**outputs, 'passed': False}, sarif)
+    write_delivery(args, outputs, summary, report, {**outputs, 'passed': False, 'fix': None}, sarif)

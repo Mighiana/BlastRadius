@@ -40,6 +40,11 @@ SARIF rules are `BR001` (critical path), `BR002` (noncritical exposure) and
 `BR003` (blocking gate). Known files/addresses are emitted without invented lines.
 JSON/SARIF stdout is one parseable document. Inspect coverage warnings.
 
+For a BLOCK or REVIEW in directory or Git mode, BlastRadius checks any
+generated patch on a temporary copy. Your files, decision, score and exit code
+stay unchanged. SAFE results and plan inputs skip this check. The owner must
+review the patch before using it.
+
 ## Repository policy
 
 ```yaml
