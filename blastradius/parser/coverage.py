@@ -329,7 +329,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     for rule in config.exposure_resources:
         if rule.type in ACCESS_ATTRIBUTES:
             findings.extend(_access_diagnostics(rule))
-        if rule.type in RULE_TYPES and not rule.module_address:
+        if rule.type in RULE_TYPES:
             findings.extend(_rule_diagnostics(rule, groups))
     findings.extend(_default_diagnostics(config))
     for resource in config.resources:

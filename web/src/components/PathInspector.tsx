@@ -2,7 +2,7 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, Route, Unlink, X } from 'lucide-react';
 import type { Report } from '../api';
-import { linkLabel, linkWhy, nodeLabel, nodeWhat, type LinkState, type PathLink, type PathStep } from './pathModel';
+import { certainty, linkLabel, linkWhy, nodeLabel, nodeWhat, type LinkState, type PathLink, type PathStep } from './pathModel';
 import { NodeArt, type Selection } from './PathMap';
 
 type Advice = Report['remediation']['recommendations'][number];
@@ -16,7 +16,8 @@ function LinkEvidence({ link, withReason }: { link: PathLink; withReason: boolea
   return <><h3>{EVIDENCE_TITLE[link.state]}</h3>
     <pre><code>{edge.source_file ? `${edge.source_file}\n` : ''}{edge.evidence || 'No additional source text supplied by the engine.'}</code></pre>
     {withReason && <p>{edge.reason}</p>}
-    {edge.confidence && <p className="wb-small">Confidence: {edge.confidence}{edge.terraform_resource && <> · <code>{edge.terraform_resource}</code></>}</p>}</>;
+    <h3>How sure is this link?</h3><p>{certainty(edge).label}. {certainty(edge).detail}</p>
+    {edge.terraform_resource && <p className="wb-small">Set in <code>{edge.terraform_resource}</code></p>}</>;
 }
 
 /**

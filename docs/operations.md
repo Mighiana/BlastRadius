@@ -31,11 +31,20 @@ Lifecycle and operational JSON log events include:
 - `retention.sweep_failed`
 - `unhandled_exception`
 
-### Future external error monitoring
+### Optional error reporting
 
-External error monitoring is not configured. If adopted, attach it at the
-`blastradius.*` loggers and reuse the existing JSON handler. The same redaction
-rules must be honored. These documents do not activate paid monitoring.
+Error reporting is off unless `BR_ERROR_WEBHOOK_URL` is set to an `https://`
+address that accepts a JSON `POST` (a chat or incident webhook). It is not set
+in `render.yaml`, and no service or credential is required. The address is a
+secret: store it like one.
+
+One report is sent for each `ERROR` log line and for each `unhandled_exception`.
+It contains only `service`, `time`, `level`, `logger`, the event name, the
+exception class name, the request ID and a `text` line made of those values.
+The log message, stack trace, paths, IDs and all other fields are never sent.
+Sending runs on a background thread with a 5 second limit and a queue of 100;
+when the receiver is slow or down, reports are dropped and requests are not
+delayed. Use the request ID to find the full line in the platform log.
 
 ## Capacity and restart behavior
 
@@ -148,9 +157,17 @@ full Terraform plans or complete source by default. Redact error details before
 returning them to users. Do not log database URLs containing passwords.
 Keep privileged audit events separate from verbose debugging.
 
-Optional error monitoring must remain off without credentials. Review payload
-scrubbing before enabling it; stack frames can include customer data.
-Do not add a Sentry DSN or pretend an error-monitoring hook exists without code.
+As a last line of defence the JSON formatter redacts every line before it is
+written: values of fields named like `authorization`, `cookie`, `password`,
+`secret`, `token`, `api_key`, `private_key`, `database_url` or `dsn`, and, in
+any text, private key blocks, GitHub tokens, AWS access key IDs, JWTs, `age`
+secret keys, `Bearer`/`Basic` credentials, `user:password@` in addresses and
+`password=`-style pairs. This does not recognise customer Terraform or names,
+so call sites must still follow the rules above.
+
+Optional error monitoring must remain off without configuration; see
+[Optional error reporting](#optional-error-reporting). Stack frames can include
+customer data, so they are never sent.
 
 ## Metrics to implement and observe
 
@@ -189,9 +206,63 @@ below are proposed starting points, not measured service objectives:
 | GitHub delivery | Failed deliveries, retry budget exhaustion or reconciliation-required code | GitHub owner: inspect safe IDs/current head, reconcile or redeliver with approval |
 
 Use opaque IDs and counts in alert payloads. The health endpoints and completion
-logs exist; a metrics exporter, dashboard, remote scheduler and paging service
+logs exist, and so do the commands in
+[Service status and scheduled checks](#service-status-and-scheduled-checks); a
+metrics exporter, dashboard, remote scheduler and paging service
 are not installed. Record the alarm destination, backup contact and rehearsal
 time in the owner checklist.
+
+## Service status and scheduled checks
+
+These exist in code today. They report counts, ages and sizes only: no
+workspace, project, repository, user, file or resource names.
+
+**Status.** A platform administrator can read `GET /api/admin/status` (audited
+as `operator.inspect`), and the trusted operator environment can run:
+
+```bash
+BR_ADMIN_ENABLED=true python -m blastradius.server.status
+```
+
+| Field | Meaning |
+|---|---|
+| `queue` | Checks queued and running, and the age in seconds of the oldest of each |
+| `analyses.last_hour`, `last_day` | Succeeded and failed counts; failures grouped by safe category |
+| `github` | Deliveries waiting or retrying, age of the oldest, highest attempt count, rejected in the last day |
+| `database` | Size in bytes, migration version found and expected, connection pool use |
+
+**Checks.** Run these from a scheduler that can notify someone on a nonzero
+exit, at least every five minutes for the first and daily for the second.
+Neither changes data. No scheduler is installed by this repository.
+
+```bash
+BR_ADMIN_ENABLED=true python -m blastradius.server.status --check \
+  --ready-url https://<service>/health/ready --max-database-bytes <plan limit>
+python scripts/pg_backup.py check <backup directory> --max-age-hours 26
+```
+
+`status --check` prints `OK` and exits 0, or prints one `PROBLEM:` line per
+finding and exits 1:
+
+| Problem | Default limit | Option | First response |
+|---|---|---|---|
+| `service is not ready` | HTTP 200 within 10 s | `--ready-url` | Check database, schema, lease and persistence as in [Startup and readiness](#startup-and-readiness) |
+| `database unreachable` | n/a | n/a | Check the provider status and connection limit |
+| `queue stuck` | Oldest queued check older than 900 s | `--max-queue-seconds` | Check that the service runs and workers are not all busy |
+| `check running for` | 900 s | `--max-running-seconds` | Inspect the `analysis.completed` and timeout log lines for that period |
+| `failed checks in the last hour` | More than 10 | `--max-failures-hour` | Read the categories in the status output |
+| `GitHub deliveries stuck` | Oldest waiting delivery older than 3600 s | `--max-delivery-seconds` | See [GitHub App operations](github.md) |
+| `database schema differs` | n/a | n/a | Finish or roll back the release |
+| `database is N% full` | 80% of `--max-database-bytes` | `--max-database-percent` | Run cleanup, then enlarge the plan |
+
+The limits are starting points, not measured service objectives. Without
+`--max-database-bytes` the size is reported but not checked, because the
+application cannot read the plan's storage limit.
+
+`pg_backup.py check` needs no key and no database. It fails when the directory
+has no backup, the newest is older than the limit, its manifest is missing, or
+its size or checksum differs from the manifest. It does not decrypt; keep
+running `verify` and the restore drill for that.
 
 ## Backup and recovery
 

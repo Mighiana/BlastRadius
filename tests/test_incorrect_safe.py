@@ -386,7 +386,7 @@ CASES = [
 IN_MODULE = {"module": "module.shared"}
 # A key or topic policy in a module is read in full from the plan values, so coverage stays complete.
 MODULE_CASES = [
-    Case("TM", BASE, BASE.plus(role(OPEN_TRUST, **IN_MODULE)), "BLOCK", False, "public_role_trust", 1),
+    Case("TM", BASE, BASE.plus(role(OPEN_TRUST, **IN_MODULE)), "BLOCK", True, "public_role_trust", 1),
     Case("KM", BASE, BASE.plus(key(access(ANYONE), **IN_MODULE)), "BLOCK", True, "public_kms_policy", 2),
     Case("SM", BASE, BASE.plus(topic(access(ANYONE), **IN_MODULE)), "REVIEW", True, "public_sns_policy", 2),
 ]

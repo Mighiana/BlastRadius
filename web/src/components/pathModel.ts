@@ -84,6 +84,21 @@ export function linkLabel(edge: Edge): string {
   return EDGE_LABEL[edge.relationship] ?? humanize(edge.relationship);
 }
 
+/**
+ * How sure the engine is about a link, in words. Only a `modeled` link is drawn as a solid line.
+ * An unknown level is treated as uncertain, so a new engine label can never look like a fact.
+ */
+export const CERTAINTY = {
+  modeled: { certain: true, label: 'Read from the code', detail: 'The Terraform code states this link directly.' },
+  conditional: { certain: false, label: 'Depends on a condition', detail: 'This link only works if something else is also true, for example a policy condition or a server that was taken over first.' },
+  conservative: { certain: false, label: 'Allowed by the policy, other limits not checked', detail: 'The policy allows this. Other rules in the AWS account could still block it.' },
+  unknown: { certain: false, label: 'Certainty not recorded', detail: 'Check this link by hand.' },
+};
+export function certainty(edge: Edge) {
+  const level = edge.confidence as keyof typeof CERTAINTY | undefined;
+  return level && Object.hasOwn(CERTAINTY, level) ? CERTAINTY[level] : CERTAINTY.unknown;
+}
+
 const NODE_WHAT: Record<string, string> = {
   INTERNET: 'The starting point: anyone on the public internet.',
   SECURITY_GROUP: 'A security group controls which inbound connections are allowed.',

@@ -228,7 +228,12 @@ def rolling_deploy(db_settings, provider):
     with observer(db_settings).session() as session:
         assert session.get(GitHubDelivery, "forged") is None
         assert all(d.payload is None for d in session.scalars(select(GitHubDelivery)))
-    assert counts(db_settings) == (1, 1)
+    # A check the old instance could not finish while draining is repeated by the new one.
+    with observer(db_settings).session() as session:
+        outcomes = [(str(a.status), a.error) for a in session.scalars(select(Analysis))]
+        assert session.scalar(select(func.count()).select_from(GitHubRun)) == 1
+    assert outcomes.count(("succeeded", None)) == 1
+    assert {o for o in outcomes if o != ("succeeded", None)} <= {("failed", "server_restarted")}
     assert len(provider.checks) == len(provider.comments) == 1
 
 

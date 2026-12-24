@@ -76,8 +76,8 @@ Most real repositories return **REVIEW REQUIRED** on the first analysis. That is
 
 | Cause | What you will see | What helps |
 | --- | --- | --- |
-| `module` blocks | `UNEXPANDED_MODULE` | Point the project's Terraform root at the directory that *declares* the `aws_*` resources |
-| `count` / `for_each` / `dynamic` | `UNEXPANDED_RESOURCE` | Nothing yet — tell us which resources use them |
+| `module` blocks | `UNEXPANDED_MODULE` | Upload a `terraform show -json` plan, or point the project's Terraform root at the directory that *declares* the `aws_*` resources |
+| `count` / `for_each` / `dynamic` | `UNEXPANDED_RESOURCE` | Upload a `terraform show -json` plan instead of HCL |
 | Tags or CIDRs built from `var.` / `local.` / `merge()` | `UNRESOLVED_EXPRESSION` | Upload a `terraform show -json` plan instead of HCL |
 | Resource types outside the model (Lambda, RDS, EKS…) | `UNSUPPORTED_RESOURCE` | Nothing yet — the list of types is the most useful thing you can send us |
 | Managed IAM policy ARNs | `EXTERNAL_POLICY` | Nothing yet |

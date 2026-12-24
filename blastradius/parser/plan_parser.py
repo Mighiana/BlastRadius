@@ -14,10 +14,10 @@ so the graph builder, rules, scoring and diff engine are reused unchanged.
 The hard part is that plan JSON stores *resolved values* (`sg-0a1b2c`), not
 Terraform addresses. Relationships are recovered in two passes:
 
-  1. `configuration.root_module.resources[].expressions[].references` - exact,
-     and available even when a value is still unknown (new resources).
-  2. value matching against an index of ids/names/ARNs - covers plans where the
-     configuration block is absent (some `-json` producers omit it).
+  1. value matching against an index of ids/names/ARNs - what Terraform resolved
+     is certain, whatever else the expression mentions.
+  2. `configuration` references - only for values that are unknown until apply or
+     match nothing (see `plan_addresses` for modules, `count` and `for_each`).
 
 Recovered relationships are written back into the attributes in the same
 `aws_type.name.attr` form the HCL parser emits, so nothing downstream has to
@@ -28,10 +28,13 @@ from __future__ import annotations
 
 import json
 import copy
+from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
+from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore
 from blastradius.parser.coverage import (
     ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
     RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source,
@@ -215,6 +218,28 @@ def _values_resources(data: Dict[str, Any], phase: str) -> List[Dict[str, Any]]:
     return _from_resource_changes(data, "before")
 
 
+def _after_moves(data: Dict[str, Any], entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Prior resources under the address the plan moves them to.
+
+    Terraform keeps the real resource when its address changes (`moved` blocks), so an
+    old path through it is not a new path.
+    """
+    present = {str(entry.get("address")) for entry in entries}
+    moves = {}
+    for change in data.get("resource_changes") or []:
+        old, new = change.get("previous_address"), change.get("address")
+        if isinstance(old, str) and isinstance(new, str) and old in present and new not in present:
+            moves[old] = change
+    targets = Counter(str(change.get("address")) for change in moves.values())
+    moved = []
+    for entry in entries:
+        change = moves.get(str(entry.get("address")))
+        if change and change.get("type") == entry.get("type") and targets[str(change.get("address"))] == 1:
+            entry = {**entry, "address": change["address"], "name": change.get("name")}
+        moved.append(entry)
+    return moved
+
+
 def _from_resource_changes(data: Dict[str, Any], side: str) -> List[Dict[str, Any]]:
     """Reconstruct one side of the change from `resource_changes`."""
     resources = []
@@ -237,30 +262,6 @@ def _from_resource_changes(data: Dict[str, Any], side: str) -> List[Dict[str, An
 # ---------------------------------------------------------------------------
 # Relationship recovery
 # ---------------------------------------------------------------------------
-def _configuration_references(data: Dict[str, Any]) -> Dict[str, Dict[str, List[str]]]:
-    """`{resource_address: {attribute: [referenced addresses]}}` from `configuration`."""
-    result: Dict[str, Dict[str, List[str]]] = {}
-
-    def walk(module: Dict[str, Any]) -> None:
-        for resource in module.get("resources", []) or []:
-            address = resource.get("address") or ""
-            expressions = resource.get("expressions") or {}
-            attributes: Dict[str, List[str]] = {}
-            for attribute, expression in expressions.items():
-                references = _expression_references(expression)
-                if references:
-                    attributes[attribute] = references
-            if attributes:
-                result[address] = attributes
-        for call in (module.get("module_calls") or {}).values():
-            nested = call.get("module")
-            if nested:
-                walk(nested)
-
-    walk((data.get("configuration") or {}).get("root_module") or {})
-    return result
-
-
 def _expression_references(expression: Any) -> List[str]:
     """Pull `references` out of an expression, including list-nested ones."""
     references: List[str] = []
@@ -313,47 +314,91 @@ def _build_identity_index(
     return index
 
 
+# Stands for the part of a list that is known only after apply.
+_UNKNOWN_LINK = "(known after apply)"
+
+
+@dataclass(frozen=True)
+class _Links:
+    """What one side of the plan offers for recovering relationships."""
+
+    index: Dict[str, Dict[str, str]]
+    configuration: Optional[PlanReferences]
+    aliases: Dict[str, str]          # {alias: real address}
+    short: Dict[str, str]            # {real address: alias}
+    addresses: frozenset[str]        # real addresses
+
+    def references(self, address: str, attribute: str) -> List[str]:
+        if self.configuration is None:
+            return []
+        return _expression_references(self.configuration.expressions(address).get(attribute))
+
+    def named(self, references: List[str], types: Tuple[str, ...]) -> List[str]:
+        """Resources that exist once in the root module and are named directly."""
+        found = [_resource_address(r) for r in references]
+        return list(dict.fromkeys(
+            a for a in found if a and a.split(".")[0] in types and a in self.addresses))
+
+    def direct(self, address: str, references: List[str], types: Tuple[str, ...]) -> List[str]:
+        """`named`, if the owner is such a resource too and nothing else takes part in the value."""
+        parsed = parse_address(address)
+        if parsed is None or parsed.modules or parsed.key is not None:
+            return []
+        found = [_resource_address(r) for r in references]
+        if not all(a and a.split(".")[0] in types and "[" not in a for a in found):
+            return []
+        unique = list(dict.fromkeys(a for a in found if a))
+        several = self.configuration is not None and any(self.configuration.repeated(a) for a in unique)
+        return [] if several else unique
+
+
 def _link_attribute(
     resource: TerraformResource,
     attribute: str,
     target_types: Tuple[str, ...],
     suffix: str,
-    index: Dict[str, Dict[str, str]],
-    config_references: Dict[str, Dict[str, List[str]]],
+    links: _Links,
 ) -> None:
     """Rewrite one attribute from resolved values to Terraform addresses."""
-    # Pass 1: exact references from the configuration block.
-    # `references` lists both `aws_x.y.id` and `aws_x.y`, so de-duplicate.
-    referenced = (config_references.get(resource.address) or {}).get(attribute) or []
+    known = attribute in resource.attributes
+    original = resource.attributes.get(attribute)
+    if known and original in (None, []):
+        return  # Terraform leaves unknown values out, so this one is known to be empty.
+    listed = isinstance(original, list) or attribute in ("vpc_security_group_ids", "security_groups")
+    values = original if isinstance(original, list) else [original]
+    real = links.aliases.get(resource.address, resource.address)
+
+    # Pass 1: match resolved values against known ids/names/ARNs.
     addresses: List[str] = []
     unresolved: list[str] = []
-    for reference in referenced:
-        address = _resource_address(reference)
-        if address and address.split(".")[0] in target_types and address not in addresses:
-            addresses.append(address)
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        matched = [m for m in ((links.index.get(t) or {}).get(value) for t in target_types) if m]
+        addresses.extend(m for m in matched if m not in addresses)
+        if not matched:
+            unresolved.append(value)
 
-    # Pass 2: match resolved values against known ids/names/ARNs.
-    if not addresses:
-        raw = resource.get(attribute)
-        candidates = raw if isinstance(raw, list) else [raw]
-        for value in candidates:
-            if not isinstance(value, str):
-                continue
-            matched = False
-            for target_type in target_types:
-                address = (index.get(target_type) or {}).get(value)
-                if address and address not in addresses:
-                    addresses.append(address)
-                matched = matched or bool(address)
-            if not matched:
-                unresolved.append(value)
+    # Pass 2: some of it is unknown or matches nothing, so ask the configuration what it names.
+    unknown = any(value is None for value in values)
+    referenced = links.references(real, attribute) if unknown or unresolved else []
+    direct = links.direct(real, referenced, target_types)
+    if direct:
+        addresses, unresolved = list(dict.fromkeys([*addresses, *direct])), []
+    elif unknown and referenced and links.configuration:
+        targets = links.configuration.targets(real, referenced, target_types)
+        if not targets or not (listed or len(targets) == 1):
+            # Keep what is certain, and leave a value that no resource matches so the result needs review.
+            targets = links.named(referenced, target_types) if listed else []
+            unresolved.append(_UNKNOWN_LINK)
+        addresses = list(dict.fromkeys([*addresses, *(links.short.get(t, t) for t in targets)]))
+    elif unknown and addresses:
+        unresolved.append(_UNKNOWN_LINK)
 
     if not addresses:
         return
-
-    linked = [f"{address}.{suffix}" for address in addresses] + unresolved
-    original = resource.attributes.get(attribute)
-    resource.attributes[attribute] = linked if isinstance(original, list) or attribute in ("vpc_security_group_ids", "security_groups") else linked[0]
+    linked = [f"{found}.{suffix}" for found in addresses] + unresolved
+    resource.attributes[attribute] = linked if listed else linked[0]
 
 
 def _link_policy_documents(
@@ -372,14 +417,15 @@ def _link_policy_documents(
 
 
 def _relink(
-    resources: List[TerraformResource], config_references: Dict[str, Dict[str, List[str]]]
+    resources: List[TerraformResource], configuration: Optional[PlanReferences], aliases: Dict[str, str]
 ) -> None:
-    index = _build_identity_index(resources)
+    links = _Links(_build_identity_index(resources), configuration, aliases,
+                   {real: short for short, real in aliases.items()}, frozenset(aliases.get(r.address, r.address) for r in resources))
     buckets = [r for r in resources if r.type == "aws_s3_bucket"]
     for resource in resources:
         for (resource_type, attribute), (targets, suffix) in _REFERENCE_ATTRS.items():
             if resource.type == resource_type:
-                _link_attribute(resource, attribute, targets, suffix, index, config_references)
+                _link_attribute(resource, attribute, targets, suffix, links)
         if resource.type in ("aws_iam_role_policy", "aws_iam_policy", "aws_s3_bucket_policy"):
             _link_policy_documents(resource, buckets)
 
@@ -399,6 +445,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     resources: List[TerraformResource] = []
     exposure_resources: List[TerraformResource] = []
     unsupported: List[str] = []
+    aliases: Dict[str, str] = {}
     diagnostics = _unknown_diagnostics(data, source) if phase == "after" else []
     if (phase == "after" and "planned_values" not in data) or (phase == "before" and "prior_state" not in data):
         diagnostics.append(Diagnostic("PARTIAL_PLAN_SNAPSHOT",
@@ -406,6 +453,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             source_file=source))
 
     entries = _values_resources(data, phase)
+    if phase == "before":
+        entries = _after_moves(data, entries)
     if len(entries) > MAX_RESOURCES:
         raise PlanParseError(f"Plan side exceeds {MAX_RESOURCES} resources")
     inventory = {
@@ -425,8 +474,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         if resource_type not in SUPPORTED_TYPES:
             if resource_type in RULE_TYPES:
                 rule_address = str(entry.get("address") or "")
-                if rule_address != f"{resource_type}.{entry.get('name', '')}":
-                    unsupported.append(f"{rule_address} (module/indexed address not modeled)")
+                if parse_address(rule_address) is None:
+                    unsupported.append(f"{rule_address} (address not understood)")
             elif resource_type not in unsupported:
                 unsupported.append(resource_type)
             if resource_type in ACCESS_ATTRIBUTES and entry.get("values") is None:
@@ -441,14 +490,19 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         address = entry.get("address", "")
         if not isinstance(address, str):
             raise PlanParseError("Resource address must be a string")
-        if address.startswith("module.") or "[" in address:
-            unsupported.append(f"{address} (module/indexed address not modeled)")
+        repeated = address.startswith("module.") or "[" in address
+        parsed = parse_address(address) if repeated else None
+        if repeated and (parsed is None or (parsed.type, parsed.name) != (resource_type, entry.get("name"))):
+            unsupported.append(f"{address} (address not understood)")
             _keep_for_exposure_checks(entry, source, exposure_resources)
             continue
+        short = alias(address, resource_type, inventory) if repeated else ""
+        if repeated:
+            aliases[short] = address
         values = entry.get("values") or {}
         if not isinstance(values, dict):
             raise PlanParseError("Resource values must be an object")
-        if address != f"{resource_type}.{entry.get('name', '')}":
+        if not repeated and address != f"{resource_type}.{entry.get('name', '')}":
             diagnostics.append(Diagnostic("INVALID_ADDRESS", "Plan resource address does not match its type/name.",
                                           resource=address, source_file=source))
         resources.append(
@@ -457,16 +511,18 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
                 name=entry.get("name") or "",
                 attributes=copy.deepcopy(values),
                 source_file=source,
+                module_address=short,
             )
         )
 
-    root_exposures = [r for r in exposure_resources if not r.module_address]
-    _relink([*resources, *root_exposures], _configuration_references(data) if phase == "after" else {})
-    resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
+    configuration = PlanReferences(
+        (data.get("configuration") or {}).get("root_module") or {}, inventory) if phase == "after" else None
+    _relink([*resources, *exposure_resources], configuration, aliases)
+    resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
-                          exposure_resources=exposure_resources, inventory=inventory)
-    config.diagnostics = config_diagnostics(config)
+                          exposure_resources=exposure_resources, inventory=inventory, aliases=aliases)
+    config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
 
 

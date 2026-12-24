@@ -30,6 +30,7 @@ from blastradius.parser.models import (
     Diagnostic,
 )
 from blastradius.parser.coverage import config_diagnostics, safe_source
+from blastradius.parser.plan_addresses import restore
 from blastradius.parser.limits import MAX_RESOURCES, InputLimitError, check_structure
 from blastradius.parser.values import as_list
 from blastradius.parser.terraform_parser import references
@@ -125,6 +126,7 @@ def _relationship_metadata(relationship: Relationship) -> _RelationshipMetadata:
 def build_graph(config: ParsedConfig) -> nx.DiGraph:
     """Build the attack graph for one parsed Terraform configuration."""
     graph = nx.DiGraph()
+    aliases = config.aliases
     config = _prepare_config(graph, config)
 
     security_groups = config.of_type("aws_security_group")
@@ -144,7 +146,18 @@ def build_graph(config: ParsedConfig) -> nx.DiGraph:
     _annotate_edges(graph)
     if graph.graph.get("edge_limit_reached"):
         graph.graph["diagnostics"].append(Diagnostic("GRAPH_TRUNCATED", f"Graph exceeded {MAX_GRAPH_EDGES} edges."))
-    return graph
+    return _with_real_addresses(graph, aliases) if aliases else graph
+
+
+def _with_real_addresses(graph: nx.DiGraph, aliases: Dict[str, str]) -> nx.DiGraph:
+    """The same graph after the short names of module and indexed plan resources are replaced."""
+    real = nx.DiGraph(**restore(graph.graph, aliases))
+    for node_id, data in graph.nodes(data=True):
+        real.add_node(restore(node_id, aliases), **restore(data, aliases))
+    for source, target, data in graph.edges(data=True):
+        real.add_edge(restore(source, aliases), restore(target, aliases), **restore(data, aliases))
+    real.graph["diagnostics"] = list(dict.fromkeys(real.graph["diagnostics"]))
+    return real
 
 
 def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
