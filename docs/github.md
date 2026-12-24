@@ -96,8 +96,14 @@ after choosing the wrong repository); otherwise the answer is 409
 `github_project_has_results` and a new project is needed, so results of one
 repository never read as results of another. On such a switch the old
 connection row is deleted, a `github.repository_replaced` audit event is
-written, and a late webhook or queued delivery that still carries the old
-connection is rejected. An active connection must be disconnected first. The project metadata's
+written, and a job that was already claimed for the old connection is
+rejected. A delivery that was not claimed yet is matched by its repository
+when it is dispatched, so its result always belongs to the repository it came
+from. When the App was installed again, the same repository under the new
+verified installation of the workspace keeps the connection and its history
+(`github.installation_changed`). A repository belongs to its project also
+while that connection is disconnected or revoked; the list shows the holding
+project of the same workspace. An active connection must be disconnected first. The project metadata's
 repository name is descriptive; editing it does not change the authorized
 connection.
 

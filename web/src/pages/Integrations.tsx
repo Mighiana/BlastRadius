@@ -37,18 +37,21 @@ function ProjectConnection({ project, org, available, installations, installUrl 
   const connection = status.data?.connection;
   const run = status.data?.latest_run;
   const active = connection?.status === 'active';
+  // Only a published result proves the whole path; a pending or failed run does not.
+  const published = !!active && run?.status === 'published';
   const checked = useResource(active ? `${url}/health` : null, githubHealthSchema);
   const state = checked.data ? health[checked.data.state] ?? { label: checked.data.state, kind: 'warning' as const, help: '' } : null;
   const repositoryUrl = connection && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(connection.full_name) ? `https://github.com/${connection.full_name}` : null;
   const verified = installations.some(item => item.status === 'active');
   const manager = canManage(org.role);
   return <><section className="panel" aria-labelledby="setup-progress"><h2 id="setup-progress">Setup progress</h2>
-    {active && run ? <p className="notice ok" role="status"><CheckCircle2 size={18} aria-hidden="true" />Setup complete. Pull requests in {connection.full_name} are being checked.</p> : null}
+    {published && checked.data?.state === 'healthy' ? <p className="notice ok" role="status"><CheckCircle2 size={18} aria-hidden="true" />Setup complete. Pull requests in {connection?.full_name} are being checked.</p> : null}
+    {published && checked.data && checked.data.state !== 'healthy' ? <p className="notice warning" role="status">A first check was published, but the connection has a problem now. See “Health” below.</p> : null}
     <ol className="setup-steps">
       <Step done={verified} title="Install the GitHub App">{verified ? 'The App is installed and the operator has verified it for this workspace.' : available ? 'A GitHub account admin installs the App for the repositories to check. Then the operator verifies the installation for this workspace; installing alone does not connect it.' : 'Waiting for the operator to configure GitHub.'}
         {!verified && installUrl && available && <> <a className="text-link" href={installUrl} target="_blank" rel="noreferrer">Open GitHub App installation</a></>}</Step>
       <Step done={!!active} title="Choose a repository">{active ? `${connection.full_name} is connected to this project.` : 'Pick the repository from the list below.'}</Step>
-      <Step done={!!active && !!run} title="Run the first check">{active && run ? `Pull request #${run.pull_number} was checked.` : 'Open a pull request that changes a Terraform file. BlastRadius adds a check and a comment within a few minutes. To block risky merges, mark the “BlastRadius” check as required in the branch protection of the repository.'}</Step>
+      <Step done={published} title="Run the first check">{published && run ? `Pull request #${run.pull_number} was checked.` : active && run ? `Pull request #${run.pull_number} was received, but no result is published yet. See “Latest retained PR run” below.` : 'Open a pull request that changes a Terraform file. BlastRadius adds a check and a comment within a few minutes. To block risky merges, mark the “BlastRadius” check as required in the branch protection of the repository.'}</Step>
     </ol></section>
   <section className="panel"><div className="panel-heading"><h2>Project connection</h2><button className="button secondary" onClick={() => { status.reload(); checked.reload(); }}>Refresh connection</button></div>
     <ErrorNotice error={status.error} retry={status.reload} /><ErrorNotice error={action.error} />
@@ -64,13 +67,13 @@ function ProjectConnection({ project, org, available, installations, installUrl 
           {repositoryUrl && run.check_id && <a className="button secondary" href={`${repositoryUrl}/runs/${run.check_id}`} target="_blank" rel="noreferrer">Open check</a>}
         </div></> : <p className="muted">No retained PR runs. This does not verify webhook delivery or check publication.</p>}
       {manager && available && !project.archived_at && !active && <><h3>{connection ? 'Connect again' : 'Choose a repository'}</h3>
-        <RepositoryPicker organizationId={org.id} installations={installations} busy={action.busy} onConnect={(installationId, repository) => {
+        <RepositoryPicker organizationId={org.id} projectId={project.id} installations={installations} busy={action.busy} onConnect={(installationId, repository) => {
           void action.run(async () => {
             await mutate(url, 'PUT', { installation_id: installationId, repository_id: repository.id }); status.reload();
           }, `${repository.full_name} is connected. Open a pull request that changes Terraform to run the first check.`);
         }} /></>}
     </>}
-    {manager && connection && connection.status !== 'disconnected' && (confirm ? <div className="notice confirm-delete"><span>Disconnect future PR analysis? Retained workspace reports remain available. This does not uninstall the GitHub App. You can connect this or another repository again afterwards.</span><button className="button danger" disabled={action.busy} onClick={() => { void action.run(async () => { await mutate(url, 'DELETE'); setConfirm(false); status.reload(); }, 'Project disconnected.'); }}>Confirm disconnect</button><button className="button secondary" onClick={() => setConfirm(false)}>Cancel</button></div> : <button className="button secondary" onClick={() => setConfirm(true)}>Disconnect project</button>)}
+    {manager && connection && connection.status !== 'disconnected' && (confirm ? <div className="notice confirm-delete"><span>Disconnect future PR analysis? Retained workspace reports remain available. This does not uninstall the GitHub App. You can connect this repository again afterwards. A different repository is possible only while this project has no pull request results; otherwise create a new project for it.</span><button className="button danger" disabled={action.busy} onClick={() => { void action.run(async () => { await mutate(url, 'DELETE'); setConfirm(false); status.reload(); }, 'Project disconnected.'); }}>Confirm disconnect</button><button className="button secondary" onClick={() => setConfirm(false)}>Cancel</button></div> : <button className="button secondary" onClick={() => setConfirm(true)}>Disconnect project</button>)}
     {!manager && <p className="notice">Only owners and admins can connect or disconnect projects.</p>}
     {project.archived_at && <p className="notice">Restore this project in settings before connecting it.</p>}
   </section></>;

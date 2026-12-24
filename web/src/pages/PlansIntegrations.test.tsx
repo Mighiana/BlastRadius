@@ -72,8 +72,8 @@ describe('GitHub connection status', () => {
     await screen.findByText('disconnected', { exact: true });
     expect(fetcher).toHaveBeenCalledWith('/api/projects/project/github', expect.objectContaining({ method: 'DELETE' }));
   });
-  const repositories = (items: { id: number; name: string; private?: boolean; connected_project?: { id: string; name: string } | null }[], extra = {}) => ({
-    repositories: items.map(item => ({ id: item.id, full_name: `example/${item.name}`, owner: 'example', name: item.name, private: item.private ?? true, connected_project: item.connected_project ?? null })),
+  const repositories = (items: { id: number; name: string; private?: boolean; connected_project?: { id: string; name: string; active: boolean } | null; in_use?: boolean }[], extra = {}) => ({
+    repositories: items.map(item => ({ id: item.id, full_name: `example/${item.name}`, owner: 'example', name: item.name, private: item.private ?? true, connected_project: item.connected_project ?? null, in_use: item.in_use ?? !!item.connected_project })),
     total: items.length, available: items.length, page: 1, per_page: 20, truncated: false, fetched_at: 1, ...extra,
   });
   function picker(list: (url: URL) => unknown, installations = [{ id: 12, account_id: 13, account_login: 'example', status: 'active', verified_at: 1 }]) {
@@ -96,10 +96,12 @@ describe('GitHub connection status', () => {
     return fetcher;
   }
   it('connects a repository chosen by name, after confirmation, without asking for any number', async () => {
-    const fetcher = picker(() => repositories([{ id: 42, name: 'infra' }, { id: 43, name: 'website', private: false }, { id: 44, name: 'taken', connected_project: { id: 'p2', name: 'Other project' } }]));
+    const fetcher = picker(() => repositories([{ id: 42, name: 'infra' }, { id: 43, name: 'website', private: false }, { id: 44, name: 'taken', connected_project: { id: 'p2', name: 'Other project', active: true } }, { id: 45, name: 'parked', connected_project: { id: 'p3', name: 'Old project', active: false } }, { id: 46, name: 'elsewhere', in_use: true }]));
     const option = await screen.findByRole('radio', { name: /example\/infra.*Private/ });
     expect(screen.getByRole('radio', { name: /example\/website.*Public/ })).toBeEnabled();
     expect(screen.getByRole('radio', { name: /taken.*Connected to Other project/ })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /parked.*Belongs to Old project \(disconnected\)\. Connect it again in that project/ })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: /elsewhere.*Already in use/ })).toBeDisabled();
     expect(screen.queryByLabelText(/repository ID/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/\b(12|42|43)\b/);
@@ -115,6 +117,29 @@ describe('GitHub connection status', () => {
     expect(screen.getByText('Choose a repository').closest('li')).toHaveClass('done');
     expect(screen.getByText('Run the first check').closest('li')).not.toHaveClass('done');
   });
+  it('asks GitHub again for one request only after "Refresh list"', async () => {
+    const seen: string[] = [];
+    picker(url => { seen.push(url.search); return repositories([{ id: 1, name: 'one' }], { total: 45, available: 45, page: Number(url.searchParams.get('page')) }); });
+    await screen.findByRole('radio', { name: /one/ });
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh list' }));
+    await waitFor(() => expect(seen.at(-1)).toContain('refresh=true'));
+    await screen.findByText('Page 1 of 3');
+    const next = screen.getByRole('button', { name: 'Next' });
+    next.focus();
+    await userEvent.keyboard('{Enter}');
+    await screen.findByText('Page 2 of 3');
+    expect(next).toHaveFocus();
+    expect(seen.at(-1)).not.toContain('refresh');
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search repositories' }), 'o');
+    await waitFor(() => expect(seen.at(-1)).toContain('q=o'));
+    expect(seen.at(-1)).not.toContain('refresh');
+  });
+  it('does not blame the GitHub selection when the list was cut', async () => {
+    picker(() => repositories([], { available: 2000, truncated: true }));
+    await userEvent.type(await screen.findByRole('searchbox', { name: 'Search repositories' }), 'zzz');
+    expect(await screen.findByText(/may exist without being shown/)).toBeInTheDocument();
+    expect(screen.queryByText(/not selected in the App installation/)).not.toBeInTheDocument();
+  });
   it('searches on the server, pages, and refreshes the list', async () => {
     const seen: string[] = [];
     picker(url => {
@@ -126,7 +151,7 @@ describe('GitHub connection status', () => {
     });
     await screen.findByRole('radio', { name: /repo-page-1/ });
     expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Previous' })).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByRole('radio', { name: /repo-page-2/ });
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search repositories' }), 'zzz');
@@ -176,6 +201,16 @@ describe('GitHub connection status', () => {
           : url.endsWith('/github') ? { connection: { id: 'c', installation_id: 12, repository_id: 42, full_name: 'example/repo', status: 'active', created_at: 1 }, latest_run: null } : { projects: [project] }))));
     mount(<Integrations />);
     expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+  it.each([['pending', 'healthy'], ['published', 'repository_unavailable']])('does not report setup as complete for a %s run with health %s', async (status, state) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? account : url === '/api/github/config' ? { ...configuration, configured: true, available: true }
+      : url.endsWith('/installations') ? { installations: [{ id: 12, account_id: 13, account_login: 'example', status: 'active', verified_at: 1 }] }
+        : url.endsWith('/health') ? { state, checked_at: 1 }
+          : url.endsWith('/github') ? { connection: { id: 'c', installation_id: 12, repository_id: 42, full_name: 'example/repo', status: 'active', created_at: 1 }, latest_run: { id: 'run', analysis_id: null, pull_number: 9, base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), base_ref: 'main', head_ref: 'feature', head_repository_id: 42, status, error: null, check_id: null } } : { projects: [project] }))));
+    mount(<Integrations />);
+    expect(await screen.findByText(/Health: /)).toBeInTheDocument();
+    expect(screen.queryByText(/Setup complete/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/are being checked/)).not.toBeInTheDocument();
   });
 });
 

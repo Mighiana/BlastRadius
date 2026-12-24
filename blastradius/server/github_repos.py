@@ -32,9 +32,17 @@ class RepositoryLists:
         self.lock = threading.Lock()
         self.entries: dict[tuple[str, int], Listing] = {}
         self.checks: dict[str, tuple[float, str]] = {}
+        # Counts changes per installation, so a fetch that began before a webhook
+        # cannot store its old answer afterwards.
+        self.changes: dict[int, int] = {}
+        self.fetching: dict[tuple[str, int], threading.Lock] = {}
 
     def forget(self, installation_id: int) -> None:
         with self.lock:
+            if len(self.changes) >= MAX_CACHED_CHECKS:
+                self.changes.clear()
+                self.entries.clear()
+            self.changes[installation_id] = self.changes.get(installation_id, 0) + 1
             for key in [key for key in self.entries if key[1] == installation_id]:
                 del self.entries[key]
             self.checks.clear()
@@ -53,6 +61,14 @@ class RepositoryLists:
             self.checks[connection_id] = (now, state)
         return state, now
 
+    def _fresh(self, key: tuple[str, int], refresh: bool) -> Listing | None:
+        entry = self.entries.get(key)
+        if entry:
+            age = self.clock() - entry.fetched_at
+            if age < MIN_REFRESH_SECONDS or (not refresh and age < CACHE_SECONDS):
+                return entry
+        return None
+
     def get(
         self,
         api_factory: Callable[[], GitHubAPI],
@@ -61,23 +77,32 @@ class RepositoryLists:
         account_id: int,
         refresh: bool = False,
     ) -> Listing:
-        now = self.clock()
+        key = (organization_id, installation_id)
         with self.lock:
-            entry = self.entries.get((organization_id, installation_id))
-        if entry:
-            age = now - entry.fetched_at
-            if age < MIN_REFRESH_SECONDS or (not refresh and age < CACHE_SECONDS):
+            entry = self._fresh(key, refresh)
+            if entry:
                 return entry
-        with api_factory() as api:
-            token = api.listing_token(installation_id)
-            repositories, truncated = api.repositories(token, account_id)
-        repositories.sort(key=lambda item: item.full_name.lower())
-        entry = Listing(tuple(repositories), truncated, self.clock())
-        with self.lock:
-            if len(self.entries) >= MAX_CACHED_INSTALLATIONS:
-                self.entries.clear()
-            self.entries[(organization_id, installation_id)] = entry
-        return entry
+            if len(self.fetching) >= MAX_CACHED_CHECKS:
+                self.fetching.clear()
+            fetching = self.fetching.setdefault(key, threading.Lock())
+        # Requests for the same list share one fetch: the others wait and read its result.
+        with fetching:
+            with self.lock:
+                entry = self._fresh(key, refresh)
+                if entry:
+                    return entry
+                change = self.changes.get(installation_id, 0)
+            with api_factory() as api:
+                token = api.listing_token(installation_id)
+                repositories, truncated = api.repositories(token, account_id)
+            repositories.sort(key=lambda item: item.full_name.lower())
+            entry = Listing(tuple(repositories), truncated, self.clock())
+            with self.lock:
+                if self.changes.get(installation_id, 0) == change:
+                    if len(self.entries) >= MAX_CACHED_INSTALLATIONS:
+                        self.entries.clear()
+                    self.entries[key] = entry
+            return entry
 
 
 def search(listing: Listing, query: str) -> list[ListedRepository]:

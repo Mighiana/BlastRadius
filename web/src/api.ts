@@ -184,7 +184,7 @@ export const githubProjectSchema = z.object({
 export const repositoriesSchema = z.object({
   repositories: z.array(z.object({
     id: z.number().int().positive(), full_name: z.string(), owner: z.string(), name: z.string(), private: z.boolean(),
-    connected_project: z.object({ id: z.string(), name: z.string() }).nullable(),
+    connected_project: z.object({ id: z.string(), name: z.string(), active: z.boolean() }).nullable(), in_use: z.boolean(),
   })),
   total: z.number().int(), available: z.number().int(), page: z.number().int(), per_page: z.number().int(),
   truncated: z.boolean(), fetched_at: z.number(),
@@ -239,7 +239,7 @@ const errorMessages: Record<string, string> = {
   github_installation_inactive: 'This installation is suspended or was removed on GitHub. Reinstall or unsuspend the App, then ask the operator to verify it again.',
   github_project_already_connected: 'This project is already connected. Disconnect it before choosing another repository.',
   github_project_has_results: 'This project already holds pull request results from its previous repository. Reconnect that repository, or create a new project for a different one.',
-  github_repository_already_connected: 'This repository is already connected to another project. Disconnect it there first.',
+  github_repository_already_connected: 'This repository belongs to another project, also when that project is disconnected. Open that project and connect the repository there, or choose a different repository here.',
   analysis_timeout: 'The analysis exceeded its time limit. Try a smaller Terraform scope.',
   resource_limit_exceeded: 'The input exceeds the resource limit. Split it into smaller scopes.',
   invalid_analysis_input: 'The engine could not analyze this input. Check your HCL or Terraform plan.',

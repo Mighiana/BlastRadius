@@ -20,7 +20,7 @@ async function fakeGitHub(page: Page) {
     const size = Number(url.searchParams.get('per_page')), current = Number(url.searchParams.get('page'));
     const matches = names.filter(name => words.every(word => `acme/${name}`.includes(word)));
     return route.fulfill({ json: {
-      repositories: matches.slice((current - 1) * size, current * size).map(name => ({ id: 555000 + names.indexOf(name), full_name: `acme/${name}`, owner: 'acme', name, private: name !== 'service-02', connected_project: null })),
+      repositories: matches.slice((current - 1) * size, current * size).map(name => ({ id: 555000 + names.indexOf(name), full_name: `acme/${name}`, owner: 'acme', name, private: name !== 'service-02', connected_project: null, in_use: false })),
       total: matches.length, available: names.length, page: current, per_page: size, truncated: false, fetched_at: 1,
     } });
   });
@@ -119,6 +119,23 @@ test('the whole flow works with the keyboard only', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(page.getByText(/acme\/service-02 is connected\. Open a pull request/)).toBeVisible();
   expect(state.puts).toHaveLength(1);
+});
+
+test('pages can be turned with the keyboard without losing focus', async ({ page }) => {
+  await open(page, 1024);
+  const next = page.getByRole('button', { name: 'Next' });
+  await next.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Page 2 of 3')).toBeVisible();
+  await expect(next).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Page 3 of 3')).toBeVisible();
+  await expect(next).toBeFocused();
+  await expect(next).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByRole('button', { name: 'Previous' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('Page 2 of 3')).toBeVisible();
 });
 
 test('empty search, rate limit and an unhealthy connection each say what to do', async ({ page }) => {

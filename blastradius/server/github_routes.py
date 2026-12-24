@@ -192,7 +192,9 @@ def github_router(db: Database, settings: Settings, service: GitHubService) -> A
                 service.api_factory, organization_id, installation_id, account_id, refresh
             )
         except GitHubError as exc:
-            lists.forget(installation_id)
+            # A list that was still valid survives a timeout or a rate limit.
+            if not (exc.rate_limited or exc.retryable):
+                lists.forget(installation_id)
             raise provider_failure(exc, "github_installation_unavailable") from None
         matches = search(listing, q)
         shown = matches[(page - 1) * per_page : page * per_page]
@@ -206,19 +208,23 @@ def github_router(db: Database, settings: Settings, service: GitHubService) -> A
                 or installation.status != InstallationStatus.ACTIVE
             ):
                 raise HTTPException(404, "not_found")
-            connected = {
-                connection.repository_id: {"id": project.id, "name": project.name}
-                for connection, project in session.execute(
-                    select(RepositoryConnection, Project)
-                    .join(Project, Project.id == RepositoryConnection.project_id)
-                    .where(
-                        RepositoryConnection.installation_id == installation_id,
-                        RepositoryConnection.status == ConnectionStatus.ACTIVE,
-                        RepositoryConnection.repository_id.in_([item.id for item in shown]),
-                        Project.organization_id == organization_id,
-                    )
+            # A repository belongs to its project also while that connection is
+            # disconnected or revoked. A project of another workspace stays unnamed.
+            connected: dict[int, dict | None] = {}
+            for connection, project in session.execute(
+                select(RepositoryConnection, Project)
+                .join(Project, Project.id == RepositoryConnection.project_id)
+                .where(RepositoryConnection.repository_id.in_([item.id for item in shown]))
+            ):
+                connected[connection.repository_id] = (
+                    {
+                        "id": project.id,
+                        "name": project.name,
+                        "active": connection.status == ConnectionStatus.ACTIVE,
+                    }
+                    if project.organization_id == organization_id
+                    else None
                 )
-            }
         return {
             "repositories": [
                 {
@@ -228,6 +234,7 @@ def github_router(db: Database, settings: Settings, service: GitHubService) -> A
                     "name": item.full_name.split("/", 1)[1],
                     "private": item.private,
                     "connected_project": connected.get(item.id),
+                    "in_use": item.id in connected,
                 }
                 for item in shown
             ],
@@ -290,6 +297,7 @@ def github_router(db: Database, settings: Settings, service: GitHubService) -> A
                     if exc.rate_limited
                     else "github_not_configured"
                     if exc.code in ("github_not_configured", "github_key_unavailable")
+                    or exc.status == 401
                     else "github_unavailable"
                 )
             return state
@@ -362,7 +370,8 @@ def github_router(db: Database, settings: Settings, service: GitHubService) -> A
                 token = api.installation_token(body.installation_id, body.repository_id)
                 repo = api.repository(token, body.repository_id, account_id)
         except GitHubError as exc:
-            lists.forget(body.installation_id)
+            if not (exc.rate_limited or exc.retryable):
+                lists.forget(body.installation_id)
             raise provider_failure(exc, "github_repository_unavailable") from None
         try:
             with db.session(write=True) as session:
@@ -384,10 +393,20 @@ def github_router(db: Database, settings: Settings, service: GitHubService) -> A
                         RepositoryConnection.project_id == project_id
                     )
                 )
-                if connection and (
-                    connection.repository_id != repo.id
-                    or connection.installation_id != installation.id
-                ):
+                if connection and connection.repository_id == repo.id:
+                    if connection.installation_id != installation.id:
+                        # The App was installed again: the same repository under a new
+                        # verified installation of this workspace keeps its history.
+                        audit(
+                            session,
+                            project.organization_id,
+                            user.id,
+                            "github.installation_changed",
+                            connection.id,
+                            {"previous_installation_id": connection.installation_id},
+                        )
+                        connection.installation_id = installation.id
+                elif connection:
                     if connection.status == ConnectionStatus.ACTIVE:
                         raise HTTPException(409, "github_project_already_connected")
                     # Results of the previous repository must never read as results of

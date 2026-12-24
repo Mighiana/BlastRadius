@@ -53,10 +53,12 @@ class GitHubError(Exception):
         uncertain: bool = False,
         rate_limited: bool = False,
         retry_after: int | None = None,
+        status: int | None = None,
     ):
         super().__init__(code)
         self.code, self.retryable, self.uncertain = code, retryable, uncertain
         self.rate_limited, self.retry_after = rate_limited, retry_after
+        self.status = status
 
 
 def _waiting_time(headers: httpx.Headers) -> int:
@@ -140,7 +142,10 @@ class GitHubAPI:
                         )
                     if response.status_code in {401, 403, 404, 422}:
                         raise GitHubError(
-                            "github_access_denied", rate_limited=limited, retry_after=wait
+                            "github_access_denied",
+                            rate_limited=limited,
+                            retry_after=wait,
+                            status=response.status_code,
                         )
                     if not 200 <= response.status_code < 300:
                         raise GitHubError("github_response_invalid", uncertain=method != "GET")
@@ -165,7 +170,8 @@ class GitHubAPI:
                 raise GitHubError("github_response_invalid", uncertain=method != "GET") from None
             except GitHubError as exc:
                 error = exc
-            if not error.retryable or method != "GET" or attempt == 2:
+            # GitHub said when to come back; asking again at once only costs quota.
+            if not error.retryable or error.rate_limited or method != "GET" or attempt == 2:
                 raise error from None
             time.sleep(0.25 * (attempt + 1))
         raise GitHubError("github_unavailable", True)
@@ -226,7 +232,8 @@ class GitHubAPI:
                 Installation, "GET", f"/app/installations/{installation_id}", self.app_token()
             )
         except GitHubError as exc:
-            if exc.code == "github_access_denied" and not exc.rate_limited:
+            # Only 404 says the installation is gone; 401 is our own credentials.
+            if exc.status == 404 and not exc.rate_limited:
                 return "installation_removed"
             raise
         if (
@@ -264,7 +271,7 @@ class GitHubAPI:
     ) -> tuple[list[ListedRepository], bool]:
         """Repositories this installation can access, and whether the list was cut at `limit`."""
         found: dict[int, ListedRepository] = {}
-        page = 1
+        page, read = 1, 0
         while True:
             response = self.model(
                 RepositoryPage,
@@ -273,13 +280,14 @@ class GitHubAPI:
                 token,
             )
             for repository in response.repositories:
-                if repository.owner.id == account_id:
+                read += 1
+                if repository.owner.id == account_id and len(found) < limit:
                     found[repository.id] = repository
-            seen = (page - 1) * 100 + len(response.repositories)
-            if len(response.repositories) < 100 or seen >= response.total_count:
-                return list(found.values())[:limit], len(found) > limit
-            if len(found) >= limit:
-                return list(found.values())[:limit], True
+            if len(response.repositories) < 100 or read >= response.total_count:
+                return list(found.values()), read > limit
+            # The limit counts records read, so a long list of filtered records ends too.
+            if read >= limit:
+                return list(found.values()), True
             page += 1
 
     def installation_token(

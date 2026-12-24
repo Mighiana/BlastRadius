@@ -68,19 +68,26 @@ class Provider:
         self.installation_status = 200
         self.fail = None  # (status, headers) for the next repository listing
         self.fail_always = False
+        self.during = None  # called once while a repository listing is being answered
         self.requests = []
         self.token_bodies = []
 
     def __call__(self, request):
         path, method = request.url.path, request.method
         self.requests.append((method, path, dict(request.url.params)))
+        if path.startswith("/app/installations/11"):
+            path = path.replace("/11", "/10", 1)  # the same account after a reinstall
+            self.requests[-1] = (method, path, dict(request.url.params))
+            number = 11
+        else:
+            number = 10
         if path == "/app/installations/10":
             if self.installation_status != 200:
                 return httpx.Response(self.installation_status, json={"message": TOKEN})
             return httpx.Response(
                 200,
                 json={
-                    "id": 10,
+                    "id": number,
                     "app_id": 40,
                     "account": ACCOUNT,
                     "permissions": self.permissions,
@@ -104,6 +111,9 @@ class Provider:
             )
         assert request.headers["authorization"] == f"Bearer {TOKEN}"
         if path == "/installation/repositories":
+            if self.during:
+                during, self.during = self.during, None
+                during()
             if self.fail:
                 status, headers = self.fail
                 if not self.fail_always:
@@ -179,10 +189,10 @@ def listing_url(me, installation=10):
     return f"/api/organizations/{org_id}/github/installations/{installation}/repositories"
 
 
-def connect(client, project, repository_id=20):
+def connect(client, project, repository_id=20, installation=10):
     return client.put(
         f"/api/projects/{project['id']}/github",
-        json={"installation_id": 10, "repository_id": repository_id},
+        json={"installation_id": installation, "repository_id": repository_id},
     )
 
 
@@ -204,6 +214,7 @@ def test_lists_names_owner_and_visibility_without_tokens_or_extra_metadata(harne
             "name": "infra",
             "private": True,
             "connected_project": None,
+            "in_use": False,
         },
         {
             "id": 22,
@@ -212,6 +223,7 @@ def test_lists_names_owner_and_visibility_without_tokens_or_extra_metadata(harne
             "name": "Platform-Infra",
             "private": True,
             "connected_project": None,
+            "in_use": False,
         },
         {
             "id": 21,
@@ -220,6 +232,7 @@ def test_lists_names_owner_and_visibility_without_tokens_or_extra_metadata(harne
             "name": "website",
             "private": False,
             "connected_project": None,
+            "in_use": False,
         },
     ]
     assert body["total"] == body["available"] == 3 and body["truncated"] is False
@@ -299,13 +312,12 @@ def test_repositories_of_another_owner_are_dropped(harness):
     assert "other/stolen" not in names and len(names) == 3
 
 
-def test_connected_repository_is_marked_only_while_active(harness):
+def test_connected_repository_is_marked(harness):
     _, client, _, project, me = harness
     assert connect(client, project).status_code == 200
     first = client.get(listing_url(me)).json()["repositories"][0]
-    assert first["connected_project"] == {"id": project["id"], "name": "Infra"}
-    assert client.delete(f"/api/projects/{project['id']}/github").status_code == 204
-    assert client.get(listing_url(me)).json()["repositories"][0]["connected_project"] is None
+    assert first["connected_project"] == {"id": project["id"], "name": "Infra", "active": True}
+    assert first["in_use"] is True
 
 
 @pytest.mark.parametrize("role,status", [("developer", 403), ("viewer", 403), ("admin", 200)])
@@ -692,3 +704,193 @@ def test_user_table_is_untouched_by_listing(harness):
     client.get(listing_url(me))
     with app.state.db.session() as session:
         assert len(list(session.scalars(select(User)))) == 1
+
+
+def add_run(app, connection_id):
+    with app.state.db.session(write=True) as session:
+        session.add(
+            GitHubRun(
+                id="r" * 64,
+                connection_id=connection_id,
+                pull_number=1,
+                base_sha="a" * 40,
+                head_sha="b" * 40,
+                head_repository_id=20,
+                base_ref="main",
+                head_ref="feature",
+            )
+        )
+
+
+def test_reinstalled_app_keeps_the_project_its_repository_and_history(harness, settings):
+    """A reinstall gives a new installation number; the repository is still the same."""
+    app, client, _, project, me = harness
+    first = connect(client, project).json()
+    add_run(app, first["id"])
+    with app.state.db.session(write=True) as session:
+        session.get(GitHubInstallation, 10).status = InstallationStatus.DELETED
+        session.get(RepositoryConnection, first["id"]).status = "revoked"
+    register_installation(app.state.db, settings, me["organizations"][0]["id"], 11, 30, "ticket-2")
+    response = connect(client, project, installation=11)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["id"] == first["id"] and body["installation_id"] == 11
+    assert body["status"] == "active" and body["repository_id"] == 20
+    with app.state.db.session() as session:
+        assert session.scalar(select(GitHubRun.connection_id)) == first["id"]
+        actions = [e.action for e in session.scalars(select(AuditEvent))]
+        assert "github.installation_changed" in actions
+        assert "github.repository_replaced" not in actions
+    # A different repository is still refused, because the project has results.
+    assert client.delete(f"/api/projects/{project['id']}/github").status_code == 204
+    assert connect(client, project, 21, installation=11).json()["detail"] == (
+        "github_project_has_results"
+    )
+
+
+def test_webhook_during_a_running_list_request_is_not_lost(harness, monkeypatch):
+    app, client, provider, _, me = harness
+    monkeypatch.setattr(github_repos, "MIN_REFRESH_SECONDS", 5.0)
+    lists = app.state.github.repository_lists
+
+    def webhook():
+        lists.forget(10)
+
+    provider.during = webhook
+    assert client.get(listing_url(me)).json()["total"] == 3
+    # The answer that was already on its way is shown once, but not kept.
+    assert lists.entries == {}
+    provider.repos.append(repo(23, "added-after-the-webhook"))
+    assert client.get(listing_url(me)).json()["total"] == 4
+
+
+def test_parallel_requests_share_one_fetch(harness, monkeypatch):
+    import threading
+
+    app, _, provider, _, me = harness
+    monkeypatch.setattr(github_repos, "MIN_REFRESH_SECONDS", 5.0)
+    lists, org_id = app.state.github.repository_lists, me["organizations"][0]["id"]
+    started, release, results = threading.Event(), threading.Event(), []
+
+    def slow():
+        started.set()
+        assert release.wait(10)
+
+    provider.during = slow
+
+    def fetch():
+        results.append(lists.get(app.state.github.api_factory, org_id, 10, 30))
+
+    threads = [threading.Thread(target=fetch) for _ in range(4)]
+    threads[0].start()
+    assert started.wait(10)
+    for thread in threads[1:]:
+        thread.start()
+    release.set()
+    for thread in threads:
+        thread.join(10)
+    assert len(results) == 4 and len({id(item) for item in results}) == 1
+    assert [r[1] for r in provider.requests].count("/installation/repositories") == 1
+
+
+def test_repository_held_by_a_disconnected_project_is_shown_as_taken(harness):
+    app, client, _, project, me = harness
+    org_id = me["organizations"][0]["id"]
+    assert connect(client, project).status_code == 200
+    assert client.delete(f"/api/projects/{project['id']}/github").status_code == 204
+    rows = {r["id"]: r for r in client.get(listing_url(me)).json()["repositories"]}
+    assert rows[20]["connected_project"] == {
+        "id": project["id"],
+        "name": "Infra",
+        "active": False,
+    }
+    assert rows[20]["in_use"] is True and rows[21]["in_use"] is False
+    other = client.post("/api/projects", json={"name": "Second", "organization_id": org_id}).json()
+    assert connect(client, other).json()["detail"] == "github_repository_already_connected"
+    # Held by a project of another workspace: taken, but that project is not named.
+    with app.state.db.session(write=True) as session:
+        foreign = Organization(name="Other customer")
+        session.add(foreign)
+        session.flush()
+        session.get(Project, project["id"]).organization_id = foreign.id
+    row = client.get(listing_url(me)).json()["repositories"][0]
+    assert row["id"] == 20 and row["connected_project"] is None and row["in_use"] is True
+
+
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [(404, "installation_removed"), (401, "github_not_configured"), (403, "github_unavailable")],
+)
+def test_only_404_means_the_installation_was_removed(harness, status, state):
+    _, client, provider, project, _ = harness
+    assert connect(client, project).status_code == 200
+    provider.installation_status = status
+    assert health(client, project) == state
+
+
+def test_rate_limited_request_is_not_repeated(harness):
+    _, client, provider, _, me = harness
+    provider.fail, provider.fail_always = (429, {"retry-after": "60"}), True
+    assert client.get(listing_url(me)).status_code == 429
+    assert [r[1] for r in provider.requests].count("/installation/repositories") == 1
+
+
+def test_failed_refresh_keeps_a_list_that_is_still_valid(harness):
+    app, client, provider, _, me = harness
+    assert client.get(listing_url(me)).status_code == 200
+    provider.fail = (503, {})
+    provider.fail_always = True
+    assert client.get(listing_url(me), params={"refresh": "true"}).status_code == 503
+    provider.requests.clear()
+    assert client.get(listing_url(me)).json()["total"] == 3
+    assert provider.requests == []
+    # Access denied is different: the list may no longer be ours to show.
+    provider.fail = (403, {})
+    assert client.get(listing_url(me), params={"refresh": "true"}).status_code == 409
+    assert app.state.github.repository_lists.entries == {}
+
+
+def test_reading_from_github_stops_at_the_limit_also_for_filtered_records(harness, monkeypatch):
+    _, client, provider, _, me = harness
+    stranger = {"id": 99, "login": "stranger"}
+    provider.repos = [repo(1000 + n, owner=stranger) for n in range(450)]
+    monkeypatch.setattr("blastradius.server.github_api.MAX_LISTED_REPOSITORIES", 200)
+    monkeypatch.setattr(GitHubAPI.repositories, "__defaults__", (200,))
+    body = client.get(listing_url(me)).json()
+    assert body["available"] == 0 and body["truncated"] is True
+    assert [r[1] for r in provider.requests].count("/installation/repositories") == 2
+
+
+def test_two_simultaneous_connections_give_the_repository_to_one_project(harness):
+    """Both requests pass the GitHub check before either one writes."""
+    import threading
+
+    app, client, provider, project, me = harness
+    other = client.post(
+        "/api/projects", json={"name": "Second", "organization_id": me["organizations"][0]["id"]}
+    ).json()
+    barrier = threading.Barrier(2, timeout=10)
+    original = GitHubAPI.repository
+
+    def together(self, token, repository_id, account_id):
+        result = original(self, token, repository_id, account_id)
+        barrier.wait()
+        return result
+
+    GitHubAPI.repository = together
+    try:
+        codes = []
+        threads = [
+            threading.Thread(target=lambda p=p: codes.append(connect(client, p).status_code))
+            for p in (project, other)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+    finally:
+        GitHubAPI.repository = original
+    assert sorted(codes) == [200, 409]
+    with app.state.db.session() as session:
+        rows = list(session.scalars(select(RepositoryConnection)))
+        assert len(rows) == 1 and rows[0].repository_id == 20

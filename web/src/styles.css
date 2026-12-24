@@ -202,6 +202,7 @@ details>code{display:block;padding-top:12px}
 .confirm-delete .button{font-size:0.75rem;padding:8px;min-height:35px}
 .pagination{border-top:1px solid var(--line);padding-top:15px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;font-size:0.8125rem}
 .pagination .button{min-height:33px;padding:7px 11px;font-size:0.8125rem}
+.pagination .button[aria-disabled="true"]{opacity:.55;cursor:not-allowed}
 .pagination select{width:auto;margin-left:auto;padding:7px;font-size:0.75rem}
 .selected-analysis{margin-block:16px;scroll-margin-top:95px;outline:none}
 .analysis-back{margin-bottom:24px}
