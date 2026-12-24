@@ -59,6 +59,9 @@ class PolicyAudience:
     # A digest of the exact principals and condition values, so that a wider grant
     # to the same party is a different result. Never the values themselves.
     detail: str = ""
+    # Parties behind the narrower principals of the same statement. Accepting the
+    # statement means accepting these too.
+    others: tuple[str, ...] = ()
 
 
 _ACCOUNT = re.compile(r"\d{12}")
@@ -207,7 +210,9 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
             elif kind == "Service":
                 found.append((Audience.UNKNOWN if "${" in value or "*" in value else Audience.OWN, value, ()))
             elif kind == "Federated" and (value == _GITHUB or value.endswith(":oidc-provider/" + _GITHUB)):
-                found.append((_github(conditions), "GitHub Actions", ()))
+                found.append((_github(conditions), "GitHub Actions", tuple(
+                    "GitHub " + value for (_, key), values in conditions.items()
+                    if key == _GITHUB + ":sub" for value in values)))
             else:
                 found.append((Audience.UNKNOWN, kind, ()))
 
@@ -219,10 +224,12 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
     overall = widest(audience for audience, _, _ in result)
     names = tuple(dict.fromkeys(_short(name) for audience, name, _ in result if audience is overall))
     parties = tuple(dict.fromkeys(p for audience, _, ps in result if audience is overall for p in ps))
-    exact = json.dumps([sorted(name for audience, name, _ in result if audience is overall),
-                        sorted(conditions.items())], sort_keys=True)
+    others = tuple(dict.fromkeys(
+        p for audience, name, ps in result if audience not in (overall, Audience.OWN, Audience.NONE)
+        for p in (ps or (name,)) if p not in parties))
+    exact = json.dumps([sorted(name for _, name, _ in result), sorted(conditions.items())], sort_keys=True)
     return PolicyAudience(overall, names, matched, _REASONS[overall], parties,
-                          hashlib.sha256(exact.encode()).hexdigest()[:12])
+                          hashlib.sha256(exact.encode()).hexdigest()[:12], others)
 
 
 _REASONS = {
@@ -337,8 +344,10 @@ def _data_document(block: TerraformResource, callers: frozenset[str]) -> tuple[O
             for entry in as_list(raw["condition"]):
                 if not isinstance(entry, dict) or not all(isinstance(entry.get(k), str) for k in ("test", "variable")):
                     return None, "policy document condition block is malformed"
-                condition.setdefault(entry["test"], {})[entry["variable"]] = _data_value(
-                    as_list(entry.get("values")), callers)
+                values = _data_value(as_list(entry.get("values")), callers)
+                # Blocks with the same test and variable add up: the provider appends their values.
+                merged = condition.setdefault(entry["test"], {}).setdefault(entry["variable"], [])
+                merged.extend(values if isinstance(values, list) else [values])
             statement["Condition"] = condition
         statements.append(statement)
     return {"Statement": statements}, None
@@ -450,8 +459,10 @@ _CALLS = re.compile(r"(?<![\w.])([a-z][a-z0-9_]*)\s*\(")
 def trust_sources(config: ParsedConfig) -> dict[str, Optional[str]]:
     """A fingerprint of each role's trust expression and everything it refers to.
 
-    None when something it refers to cannot be compared (a module output, another
-    resource's attribute, or input without definitions such as a plan).
+    None unless the expression and everything it refers to consists of literals,
+    `jsonencode`, locals, policy documents and resources defined in the compared
+    files. A variable, any other function call (`file`, `templatefile`), any other
+    data source, a module output or a plan gives None.
     """
     definitions = config.definitions
     result: dict[str, Optional[str]] = {}
@@ -474,7 +485,10 @@ def trust_sources(config: ParsedConfig) -> dict[str, Optional[str]]:
             for name in _NAMES.findall(current):
                 if name in seen:
                     continue
-                if name not in definitions:
+                # A variable can be set from a .tfvars file or the command line, and a data source
+                # other than these two reads something outside the compared files.
+                if name.startswith("var.") or (name.startswith("data.") and not name.startswith(
+                        (DOCUMENT_TYPE + ".", CALLER_TYPE + "."))) or name not in definitions:
                     known = False
                     break
                 seen[name] = definitions[name]
