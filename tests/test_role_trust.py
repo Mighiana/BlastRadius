@@ -310,6 +310,15 @@ def test_a_dangerous_variable_default_counts_and_a_safe_one_stays_an_assumption(
     assert _codes(inside) == ["TRUST_POLICY_UNRESOLVED"]
 
 
+def test_a_default_inside_a_policy_document_stays_an_assumption(tmp_path):
+    text = (role_block(DATA) + 'variable "who" {\n  default = "ec2.amazonaws.com"\n}\n' + document(statement(
+        'principals {\n      type = "Service"\n      identifiers = [var.who]\n    }')))
+    result = _result(tmp_path, text)
+    assert _kinds(result) == [] and _codes(result) == ["VARIABLE_DEFAULT_ASSUMED"]
+    assert decide(_diff(tmp_path, VPC, VPC + text)).decision is Decision.REVIEW
+    assert decide(_diff(tmp_path, VPC + text, VPC.replace("10.0.0.0/16", "10.1.0.0/16") + text)).decision is Decision.SAFE
+
+
 # --- findings, gate and graph -----------------------------------------------
 
 def test_public_trust_blocks_with_its_own_headline_and_a_graph_link(tmp_path):

@@ -225,11 +225,13 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
                 if _unquote(raw_type) not in ("aws_iam_policy_document", "aws_caller_identity"):
                     continue
                 for raw_name, body in bodies.items():
-                    filled, _ = apply_defaults(body, defaults)
-                    exposure_resources.append(TerraformResource(
+                    filled, used = apply_defaults(body, defaults)
+                    document = TerraformResource(
                         type=f"data.{_unquote(raw_type)}", name=_unquote(raw_name),
                         attributes=_normalize(filled), source_file=file_path.name,
-                    ))
+                    )
+                    exposure_resources.append(document)
+                    assumed.update({(document.address, name): names for name, names in used.items()})
     # Deterministic ordering keeps graphs and screenshots stable across runs.
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=source_dir,
