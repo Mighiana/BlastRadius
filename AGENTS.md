@@ -77,8 +77,10 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
 * JSON and SARIF stdout must be a single parseable document. Do not prefix it
   with diagnostics. Git SARIF filenames must not leak temporary snapshot paths.
 * Candidate plan configuration references must never rewrite prior-state links.
-  Real module/indexed addresses are reported outside coverage instead of silently
-  colliding with root resource addresses. Plan mode is currently CLI-only.
+  Module/indexed plan resources get a short alias while rules run and their full
+  address again in the finished graph (`parser/plan_addresses.py`); never print an
+  alias. `[each.key]` in an unknown value is not proof of a link. Plan mode is
+  currently CLI-only.
 * SARIF includes logical resource addresses and known files, not guessed lines.
 * Tests must set Git author identity per command (`git -c`), not via git config.
 * Internal repo CI runs the base-revision analyzer. The external example installs

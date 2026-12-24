@@ -118,6 +118,8 @@ class ParsedConfig:
     inventory: Optional[dict[str, str]] = None
     # Literal `moved` blocks: {old address: new address}.
     moved: dict[str, str] = field(default_factory=dict)
+    # Short names of module and indexed plan resources: {alias: real address}. See plan_addresses.
+    aliases: dict[str, str] = field(default_factory=dict)
     # Raw text of every variable, local, data block and resource by name, for
     # comparing two versions of one expression. None when the input has no source (plans).
     definitions: Optional[dict[str, str]] = None

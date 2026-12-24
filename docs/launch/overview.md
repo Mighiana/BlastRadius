@@ -40,7 +40,7 @@ the [buyer hypotheses](../buyer-personas.md).
 ## Where it does not fit yet
 
 - Azure, Google Cloud and other tools than Terraform
-- Setups built mostly from modules, unless you check a saved plan. Even then some addresses stay outside coverage
+- Setups built mostly from modules, unless you check a saved plan. In a first plan, some links between `for_each` resources still need a review
 - Checks of live AWS accounts, complete IAM evaluation and network routing
 - Companies that need SAML, self-service payments or an availability guarantee
 

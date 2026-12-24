@@ -122,7 +122,12 @@ def test_plan_rule_is_complete_only_when_known():
     assert not parse_plan(_plan(address, missing, {"cidr_blocks": True})).complete
 
 
-def test_plan_rule_in_a_module_stays_outside_coverage():
-    config = parse_plan(_plan("module.net.aws_security_group_rule.a", VALUES))
-    assert not config.complete
-    assert config.unsupported == ["module.net.aws_security_group_rule.a (module/indexed address not modeled)"]
+@pytest.mark.parametrize("address", ["module.net.aws_security_group_rule.a", "aws_security_group_rule.a[0]"])
+def test_plan_rule_in_a_module_needs_a_known_group(address):
+    assert parse_plan(_plan(address, VALUES)).complete
+    opened = build_graph(parse_plan(_plan(address, {**VALUES, "cidr_blocks": ["0.0.0.0/0"]})))
+    assert opened.has_edge("INTERNET", "aws_security_group.web")
+    for group in ("sg-other", None):
+        config = parse_plan(_plan(address, {**VALUES, "security_group_id": group}, {"security_group_id": group is None}))
+        assert not config.complete
+        assert any(d.resource == address and d.blocks_analysis for d in config.diagnostics)

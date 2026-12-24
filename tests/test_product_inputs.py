@@ -39,15 +39,17 @@ def test_unknown_reference_is_recovered_when_value_is_absent():
     assert result.by_address('aws_instance.web_server').get('vpc_security_group_ids') == ['aws_security_group.web.id']
 
 
-def test_real_module_instances_are_reported_not_collapsed():
+def test_module_instances_are_kept_apart_from_root_resources():
     data = load_plan(PLAN)
     bucket = next(r for r in data['planned_values']['root_module']['resources'] if r['type'] == 'aws_s3_bucket')
     duplicate = copy.deepcopy(bucket)
     duplicate['address'] = 'module.other.aws_s3_bucket.customer_data'
     data['planned_values']['root_module']['resources'].append(duplicate)
     config = parse_plan(data)
-    assert len([r for r in config.resources if r.type == 'aws_s3_bucket']) == 1
-    assert any('module.other' in item for item in config.unsupported)
+    buckets = [r.address for r in config.resources if r.type == 'aws_s3_bucket']
+    assert len(set(buckets)) == 2 and bucket['address'] in buckets
+    assert [config.aliases.get(a, a) for a in buckets if a != bucket['address']] == [duplicate['address']]
+    assert not any('module.other' in item for item in config.unsupported)
 
 
 def test_policy_is_loaded_from_base_not_candidate_or_worktree(repo, tmp_path):

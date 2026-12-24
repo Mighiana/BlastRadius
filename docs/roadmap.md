@@ -21,7 +21,7 @@ installation ownership require separate authorization designs and tests.
 ## Broader model coverage
 
 Prioritize routing/public-IP prerequisites, SG-to-SG/NACL semantics, effective
-IAM deny/conditions/boundaries, module/indexed identities and resource-specific
+IAM deny/conditions/boundaries, module/indexed identities in source files and resource-specific
 ALB/RDS/Lambda/KMS relationships. Each needs positive/negative fixtures,
 deterministic evidence and explicit uncertainty; preserve incomplete-result
 gating while extending coverage.
