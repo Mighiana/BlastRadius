@@ -195,6 +195,10 @@ time in the owner checklist.
 
 ## Backup and recovery
 
+For the scheduled encrypted backup, its integrity check, the recovery checklist,
+the connection pool and capacity estimates see
+[database reliability](database-reliability.md).
+
 Use [the backup and restore runbook](backup-restore.md) for encrypted PostgreSQL
 backups with restricted operator access and independently tested restore. Record
 snapshot time, migration head, model/service version and retention. Keep backup

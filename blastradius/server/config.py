@@ -33,6 +33,12 @@ class Settings:
     max_jobs: int = 8
     workers: int = 2
     job_timeout_seconds: int = 30
+    # PostgreSQL connection pool; the defaults are SQLAlchemy's own.
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
+    db_pool_timeout_seconds: int = 30
+    db_pool_recycle_seconds: int = 0
+    db_connect_timeout_seconds: int = 10
     session_ttl_seconds: int = 28_800
     rate_limit: int = 180
     auth_rate_limit: int = 15
@@ -179,6 +185,14 @@ class Settings:
             < 1
         ):
             raise ValueError("Limits must be positive")
+        if not (
+            1 <= self.db_pool_size <= 50
+            and 0 <= self.db_max_overflow <= 50
+            and 1 <= self.db_pool_timeout_seconds <= 300
+            and 0 <= self.db_pool_recycle_seconds <= 86_400
+            and 1 <= self.db_connect_timeout_seconds <= 120
+        ):
+            raise ValueError("Database pool settings are out of range")
         if not 0 <= self.lease_wait_seconds <= 600:
             raise ValueError("BR_LEASE_WAIT_SECONDS must be between 0 and 600")
         if not 0 <= self.shutdown_drain_seconds <= 120:
@@ -236,6 +250,11 @@ class Settings:
             max_jobs=int(env.get("BR_MAX_JOBS", "8")),
             workers=int(env.get("BR_WORKERS", "2")),
             job_timeout_seconds=int(env.get("BR_JOB_TIMEOUT", "30")),
+            db_pool_size=int(env.get("BR_DB_POOL_SIZE", "5")),
+            db_max_overflow=int(env.get("BR_DB_MAX_OVERFLOW", "10")),
+            db_pool_timeout_seconds=int(env.get("BR_DB_POOL_TIMEOUT", "30")),
+            db_pool_recycle_seconds=int(env.get("BR_DB_POOL_RECYCLE", "0")),
+            db_connect_timeout_seconds=int(env.get("BR_DB_CONNECT_TIMEOUT", "10")),
             session_ttl_seconds=int(env.get("BR_SESSION_TTL", "28800")),
             rate_limit=int(env.get("BR_RATE_LIMIT", "180")),
             auth_rate_limit=int(env.get("BR_AUTH_RATE_LIMIT", "15")),

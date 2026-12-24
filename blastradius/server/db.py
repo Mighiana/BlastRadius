@@ -8,7 +8,7 @@ from alembic import command
 from alembic import context
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, make_url
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -37,8 +37,17 @@ class Database:
         options: dict = (
             {"connect_args": {"check_same_thread": False, "timeout": 30}}
             if sqlite
-            else {"pool_pre_ping": True}
+            else {
+                "pool_pre_ping": True,
+                "pool_size": settings.db_pool_size,
+                "max_overflow": settings.db_max_overflow,
+                "pool_timeout": settings.db_pool_timeout_seconds,
+                "pool_recycle": settings.db_pool_recycle_seconds or -1,
+            }
         )
+        if not sqlite and "connect_timeout" not in make_url(settings.database_url).query:
+            # Without a bound, an unreachable host blocks readiness for minutes.
+            options["connect_args"] = {"connect_timeout": settings.db_connect_timeout_seconds}
         if settings.database_url.endswith(":memory:"):
             options["poolclass"] = StaticPool
         self.engine = create_engine(settings.database_url, **options)
