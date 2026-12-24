@@ -433,14 +433,14 @@ a policy that could not be read, always ask for review.
 |---|---|
 | An id, ARN, name, URL or address of one stands in the settings of the other | also inside JSON text |
 | Both mention the same thing outside the project | an ARN, a security group id, a role or bucket name |
-| A permission with a wildcard can cover the other | the services of the actions and the pattern of the resource count; an attached policy of AWS covers everything, except five narrow ones |
+| A permission with a wildcard can cover the other | the services of the actions and the pattern of the resource count, also a pattern in a condition; a policy on a resource that depends on who calls, for example with a condition on the role, covers every role; an attached policy of AWS covers everything, except five narrow ones |
 | A value not known until apply refers to the other | followed through variables, outputs and policy documents; a `local` or a lookup cannot be followed and counts as a link to everything |
 | Being in the same VPC or subnet | only when the plan changes the network itself |
 
 Everything keeps asking for review when the plan adds an incoming rule for an address range or
 a prefix list, when nothing changes, when tags change and a resource selects by tag, and when
 the plan is partial, does not say that it is complete (Terraform before 1.8), or has no
-configuration or prior state. A name shorter than four letters counts only as a whole setting. The link through a private address
+configuration or prior state. The link through a private address
 range that was already open is not looked at.
 
 `python -m blastradius.plan_export` finds this out in the full plan and passes on only the

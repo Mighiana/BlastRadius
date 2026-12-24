@@ -27,6 +27,7 @@ from blastradius.parser.plan_addresses import _references, _segments, parse_addr
 
 MAX_RESOURCES = 5000
 _MAX_PIECES = 400   # per text; a longer one gives up
+_MAX_PARTS = 8      # of a name in the middle of a text, such as a.fifo in sqs://a.fifo/first
 
 # Settings by which another resource can name this one.
 _NAMES = ("id", "arn", "name", "bucket", "key_id", "unique_id", "url", "endpoint", "address", "dns_name",
@@ -53,10 +54,20 @@ _SERVICES = (("aws_s3_", "s3"), ("aws_iam_", "iam"), ("aws_sqs_", "sqs"), ("aws_
              ("aws_lambda_", "lambda"), ("aws_cloudwatch_log_", "logs"), ("aws_ecr_", "ecr"), ("aws_db_", "rds"),
              ("aws_security_group", "ec2"), ("aws_vpc", "ec2"), ("aws_instance", "ec2"), ("aws_subnet", "ec2"))
 # The same for something this project does not hold. Networks are left out, and so are policies of AWS.
-_OUTSIDE = re.compile(r"arn:[\w-]+:(?!iam::aws:)[\w-]+:[\w-]*:\d*:(?!root$)[^*?\s]+|(sg|i|eni|eipalloc|vpce|fs|lt|key)-[0-9a-f]{8,}")
-_OUTSIDE_SETTINGS = frozenset({"role", "roles", "user", "users", "group", "groups", "bucket", "function_name", "kms_key_id"})
+_OUTSIDE = re.compile(r"arn:[\w-]+:(?!iam::aws:)[\w-]+:[\w-]*:\d*:(?!root$)[^*?\s]+|(sg|i|eni|eipalloc|vpce|fs|lt|key)-[0-9a-f]{8,}"
+                      r"|(mrk-)?[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}|alias/(?!aws/)[\w/-]+")
+_OUTSIDE_SETTINGS = frozenset({"role", "roles", "user", "users", "group", "groups", "bucket", "function_name", "kms_key_id",
+                               "kms_master_key_id", "table_name", "log_group_name", "queue_url", "stream_name", "secret_id"})
 # Data sources that only work something out. Any other one can look a resource up by a literal name.
 _COMPUTED_DATA = frozenset({"aws_iam_policy_document", "aws_caller_identity", "aws_partition", "aws_region"})
+# Every application load balancer has `app` in its ARN. That does not name something called "app".
+_BALANCER = re.compile(r"(?:^|/)(?:app|net|gwy)/[^/]+/[0-9a-f]{16}")
+# Conditions that do not look at who sends the request.
+_ABOUT_THE_REQUEST = frozenset({"aws:securetransport", "s3:tlsversion", "aws:sourceip", "s3:x-amz-server-side-encryption",
+                                "s3:x-amz-server-side-encryption-aws-kms-key-id", "s3:x-amz-acl"})
+_EC2_ID = re.compile(r"(sg|i|eni|eipalloc|vpce|fs|lt|key)-")
+_IDENTITY = re.compile(r"(?:^|[:*?])(?:role|user|group|assumed-role)/")
+_VARIABLE = re.compile(r"\$\{[^}]*\}")   # such as ${aws:username} in a policy
 _TAG_SETTING = re.compile(r"(?:^|_)tags?(?:_|$)|Tag")   # not `staging` or `etag`
 _CHUNK = re.compile(r"[\w:/.@+=-]+")
 
@@ -84,7 +95,9 @@ class _Node:
         self.arns = {name for name in self.names if name.startswith("arn:")}
         self.grants: list[_Grant] = []
         self.pieces: set[str] = set()
+        self.patterns: set[str] = set()
         self.outside: set[str] = set()
+        self.foreign: set[tuple[str, str, str]] = set()   # text, service and ARN, for permissions with a wildcard
         self.reads_tags = False
         for side in sides:
             self._read({k: v for k, v in side.items() if k not in ("tags", "tags_all")})
@@ -104,6 +117,8 @@ class _Node:
                 self._text(str(key))
                 if key in _OUTSIDE_SETTINGS:
                     self.outside.update(t for t in _texts(item) if t)
+                    if "kms" in key:
+                        self.foreign.update((t, "kms", t if t.startswith("arn:") else "arn:*:kms:*:*:*") for t in _texts(item) if t)
                 self._read(item)
         elif isinstance(value, list):
             for item in value:
@@ -120,20 +135,36 @@ class _Node:
         if not text:
             return
         self.pieces.add(text)
-        if _OUTSIDE.fullmatch(text.removesuffix("/*")):
-            self.outside.add(text.removesuffix("/*"))
+        whole = text.removesuffix("/*")
+        if _OUTSIDE.fullmatch(whole):
+            self.outside.add(whole)
+            service = "ec2" if _EC2_ID.match(whole) else "kms"
+            self.foreign.add((whole, whole.split(":")[2], whole) if whole.startswith("arn:") else
+                             (whole, service, f"arn:*:{service}:*:*:*"))
+            last = re.split(r"[:/]", whole)[-1]
+            if whole.startswith("arn:") and not last.isdigit():
+                self.outside.add(last)   # another resource can use only the name or the key ID
         self.reads_tags |= "tag:" in text.lower() or "resourcetag" in text.lower() or "principaltag" in text.lower()
         for name in AWS_POLICY.findall(text):
             services = _AWS_POLICIES.get(name, _ALL)
             if services:
                 self.grants.append(_Grant("*", services))
+        # Also a condition can name a role by a pattern, with or without `arn:` in front.
+        pattern = _VARIABLE.sub("*", text)
+        if ("*" in pattern or "?" in pattern) and re.search(r"\w", pattern) and not re.search(r"\s", pattern):
+            if pattern.startswith("arn:"):
+                self.grants.append(_Grant(pattern, _ALL))
+            else:
+                self.patterns.add(pattern)
         for chunk in _CHUNK.findall(text):
             edges = [i for i, letter in enumerate(chunk) if letter in ":/.=@+"]
             if len(edges) > _MAX_PIECES:
                 raise _Doubt
-            # Short pieces are ordinary words; those count only as a whole setting.
-            self.pieces.update(piece for piece in (
-                chunk, *(chunk[:i] for i in edges), *(chunk[i + 1:] for i in edges)) if len(piece) >= 4)
+            pieces = {chunk, *(chunk[:i] for i in edges), *(chunk[i + 1:] for i in edges)}
+            starts, ends = [0, *(i + 1 for i in edges)], [*edges, len(chunk)]
+            pieces |= {chunk[a:b] for n, a in enumerate(starts) for b in ends[n:n + _MAX_PARTS]}
+            self.pieces |= pieces - {"app", "net", "gwy"} if _BALANCER.search(chunk) else pieces
+        self.pieces.discard("")
 
 
 def _statements(value: Any) -> Iterator[_Grant]:
@@ -147,9 +178,25 @@ def _statements(value: Any) -> Iterator[_Grant]:
         if "sts" in services:
             services |= {"iam"}   # AssumeRole names a role
         patterns = ["*"] if "NotResource" in statement else _texts(statement.get("Resource"))
-        for pattern in patterns:
+        if _depends_on_the_caller(statement):
+            yield _Grant("*", frozenset({"iam"}))
+        for pattern in (_VARIABLE.sub("*", p) for p in patterns):
             if "*" in pattern or "?" in pattern:
                 yield _Grant(pattern, services)
+
+
+def _depends_on_the_caller(statement: Mapping[str, Any]) -> bool:
+    """Whether a policy on a resource can start or stop applying to a role when that role changes."""
+    if "NotPrincipal" in statement:
+        return True
+    principal = statement.get("Principal")
+    callers = _texts(principal.get("AWS") if isinstance(principal, dict) else principal)
+    if "*" in callers and statement.get("Effect") != "Deny":
+        return True
+    conditions = statement.get("Condition") or {}
+    if not isinstance(conditions, dict) or not all(isinstance(tests, dict) for tests in conditions.values()):
+        return True
+    return bool(callers) and any(key.lower() not in _ABOUT_THE_REQUEST for tests in conditions.values() for key in tests)
 
 
 def _texts(value: Any) -> list[str]:
@@ -175,7 +222,11 @@ def _matches(arn: str, pattern: str) -> bool:
 
 
 def _covers(grant: _Grant, node: _Node) -> bool:
-    """Whether a permission with a wildcard can reach this resource."""
+    """Whether a permission with a wildcard can reach this resource, or something outside the project that it uses."""
+    for _, service, arn in node.foreign:
+        if (grant.services & {"*", service}) and (grant.pattern == "*" or grant.pattern.count(":") < 5 or (
+                _matches(arn, grant.pattern))):
+            return True
     arns = _arns(node)
     own = {arn.split(":")[2] for arn in arns if arn.count(":") >= 5}
     if not own:
@@ -192,6 +243,17 @@ def _covers(grant: _Grant, node: _Node) -> bool:
     return any(_matches(arn, whole) or _matches(arn, grant.pattern) for arn in arns)
 
 
+def _fits(pattern: str, node: _Node) -> bool:
+    """Whether a pattern that is not an ARN fits a name of this resource. Of a new one, the ARN is not known yet."""
+    if any(fnmatchcase(name, pattern) for name in node.names):
+        return True
+    if node.arns or pattern.startswith("repo:"):   # the latter names a repository on GitHub
+        return False
+    last = re.split(r"[:/]", pattern)[-1]
+    return ((node.type in ("aws_iam_role", "aws_iam_user") or _IDENTITY.search(pattern) is not None)
+            and (not node.names or any(fnmatchcase(name, last) for name in node.names)))
+
+
 def _opens_a_range(node: _Node) -> bool:
     """Whether the change adds an incoming rule for an address range."""
     blocks = _GROUP_RULES.get(node.type)
@@ -202,7 +264,7 @@ def _opens_a_range(node: _Node) -> bool:
         if not isinstance(side, dict):
             return []
         found = [rule for name in blocks for rule in side.get(name) or []] if blocks else [
-            {k: v for k, v in side.items() if k in _RANGES or k in ("from_port", "to_port", "protocol", "ip_protocol")}]
+            {k: v for k, v in side.items() if k in _RANGES or k in ("type", "security_group_id", "from_port", "to_port", "protocol", "ip_protocol")}]
         return [rule for rule in found if not isinstance(rule, dict) or any(rule.get(name) for name in _RANGES)]
 
     unknown = node.unknown if isinstance(node.unknown, dict) else {}
@@ -325,9 +387,11 @@ def _unchanged_parts(data: Mapping[str, Any]) -> frozenset[str]:
     if not set(_managed(prior)) <= listed:
         return frozenset()   # a resource whose plan is not shown
 
-    reached = _reach(nodes, changed, _Configuration((data["configuration"].get("root_module")) or {}, nodes))
+    # What selects by tag can reach whatever gets another tag.
     retagged = any(node.tags[0] != node.tags[1] for node in changed)
-    kept = {node.type for node in nodes if node.address in reached or not node.names or retagged and node.reads_tags}
+    start = [node for node in nodes if node.changed or retagged and node.reads_tags]
+    reached = _reach(nodes, start, _Configuration((data["configuration"].get("root_module")) or {}, nodes))
+    kept = {node.type for node in nodes if node.address in reached or not node.names}
     alone = {node.address for node in nodes if node.address not in reached and node.names and not node.changed}
     return frozenset(alone | {node.type for node in nodes} - kept)
 
@@ -340,8 +404,8 @@ def _managed(module: Mapping[str, Any]) -> Iterator[str]:
         yield from _managed(child)
 
 
-def _reach(nodes: list[_Node], changed: list[_Node], configuration: _Configuration) -> set[str]:
-    """Addresses of everything that a changed resource is linked to, in either direction."""
+def _reach(nodes: list[_Node], start: list[_Node], configuration: _Configuration) -> set[str]:
+    """Addresses of everything that is linked to one of these, in either direction."""
     known = {node.address: node for node in nodes}
     named: dict[str, set[str]] = {}
     mentioned: dict[str, set[str]] = {}
@@ -352,9 +416,13 @@ def _reach(nodes: list[_Node], changed: list[_Node], configuration: _Configurati
     for node in nodes:
         for piece in node.pieces & shared:
             mentioned.setdefault(piece, set()).add(node.address)
+    for node in nodes:   # what the project holds itself is compared as such
+        node.foreign = {item for item in node.foreign if not any(
+            item[0][:i] in named for i in (*(m.start() for m in re.finditer("[:/]", item[0])), len(item[0])))}
     granting = [node for node in nodes if node.grants]
+    matching = [node for node in nodes if node.patterns]
     links: dict[str, set[str]] = {}
-    for node in changed:
+    for node in start:
         for target in configuration.references(node):
             links.setdefault(node.address, set()).add(target)
             links.setdefault(target, set()).add(node.address)
@@ -370,12 +438,17 @@ def _reach(nodes: list[_Node], changed: list[_Node], configuration: _Configurati
         for other in granting:
             if any(_covers(grant, node) for grant in other.grants):
                 yield other.address
+        for other in matching:
+            if any(_fits(pattern, node) for pattern in other.patterns):
+                yield other.address
+        if node.patterns:
+            yield from (other.address for other in nodes if any(_fits(pattern, other) for pattern in node.patterns))
         if node.grants:
             yield from (other.address for other in nodes if any(_covers(grant, other) for grant in node.grants))
 
-    def walk(start: list[_Node], through_hubs: bool) -> set[str]:
-        seen = {node.address for node in start}
-        pending = list(start)
+    def walk(first: list[_Node], through_hubs: bool) -> set[str]:
+        seen = {node.address for node in first}
+        pending = list(first)
         while pending:
             node = pending.pop()
             if node.type in _HUBS and not node.changed and not through_hubs:
@@ -386,5 +459,5 @@ def _reach(nodes: list[_Node], changed: list[_Node], configuration: _Configurati
                     pending.append(known[address])
         return seen
 
-    network = [node for node in changed if _NETWORK.match(node.type)]
-    return walk(changed, False) | (walk(network, True) if network else set())
+    network = [node for node in start if node.changed and _NETWORK.match(node.type)]
+    return walk(start, False) | (walk(network, True) if network else set())

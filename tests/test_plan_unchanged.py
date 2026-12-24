@@ -117,7 +117,7 @@ QUEUE = entry(PLAN, "aws_sqs_queue.q")["change"]["before"]
 def _shares(value: str) -> Callable[[Plan], None]:
     def change(plan: Plan) -> None:
         everywhere(plan, "aws_ecs_task_definition.d", execution_role_arn=value)
-        edited(plan, "aws_sqs_queue.q", kms_master_key_id=value)
+        edited(plan, "aws_sqs_queue.q", note=value)
     return change
 
 
@@ -196,6 +196,122 @@ def test_unrelated_stays_safe(name):
     plan = copy.deepcopy(PLAN)
     UNRELATED[name](plan)
     assert decision(plan) is Decision.SAFE
+
+
+def _bucket_policy(plan: Plan, principal: Any, condition: dict[str, Any], effect: str = "Allow") -> None:
+    """An unchanged policy on a bucket, and a change to a role that nothing else links to it."""
+    text = json.dumps({"Statement": [{"Effect": effect, "Principal": principal, "Action": "s3:GetObject",
+                                      "Resource": "arn:aws:s3:::blast-used-bucket/*", "Condition": condition}]})
+    row = {"address": "aws_s3_bucket_policy.p", "mode": "managed", "type": "aws_s3_bucket_policy", "name": "p"}
+    values = {"id": "blast-used-bucket", "bucket": "blast-used-bucket", "policy": text}
+    plan["resource_changes"].append({**row, "change": {"actions": ["no-op"], "before": values, "after": values}})
+    for side in (plan["planned_values"], plan["prior_state"]["values"]):
+        side["root_module"]["resources"].append({**row, "values": values})
+    quiet(plan)
+    edited(plan, "aws_iam_role.job", description="x", tags={"Team": "a"}, tags_all={"Team": "a"})
+
+
+ROLES = "arn:aws:iam::123456789012:role/"
+
+
+@pytest.mark.parametrize("principal, condition, effect, expected", [
+    ("*", {"StringEquals": {"aws:PrincipalTag/Team": "a"}}, "Allow", Decision.REVIEW),
+    ({"AWS": ROLES + "other"}, {"StringEquals": {"aws:PrincipalTag/Team": "a"}}, "Allow", Decision.REVIEW),
+    ("*", {"ArnLike": {"aws:PrincipalArn": ROLES + "job-*"}}, "Allow", Decision.REVIEW),
+    ("*", {"ArnLike": {"aws:PrincipalArn": ROLES + "job-*"}}, "Deny", Decision.REVIEW),
+    ("*", {"StringLike": {"aws:PrincipalArn": "*:role/job-*"}}, "Deny", Decision.REVIEW),
+    ("*", {"StringLike": {"aws:PrincipalArn": "*job-r?le"}}, "Deny", Decision.REVIEW),
+    ("*", {"StringNotLike": {"aws:PrincipalArn": "*/breakglass-*"}}, "Deny", Decision.REVIEW),
+    ({"AWS": "arn:aws:iam::123456789012:root"}, {"StringEquals": {"aws:PrincipalOrgID": "o-1"}}, "Allow", Decision.REVIEW),
+    ({"AWS": "123456789012"}, {"StringEquals": {"aws:PrincipalOrgID": "o-1"}}, "Allow", Decision.REVIEW),
+    ("*", {"NumericLessThan": {"s3:TlsVersion": "1.2"}}, "Deny", Decision.SAFE),
+    ({"AWS": ["*"]}, {"StringEquals": {"aws:PrincipalOrgID": "o-1"}}, "Allow", Decision.REVIEW),
+    ("*", {"Bool": {"aws:SecureTransport": "false"}}, "Deny", Decision.SAFE),
+    ({"Service": "cloudfront.amazonaws.com"}, {"StringEquals": {"AWS:SourceArn": "arn:aws:cloudfront::1:distribution/E"}},
+     "Allow", Decision.SAFE)])
+def test_a_changed_role_and_a_policy_with_a_condition(principal, condition, effect, expected):
+    plan = copy.deepcopy(PLAN)
+    _bucket_policy(plan, principal, condition, effect)
+    assert decision(plan) is expected
+
+
+@pytest.mark.parametrize("name", ["abc", "q", "a.fifo", "a.b-c.fifo"])
+@pytest.mark.parametrize("command", ["--queue-name={}", "sqs://{}/first", "x/{}/y", "{}"])
+def test_a_short_name_inside_a_command(name, command):
+    plan = json.loads(json.dumps(PLAN).replace("work-queue", name))
+    everywhere(plan, "aws_ecs_task_definition.d", container_definitions=json.dumps([{"command": [command.format(name)]}]))
+    assert decision(plan) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("pattern", ["*:role/new-*", "*/new-*", "*new-*", "arn:aws:iam::*:role/new-*"])
+def test_a_new_role_that_a_condition_names_by_a_pattern(pattern):
+    plan = copy.deepcopy(PLAN)
+    _bucket_policy(plan, "*", {"StringLike": {"aws:PrincipalArn": pattern}}, "Deny")
+    for name in ("new-role", "other"):
+        change = entry(plan, "aws_iam_role.job")["change"]
+        change.update(actions=["create"], before=None, after_unknown={"arn": True, "id": True})
+        change["after"] = {k: v for k, v in change["after"].items() if k not in ("arn", "id", "unique_id")} | {"name": name}
+        assert "aws_s3_bucket_policy.p" not in unchanged_parts(plan)
+    change["after"].pop("name")
+    change["after"]["name_prefix"] = "new-"
+    change["after_unknown"]["name"] = True
+    assert "aws_s3_bucket_policy.p" not in unchanged_parts(plan)
+
+
+KEY = "0a1b2c3d-1111-2222-3333-444455556666"
+KEY_ARN = "arn:aws:kms:eu-central-1:123456789012:key/" + KEY
+
+
+@pytest.mark.parametrize("changed, unread", [
+    (KEY, KEY_ARN), (KEY_ARN, KEY), (KEY, KEY), (KEY_ARN, KEY_ARN),
+    ("alias/shop", "arn:aws:kms:eu-central-1:123456789012:alias/shop"), ("mrk-" + KEY.replace("-", ""), KEY_ARN)])
+def test_a_key_outside_the_project(changed, unread):
+    plan = copy.deepcopy(PLAN)
+    edited(plan, "aws_sqs_queue.q", kms_master_key_id=changed)
+    everywhere(plan, "aws_ecs_task_definition.d", container_definitions=json.dumps([{"environment": [{"value": unread}]}]))
+    assert decision(plan) is (Decision.SAFE if changed.startswith("mrk") else Decision.REVIEW)
+
+
+@pytest.mark.parametrize("used", [KEY, KEY_ARN, "alias/shop", "some-key"])
+@pytest.mark.parametrize("actions, resource, expected", [
+    ("kms:Decrypt", "*", Decision.REVIEW), ("*", "*", Decision.REVIEW),
+    ("kms:Decrypt", KEY_ARN[:-4] + "*", Decision.REVIEW), ("kms:Decrypt", KEY_ARN.replace(KEY, "*"), Decision.REVIEW),
+    ("s3:GetObject", "arn:aws:s3:::other/*", Decision.SAFE)])
+def test_a_wildcard_permission_for_a_key_outside_the_project(used, actions, resource, expected):
+    plan = copy.deepcopy(PLAN)
+    edited(plan, "aws_sqs_queue.q", kms_master_key_id=used)
+    _wildcard(actions, resource)(plan)
+    assert decision(plan) is expected
+
+
+def test_a_rule_that_moves_to_another_group():
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    values = {"id": "sgrule-1", "type": "ingress", "from_port": 5432, "to_port": 5432, "protocol": "tcp",
+              "cidr_blocks": ["10.0.0.0/16"], "security_group_id": "sg-0aaaaaaaaaaaaaaa1"}
+    change = {"actions": ["delete", "create"], "before": values, "after": {**values, "description": "x"}, "after_unknown": {}}
+    plan["resource_changes"].append({"address": "aws_security_group_rule.r", "mode": "managed",
+                                     "type": "aws_security_group_rule", "name": "r", "change": change})
+    assert unchanged_parts(plan)
+    change["after"]["security_group_id"] = "sg-0bbbbbbbbbbbbbbb2"
+    assert not unchanged_parts(plan)
+
+
+@pytest.mark.parametrize("before, after, safe", [
+    ("egress", "ingress", False), ("ingress", "egress", True), ("ingress", "ingress", True)])
+def test_a_rule_that_changes_direction(before, after, safe):
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    values = {"id": "sgrule-1", "from_port": 5432, "to_port": 5432, "protocol": "tcp", "cidr_blocks": ["10.0.0.0/16"]}
+    plan["resource_changes"].append({
+        "address": "aws_security_group_rule.r", "mode": "managed", "type": "aws_security_group_rule", "name": "r",
+        "change": {"actions": ["delete", "create"], "before": {**values, "type": before, "description": "a"},
+                   "after": {**values, "type": after}, "after_unknown": {}}})
+    assert bool(unchanged_parts(plan)) is safe
+
+
+def test_the_arn_of_a_balancer_does_not_name_something_called_app():
+    assert decision(json.loads(json.dumps(PLAN).replace("work-queue", "app"))) is Decision.SAFE
 
 
 def _rule(**values: Any) -> dict[str, Any]:
