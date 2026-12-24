@@ -9,12 +9,14 @@ they also work for resources whose surroundings are outside the model.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field, replace
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Mapping, Optional
 
 from blastradius.brand import NAME
+from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
 from blastradius.parser.ingress_rules import linked_groups, standalone_ingress
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
@@ -34,6 +36,9 @@ IDENTITY_PERMISSIONS = "identity_permissions"
 RUNS_COMMAND = "runs_command"
 BUCKET_GUARD_REMOVED = "bucket_guard_removed"
 DENY_REMOVED = "deny_removed"
+PROVIDER_TARGET_CHANGED = "provider_target_changed"
+SERVER_TOKENS_OPTIONAL = "server_tokens_optional"
+STARTUP_SCRIPT_CHANGED = "startup_script_changed"
 PUBLIC_ROLE_TRUST = "public_role_trust"
 EXTERNAL_ROLE_TRUST = "external_role_trust"
 RESTRICTED_ROLE_TRUST = "restricted_role_trust"
@@ -254,6 +259,62 @@ def guard_removed_finding(bucket: str, flags: Iterable[str], sensitive: bool) ->
         fix="Keep the aws_s3_bucket_public_access_block for this bucket, with all four settings true.",
         severity=Risk.HIGH if sensitive else Risk.MEDIUM, resource=bucket, subject=bucket, scope=names,
     )
+
+
+# Settings of the AWS provider that decide which account Terraform changes, and as whom.
+_PROVIDER_TARGET = ("assume_role", "assume_role_with_web_identity", "profile", "access_key", "secret_key", "token",
+                    "shared_credentials_files", "shared_config_files", "allowed_account_ids",
+                    "forbidden_account_ids", "endpoints")
+
+
+def provider_targets(blocks: Optional[Mapping[str, Block]]) -> dict[str, str]:
+    """{AWS provider block: digest of its account settings}. Values can be secrets, so they are never kept."""
+    found = {}
+    for address, block in (blocks or {}).items():
+        if block.kind == "provider" and address.startswith("provider.aws"):
+            body = block.body if isinstance(block.body, dict) else {"duplicate": block.fingerprint}
+            kept = {k: v for k, v in body.items() if k in _PROVIDER_TARGET or k == "duplicate"}
+            found[address] = hashlib.sha256(json.dumps(kept, sort_keys=True, default=str).encode()).hexdigest() if kept else ""
+    return found
+
+
+def provider_changed_finding(address: str) -> ExposureFinding:
+    return ExposureFinding(
+        kind=PROVIDER_TARGET_CHANGED,
+        title=f"{address} uses a different account, role or login",
+        detail="Terraform would make its changes with other credentials, perhaps in another AWS account.",
+        current="Account settings of the AWS provider differ from the baseline",
+        fix="Confirm which account and role this configuration should use.",
+        severity=Risk.HIGH, resource=address, subject=address,
+    )
+
+
+def _tokens(server: Mapping) -> str:
+    options = [o for o in as_list(server.get("metadata_options")) if isinstance(o, dict) and o.get("http_tokens")]
+    return str(options[0]["http_tokens"]).strip().lower() if options else ""
+
+
+def server_findings(address: str, old: Mapping, new: Mapping, scripts: bool) -> List[ExposureFinding]:
+    """What a change weakens on a server that exists on both sides. `scripts`: the input shows whole scripts."""
+    findings = []
+    if _tokens(old) == "required" and _tokens(new) not in ("", "required"):
+        findings.append(ExposureFinding(
+            kind=SERVER_TOKENS_OPTIONAL,
+            title=f"{address} no longer protects its login keys with session tokens",
+            detail=("Without required tokens (IMDSv2), a flaw in an application on this server can be enough to read "
+                    "the keys of its role."),
+            current=f'http_tokens = "{_shown(_tokens(new))}"', fix='Keep http_tokens = "required".',
+            severity=Risk.HIGH, resource=address, subject=address))
+    names = ("user_data", "user_data_base64")
+    if scripts and any(new.get(n) and new.get(n) != old.get(n) for n in names):
+        findings.append(ExposureFinding(
+            kind=STARTUP_SCRIPT_CHANGED,
+            title=f"{address} has a different startup script",
+            detail=f"The server runs this script with full rights when it starts. {NAME} does not read scripts.",
+            current="user_data differs from the baseline",
+            fix="Read the script, and confirm that it does only what it should.",
+            severity=Risk.MEDIUM, resource=address, subject=address))
+    return findings
 
 
 def deny_removed_finding(address: str) -> ExposureFinding:

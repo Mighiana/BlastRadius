@@ -53,6 +53,18 @@ _FINDINGS = {
         "A bucket lost settings that block public access.",
         "Check whether the public access block should stay.",
     ),
+    "provider_target_changed": (
+        "Terraform would use a different account, role or login.",
+        "Check which account this configuration should change.",
+    ),
+    "server_tokens_optional": (
+        "A server no longer requires session tokens for its login keys.",
+        "Check why the protection was switched off.",
+    ),
+    "startup_script_changed": (
+        "The script that a server runs at startup changed.",
+        "Read the script before you apply the change.",
+    ),
     "deny_removed": (
         "A rule that refused access was removed or changed.",
         "Check what the rule refused before the change.",

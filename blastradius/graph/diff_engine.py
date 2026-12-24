@@ -31,6 +31,9 @@ from blastradius.security.exposures import (
     marker_removed_finding,
     new_findings,
     protected_removed_finding,
+    provider_changed_finding,
+    provider_targets,
+    server_findings,
 )
 
 NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
@@ -287,6 +290,19 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
         now = renamed.get(target, target)
         if now in present and set(denies) - set(new_denies.get(now, ())):
             findings.append(deny_removed_finding(now))
+    old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
+    if _managed(before):
+        old_targets = provider_targets(old_blocks)
+        findings.extend(provider_changed_finding(address) for address, digest in provider_targets(new_blocks).items()
+                        if digest != old_targets.get(address, ""))
+        findings.extend(provider_changed_finding(address) for address, digest in old_targets.items()
+                        if digest and address not in (new_blocks or {}))
+    scripts = old_blocks is not None and new_blocks is not None
+    for address in before.graph.nodes:
+        now = renamed.get(address, address)
+        old_node = node_of(before.graph, address)
+        if old_node.type is NodeType.EC2 and after.graph.has_node(now):
+            findings.extend(server_findings(now, old_node.attributes, node_of(after.graph, now).attributes, scripts))
     return findings
 
 

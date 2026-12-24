@@ -31,12 +31,13 @@ KEPT_ATTRIBUTES = frozenset(
     | {"id", "arn", "name", "bucket", "tags", "url",
        "security_group_id", "source_security_group_id", "referenced_security_group_id",
        "prefix_list_id", "prefix_list_ids", "self",
-       "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type"}
+       "metadata_options", "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type"}
 )
 # Fields inside settings that are lists of blocks.
 _KEPT_FIELDS = {
     "ingress": ("from_port", "to_port", "protocol", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
                 "prefix_list_ids", "self"),
+    "metadata_options": ("http_tokens",),
     "grant": ("id", "type", "permissions", "uri"),
     "inline_policy": ("name", "policy"),
 }
