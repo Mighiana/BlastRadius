@@ -25,7 +25,7 @@ _PATH = re.compile(r"(?<![\w.-])path\s*\.\s*(?:module|root|cwd)\b")
 _FILE_KEY = re.compile(r"(?:^|_)(?:source|filename|file|path|script|template|archive|zip|package|command)(?:_|$)")
 _FILE_NAME = re.compile(r"\.(?:json|ya?ml|zip|jar|tar|t?gz|tpl|tmpl|tftpl|sh|bash|ps1|py|js|rb|txt|pem|crt|cer|key|pub|sql|xml|html?|conf|cfg|ini|toml|env|csv)$",
                         re.IGNORECASE)
-_MANAGED = re.compile(r"\$\{[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:\.[\w\[\]*.-]+)?\}")
+_MANAGED = re.compile(r'\$\{[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:[.\[][\w\[\]*."-]+)?\}')
 # Data sources of these providers read files, run programs or fetch URLs when Terraform runs.
 _LOCAL_DATA = re.compile(r"(?:local|external|archive|template|http|null|terraform)(?:_|$)")
 _OVERRIDE = re.compile(r"(?:^|_)override\.tf(?:\.json)?$")

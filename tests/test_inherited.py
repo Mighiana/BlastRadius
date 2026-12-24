@@ -182,6 +182,9 @@ NOT_FILES = {
     "literal-body": '\nresource "aws_lb_listener" "l" {\n  port = 80\n  default_action {\n    type = "fixed-response"\n'
                     '    fixed_response {\n      content_type = "text/plain"\n      message_body = "ok"\n    }\n  }\n}\n',
     "resource-reference": '\nresource "aws_lb" "front" {\n  name   = "front"\n  source = aws_s3_bucket.customer_data.arn\n}\n',
+    "indexed-reference": '\nresource "aws_lb" "front" {\n  count  = 1\n  name   = "front"\n}\n'
+                         '\nresource "aws_dms_replication_task" "t" {\n  source_endpoint_arn = aws_lb.front[0].arn\n}\n',
+    "keyed-reference": '\nresource "aws_dms_replication_task" "t" {\n  source_endpoint_arn = aws_s3_bucket.customer_data["a"].arn\n}\n',
     "iam-path": '\nresource "aws_lb" "front" {\n  name = "front"\n  path = "/team/"\n}\n',
 }
 
