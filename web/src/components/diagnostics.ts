@@ -12,9 +12,10 @@ export const CODE_LABEL: Record<string, string> = {
   INVALID_POLICY: 'IAM policy not evaluable',
   IAM_POLICY_EXPRESSION_UNRESOLVED: 'IAM policy not evaluable',
   UNMODELED_SG_HOP: 'Security-group-to-security-group traffic',
+  VARIABLE_DEFAULT_ASSUMED: 'Variable defaults assumed',
 };
 export const CODE_HELP: Record<string, string> = {
-  UNSUPPORTED_RESOURCE: 'These types are not in the reachability model. They cannot create a modeled path, but they can hide one.',
+  UNSUPPORTED_RESOURCE: 'These types are not in the reachability model. An attack path through them could be missed. Some of them are still checked on their own for direct public access.',
   UNEXPANDED_MODULE: 'module blocks are not downloaded or expanded. Point BlastRadius at the root that declares the resources.',
   UNEXPANDED_RESOURCE: 'Resources built from loops are not enumerated, so their rules and links are unknown.',
   UNRESOLVED_EXPRESSION: 'Security-relevant attributes (tags, CIDRs, policies) use variables, locals or functions. Use plan JSON to analyze resolved values.',
@@ -23,6 +24,7 @@ export const CODE_HELP: Record<string, string> = {
   INVALID_POLICY: 'The policy document is templated or not literal JSON.',
   IAM_POLICY_EXPRESSION_UNRESOLVED: 'The policy document is templated or not literal JSON.',
   UNMODELED_SG_HOP: 'SG-to-SG ingress is not modeled.',
+  VARIABLE_DEFAULT_ASSUMED: 'The default from your files was used. A .tfvars file or -var flag can set another value, so confirm the real one or use plan JSON.',
 };
 export const UNSUPPORTED_RESOURCE_HELP = CODE_HELP.UNSUPPORTED_RESOURCE!;
 const MODULE_MARKER = '(module/indexed address not modeled)';

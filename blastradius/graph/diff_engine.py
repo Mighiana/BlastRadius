@@ -6,12 +6,13 @@ change make reachable that was not reachable before?".
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Dict, List, Tuple
 
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of
+from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, GraphEdge, NodeType, Risk
 from blastradius.security import explain
 from blastradius.security.exposures import MARKER_REMOVED, ExposureFinding, marker_removed_finding, new_findings
@@ -103,6 +104,26 @@ def _edges(result: AnalysisResult) -> Dict[Tuple[str, str], GraphEdge]:
     return {_edge_key(data["edge"]): data["edge"] for _, _, data in result.graph.edges(data=True)}
 
 
+def _settle_unchanged_defaults(before: AnalysisResult, after: AnalysisResult) -> Tuple[AnalysisResult, AnalysisResult]:
+    """Stop an assumed default from needing review when this change does not touch it.
+
+    Whatever really overrides the variable applies to both sides, and without a new
+    node or link it cannot open anything new.
+    """
+    known_before = before.graph.graph.get("assumed_defaults", {})
+    known_after = after.graph.graph.get("assumed_defaults", {})
+
+    def settle(result: AnalysisResult) -> AnalysisResult:
+        return replace(result, diagnostics=[
+            replace(d, blocks_analysis=False)
+            if d.code == VARIABLE_DEFAULT
+            and known_before.get((d.resource, d.attribute)) == known_after.get((d.resource, d.attribute)) else d
+            for d in result.diagnostics
+        ])
+
+    return settle(before), settle(after)
+
+
 def _sensitive_buckets(result: AnalysisResult) -> set[str]:
     return {
         n for n in result.graph.nodes
@@ -144,6 +165,9 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     before_edges, after_edges = _edges(before), _edges(after)
     diff.new_edges = [after_edges[k] for k in sorted(set(after_edges) - set(before_edges))]
     diff.removed_edges = [before_edges[k] for k in sorted(set(before_edges) - set(after_edges))]
+
+    if not diff.new_nodes and not diff.new_edges:
+        diff.before, diff.after = _settle_unchanged_defaults(before, after)
 
     before_exposed, after_exposed = set(before.exposed_resources), set(after.exposed_resources)
     diff.newly_exposed = sorted(after_exposed - before_exposed)

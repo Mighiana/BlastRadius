@@ -162,8 +162,10 @@ details>code{display:block;padding-top:12px}
 .workspace-usage a{display:flex;align-items:center;gap:6px;color:var(--brand);min-height:44px}
 .workspace-create{margin:10px 0 24px;border:0}
 .workspace-create summary{font-size:0.875rem;color:var(--muted)}
-.inline-form{display:flex;align-items:end;gap:12px;max-width:560px;padding-top:16px}
-.inline-form label{flex:1}
+.inline-form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;max-width:560px;padding-top:16px}
+.inline-form label{flex:1 1 200px;min-width:0}
+.inline-form label>:is(input,select){width:100%;min-width:0}
+.inline-form p{flex:1 0 100%;margin:0}
 .workspace-layout{display:grid;grid-template-columns:250px minmax(0,1fr);gap:22px;align-items:start}
 .project-sidebar{padding:20px}
 .project-sidebar>p{font-size:0.875rem}
@@ -311,6 +313,7 @@ progress::-webkit-progress-bar{background:var(--raised);border-radius:5px}progre
   .history-open{align-items:flex-start;flex-direction:column;gap:10px}
   .history-list article>.icon-button{align-self:flex-start}
   .inline-form{flex-direction:column;align-items:stretch}
+  .inline-form :is(label,p){flex:none}
   .pricing-grid{grid-template-columns:1fr;gap:20px}
   .price-card{padding:28px}.price-card h2{min-height:80px}.price-card>p{min-height:unset}
   .billing-summary .panel-heading{flex-direction:column;align-items:flex-start}
@@ -571,6 +574,7 @@ details[open]>summary:not(.evidence-item>summary)::after{transform:rotate(225deg
 .workspace-usage progress{margin:6px 0}.workspace-usage small{color:var(--muted)}.workspace-usage small::first-letter{text-transform:uppercase}.workspace-usage small{display:block}
 .workspace-create{margin:8px 0 0;padding-bottom:0}
 .workspace-create .inline-form{flex-direction:column;align-items:stretch}
+.workspace-create .inline-form :is(label,p){flex:none}
 .form-hint{display:flex;align-items:center;gap:0 14px;flex-wrap:wrap;font-size:1rem!important;margin:0 0 18px!important}
 .upload{padding:22px;border-color:var(--line-strong);background:var(--sunken);font-size:1rem}
 .upload:hover{border-color:var(--brand);background:var(--brand-soft)}

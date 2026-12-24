@@ -6,8 +6,9 @@
 Terraform. Directory parsing is nonrecursive, matching a single Terraform root.
 Terraform `.tf.json` inputs are not evaluated; their presence in a source root
 is diagnosed. HCL quotations, heredocs and literal resource references retain
-the original parser normalization contract. Literal `jsonencode` policy
-documents are normalized (see below). Variables, locals, unsupported
+the original parser normalization contract. Literal variable defaults are used
+as described under Variable defaults. Literal `jsonencode` policy
+documents are normalized (see below). Other variables, locals, unsupported
 functions, `dynamic`, `count`, `for_each` and unexpanded module calls are
 diagnosed when relevant rather than silently establishing safety.
 
@@ -58,6 +59,7 @@ selected arbitrarily; unresolved relationship members remain diagnostic.
 | Resource | Modeled input |
 |---|---|
 | `aws_security_group` | Inline ingress with known protocol, ports and public CIDRs |
+| `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | Merged into their root security group when the group, ports and ranges are known |
 | `aws_instance` | Security group attachments, instance profile |
 | `aws_iam_instance_profile` | Role reference |
 | `aws_iam_role` | Role node |
@@ -87,7 +89,7 @@ ports are judged separately.
 
 These settings are named when a change introduces them, even without a complete
 attack path. They are single-resource checks (`blastradius/security/exposures.py`),
-not graph nodes, so the resource types stay listed as outside path coverage.
+not graph nodes, so most of these resource types stay listed as outside path coverage.
 
 | Finding | Detected from | Result by default |
 |---|---|---|
@@ -110,6 +112,15 @@ Standalone rules linked to a root security group also join its graph edges, so
 they can complete an attack path. With plan JSON these checks also cover
 resources inside modules and `count`/`for_each`. Values from variables or module
 inputs are resolved only in plan JSON, not in source files.
+
+### Variable defaults
+
+`var.name` is replaced by the literal default from the uploaded files when it stands
+alone or inside a plain string or heredoc. It is not replaced in `count`, `for_each`,
+functions or operators. A dangerous default is judged like a written value, so it can
+BLOCK. A default is still an assumption (`VARIABLE_DEFAULT_ASSUMED`), because a
+`.tfvars` file or `-var` flag can override it. It therefore needs review, unless the
+resource and the default are the same on both sides and the change adds no node or link.
 
 ### Removed sensitive tags
 

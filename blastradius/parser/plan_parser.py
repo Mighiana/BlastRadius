@@ -32,7 +32,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.coverage import DATABASE_TYPES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source
+from blastradius.parser.coverage import DATABASE_TYPES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source
+from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
 )
@@ -149,6 +150,10 @@ def _has_unknown(value: object) -> bool:
     return value is True
 
 
+def _unknown_attributes(resource_type: str) -> tuple[str, ...]:
+    return SECURITY_ATTRIBUTES.get(resource_type) or RULE_ATTRIBUTES.get(resource_type, ())
+
+
 def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
     findings = []
     masks = []
@@ -160,11 +165,11 @@ def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
         masks.append((entry.get("address", ""), entry.get("type", ""), entry.get("values")))
     for address, resource_type, mask in masks:
         if mask is True:
-            mask = dict.fromkeys(SECURITY_ATTRIBUTES.get(resource_type, ()), True)
+            mask = dict.fromkeys(_unknown_attributes(resource_type), True)
         if not isinstance(mask, dict):
             continue
         for attribute, value in mask.items():
-            if attribute in SECURITY_ATTRIBUTES.get(resource_type, ()) and _has_unknown(value):
+            if attribute in _unknown_attributes(resource_type) and _has_unknown(value):
                 findings.append(Diagnostic("UNKNOWN_PLAN_VALUE", "Plan contains an unknown security-relevant value.",
                                            resource=address, attribute=attribute, source_file=source))
     return findings
@@ -398,7 +403,11 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             diagnostics.append(Diagnostic("INVALID_RESOURCE", "Plan resource type is absent.", source_file=source))
             continue
         if resource_type not in SUPPORTED_TYPES:
-            if resource_type and resource_type not in unsupported:
+            if resource_type in RULE_TYPES:
+                rule_address = str(entry.get("address") or "")
+                if rule_address != f"{resource_type}.{entry.get('name', '')}":
+                    unsupported.append(f"{rule_address} (module/indexed address not modeled)")
+            elif resource_type not in unsupported:
                 unsupported.append(resource_type)
             _keep_for_exposure_checks(entry, source, exposure_resources)
             continue
