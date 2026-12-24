@@ -1198,6 +1198,27 @@ def test_rate_limits_separate_demo_auth_and_general(settings, demo_results, monk
         assert client.get("/health/live").status_code == 429
 
 
+def test_page_files_do_not_use_up_the_request_limit(settings, demo_results, monkeypatch, tmp_path):
+    monkeypatch.setattr("blastradius.server.app.build_demos", lambda _: demo_results)
+    site = tmp_path / "site"
+    (site / "assets").mkdir(parents=True)
+    (site / "index.html").write_text("<title>x</title>", "utf-8")
+    (site / "assets" / "index-DqeiBatm.js").write_text("1", "utf-8")
+    (site / "assets" / "plain.js").write_text("1", "utf-8")
+    with TestClient(create_app(replace(settings, rate_limit=2, static_dir=site))) as client:
+        for _ in range(8):   # four page loads
+            assert client.get("/pricing").status_code == 200
+            assert client.get("/assets/index-DqeiBatm.js").status_code == 200
+        assert [client.get("/health/live").status_code for _ in range(3)] == [200, 200, 429]
+        assert client.get("/api/me").status_code == 429
+        # Browsers may keep a file whose name changes with its content, and nothing else.
+        kept = client.get("/assets/index-DqeiBatm.js").headers["cache-control"]
+        assert kept == "public, max-age=31536000, immutable"
+        for path in ("/assets/index-AAAAAAAA.js", "/assets/plain.js"):
+            assert client.get(path).headers["cache-control"] == "no-store", path
+        assert [client.get("/pricing").status_code for _ in range(2)] == [200, 429]   # still limited
+
+
 def test_quota_capacity_and_deleted_running_jobs(client, app, monkeypatch):
     me = login(client)
     proj = project(client, me)
