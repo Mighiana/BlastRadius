@@ -20,7 +20,7 @@ _RESOURCE = re.compile(r"(?<![\w.\-/])([a-z][a-z0-9]*_[a-z0-9_]+)\s*\.\s*([A-Za-
 # Values that come from outside the Terraform files: other files and the selected workspace.
 _OUTSIDE = re.compile(r"(?<![\w.])(?:file\w*|templatefile)\s*\(|(?<![\w.-])terraform\s*\.\s*workspace")
 _EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
-_REGISTRY = re.compile(r"(?:[a-z0-9.-]+/)?[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[a-z0-9]+")
+_REGISTRY = re.compile(r"(?:[a-z0-9.-]+/)?[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[a-z0-9]+(?://[A-Za-z0-9_./-]+)?")
 _COMMIT_REF = re.compile(r"[?&]ref=[0-9a-f]{40}(?:&|$)")
 
 

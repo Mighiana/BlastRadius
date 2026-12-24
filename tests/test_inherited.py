@@ -124,6 +124,8 @@ def test_an_unreadable_policy_is_never_inherited(tmp_path):
 
 @pytest.mark.parametrize("source, version, pinned", [
     ("terraform-aws-modules/vpc/aws", '  version = "5.1.0"\n', True),
+    ("terraform-aws-modules/iam/aws//modules/iam-user", '  version = "5.1.0"\n', True),
+    ("terraform-aws-modules/iam/aws//modules/iam-user", "", False),
     ("terraform-aws-modules/vpc/aws", "", False),
     ("terraform-aws-modules/vpc/aws", '  version = "~> 5.1"\n', False),
     ("terraform-aws-modules/vpc/aws", '  version = ">= 5.1.0"\n', False),
@@ -134,7 +136,7 @@ def test_an_unreadable_policy_is_never_inherited(tmp_path):
     ("github.com/hashicorp/example", "", False),
     ("./modules/vpc", "", False),
     ("../shared/vpc", "", False),
-], ids=["exact", "none", "range", "minimum", "commit", "tag", "branch", "no-ref", "github", "local", "parent"])
+], ids=["exact", "submodule", "submodule-none", "none", "range", "minimum", "commit", "tag", "branch", "no-ref", "github", "local", "parent"])
 def test_module_sources(tmp_path, source, version, pinned):
     call = MODULE % (source, version)
     expected = Decision.SAFE if pinned else Decision.REVIEW
