@@ -9,6 +9,7 @@ about HCL again.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any, Iterable, List, Union
@@ -27,6 +28,7 @@ from blastradius.parser.values import (
     as_list as as_list, parse_policy_document as parse_policy_document,
     policy_statements as policy_statements, references as references,
 )
+from blastradius.parser.variable_files import ANY_VARIABLE, variable_file_values
 from blastradius.parser.variables import apply_defaults, variable_defaults
 
 # Resource types the MVP understands. Anything else is ignored rather than
@@ -149,14 +151,14 @@ def parse_directory(path: PathLike) -> ParsedConfig:
     files = sorted(directory.glob("*.tf"))
     if not files:
         raise FileNotFoundError(f"No .tf files found in {directory}")
-    config = _parse_files(files, source_dir=str(directory))
+    config = _parse_files(files, source_dir=str(directory), variable_files=directory)
     if next(directory.glob("*.tf.json"), None) is not None:
         config.diagnostics.append(Diagnostic("UNSUPPORTED_HCL_JSON",
             "Terraform .tf.json files are not modeled; supply a full Terraform plan JSON."))
     return config
 
 
-def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
+def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | None = None) -> ParsedConfig:
     resources: List[TerraformResource] = []
     exposure_resources: List[TerraformResource] = []
     unsupported = set()
@@ -218,6 +220,14 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
                         type="data.aws_iam_policy_document", name=_unquote(raw_name),
                         attributes=_normalize(filled), source_file=file_path.name,
                     ))
+    if variable_files is not None and assumed:
+        overrides = variable_file_values(variable_files, defaults)
+        # What may override a default is part of the assumption: changing it is a change.
+        for names in assumed.values():
+            for name in names:
+                found = {**overrides.get(name, {}), **overrides.get(ANY_VARIABLE, {})}
+                if found:
+                    names[name] += f" set by {json.dumps(found, sort_keys=True)}"
     # Deterministic ordering keeps graphs and screenshots stable across runs.
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=source_dir,
