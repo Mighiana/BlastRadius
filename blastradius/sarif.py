@@ -139,6 +139,7 @@ def build_sarif(diff, decision=None):
             "invocations": [{"executionSuccessful": True}],
             "properties": {"decision": decision.decision.value,
                            "analysisComplete": diff.complete,
+                           "changeAnalysisComplete": diff.change_complete,
                            "pathsTruncated": diff.before.paths_truncated or diff.after.paths_truncated,
                            "unsupportedResourceTypes": diff.after.graph.graph.get("unsupported", [])},
         }],

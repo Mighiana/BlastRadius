@@ -1,6 +1,7 @@
 {
   "decision": "REVIEW REQUIRED",
   "analysis_complete": false,
+  "change_analysis_complete": false,
   "analysis": {
     "before": {
       "complete": true,
@@ -22,7 +23,8 @@
       "resource": "",
       "attribute": "",
       "source_file": "main.tf",
-      "blocks_analysis": true
+      "blocks_analysis": true,
+      "inherited": false
     }
   ],
   "edge_evidence": [],

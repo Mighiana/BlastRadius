@@ -99,7 +99,8 @@
             "resource": "",
             "attribute": "",
             "source_file": "main.tf",
-            "blocks_analysis": true
+            "blocks_analysis": true,
+            "inherited": false
           },
           "locations": [
             {
@@ -120,6 +121,7 @@
       "properties": {
         "decision": "REVIEW REQUIRED",
         "analysisComplete": false,
+        "changeAnalysisComplete": false,
         "pathsTruncated": false,
         "unsupportedResourceTypes": []
       }

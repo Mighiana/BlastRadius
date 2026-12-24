@@ -10,7 +10,8 @@ organization default. The API rejects unknown fields and unsupported rules:
   "gate": {
     "block_new_critical_paths": true,
     "block_new_sensitive_exposure": true,
-    "block_public_admin_ports": true
+    "block_public_admin_ports": true,
+    "strict_coverage": false
   },
   "allowed": {"public_https": true},
   "thresholds": {"minimum_security_score": null},

@@ -1,6 +1,7 @@
 {
   "decision": "SAFE TO MERGE",
   "analysis_complete": true,
+  "change_analysis_complete": true,
   "analysis": {
     "before": {
       "complete": true,

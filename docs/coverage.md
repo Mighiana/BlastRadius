@@ -285,6 +285,66 @@ policy needs review on every change, also one that leaves it alone.
 `policy` attribute on any inert type gives `UNSUPPORTED_CONTROL` and requires
 review.
 
+### Unchanged parts outside coverage (inherited)
+
+In HCL input (two folders or two Git revisions), a coverage gap that exists on both
+sides and that the change did not touch is marked `inherited`. When every blocking
+gap is inherited, a change with no finding gives
+
+> SAFE for this change. Some existing, unchanged parts were not analyzed.
+
+and the inherited gaps are listed. `analysis_complete` stays `false`;
+`change_analysis_complete` is `true`. Plan JSON input never inherits a gap.
+
+This applies only when the whole change is neutral:
+
+| Rule | Detail |
+|---|---|
+| Something changed | two identical inputs keep REVIEW for every gap |
+| No address is defined twice and there is no override file | `override.tf`, `*_override.tf` |
+| No block is added, removed or renamed | resources, data sources, modules, locals, variables, providers, outputs, `moved`, `terraform` |
+| Only resources change, and only in `tags` / `tags_all` or `description` | `description` only on `aws_iam_role`, `aws_kms_key`, `aws_lambda_function`; a security group description forces replacement and is not neutral |
+| New and old values are literals | a reference or function call in a changed value gives REVIEW |
+| Changed tag keys have no meaning to the tool or to AWS services | not the sensitive markers (`Sensitive`, `Sensitivity`, `DataClass…`); only letters, digits, space, `_`, `-` (so not `aws:…` or `kubernetes.io/…`) |
+| Nothing else in the input reads tags | any mention of tags outside a resource's own `tags`/`tags_all` (a policy condition such as `aws:ResourceTag` or `aws:PrincipalTag`, a data source filter, an expression) gives REVIEW |
+
+A gap is then inherited only if the block it belongs to, and everything that block
+refers to (resources, data sources, locals, modules, `depends_on`), is identical on
+both sides. It is **not** inherited when that chain:
+
+* contains a variable (values can come from `.tfvars` or `-var`, which are not read);
+* reads `file()`, `templatefile()` or `terraform.workspace`;
+* uses `path.module`, `path.root` or `path.cwd`;
+* contains a data source of the `local`, `external`, `archive`, `template`, `http`, `null` or
+  `terraform` providers, which read files, run programs or fetch URLs;
+* contains a `provisioner` or `connection` block, a file attribute (for example `source`,
+  `filename`, `source_dir`, `output_path`) that holds anything other than a reference to a
+  managed resource, an ARN or an IAM-style path, or a literal that ends in a file extension
+  such as `.json` or `.zip`, or any string that starts with `./`, `../` or `~/`, under any
+  attribute name and also in a local. A file name held in a local, a variable or a module output counts;
+* contains a reference the reader cannot follow (it is treated as referring to everything);
+* contains a module call that is not pinned.
+
+| Module source | Inherited? |
+|---|---|
+| Registry with an exact version (`version = "5.1.0"`) | yes |
+| Git with a full 40-character commit (`?ref=<sha>`) | yes |
+| Registry with no version or a range (`~> 5.1`, `>= 5.1.0`) | no |
+| Git with a tag, a branch or no ref | no |
+| Local path (`./modules/x`) | no: module contents are not compared in this version |
+
+With `--repo`, nothing is inherited when any file under the Terraform folder other than its
+own `.tf` files differs between the two commits (a policy document, a `.tfvars` file, an
+archive, a file in a subfolder). With `--before`/`--after` folders and in the hosted service
+only `.tf` files are read, so the rules above are the only protection there.
+
+Only `UNSUPPORTED_RESOURCE` and `UNEXPANDED_MODULE` can be inherited. Every other
+diagnostic, such as an IAM policy or trust policy that could not be read, and a
+truncated path search, keeps REVIEW.
+
+Not covered: a tag read by a policy, controller or automation that is not in the
+analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.
+
 ### Inert (non-blocking) types
 
 These resource types have no edge in the reachability model and remain listed
@@ -396,6 +456,7 @@ CLI JSON adds:
 ```json
 {
   "analysis_complete": false,
+  "change_analysis_complete": false,
   "analysis": {
     "before": {"complete": true, "paths_truncated": false, "path_work": 0},
     "after": {"complete": false, "paths_truncated": false, "path_work": 0}
@@ -408,7 +469,8 @@ CLI JSON adds:
     "resource": "aws_security_group.web",
     "attribute": "ingress",
     "source_file": "plan.json",
-    "blocks_analysis": true
+    "blocks_analysis": true,
+    "inherited": false
   }],
   "edge_evidence": []
 }
@@ -420,7 +482,7 @@ legacy evidence and new properties. Existing keys, including the legacy
 SARIF stdout remain one parseable document on successful analysis.
 
 SARIF rule BR005 reports each new direct exposure. SARIF adds rule BR004, one result per phase/diagnostic, structured diagnostic
-properties, `runs[0].properties.analysisComplete`, and `pathsTruncated`.
+properties, `runs[0].properties.analysisComplete`, `changeAnalysisComplete`, and `pathsTruncated`.
 Attack-path results include `properties.edgeEvidence`. Physical locations are
 relative file paths; logical locations preserve resource addresses.
 

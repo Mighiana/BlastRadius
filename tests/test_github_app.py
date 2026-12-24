@@ -1650,6 +1650,28 @@ def test_publisher_requires_literal_complete_before_safe_check(harness, complete
     assert (title, conclusion) == ("REVIEW REQUIRED", "failure")
 
 
+@pytest.mark.parametrize("diagnostics, expected", [
+    ([{"code": "UNSUPPORTED_RESOURCE", "blocks_analysis": True, "inherited": True}], ("SAFE TO MERGE", "success")),
+    ([{"code": "UNSUPPORTED_RESOURCE", "blocks_analysis": True, "inherited": False}], ("REVIEW REQUIRED", "failure")),
+    ([{"code": "UNSUPPORTED_RESOURCE", "blocks_analysis": True, "inherited": True},
+      {"code": "UNEXPANDED_MODULE", "blocks_analysis": True}], ("REVIEW REQUIRED", "failure")),
+    ([], ("REVIEW REQUIRED", "failure")),
+], ids=["inherited", "not-inherited", "mixed", "no-gap-named"])
+def test_publisher_accepts_safe_for_the_change_only_with_inherited_gaps(harness, diagnostics, expected):
+    app, _, _, _, _ = harness
+    send(harness)
+    drain(app)
+    run = run_record(app)
+    with app.state.db.session(write=True) as session:
+        job = session.get(Analysis, run.analysis_id)
+        job.decision = "SAFE TO MERGE"
+        session.execute(update(Analysis).where(Analysis.id == job.id).values(result={
+            **job.result, "analysis_complete": False, "change_analysis_complete": True, "diagnostics": diagnostics}))
+    title, conclusion, text, _ = summary(app.state.db, run, app.state.settings)
+    assert (title, conclusion) == expected
+    assert ("Some existing, unchanged parts were not analyzed." in text) is (conclusion == "success")
+
+
 def test_expired_run_with_deleted_analysis_cannot_publish(harness):
     app, _, provider, _, _ = harness
     send(harness)

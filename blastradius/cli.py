@@ -129,6 +129,7 @@ def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
     return {
         "decision": decision.decision.value,
         "analysis_complete": diff.complete,
+        "change_analysis_complete": diff.change_complete,
         "analysis": {
             phase: {"complete": result.complete, "paths_truncated": result.paths_truncated,
                     "path_work": result.path_work}
@@ -288,7 +289,9 @@ def _run_analysis(args, out):
             print(f"error: invalid analysis input ({reason})", file=out)
             return EXIT_USAGE
 
-        return _report(args, compare(before, after), before_dir, after_dir, out)
+        # In Git mode a changed file beside the Terraform files means no gap counts as untouched.
+        inherit = not (git_mode and comparison.other_files_changed)
+        return _report(args, compare(before, after, inherit=inherit), before_dir, after_dir, out)
 
 
 def _report(

@@ -34,7 +34,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
   const [error, setError] = useState<Error | null>(null);
   const [exporting, setExporting] = useState(false);
   const sarifAvailable = !!report.reports.sarif;
-  if (report.analysis_complete === false && report.decision === 'SAFE TO MERGE') {
+  if (report.analysis_complete === false && report.change_analysis_complete !== true && report.decision === 'SAFE TO MERGE') {
     return <ErrorNotice error={new Error('The analysis result is inconsistent. Submit a new analysis.')} />;
   }
   async function exportAs(format: 'json' | 'markdown' | 'sarif') {
@@ -134,8 +134,10 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
       {report.analysis_complete === false && <div className="why-review">
         <p className="muted">{report.decision === 'BLOCK CHANGE'
           ? 'The change is blocked, and the model also could not fully evaluate it — more paths may exist. Counts are lower bounds.'
-          : 'The decision is REVIEW REQUIRED because the model could not fully evaluate this change. Counts are lower bounds.'}</p>
-        <h3>{report.decision === 'BLOCK CHANGE' ? 'Coverage gaps in this analysis' : 'Why this needs review'}</h3>
+          : report.decision === 'SAFE TO MERGE'
+            ? 'SAFE for this change. Some existing, unchanged parts were not analyzed. Counts are lower bounds.'
+            : 'The decision is REVIEW REQUIRED because the model could not fully evaluate this change. Counts are lower bounds.'}</p>
+        <h3>{report.decision === 'BLOCK CHANGE' ? 'Coverage gaps in this analysis' : report.decision === 'SAFE TO MERGE' ? 'Unchanged parts that were not analyzed' : 'Why this needs review'}</h3>
         <ul>
           {diagnosticGroups.flatMap(([code, diagnostics]) => code === 'UNSUPPORTED_RESOURCE'
             ? unsupportedSummaries(diagnostics).map(([summary, help]) => <li key={`${code}-${summary}`}>

@@ -70,6 +70,8 @@ class Diagnostic:
     attribute: str = ""
     source_file: str = ""
     blocks_analysis: bool = True
+    # The same gap exists on both sides and the change did not touch it (set when two sides are compared).
+    inherited: bool = False
 
 
 @dataclass
@@ -119,6 +121,8 @@ class ParsedConfig:
     # Raw text of every variable, local, data block and resource by name, for
     # comparing two versions of one expression. None when the input has no source (plans).
     definitions: Optional[dict[str, str]] = None
+    # {address: parser.blocks.Block} for every block of an HCL input. None for plans.
+    blocks: Optional[dict[str, Any]] = None
 
     @property
     def managed(self) -> dict[str, str]:

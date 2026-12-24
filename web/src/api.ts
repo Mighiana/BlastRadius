@@ -25,6 +25,7 @@ const snapshot = z.object({
 export const reportSchema = z.object({
   schema_version: z.literal(1), decision: z.string(), passed: z.boolean(),
   analysis_complete: z.boolean().optional(),
+  change_analysis_complete: z.boolean().optional(),
   nothing_to_analyze: z.boolean().optional(),
   new_findings: z.array(z.object({ kind: z.string(), severity: z.string(), resource: z.string(), title: z.string() })).optional(),
   new_public_ingress: z.array(z.object({ group: z.string(), outcome: z.string(), summary: z.string() })).optional(),
@@ -94,7 +95,7 @@ export const projectSchema = z.object({
 });
 export const policySchema = z.object({
   version: z.literal(1),
-  gate: z.object({ block_new_critical_paths: z.boolean(), block_new_sensitive_exposure: z.boolean(), block_public_admin_ports: z.boolean() }),
+  gate: z.object({ block_new_critical_paths: z.boolean(), block_new_sensitive_exposure: z.boolean(), block_public_admin_ports: z.boolean(), strict_coverage: z.boolean().optional() }),
   allowed: z.object({ public_https: z.boolean() }),
   thresholds: z.object({ minimum_security_score: z.number().int().min(0).max(100).nullable() }),
   trust: z.object({
