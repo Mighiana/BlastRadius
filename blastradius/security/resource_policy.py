@@ -519,6 +519,14 @@ KMS_ACTIONS = tuple("kms:" + name for name in (
     "ScheduleKeyDeletion", "DisableKey"))
 SNS_ACTIONS = tuple("sns:" + name for name in (
     "Subscribe", "Publish", "AddPermission", "SetTopicAttributes", "DeleteTopic"))
+
+
+def has_relevant_action(service: str, actions: Iterable[str]) -> bool:
+    """Whether any of the action patterns covers an action on the service's list."""
+    relevant = KMS_ACTIONS if service == "kms" else SNS_ACTIONS
+    return any(a == "*" or aws_pattern_matches(r.lower(), a.lower()) for a in actions for r in relevant)
+
+
 # owner type -> (short name, separate policy type, attribute that names the owner, relevant actions)
 POLICY_OWNERS = {
     "aws_kms_key": ("kms", "aws_kms_key_policy", "key_id", KMS_ACTIONS),

@@ -232,10 +232,15 @@ give findings only; there are no key or topic nodes in the graph.
 |---|---|---|
 | anyone, for a relevant action | `public_kms_policy`, critical, BLOCK | `public_sns_policy`, high, REVIEW |
 | anyone, only for other actions (for example `kms:DescribeKey`) | `open_kms_policy`, medium, REVIEW | `open_sns_policy`, medium, REVIEW |
-| another account | `external_kms_policy`, high, REVIEW | `external_sns_policy`, high, REVIEW |
-| anyone who meets a recognized condition | `restricted_kms_policy`, medium, REVIEW | `restricted_sns_policy`, medium, REVIEW |
+| another account, for any action | `external_kms_policy`, high, REVIEW | `external_sns_policy`, high, REVIEW |
+| anyone who meets a recognized condition, for any action | `restricted_kms_policy`, medium, REVIEW | `restricted_sns_policy`, medium, REVIEW |
 | cannot be decided | `RESOURCE_POLICY_UNRESOLVED`, REVIEW | same |
 | your own account or an AWS service | nothing | nothing |
+
+The action list below only decides between BLOCK and REVIEW when the policy
+lets in anyone. Another account or a conditioned audience needs review for
+every action, including ones AWS adds later (`kms:Sign`, `kms:Encrypt`,
+`sns:RemovePermission`).
 
 Relevant KMS actions: `Decrypt`, `ReEncrypt*`, `GenerateDataKey*`,
 `CreateGrant`, `PutKeyPolicy`, `ScheduleKeyDeletion`, `DisableKey`, `kms:*`.
