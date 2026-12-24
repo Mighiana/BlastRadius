@@ -409,14 +409,13 @@ def role_trusts(config: ParsedConfig) -> list[RoleTrust]:
     resources = _all(config)
     local = frozenset(r.address for r in resources if r.type in ("aws_iam_role", "aws_iam_user"))
     results = []
-    everyone = local
     for role in resources:
         if role.type != "aws_iam_role":
             continue
         # A role on another provider may live in another account: nothing is known to be its own.
         aliased = _aliased(role)
         local = frozenset(r.address for r in resources if r.type in ("aws_iam_role", "aws_iam_user")
-                          and _provider(r) == _provider(role)) if aliased else everyone
+                          and _provider(r) == _provider(role))
         if "assume_role_policy" not in role.attributes:
             continue  # Terraform requires it; a plan marks an unknown one, which the plan reader reports
         if role.get("assume_role_policy") is None:

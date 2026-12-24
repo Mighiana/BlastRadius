@@ -329,6 +329,9 @@ def test_a_role_on_another_provider_has_no_known_own_account(tmp_path):
     same = other.replace('name = "other"', 'name = "other"\n  provider = aws.other')
     assert _codes(_result(tmp_path, same, "same")) == []
     assert _codes(_result(tmp_path, other.replace("aws.other", "aws"), "default")) == []
+    reverse = role_block(encoded("{ AWS = aws_iam_role.other.arn }")) + role_block(EC2, "other").replace(
+        'name = "other"', 'name = "other"\n  provider = aws.other')
+    assert _codes(_result(tmp_path, reverse, "reverse")) == ["TRUST_POLICY_UNRESOLVED"]
 
 
 # --- findings, gate and graph -----------------------------------------------
@@ -411,6 +414,12 @@ def test_review_cases_3_to_7_a_changed_party_is_a_new_finding(tmp_path, before, 
 def test_the_github_owner_and_repository_are_in_the_title(tmp_path):
     result = _result(tmp_path, role_block(_github("repo:attacker/x:*")))
     assert "repo:attacker/x:*" in result.graph.graph["exposures"][0].title
+
+
+def test_condition_values_are_shown_as_plain_text(tmp_path):
+    result = _result(tmp_path, role_block(_github("repo:mine/x:[click](http://evil.example)<b>@team")))
+    title = result.graph.graph["exposures"][0].title
+    assert not set("[]()<>@`|#_\\") & set(title.split("condition", 1)[1][2:-1])
 
 
 def test_review_case_8_trusting_one_principal_does_not_accept_the_others(tmp_path):
