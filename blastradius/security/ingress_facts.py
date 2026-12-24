@@ -153,16 +153,23 @@ def _opened(rules: list[_Rule], family: str, protocol: str, port: int) -> Interv
 
 
 def new_public_ingress(before: Mapping[str, object], after: Iterable[PublicIngressFact],
-                       renamed: Mapping[str, str] | None = None) -> list[NewPublicIngress]:
+                       renamed: Mapping[str, str] | None = None,
+                       unreaching: Iterable[str] = ()) -> list[NewPublicIngress]:
     """Facts that let in public addresses the `before` groups did not, compared port by port.
 
-    `renamed` maps an old group address to its new one (`moved` blocks).
+    `renamed` maps an old group address to its new one (`moved` blocks). `unreaching`
+    names the `before` groups that could not reach sensitive data: when such a group
+    can reach it now, every address of its facts is new for that data.
     """
+    apart = set(unreaching)
     was = {new: old for old, new in (renamed or {}).items()}
     parsed: dict[str, list[_Rule]] = {}
     found = []
     for fact in after:
         old = was.get(fact.group, fact.group)
+        if fact.reaches_sensitive and old in apart:
+            found.append(NewPublicIngress(fact, fact.intervals))
+            continue
         if old not in parsed:
             parsed[old] = _rules(old, before.get(old))  # all of them: a rule left out would look new
         rules = _covering(parsed[old], fact.protocol)

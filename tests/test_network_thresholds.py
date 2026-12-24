@@ -356,3 +356,31 @@ def test_a_group_that_drops_under_the_work_limit_is_compared_with_all_its_earlie
     rules = [rule(port, port, "8.8.8.0/24") for port in range(100, 105)]
     diff = _diff(tmp_path, group(*rules), group(*rules[2:]))
     assert diff.new_ingress_facts == []
+
+
+PROFILE = "  iam_instance_profile   = aws_iam_instance_profile.app.name\n"
+OPEN_WEB = SAFE.replace("  ingress {\n", "  ingress {\n    from_port   = 8443\n    to_port     = 8443\n"
+                        '    protocol    = "tcp"\n    cidr_blocks = ["RANGE"]\n  }\n\n  ingress {\n', 1)
+assert PROFILE in SAFE and OPEN_WEB != SAFE
+
+
+@pytest.mark.parametrize("cidr, expected", [
+    ("8.0.0.0/9", Decision.REVIEW), ("8.8.8.0/24", Decision.SAFE), ("0.0.0.0/0", Decision.BLOCK),
+], ids=["over-review-limit", "small", "everyone"])
+def test_an_open_group_that_starts_to_reach_sensitive_data_is_new(tmp_path, cidr, expected):
+    after = OPEN_WEB.replace("RANGE", cidr)
+    diff = _diff(tmp_path, after.replace(PROFILE, ""), after)
+    assert all(i.fact.reaches_sensitive and i.addresses == i.fact.addresses for i in diff.new_ingress_facts)
+    assert 8443 in {i.fact.to_port for i in diff.new_ingress_facts}
+    assert decide(diff).decision is expected
+    same = _diff(tmp_path, after, after.replace("10.0.0.0/16", "10.1.0.0/16"))
+    assert same.new_ingress_facts == [] and decide(same).decision is Decision.SAFE
+
+
+def test_an_open_group_attached_to_a_server_that_already_reaches_the_data_is_new(tmp_path):
+    spare = group(rule(8443, 8443, "8.0.0.0/9"), name="spare")
+    attached = SAFE.replace("[aws_security_group.web.id]", "[aws_security_group.web.id, aws_security_group.spare.id]")
+    assert attached != SAFE
+    diff = _diff(tmp_path, SAFE + spare, attached + spare)
+    assert [i.fact.group for i in diff.new_ingress_facts] == ["aws_security_group.spare"]
+    assert decide(diff).decision is Decision.REVIEW

@@ -98,6 +98,12 @@ count.
 | at or above the review limit, and the group reaches sensitive data | REVIEW |
 | below the review limit, or another port on a group that reaches nothing sensitive | a note, no effect |
 
+A range is new when the earlier version of the group did not allow it. All of a
+group's public ranges are also new when the group reaches sensitive data after
+the change and did not before, for example when its server gets an instance
+profile or the group is attached to another server. An ICMP rule counts for the
+whole protocol, whatever its type and code.
+
 With the defaults one new `/24` office range stays SAFE and two adjacent `/24`
 ranges need review. These limits never change the attack graph or the score,
 which still use the fixed `/8` and `/16` limits. JSON output lists the ranges in
