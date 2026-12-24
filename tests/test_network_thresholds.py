@@ -384,3 +384,8 @@ def test_an_open_group_attached_to_a_server_that_already_reaches_the_data_is_new
     diff = _diff(tmp_path, SAFE + spare, attached + spare)
     assert [i.fact.group for i in diff.new_ingress_facts] == ["aws_security_group.spare"]
     assert decide(diff).decision is Decision.REVIEW
+
+
+def test_a_group_with_count_zero_has_no_facts(tmp_path):
+    text = group(rule(443, 443, "0.0.0.0/0")).replace('  name = "g"\n', '  name = "g"\n  count = 0\n')
+    assert not _facts(tmp_path, text) and _facts(tmp_path, group(rule(443, 443, "0.0.0.0/0")))

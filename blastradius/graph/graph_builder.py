@@ -170,7 +170,8 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     every = [*config.resources, *config.exposure_resources]
     graph.graph["ingress_groups"] = {
         g.module_address or g.address: as_list(g.get("ingress"))
-        for g in exposures.with_standalone_ingress([r for r in every if r.type == "aws_security_group"], every)}
+        for g in exposures.with_standalone_ingress([r for r in every if r.type == "aws_security_group"], every)
+        if g.get("count") not in (0, "0")}   # Terraform creates no group for `count = 0`
     graph.graph["trust_sources"] = resource_policy.trust_sources(config)
     graph.graph["exposures"] = exposures.exposure_findings(config)
     graph.graph["public_trust"] = {
