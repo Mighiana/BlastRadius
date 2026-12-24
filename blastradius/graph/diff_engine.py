@@ -6,16 +6,29 @@ change make reachable that was not reachable before?".
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Dict, List, Tuple
 
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of
-from blastradius.parser.coverage import VARIABLE_DEFAULT
-from blastradius.parser.models import AttackPath, GraphEdge, NodeType, Risk
+from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
+from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.security import explain
-from blastradius.security.exposures import MARKER_REMOVED, ExposureFinding, marker_removed_finding, new_findings
+from blastradius.security.exposures import (
+    ALL_REMOVED,
+    MARKER_REMOVED,
+    PROTECTED_REMOVED,
+    ExposureFinding,
+    all_removed_finding,
+    marker_removed_finding,
+    new_findings,
+    protected_removed_finding,
+)
+
+NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
+EMPTY_BASELINE = "EMPTY_BASELINE"
 
 
 class Verdict(str, Enum):
@@ -55,6 +68,14 @@ class GraphDiff:
     @property
     def complete(self) -> bool:
         return self.before.complete and self.after.complete
+
+    @property
+    def nothing_to_analyze(self) -> bool:
+        return any(d.code == NOTHING_TO_ANALYZE for d in self.after.diagnostics)
+
+    @property
+    def all_removed(self) -> bool:
+        return any(f.kind == ALL_REMOVED for f in self.new_findings)
 
     @property
     def new_critical_paths(self) -> List[AttackPath]:
@@ -143,7 +164,7 @@ def _determine_verdict(diff: GraphDiff) -> Verdict:
         return Verdict.REGRESSION
     if not diff.complete:
         return Verdict.INCOMPLETE
-    if any(f.kind == MARKER_REMOVED for f in diff.new_findings):
+    if any(f.kind in (MARKER_REMOVED, ALL_REMOVED, PROTECTED_REMOVED) for f in diff.new_findings):
         return Verdict.REGRESSION
     if diff.no_longer_reachable_sensitive or diff.removed_critical_paths:
         return Verdict.IMPROVED
@@ -154,8 +175,66 @@ def _determine_verdict(diff: GraphDiff) -> Verdict:
     return Verdict.UNCHANGED
 
 
+def _managed(result: AnalysisResult) -> Dict[str, str] | None:
+    return result.graph.graph.get("managed")
+
+
+def _with_diagnostic(result: AnalysisResult, code: str, message: str, blocks: bool) -> AnalysisResult:
+    if any(d.code == code for d in result.diagnostics):
+        return result
+    return replace(result, diagnostics=[*result.diagnostics, Diagnostic(code, message, blocks_analysis=blocks)])
+
+
+def _renames(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
+    """`moved` blocks that really rename: {old address: new address}.
+
+    The old address must be gone, and the target must be new in the change, of the
+    same type, and named by one `moved` block only.
+    """
+    old, new = _managed(before) or {}, _managed(after) or {}
+    moved = after.graph.graph.get("moved", {})
+    targets = Counter(moved.values())
+    return {
+        source: target for source, target in moved.items()
+        if source in old and source not in new and target in new and target not in old
+        and old[source] == new[target] and targets[target] == 1
+    }
+
+
+def _removal_findings(before: AnalysisResult, after: AnalysisResult) -> List[ExposureFinding]:
+    """Resources that left the configuration; an absent resource is not a safe one."""
+    old, new = _managed(before), _managed(after)
+    if not old or new is None:
+        return []
+    if any(d.code == "UNSUPPORTED_HCL_JSON" for d in after.diagnostics):
+        return []  # resources may have moved into a .tf.json file that is not read
+    findings = [all_removed_finding(len(old))] if not new else []
+    renamed = _renames(before, after)
+    sensitive = _sensitive_buckets(before) | set(before.graph.graph.get("sensitive_buckets", ()))
+    for address, resource_type in sorted(old.items()):
+        if address in new or address in renamed:
+            continue
+        if address in sensitive:
+            findings.append(protected_removed_finding(address, "bucket marked sensitive"))
+        elif resource_type in DATABASE_TYPES:
+            findings.append(protected_removed_finding(address, "database"))
+        elif resource_type == "aws_kms_key":
+            findings.append(protected_removed_finding(address, "encryption key"))
+    return findings
+
+
 def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis."""
+    old, new = _managed(before), _managed(after)
+    if old is not None and new is not None and not old:
+        if new:
+            before = _with_diagnostic(
+                before, EMPTY_BASELINE,
+                "The baseline has no managed resources; everything in the change is treated as new.", False)
+        else:
+            after = _with_diagnostic(
+                after, NOTHING_TO_ANALYZE,
+                "Neither side contains a managed resource or module call, so nothing was analyzed.", True)
     diff = GraphDiff(before=before, after=after)
 
     before_nodes, after_nodes = set(before.graph.nodes), set(after.graph.nodes)
@@ -179,9 +258,13 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     diff.no_longer_reachable_sensitive = sorted(before_sensitive - after_sensitive)
 
     # Dropping a bucket's tag must not hide that this same change exposes it.
-    unmarked = sorted((_sensitive_buckets(before) - _sensitive_buckets(after)) & after_nodes)
+    renamed = _renames(before, after)
+    unmarked = sorted(
+        {renamed.get(b, b) for b in _sensitive_buckets(before)} & after_nodes - _sensitive_buckets(after))
+    was = {new: old for old, new in renamed.items()}
     diff.newly_reachable_sensitive = sorted(
-        {*diff.newly_reachable_sensitive, *(b for b in unmarked if b in diff.newly_exposed)}
+        {*diff.newly_reachable_sensitive,
+         *(b for b in unmarked if b in diff.newly_exposed and was.get(b, b) not in before_exposed)}
     )
 
     before_paths = {p.key: p for p in before.attack_paths}
@@ -198,7 +281,8 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     diff.removed_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
 
     diff.new_findings = [
-        *new_findings(before.exposures, after.exposures), *map(marker_removed_finding, unmarked)
+        *new_findings(before.exposures, after.exposures), *map(marker_removed_finding, unmarked),
+        *_removal_findings(before, after),
     ]
 
     diff.verdict = _determine_verdict(diff)
@@ -209,6 +293,11 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     )
     if diff.new_findings:
         diff.summary += " It also introduces: " + "; ".join(f.title for f in diff.new_findings) + "."
+    if diff.nothing_to_analyze:
+        diff.summary = "Neither side contains a managed resource or module call, so nothing was analyzed."
+    elif diff.all_removed:
+        diff.summary = ("Every managed resource was removed, so there is nothing left to analyze. "
+                        "Removed paths are listed, but an empty configuration is not evidence of safety.")
     if not diff.complete:
         diff.summary += " Analysis is incomplete; absent or removed paths do not establish safety."
     return diff

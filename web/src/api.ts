@@ -25,6 +25,8 @@ const snapshot = z.object({
 export const reportSchema = z.object({
   schema_version: z.literal(1), decision: z.string(), passed: z.boolean(),
   analysis_complete: z.boolean().optional(),
+  nothing_to_analyze: z.boolean().optional(),
+  new_findings: z.array(z.object({ kind: z.string(), severity: z.string(), resource: z.string(), title: z.string() })).optional(),
   headline: z.string(), verdict: z.string(), score, before: snapshot, after: snapshot,
   new_attack_paths: z.array(path), removed_attack_paths: z.array(path),
   new_critical_paths: z.array(path), removed_critical_paths: z.array(path),

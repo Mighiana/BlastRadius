@@ -359,10 +359,10 @@ CASES = [
     Case("N5", BASE, ssh("8.8.8.8/32"), "SAFE", True, "ingress_fact", 3, BOTH),
     Case("N6", BASE, ssh("8.8.8.0/24", "8.8.9.0/24"), "REVIEW", True, "ingress_fact", 3, BOTH),
     # --- section 4: empty input and removal --------------------------------
-    Case("E1", BASE, EMPTY, "REVIEW", True, "all_resources_removed", 4, BOTH),
-    Case("E2", EMPTY, EMPTY, "REVIEW", False, "NOTHING_TO_ANALYZE", 4, BOTH),
-    Case("E3", ONLY_VARS, ONLY_VARS, "REVIEW", False, "NOTHING_TO_ANALYZE", 4, BOTH),
-    Case("E4", EMPTY, BASE, "SAFE", True, "note:EMPTY_BASELINE", 4, BOTH),
+    Case("E1", BASE, EMPTY, "REVIEW", True, "all_resources_removed", 4),
+    Case("E2", EMPTY, EMPTY, "REVIEW", False, "NOTHING_TO_ANALYZE", 4),
+    Case("E3", ONLY_VARS, ONLY_VARS, "REVIEW", False, "NOTHING_TO_ANALYZE", 4),
+    Case("E4", EMPTY, BASE, "SAFE", True, "note:EMPTY_BASELINE", 4),
     Case("E5", EMPTY, ssh("0.0.0.0/0"), "BLOCK", True, "new_critical_path", 4),
     Case("E6", Side({**BASE.files, "spare.tf": render([PRIVATE_GROUP])},
                     [*BASE.plan, *plan_entries([PRIVATE_GROUP])]),
@@ -540,6 +540,7 @@ E2E = {  # case id -> text every output must carry
 EXIT = {"SAFE": 0, "REVIEW": 0, "BLOCK": 1}
 WORDS = {"SAFE": "SAFE TO MERGE", "REVIEW": "REVIEW REQUIRED", "BLOCK": "BLOCK CHANGE"}
 BY_ID = {c.id: c for c in CASES}
+E2E_FIXED = {"E1"}
 
 
 def _cli(case: Case, tmp_path: Path, fmt: str, *flags: str) -> tuple[int, str]:
@@ -596,8 +597,8 @@ CHANNELS = {"cli": _e2e_cli, "json": _e2e_json, "sarif": _e2e_sarif, "md": _e2e_
 
 
 @pytest.mark.parametrize("case_id, channel", [
-    pytest.param(case_id, channel, id=f"{case_id}-{channel}",
-                 marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"section {BY_ID[case_id].section}"))
+    pytest.param(case_id, channel, id=f"{case_id}-{channel}", marks=[] if case_id in E2E_FIXED else [
+        pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"section {BY_ID[case_id].section}")])
     for case_id in E2E for channel in CHANNELS
 ])
 def test_e2e(case_id, channel, tmp_path):

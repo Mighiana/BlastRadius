@@ -165,6 +165,8 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
     diagnostics = []
     assumed: dict[tuple[str, str], dict[str, str]] = {}
     documents: list[tuple[Path, dict]] = []
+    inventory: dict[str, str] = {}
+    moved: dict[str, str] = {}
     total_bytes = 0
     resource_count = 0
     for file_count, file_path in enumerate(files, 1):
@@ -188,12 +190,19 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
         if document.get("module"):
             diagnostics.append(Diagnostic("UNEXPANDED_MODULE", "HCL modules are not downloaded or expanded.",
                                           source_file=file_path.name))
+        for block in document.get("module", []):
+            inventory.update({f"module.{_unquote(name)}": "module" for name in block})
+        for block in document.get("moved", []):
+            old, new = _address_literal(block.get("from")), _address_literal(block.get("to"))
+            if old and new:
+                moved[old] = new
         for block in document.get("resource", []):
             for raw_type, bodies in block.items():
                 resource_count += len(bodies)
                 if resource_count > MAX_RESOURCES:
                     raise InputLimitError(f"Input exceeds {MAX_RESOURCES} resources")
                 resource_type = _unquote(raw_type)
+                inventory.update({f"{resource_type}.{_unquote(name)}": resource_type for name in bodies})
                 if resource_type not in SUPPORTED_TYPES:
                     if resource_type not in RULE_TYPES:
                         unsupported.add(resource_type)
@@ -232,6 +241,16 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=source_dir,
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
-                          exposure_resources=exposure_resources, assumed_defaults=assumed)
+                          exposure_resources=exposure_resources, assumed_defaults=assumed,
+                          inventory=inventory, moved=moved)
     config.diagnostics = config_diagnostics(config)
     return config
+
+
+_ADDRESS = re.compile(r"^\$\{([A-Za-z_][\w-]*\.[A-Za-z_][\w-]*)\}$")
+
+
+def _address_literal(value: object) -> str:
+    """A plain `type.name` address from a `moved` block; anything else is ignored."""
+    match = _ADDRESS.match(value) if isinstance(value, str) else None
+    return match.group(1) if match else ""

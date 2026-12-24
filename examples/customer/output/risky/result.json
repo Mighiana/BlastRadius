@@ -71,6 +71,15 @@
   "newly_reachable_sensitive": [
     "aws_s3_bucket.customer_data"
   ],
+  "nothing_to_analyze": false,
+  "new_findings": [
+    {
+      "kind": "public_admin_port",
+      "severity": "HIGH",
+      "resource": "aws_security_group.web",
+      "title": "SSH access is open to the whole internet on aws_security_group.web"
+    }
+  ],
   "reasons": [
     {
       "label": "New critical attack paths",
