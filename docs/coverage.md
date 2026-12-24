@@ -318,9 +318,9 @@ both sides. It is **not** inherited when that chain:
 | Git with a tag, a branch or no ref | no |
 | Local path (`./modules/x`) | no: module contents are not compared in this version |
 
-Diagnostics about the input as a whole are never inherited: `DUPLICATE_ADDRESS`,
-`UNSUPPORTED_HCL_JSON`, `INGRESS_FACT_LIMIT`, `NOTHING_TO_ANALYZE`, any `INVALID_…`
-code, and truncated path search.
+Only `UNSUPPORTED_RESOURCE` and `UNEXPANDED_MODULE` can be inherited. Every other
+diagnostic, such as an IAM policy or trust policy that could not be read, and a
+truncated path search, keeps REVIEW.
 
 Not covered: a tag read by a policy, controller or automation that is not in the
 analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.

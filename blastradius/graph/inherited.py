@@ -22,11 +22,11 @@ TAG_ATTRIBUTES = ("tags", "tags_all")
 # `description` is free text on these types. A security group is not listed: Terraform
 # replaces the group when its description changes.
 DESCRIPTION_TYPES = frozenset({"aws_iam_role", "aws_kms_key", "aws_lambda_function"})
-# Never inherited: the gap is about the input itself, not about an unchanged block.
-NOT_INHERITED = frozenset({
-    "DUPLICATE_ADDRESS", "NOTHING_TO_ANALYZE", "INGRESS_FACT_LIMIT", "VARIABLE_DEFAULT", "UNSUPPORTED_HCL_JSON"})
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
 _BY_MODULE = "UNEXPANDED_MODULE"
+# The only gaps that can be inherited: a whole block the model does not read. A supported
+# resource with a value that could not be read (a policy, a trust, a rule) always needs review.
+INHERITABLE = frozenset({_BY_TYPE, _BY_MODULE})
 _TAG_WORD = re.compile(r"tag", re.IGNORECASE)
 _DESCRIPTION_USE = re.compile(r"\.\s*description\b")
 _PLAIN_KEY = re.compile(r"[A-Za-z0-9 _-]+")
@@ -153,7 +153,7 @@ def mark_inherited(
         return before_diagnostics, after_diagnostics
 
     def unchanged(diagnostic: Diagnostic) -> bool:
-        if diagnostic.code in NOT_INHERITED or diagnostic.code.startswith("INVALID_"):
+        if diagnostic.code not in INHERITABLE:
             return False
         owners = _owners(diagnostic, after)
         if not owners or sorted(owners) != sorted(_owners(diagnostic, before)):
