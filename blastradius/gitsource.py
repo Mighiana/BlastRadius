@@ -162,6 +162,8 @@ def _materialize_variable_files(repo: Path, ref: str, directory: str, target: Pa
         file = target / relative
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(_run(repo, ["show", f"{ref}:{path}"], binary=True))
+
+
 def other_files(repo: Path, ref: str, directory: str) -> str:
     """A digest of everything under `directory` at `ref` except its own `.tf` files."""
     args = ["ls-tree", "-rz", ref] + ([] if directory == "." else ["--", directory])
