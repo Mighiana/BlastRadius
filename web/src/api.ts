@@ -181,6 +181,17 @@ export const githubProjectSchema = z.object({
     head_repository_id: z.number().int(), status: z.string(), error: z.string().nullable(), check_id: z.number().int().nullable(),
   }).nullable(),
 });
+export const repositoriesSchema = z.object({
+  repositories: z.array(z.object({
+    id: z.number().int().positive(), full_name: z.string(), owner: z.string(), name: z.string(), private: z.boolean(),
+    connected_project: z.object({ id: z.string(), name: z.string(), active: z.boolean() }).nullable(), in_use: z.boolean(),
+  })),
+  total: z.number().int(), available: z.number().int(), page: z.number().int(), per_page: z.number().int(),
+  truncated: z.boolean(), fetched_at: z.number(),
+});
+export const githubHealthSchema = z.object({ state: z.string(), checked_at: z.number() });
+export type ListedRepository = z.infer<typeof repositoriesSchema>['repositories'][number];
+export type Installation = z.infer<typeof installationsSchema>['installations'][number];
 export type Report = z.infer<typeof reportSchema>;
 export type Snapshot = z.infer<typeof snapshot>;
 export type Edge = z.infer<typeof edge>;
@@ -221,7 +232,14 @@ const errorMessages: Record<string, string> = {
   project_archived: 'Restore this project before starting a new analysis.',
   github_not_configured: 'The operator has not configured GitHub App credentials. Uploads and public demos remain available.',
   github_connection_unavailable: 'This connection is unavailable. Check installation status and restore archived projects first.',
-  github_repository_unavailable: 'The GitHub App could not verify access to this repository. Ask the operator to check installation permissions.',
+  github_repository_unavailable: 'The GitHub App can no longer reach this repository. On GitHub, check that the repository still exists and is selected in the App installation, then refresh the list.',
+  github_rate_limited: 'GitHub is limiting requests right now. Nothing was changed. Wait a minute, then try again.',
+  github_unavailable: 'GitHub did not answer in time. Nothing was changed. Try again in a moment.',
+  github_installation_unavailable: 'GitHub no longer lets the App read this installation. Check on GitHub that the App is still installed and not suspended, then refresh.',
+  github_installation_inactive: 'This installation is suspended or was removed on GitHub. Reinstall or unsuspend the App, then ask the operator to verify it again.',
+  github_project_already_connected: 'This project is already connected. Disconnect it before choosing another repository.',
+  github_project_has_results: 'This project already holds pull request results from its previous repository. Reconnect that repository, or create a new project for a different one.',
+  github_repository_already_connected: 'This repository belongs to another project, also when that project is disconnected. Open that project and connect the repository there, or choose a different repository here.',
   analysis_timeout: 'The analysis exceeded its time limit. Try a smaller Terraform scope.',
   resource_limit_exceeded: 'The input exceeds the resource limit. Split it into smaller scopes.',
   invalid_analysis_input: 'The engine could not analyze this input. Check your HCL or Terraform plan.',
