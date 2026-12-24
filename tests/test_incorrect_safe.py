@@ -487,7 +487,7 @@ def params(cases: list[Case], modes=BOTH) -> list:
         for mode in modes:
             if mode == "plan" and (case.before.plan is None or case.after.plan is None):
                 continue
-            marks = [pytest.mark.xfail(strict=True, reason=f"section {case.section}")] \
+            marks = [pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"section {case.section}")] \
                 if mode in case.wrong_today else []
             out.append(pytest.param(case, mode, id=f"{case.id}-{mode}", marks=marks))
     return out
@@ -597,7 +597,7 @@ CHANNELS = {"cli": _e2e_cli, "json": _e2e_json, "sarif": _e2e_sarif, "md": _e2e_
 
 @pytest.mark.parametrize("case_id, channel", [
     pytest.param(case_id, channel, id=f"{case_id}-{channel}",
-                 marks=pytest.mark.xfail(strict=True, reason=f"section {BY_ID[case_id].section}"))
+                 marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason=f"section {BY_ID[case_id].section}"))
     for case_id in E2E for channel in CHANNELS
 ])
 def test_e2e(case_id, channel, tmp_path):
@@ -656,7 +656,7 @@ def test_inert_listed():
 
 
 @pytest.mark.parametrize("kind", [
-    pytest.param(kind, id=kind, marks=pytest.mark.xfail(strict=True, reason="section 2"))
+    pytest.param(kind, id=kind, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="section 2"))
     for kind in sorted(INERT_REASONS)
 ])
 def test_inert_policy(kind, tmp_path):
