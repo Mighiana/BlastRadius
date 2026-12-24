@@ -70,9 +70,9 @@ def decision(plan: Plan) -> Decision:
     return full
 
 
-def policy(actions: Any, resource: str) -> str:
+def policy(actions: Any, resource: str, condition: Any = None) -> str:
     return json.dumps({"Version": "2012-10-17", "Statement": [
-        {"Effect": "Allow", "Action": actions, "Resource": resource}]})
+        {"Effect": "Allow", "Action": actions, "Resource": resource, **({"Condition": condition} if condition else {})}]})
 
 
 def test_an_unrelated_change_beside_resources_that_are_not_read():
@@ -121,9 +121,9 @@ def _shares(value: str) -> Callable[[Plan], None]:
     return change
 
 
-def _wildcard(actions: Any, resource: str = "*") -> Callable[[Plan], None]:
+def _wildcard(actions: Any, resource: str = "*", condition: Any = None) -> Callable[[Plan], None]:
     def change(plan: Plan) -> None:
-        text = policy(actions, resource)
+        text = policy(actions, resource, condition)
         everywhere(plan, "aws_iam_role_policy.task", policy=text)
         everywhere(plan, "aws_iam_role.task", inline_policy=[{"name": "task-read", "policy": text}])
     return change
@@ -152,6 +152,10 @@ LINKED = {
     "shared role of another project": _shares("arn:aws:iam::123456789012:role/shared"),
     "shared key of another project": _shares("key-0123456789abcdef0"),
     "selects by tag": _tag_selector,
+    "selects by tag in another setting": lambda p: (
+        everywhere(p, "aws_lb.front", ec2_tag_filter=[{"key": "Team"}]), edited(p, "aws_sqs_queue.q", tags_all={"Team": "a"})),
+    "a wide policy of AWS": lambda p: everywhere(
+        p, "aws_ecs_task_definition.d", execution_role_arn="arn:aws:iam::aws:policy/ReadOnlyAccess"),
     "a balancer that changes": lambda p: edited(p, "aws_lb.front", idle_timeout=90),
     "a balancer that is replaced": lambda p: entry(p, "aws_lb.front")["change"].update(actions=["delete", "create"]),
     "a balancer that moves": lambda p: entry(p, "aws_lb.front").update(previous_address="aws_lb.old"),
@@ -177,6 +181,12 @@ UNRELATED = {
     "permission for another service": _wildcard("s3:*"),
     "permission for another queue": _wildcard("sqs:*", "arn:aws:sqs:*:*:mail-*"),
     "same policy of AWS": _shares("arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"),
+    "a policy that only starts a function": lambda p: everywhere(
+        p, "aws_ecs_task_definition.d", execution_role_arn="arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"),
+    "a setting whose name only contains the letters": lambda p: (
+        everywhere(p, "aws_lb.front", staging=True, etag="E1"), edited(p, "aws_sqs_queue.q", tags_all={"Team": "a"})),
+    "an untouched policy with a condition": lambda p: _wildcard("s3:GetObject", "arn:aws:s3:::blast-used-bucket/*", {
+        "StringEquals": {"AWS:SourceArn": "arn:aws:cloudfront::123456789012:distribution/E1"}})(p),
     "a tag that nothing selects": lambda p: edited(p, "aws_sqs_queue.q", tags={"Team": "a"}, tags_all={"Team": "a"}),
 }
 
@@ -256,6 +266,34 @@ def test_a_value_known_after_apply_is_followed_through_the_configuration(referen
             ("aws_iam_policy_document", "y", {"statement": [{"resources": {"constant_value": ["*"]}}]})):
         plan["configuration"]["root_module"]["resources"].append(
             {"address": f"data.{kind}.{name}", "mode": "data", "type": kind, "name": name, "expressions": expressions})
+    assert ("aws_lb" in unchanged_parts(plan)) is not linked
+
+
+LB = {"references": ["aws_lb.front.arn", "aws_lb.front"]}
+VAR = {"references": ["var.x"]}
+
+
+def _output(expression: Any, **call: Any) -> dict[str, Any]:
+    return {"o": {"expressions": call, "module": {"resources": [], "outputs": {"a": {"expression": expression}}}}}
+
+
+@pytest.mark.parametrize("inside, passed, more, linked", [
+    (VAR, LB, {}, True),
+    (VAR, {"references": ["aws_s3_bucket.other.arn", "aws_s3_bucket.other"]}, {}, False),
+    (VAR, {"references": ["module.o.a", "module.o"]}, _output(LB), True),
+    (VAR, {"references": ["module.o.a", "module.o"]}, _output({"references": ["var.z"]}, z=LB), True),
+    (VAR, {"references": ["module.o"]}, _output(LB), True),
+    ({"references": ["local.y"]}, LB, {}, True),
+    ({"references": ["count.index"]}, LB, {}, False)])
+@pytest.mark.parametrize("address", ["module.m.aws_sqs_queue.n", 'module.m["a"].aws_sqs_queue.n[0]'])
+def test_links_through_modules(inside, passed, more, linked, address):
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    row = {"address": "aws_sqs_queue.n", "mode": "managed", "type": "aws_sqs_queue", "name": "n"}
+    plan["resource_changes"].append({**row, "address": address, "change": {
+        "actions": ["create"], "before": None, "after": {"name": "new-queue"}, "after_unknown": {"policy": True}}})
+    plan["configuration"]["root_module"]["module_calls"] = {
+        "m": {"expressions": {"x": passed}, "module": {"resources": [{**row, "expressions": {"policy": inside}}]}}, **more}
     assert ("aws_lb" in unchanged_parts(plan)) is not linked
 
 

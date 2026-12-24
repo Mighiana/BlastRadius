@@ -424,15 +424,16 @@ resource type outside coverage, for example a load balancer, does not ask for re
 * the plan leaves every resource of that type as it is, and
 * nothing that the plan changes is linked to one of them, over any number of steps.
 
-The same holds for three notes about one resource: traffic from another security group, an
-attached policy of AWS, and a link to something outside the project. All other notes, such as
+The same holds for notes about one resource whose settings are known in full: traffic from
+another security group, an attached policy of AWS, a link to something outside the project, a
+policy with a condition or a deny, and a setting that is not evaluated. All other notes, such as
 a policy that could not be read, always ask for review.
 
 | Counts as a link | Detail |
 |---|---|
 | An id, ARN, name, URL or address of one stands in the settings of the other | also inside JSON text |
 | Both mention the same thing outside the project | an ARN, a security group id, a role or bucket name |
-| A permission with a wildcard can cover the other | the services of the actions and the pattern of the resource count; an attached policy of AWS covers everything, except three narrow ones |
+| A permission with a wildcard can cover the other | the services of the actions and the pattern of the resource count; an attached policy of AWS covers everything, except five narrow ones |
 | A value not known until apply refers to the other | followed through variables, outputs and policy documents; a `local` or a lookup cannot be followed and counts as a link to everything |
 | Being in the same VPC or subnet | only when the plan changes the network itself |
 

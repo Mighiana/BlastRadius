@@ -29,7 +29,9 @@ _BY_MODULE = "UNEXPANDED_MODULE"
 # resource with a value that could not be read (a policy, a trust, a rule) always needs review.
 INHERITABLE = frozenset({_BY_TYPE, _BY_MODULE})
 # In a plan also these: the setting was read in full, only what lies behind it is not modeled.
-_READ_IN_PLAN = frozenset({"UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP"})
+_READ_IN_PLAN = frozenset({
+    "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
+    "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
 _TAG_WORD = re.compile(r"tag", re.IGNORECASE)
 _DESCRIPTION_USE = re.compile(r"\.\s*description\b")
 _PLAIN_KEY = re.compile(r"[A-Za-z0-9 _-]+")

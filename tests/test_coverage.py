@@ -245,6 +245,23 @@ def test_permissions_boundary_and_external_attachment_are_explicit():
     assert not analyze(build_graph(config)).complete
 
 
+@pytest.mark.parametrize("name, needs_review", [
+    ("service-role/AWSLambdaBasicExecutionRole", False), ("service-role/AWSLambdaVPCAccessExecutionRole", False),
+    ("AWSXRayDaemonWriteAccess", False), ("service-role/AmazonECSTaskExecutionRolePolicy", False),
+    ("AWSLambdaBasicExecutionRole", True), ("AmazonS3ReadOnlyAccess", True), ("service-role/AWSLambdaRole", True)])
+def test_an_attached_policy_that_only_starts_a_function(name, needs_review):
+    config = ParsedConfig(resources=[TerraformResource("aws_iam_role", "role", {}), TerraformResource(
+        "aws_iam_role_policy_attachment", "a", {"role": "aws_iam_role.role.name", "policy_arn": f"arn:aws:iam::aws:policy/{name}"})])
+    assert analyze(build_graph(config)).complete is not needs_review
+
+
+def test_a_policy_of_the_same_name_in_the_own_account_is_not_known():
+    config = ParsedConfig(resources=[TerraformResource("aws_iam_role", "role", {}), TerraformResource(
+        "aws_iam_role_policy_attachment", "a", {"role": "aws_iam_role.role.name",
+        "policy_arn": "arn:aws:iam::123456789012:policy/service-role/AWSLambdaBasicExecutionRole"})])
+    assert not analyze(build_graph(config)).complete
+
+
 def test_missing_policy_and_invalid_acl_are_not_treated_as_known_private():
     config = ParsedConfig(resources=[
         TerraformResource("aws_iam_policy", "missing", {}),

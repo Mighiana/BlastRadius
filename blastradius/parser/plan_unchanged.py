@@ -22,6 +22,7 @@ import re
 from fnmatch import fnmatchcase
 from typing import Any, Iterable, Iterator, Mapping, NamedTuple, Optional
 
+from blastradius.parser.coverage import AWS_POLICY, STARTUP_POLICIES
 from blastradius.parser.plan_addresses import _references, _segments, parse_address, without_keys
 
 MAX_RESOURCES = 5000
@@ -44,11 +45,9 @@ _RANGES = ("cidr_blocks", "ipv6_cidr_blocks", "cidr_ipv4", "cidr_ipv6", "prefix_
 _ALL = frozenset({"*"})
 # Policies of AWS that reach only these services. Any other one can reach everything.
 _AWS_POLICIES = {
-    "service-role/AWSLambdaBasicExecutionRole": frozenset({"logs"}),
-    "service-role/AmazonECSTaskExecutionRolePolicy": frozenset({"ecr", "logs"}),
+    **STARTUP_POLICIES,
     "AmazonEC2ContainerRegistryReadOnly": frozenset({"ecr"}),
 }
-_AWS_POLICY = re.compile(r"arn:aws[\w-]*:iam::aws:policy/([\w+=,.@/-]+)")
 _SERVICES = (("aws_s3_", "s3"), ("aws_iam_", "iam"), ("aws_sqs_", "sqs"), ("aws_sns_", "sns"), ("aws_kms_", "kms"),
              ("aws_secretsmanager_", "secretsmanager"), ("aws_dynamodb_", "dynamodb"), ("aws_kinesis_stream", "kinesis"),
              ("aws_lambda_", "lambda"), ("aws_cloudwatch_log_", "logs"), ("aws_ecr_", "ecr"), ("aws_db_", "rds"),
@@ -58,6 +57,7 @@ _OUTSIDE = re.compile(r"arn:[\w-]+:(?!iam::aws:)[\w-]+:[\w-]*:\d*:(?!root$)[^*?\
 _OUTSIDE_SETTINGS = frozenset({"role", "roles", "user", "users", "group", "groups", "bucket", "function_name", "kms_key_id"})
 # Data sources that only work something out. Any other one can look a resource up by a literal name.
 _COMPUTED_DATA = frozenset({"aws_iam_policy_document", "aws_caller_identity", "aws_partition", "aws_region"})
+_TAG_SETTING = re.compile(r"(?:^|_)tags?(?:_|$)|Tag")   # not `staging` or `etag`
 _CHUNK = re.compile(r"[\w:/.@+=-]+")
 
 
@@ -100,7 +100,7 @@ class _Node:
                 self.grants.extend(_statements(value["Statement"]))
             for key, item in value.items():
                 if item not in (None, "", [], {}, False):
-                    self.reads_tags |= "tag" in str(key).lower()
+                    self.reads_tags |= bool(_TAG_SETTING.search(str(key)))
                 self._text(str(key))
                 if key in _OUTSIDE_SETTINGS:
                     self.outside.update(t for t in _texts(item) if t)
@@ -123,8 +123,10 @@ class _Node:
         if _OUTSIDE.fullmatch(text.removesuffix("/*")):
             self.outside.add(text.removesuffix("/*"))
         self.reads_tags |= "tag:" in text.lower() or "resourcetag" in text.lower() or "principaltag" in text.lower()
-        for name in _AWS_POLICY.findall(text):
-            self.grants.append(_Grant("*", _AWS_POLICIES.get(name, _ALL)))
+        for name in AWS_POLICY.findall(text):
+            services = _AWS_POLICIES.get(name, _ALL)
+            if services:
+                self.grants.append(_Grant("*", services))
         for chunk in _CHUNK.findall(text):
             edges = [i for i, letter in enumerate(chunk) if letter in ":/.=@+"]
             if len(edges) > _MAX_PIECES:

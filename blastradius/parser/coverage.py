@@ -120,6 +120,16 @@ INERT_TYPES = frozenset({
     "tls_private_key",
 })
 """Inert types have no edge in the reachability model, so ignoring them cannot change a result."""
+# Policies of AWS that a function or container needs to start: they write logs and traces, manage
+# their own network interfaces or pull images. Contents read in the AWS Managed Policy Reference
+# on 2026-12-24. The value is the services on which they do more than write logs or traces.
+STARTUP_POLICIES = {
+    "service-role/AWSLambdaBasicExecutionRole": frozenset(),
+    "service-role/AWSLambdaVPCAccessExecutionRole": frozenset({"ec2"}),
+    "AWSXRayDaemonWriteAccess": frozenset(),
+    "service-role/AmazonECSTaskExecutionRolePolicy": frozenset({"ecr"}),
+}
+AWS_POLICY = re.compile(r"arn:aws[\w-]*:iam::aws:policy/([\w+=,.@/-]+)")
 DATABASE_TYPES = ("aws_db_instance", "aws_rds_cluster_instance", "aws_redshift_cluster")
 DATABASE_ENGINE_PORTS = (
     ("postgres", 5432), ("mysql", 3306), ("mariadb", 3306), ("oracle", 1521), ("sqlserver", 1433),
@@ -427,8 +437,12 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         if resource.type == "aws_s3_bucket" and resource.get("policy"):
             findings.append(diagnostic(resource, "UNSUPPORTED_CONTROL",
                 "Inline bucket policy is not modeled; use aws_s3_bucket_policy.", "policy"))
+        attached = AWS_POLICY.fullmatch(str(resource.get("policy_arn")))
+        startup_policy = attached is not None and attached[1] in STARTUP_POLICIES
         for name in _LINK_ATTRIBUTES.get(resource.type, ()):
             value = resource.get(name)
+            if name == "policy_arn" and startup_policy:
+                continue
             optional = resource.type == "aws_instance"
             if (value or not optional) and (
                 not references(value) or any(not references(v) for v in as_list(value))
@@ -442,7 +456,11 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
                 findings.append(diagnostic(resource, "AMBIGUOUS_CONTROL",
                     "Multiple public access blocks target the same bucket; suppression is disabled."))
         if resource.type == "aws_iam_role_policy_attachment" and not references(resource.get("policy_arn")):
-            findings.append(diagnostic(resource, "EXTERNAL_POLICY", "Attached policy content is unavailable.", "policy_arn"))
+            findings.append(Diagnostic(
+                "EXTERNAL_POLICY", "Attached policy of AWS that only writes logs or traces, or starts a function or container.",
+                severity="info", resource=resource.address, attribute="policy_arn", source_file=safe_source(resource.source_file),
+                blocks_analysis=False) if startup_policy else
+                diagnostic(resource, "EXTERNAL_POLICY", "Attached policy content is unavailable.", "policy_arn"))
         if resource.type in ("aws_s3_bucket", "aws_s3_bucket_acl") and resource.get("acl") == "authenticated-read":
             findings.append(diagnostic(resource, "AUTHENTICATED_S3_ACL",
                 "ACL grants AWS authenticated users access; this is not anonymous internet access.", "acl"))
