@@ -1,4 +1,4 @@
-# Three-scenario demo
+# Demo examples
 
 **Audience:** infrastructure reviewer, recruiter or security engineer.
 **Inputs:** bundled synthetic Terraform. No AWS credentials, plan execution,
@@ -74,6 +74,22 @@ Changing bucket ACL `private` to `public-read` creates a direct modeled
 internet → bucket → sensitive-data path. No EC2 hop is required.
 Demonstrate restoring private access and re-analyzing; explain public-access-block,
 policy and other AWS semantics according to current coverage diagnostics.
+
+## More examples on the website
+
+The public demo adds five changes. Their Terraform is in `examples/scenarios`,
+so every answer can be repeated with the CLI.
+
+| Example | Change | Decision | After the fix |
+|---|---|---|---|
+| `role_trust` | A role that anyone can assume | BLOCK CHANGE | SAFE TO MERGE |
+| `kms_key` | A KMS key open to everyone | BLOCK CHANGE | SAFE TO MERGE |
+| `public_database` | A database with a public address | REVIEW REQUIRED | SAFE TO MERGE |
+| `unknown_range` | An address range set outside the files | REVIEW REQUIRED | No fix: a person must check the value |
+| `instance_size` | A larger server | SAFE TO MERGE | Not needed |
+
+Open one directly with `/demo?example=kms_key`. Fixes shown for the first three put
+the earlier Terraform back. They are not automatic patches.
 
 ## Exports and evidence
 

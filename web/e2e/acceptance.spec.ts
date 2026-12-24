@@ -6,9 +6,9 @@ import { reportSchema, sessionSchema } from '../src/api';
 
 const widths = [320, 375, 430, 768, 1024, 1440, 1920];
 const pageHeadings = {
-  'Product demo': 'Watch a risky change get blocked.',
+  'Product demo': 'Try it on real examples.',
   Pricing: 'Start free. Grow when you need to.',
-  Documentation: 'Three ways to run it.',
+  Documentation: 'Documentation',
   'Open demo workspace': 'Check a change',
 };
 async function contained(page: Page) {
@@ -67,11 +67,11 @@ async function assignPlan(organizationId: string, plan: 'pro' | 'team') {
 for (const width of widths) {
   test.describe(`${width}px responsive acceptance`, () => {
     test.use({ viewport: { width, height: 940 } });
-    test('landing, real three-scenario loop, evidence, exports and navigation', async ({ page }) => {
+    test('landing, real example loop, evidence, exports and navigation', async ({ page }) => {
       const failures: string[] = [];
       page.on('pageerror', error => failures.push(error.message));
       await page.goto('/');
-      await expect(page.getByRole('heading', { level: 1 })).toHaveText('Stop risky Terraform changes before they merge.');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('See what your Terraform changes make reachable before you merge.');
       await expect(page.locator('.product-preview').getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
       await contained(page);
       await navigate(page, 'Product demo');
@@ -83,7 +83,7 @@ for (const width of widths) {
       for (const scenario of ['Public SSH exposure', 'Overly broad IAM permission', 'Public sensitive S3 bucket']) {
         await page.getByRole('button', { name: /^Choose example/ }).click();
         const examples = page.getByRole('group', { name: 'Demo scenario' }).getByRole('button');
-        await expect(examples).toHaveCount(3);
+        await expect(examples).toHaveCount(8);
         await contained(page);
         await examples.filter({ hasText: scenario }).click();
         await expect(page.getByRole('button', { name: `Choose example: ${scenario}` })).toBeVisible();
@@ -118,7 +118,7 @@ for (const width of widths) {
         await contained(page);
         await page.getByRole('button', { name: 'Candidate', exact: true }).click();
         const remediatedResponse = page.waitForResponse(response => response.url().includes('/api/demo/') && response.url().endsWith('stage=remediated') && response.ok());
-        if (scenario === 'Overly broad IAM permission') await expect(page.getByText(/it is not an automatic IAM patch/).first()).toBeVisible();
+        if (scenario === 'Overly broad IAM permission') await expect(page.getByText(/It is not an automatic patch/).first()).toBeVisible();
         await page.getByRole('button', { name: 'Apply the fix' }).click();
         const remediated = reportSchema.parse(await (await remediatedResponse).json());
         await expect(page.getByLabel('Analysis decision').getByText(remediated.decision, { exact: true })).toBeVisible();
@@ -380,6 +380,24 @@ resource "aws_db_instance" "main" {
   await expect(answer.getByText('No modeled attack path from the internet')).toHaveCount(0);
   for (const width of widths) {
     await page.setViewportSize({ width, height: 940 });
+    await contained(page);
+  }
+});
+test('examples that need no fix, a person or a policy fix show the engine answer', async ({ page }) => {
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 940 });
+    for (const [example, title, decision, stages] of [
+      ['instance_size', 'Larger server', 'SAFE TO MERGE', 2], ['unknown_range', 'Address range set somewhere else', 'REVIEW REQUIRED', 2],
+      ['kms_key', 'Encryption key open to everyone', 'BLOCK CHANGE', 3], ['nothing_here', 'Public SSH exposure', 'BLOCK CHANGE', 3]] as const) {
+      await page.goto(`/demo?example=${example}`);
+      await expect(page.getByRole('button', { name: `Choose example: ${title}` })).toBeVisible();
+      await expect(page.getByLabel('Analysis decision').getByText(decision, { exact: true })).toBeVisible();
+      await expect(page.getByRole('radio')).toHaveCount(stages);
+      await contained(page);
+    }
+    await page.goto('/#examples');
+    await expect(page.locator('.answers li')).toHaveCount(8);
+    await expect(page.locator('.proof').getByText('SAFE TO MERGE')).toBeVisible();
     await contained(page);
   }
 });

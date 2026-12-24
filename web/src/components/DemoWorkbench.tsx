@@ -39,30 +39,31 @@ export function useDemo(scenario: string) {
   const risky = reports[`${scenario}/risky`];
   const report = cached ?? (shown.startsWith(`${scenario}/`) ? reports[shown] : undefined);
   return {
-    stage, setStage, error, report: error ? undefined : report, loading: !cached && !error,
+    stage, setStage, risky, error, report: error ? undefined : report, loading: !cached && !error,
     reload: useCallback(() => setAttempt(value => value + 1), []),
     reference: stage === 'safe' && risky ? { path: primaryPath(risky), pairs: changePairs(risky.responsible_changes) } : undefined,
   };
 }
 
-export function StageSwitch({ stage, onChange }: { stage: Stage; onChange: (stage: Stage) => void }) {
+export function StageSwitch({ stage, stages = STAGES.map(([value]) => value), onChange }: { stage: Stage; stages?: string[]; onChange: (stage: Stage) => void }) {
+  const shown = STAGES.filter(([value]) => stages.includes(value));
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const current = STAGES.findIndex(([value]) => value === stage);
-    const target = { ArrowRight: current + 1, ArrowDown: current + 1, ArrowLeft: current + 2, ArrowUp: current + 2, Home: 0, End: 2 }[event.key];
+    const current = shown.findIndex(([value]) => value === stage);
+    const target = { ArrowRight: current + 1, ArrowDown: current + 1, ArrowLeft: current + shown.length - 1, ArrowUp: current + shown.length - 1, Home: 0, End: shown.length - 1 }[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    const index = target % STAGES.length;
-    onChange(STAGES[index]![0]);
+    const index = target % shown.length;
+    onChange(shown[index]![0]);
     event.currentTarget.querySelectorAll('button')[index]?.focus();
   }
-  return <div className="wb-switch" role="radiogroup" aria-label="Demo stage" onKeyDown={onKeyDown}>
-    {STAGES.map(([value, label]) => <button type="button" role="radio" key={value} aria-checked={stage === value} tabIndex={stage === value ? 0 : -1} onClick={() => onChange(value)}>{label}</button>)}
+  return <div className={shown.length < 3 ? 'wb-switch two' : 'wb-switch'} role="radiogroup" aria-label="Demo stage" onKeyDown={onKeyDown}>
+    {shown.map(([value, label]) => <button type="button" role="radio" key={value} aria-checked={stage === value} tabIndex={stage === value ? 0 : -1} onClick={() => onChange(value)}>{shown.length < 3 && value === 'risky' ? 'After' : label}</button>)}
   </div>;
 }
 
-export function StageAction({ stage, loading, onChange }: { stage: Stage; loading: boolean; onChange: (stage: Stage) => void }) {
+export function StageAction({ stage, loading, harmless, onChange }: { stage: Stage; loading: boolean; harmless?: boolean; onChange: (stage: Stage) => void }) {
   const [next, Icon, label] = stage === 'risky' ? ['remediated', Wrench, 'Apply the fix'] as const
-    : stage === 'remediated' ? ['risky', RotateCcw, 'Undo'] as const : ['risky', Play, 'Show risky change'] as const;
+    : stage === 'remediated' ? ['risky', RotateCcw, 'Undo'] as const : ['risky', Play, harmless ? 'Show the change' : 'Show risky change'] as const;
   return <button type="button" className={`button ${stage === 'remediated' ? 'secondary' : 'primary'}`} aria-disabled={loading} onClick={() => { if (!loading) onChange(next); }}><Icon size={18} aria-hidden="true" />{label}</button>;
 }
 

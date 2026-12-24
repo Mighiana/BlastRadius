@@ -232,7 +232,7 @@ production privilege design.
 ## Health, proxy and rollout
 
 The image checks `/health/ready`: the database schema must match the packaged
-Alembic head, all nine real-engine demo reports must be loaded, the single-process
+Alembic head, all 22 real-engine demo reports must be loaded, the single-process
 service lease must be held and job persistence must not be degraded. Record the
 actual head from the release; do not copy a historical migration number.
 `/health/live` is liveness.

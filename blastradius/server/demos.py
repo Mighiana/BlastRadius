@@ -16,7 +16,13 @@ from blastradius.server.schemas import AnalysisInput
 
 LOGGER = logging.getLogger(__name__)
 DEMO_STAGES = ("safe", "risky", "remediated")
-DEMO_COUNT = len(FIXTURES) * len(DEMO_STAGES)
+# One change is harmless, the other needs an answer from a person instead of a fix.
+WITHOUT_FIX = ("instance_size", "unknown_range")
+DEMO_COUNT = len(FIXTURES) * len(DEMO_STAGES) - len(WITHOUT_FIX)
+
+
+def demo_stages(scenario_id: str) -> tuple[str, ...]:
+    return DEMO_STAGES[:2] if scenario_id in WITHOUT_FIX else DEMO_STAGES
 
 
 def build_demos(settings: Settings) -> dict[tuple[str, str], dict]:
@@ -28,14 +34,15 @@ def build_demos(settings: Settings) -> dict[tuple[str, str], dict]:
             shutil.rmtree(path, ignore_errors=True)
     for scenario_id, scenario in FIXTURES.items():
         baseline, risky = scenario["before_files"], scenario["after_files"]
-        for stage in DEMO_STAGES:
+        patch: dict[str, str] = {}
+        for stage in demo_stages(scenario_id):
             before = risky if stage == "remediated" else baseline
             after = risky if stage == "risky" else baseline
-            if stage == "remediated" and scenario_id != "broad_iam":
-                patch = demos[(scenario_id, "risky")]["remediation"]["patched_files"]
-                if not patch:
-                    raise RuntimeError("Supported demo patch is missing")
-                after = risky | patch
+            if stage == "remediated":
+                fix = demos[(scenario_id, "risky")]["remediation"]
+                if (fix.get("verification") or {}).get("status") == "verified":
+                    patch = fix["patched_files"]
+                    after = risky | patch
             payload = AnalysisInput(
                 project_id="demo",
                 before_files=before,
@@ -49,10 +56,14 @@ def build_demos(settings: Settings) -> dict[tuple[str, str], dict]:
             result["result"]["demo"] = {
                 "scenario_id": scenario_id,
                 "stage": stage,
-                "remediation_kind": "reviewed_fixture"
-                if scenario_id == "broad_iam"
-                else "supported_patch",
-                "note": "The IAM fix restores the reviewed least-privilege fixture; it is not an automatic IAM patch.",
+                "remediation_kind": "none"
+                if scenario_id in WITHOUT_FIX
+                else "supported_patch"
+                if patch
+                else "reviewed_fixture",
+                "note": ""
+                if scenario_id in WITHOUT_FIX
+                else "This fix puts back the earlier Terraform. It is not an automatic patch.",
             }
             demos[(scenario_id, stage)] = result["result"]
     return demos
@@ -123,7 +134,7 @@ def load_demo_cache(
     except (OSError, ValueError, KeyError, TypeError):
         LOGGER.warning(json.dumps({"event": "demo.cache_miss", "reason": "corrupt"}))
         return None
-    expected = {(scenario, stage) for scenario in FIXTURES for stage in DEMO_STAGES}
+    expected = {(scenario, stage) for scenario in FIXTURES for stage in demo_stages(scenario)}
     if set(demos) != expected:
         LOGGER.warning(json.dumps({"event": "demo.cache_miss", "reason": "incomplete"}))
         return None
