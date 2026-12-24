@@ -83,9 +83,10 @@ See the [CLI](docs/cli.md), [policy](docs/policy.md) and [report](docs/reports.m
 
 Copy the [reviewed consumer workflow](docs/github-action.yml) using
 [Actions onboarding](docs/github-actions.md). Its immutable analyzer
-pin is `c0a16e861ceefd618e8a3263112470f9383239fa`; it does not automatically
+pin is `889b253364ab1b9a1d6f0499622d5352058879d2`; it does not automatically
 adopt newer commits. If you copied the workflow with an older pin, update it:
-older revisions can miss public access split across ranges or separate rules. The
+older revisions can miss public access split across ranges or separate rules, or
+set only in a `.tfvars` file. The
 [GitHub App](docs/github.md) is a separate operator-managed integration.
 Neither flow executes candidate code, providers or workflows.
 
