@@ -234,7 +234,7 @@ def test_deny_is_reported_and_does_not_hide_the_allow(tmp_path):
 
 
 def test_a_policy_on_another_inert_type_is_not_silently_ignored(tmp_path):
-    text = 'resource "aws_sqs_queue" "q" {\n  name = "q"\n  policy = %s\n}\n' % policy(ANYONE, '"sqs:*"')
+    text = 'resource "aws_glacier_vault" "q" {\n  name = "q"\n  policy = %s\n}\n' % policy(ANYONE, '"sqs:*"')
     decision, _, codes = _added(tmp_path, text)
     assert decision is Decision.REVIEW and codes
 

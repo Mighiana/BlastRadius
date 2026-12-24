@@ -261,6 +261,8 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult) -> List[Exp
             findings.append(protected_removed_finding(address, "bucket marked sensitive"))
         elif resource_type in DATABASE_TYPES:
             findings.append(protected_removed_finding(address, "database"))
+        elif resource_type == "aws_secretsmanager_secret":
+            findings.append(protected_removed_finding(address, "secret"))
         elif resource_type == "aws_kms_key":
             findings.append(protected_removed_finding(address, "encryption key"))
     return findings
