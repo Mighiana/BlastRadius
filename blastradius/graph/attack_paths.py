@@ -59,6 +59,8 @@ class AnalysisResult:
     path_work: int = 0
     exposures: list[ExposureFinding] = field(default_factory=list)
     ingress_facts: list[PublicIngressFact] = field(default_factory=list)
+    # Security groups with a way to sensitive data, including those with too many rules for facts.
+    reaching_groups: frozenset[str] = frozenset()
 
     @property
     def complete(self) -> bool:
@@ -136,6 +138,7 @@ def analyze(graph: nx.DiGraph, label: str = "") -> AnalysisResult:
                 pending.append(node)
     result.ingress_facts, notes = public_ingress_facts(graph.graph.get("ingress_groups", {}), reaching)
     result.diagnostics.extend(notes)
+    result.reaching_groups = frozenset(reaching & set(graph.graph.get("ingress_groups", {})))
 
     if not graph.has_node(INTERNET_ID):
         return result

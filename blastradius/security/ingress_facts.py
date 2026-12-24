@@ -21,7 +21,7 @@ INGRESS_FACT_LIMIT = "INGRESS_FACT_LIMIT"
 MAX_GROUP_RULES = 200      # rules read per security group
 MAX_FACTS = 5000           # facts per configuration
 FAMILIES: tuple[Literal["ipv4", "ipv6"], ...] = ("ipv4", "ipv6")
-_PROTOCOLS = {"-1": "all", "all": "all", "6": "tcp", "17": "udp"}
+_PROTOCOLS = {"-1": "all", "all": "all", "6": "tcp", "17": "udp", "1": "icmp", "58": "icmpv6"}
 _ALL_PORTS = (0, 65535)
 
 

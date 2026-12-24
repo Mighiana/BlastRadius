@@ -314,7 +314,7 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
 
     diff.new_ingress_facts = new_public_ingress(
         before.graph.graph.get("ingress_groups", {}), after.ingress_facts, renamed,
-        unreaching={f.group for f in before.ingress_facts if not f.reaches_sensitive})
+        unreaching=set(before.graph.graph.get("ingress_groups", {})) - before.reaching_groups)
 
     _settle_unchanged_trust(diff)
     diff.verdict = _determine_verdict(diff)

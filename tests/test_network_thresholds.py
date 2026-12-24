@@ -389,3 +389,21 @@ def test_an_open_group_attached_to_a_server_that_already_reaches_the_data_is_new
 def test_a_group_with_count_zero_has_no_facts(tmp_path):
     text = group(rule(443, 443, "0.0.0.0/0")).replace('  name = "g"\n', '  name = "g"\n  count = 0\n')
     assert not _facts(tmp_path, text) and _facts(tmp_path, group(rule(443, 443, "0.0.0.0/0")))
+
+
+def test_protocol_numbers_and_names_are_the_same_protocol(tmp_path):
+    for name, number in (("icmp", "1"), ("icmpv6", "58")):
+        diff = _diff(tmp_path, group(rule(8, 0, "8.0.0.0/8", protocol=name)),
+                     group(rule(8, 0, "8.0.0.0/8", protocol=number)))
+        assert diff.new_ingress_facts == []
+
+
+def test_a_large_group_that_starts_to_reach_sensitive_data_is_new(tmp_path, monkeypatch):
+    monkeypatch.setattr(ingress_facts, "MAX_GROUP_RULES", 3)
+    extra = "".join(f'  ingress {{\n    from_port   = {port}\n    to_port     = {port}\n    protocol    = "tcp"\n'
+                    '    cidr_blocks = ["8.8.8.0/24"]\n  }\n\n' for port in range(100, 104))
+    after = OPEN_WEB.replace("RANGE", "8.0.0.0/8")
+    before = after.replace(PROFILE, "").replace("  ingress {\n", extra + "  ingress {\n", 1)
+    diff = _diff(tmp_path, before, after)
+    assert any(d.code == "INGRESS_FACT_LIMIT" for d in diff.before.diagnostics)
+    assert 8443 in {i.fact.to_port for i in diff.new_ingress_facts} and decide(diff).decision is Decision.BLOCK
