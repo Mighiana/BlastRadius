@@ -30,7 +30,10 @@ PUBLIC_ROLE_TRUST = "public_role_trust"
 EXTERNAL_ROLE_TRUST = "external_role_trust"
 RESTRICTED_ROLE_TRUST = "restricted_role_trust"
 # Findings that name other parties; a policy may list those parties as trusted.
-PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST)
+PUBLIC_KMS_POLICY = "public_kms_policy"
+PUBLIC_SNS_POLICY = "public_sns_policy"
+PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST, "external_kms_policy", "restricted_kms_policy",
+               "external_sns_policy", "restricted_sns_policy")
 
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
@@ -83,6 +86,7 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
         else:
             findings.extend(_admin_permission_findings(resource))
     findings.extend(_role_trust_findings(config))
+    findings.extend(_access_policy_findings(config))
     unique = {(f.kind, f.subject, f.scope): f for f in findings}
     return sorted(unique.values(), key=lambda f: (-f.severity.rank, f.kind, f.subject, f.scope))
 
@@ -180,6 +184,64 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     severity=Risk.MEDIUM, resource=address, subject=address,
                     scope=",".join([*parties, statement.detail]), parties=parties,
                 ))
+    return findings
+
+
+_POLICY_WORDS = {
+    "kms": ("KMS key", "decrypt data, create grants or change the key policy",
+            "Name the accounts, roles or services that use the key instead of \"*\"."),
+    "sns": ("SNS topic", "publish to, subscribe to or reconfigure the topic",
+            "Name the accounts or services that use the topic, or add an aws:SourceAccount or "
+            "aws:PrincipalOrgID condition."),
+}
+
+
+def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
+    """KMS key and SNS topic policies that let in anyone, another account, or a conditioned public audience."""
+    findings = []
+    for policy in resource_policy.access_policies(config):
+        thing, can, fix = _POLICY_WORDS[policy.service]
+        subject = policy.subject
+
+        def finding(kind: str, title: str, detail: str, current: str, severity: Risk, how: str = fix,
+                    scope: str = "", parties: tuple[str, ...] = ()) -> ExposureFinding:
+            return ExposureFinding(kind=f"{kind}_{policy.service}_policy", title=title, detail=detail,
+                                   current=current, fix=how, severity=severity, resource=policy.address,
+                                   subject=subject, scope=scope, parties=parties)
+
+        relevant = {s.audience for s in policy.statements}
+        if Audience.PUBLIC in relevant:
+            findings.append(finding(
+                "public", f"{thing} {subject} can be used by anyone with AWS credentials",
+                f"The policy lets anyone with AWS credentials {can}.",
+                '"Principal": "*" without a recognized narrowing condition',
+                Risk.CRITICAL if policy.service == "kms" else Risk.HIGH))
+        elif any(s.audience is Audience.PUBLIC for s in policy.any_action):
+            findings.append(finding(
+                "open", f"{thing} {subject} allows some actions to anyone with AWS credentials",
+                "The policy is open to everyone for actions that do not read or change data by themselves. "
+                "Confirm that this is intended.",
+                '"Principal": "*" on low-impact actions', Risk.MEDIUM))
+        for statement in policy.statements:
+            if statement.audience is Audience.EXTERNAL:
+                for account in statement.parties:
+                    findings.append(finding(
+                        "external", f"{thing} {subject} can be used from AWS account {account}",
+                        f"The policy names an account that is not known to be yours. It can {can} if its own "
+                        "account allows it.",
+                        f"Principal in account {account}", Risk.HIGH,
+                        "Confirm the account is intended. If it is yours or a trusted partner, list it under "
+                        "trust.own_accounts or trust.trusted_accounts in blastradius.yml.",
+                        scope=account, parties=(account,)))
+            elif statement.audience is Audience.RESTRICTED:
+                limit = ", ".join(statement.parties)
+                findings.append(finding(
+                    "restricted", f"{thing} {subject} can be used by any identity that meets a condition ({limit})",
+                    "The policy is open to everyone and relies on a condition to narrow it.",
+                    f"Open principal limited by a condition: {limit}", Risk.MEDIUM,
+                    "Confirm the condition is as narrow as intended. Trusted accounts and organizations can be "
+                    "listed under trust in blastradius.yml.",
+                    scope=limit, parties=statement.parties))
     return findings
 
 

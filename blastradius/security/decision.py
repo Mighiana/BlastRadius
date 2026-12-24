@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, List, Optional
 from blastradius.parser.models import Risk, NodeType, TerraformResource
 from blastradius.policy import Policy
 from blastradius.security.exposures import (
-    PARTY_KINDS, PUBLIC_ADMIN_PORT, PUBLIC_DATABASE, PUBLIC_ROLE_TRUST, ExposureFinding,
+    PARTY_KINDS, PUBLIC_ADMIN_PORT, PUBLIC_DATABASE, PUBLIC_KMS_POLICY, PUBLIC_ROLE_TRUST, ExposureFinding,
 )
 from blastradius.security.rules import public_ingress_findings
 
@@ -205,7 +205,9 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
             violations.append("Opening a database to the internet is prohibited")
         if any(f.kind == PUBLIC_ROLE_TRUST for f in critical):
             violations.append("Letting anyone assume an IAM role is prohibited")
-        if any(f.kind not in (PUBLIC_DATABASE, PUBLIC_ROLE_TRUST) for f in critical):
+        if any(f.kind == PUBLIC_KMS_POLICY for f in critical):
+            violations.append("Opening a KMS key to anyone is prohibited")
+        if any(f.kind not in (PUBLIC_DATABASE, PUBLIC_ROLE_TRUST, PUBLIC_KMS_POLICY) for f in critical):
             violations.append("New critical exposure is prohibited")
 
     def ingress_facts(result):

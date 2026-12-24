@@ -164,7 +164,7 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     )
     known = {(d.code, d.resource, d.attribute, d.message) for d in graph.graph["diagnostics"]}
     graph.graph["diagnostics"].extend(dict.fromkeys(
-        d for d in resource_policy.trust_diagnostics(config)
+        d for d in [*resource_policy.trust_diagnostics(config), *resource_policy.access_diagnostics(config)]
         if (d.code, d.resource, d.attribute, d.message) not in known))
     graph.graph["trust_sources"] = resource_policy.trust_sources(config)
     graph.graph["exposures"] = exposures.exposure_findings(config)

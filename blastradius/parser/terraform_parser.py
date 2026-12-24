@@ -18,7 +18,7 @@ import hcl2
 from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.coverage import config_diagnostics
+from blastradius.parser.coverage import INERT_TYPES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
@@ -60,6 +60,10 @@ EXPOSURE_TYPES = (
     "aws_iam_group_policy",
     "aws_iam_user_policy_attachment",
     "aws_iam_group_policy_attachment",
+    "aws_kms_key",
+    "aws_sns_topic",
+    "aws_kms_key_policy",
+    "aws_sns_topic_policy",
 )
 
 _HEREDOC_RE = re.compile(r"^<<[-~]?(?P<marker>\w+)\r?\n(?P<body>.*?)\r?\n?(?P=marker)\s*$", re.DOTALL)
@@ -207,6 +211,12 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
                 if resource_type not in SUPPORTED_TYPES:
                     if resource_type not in RULE_TYPES:
                         unsupported.add(resource_type)
+                    if resource_type in INERT_TYPES:
+                        diagnostics.extend(
+                            Diagnostic("UNSUPPORTED_CONTROL", f"A policy on {resource_type} is not evaluated.",
+                                       resource=f"{resource_type}.{_unquote(name)}", attribute="policy",
+                                       source_file=str(file_path))
+                            for name, body in bodies.items() if isinstance(body, dict) and "policy" in body)
                     if resource_type not in EXPOSURE_TYPES:
                         continue
                 target = resources if resource_type in SUPPORTED_TYPES else exposure_resources
