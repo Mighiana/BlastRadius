@@ -104,6 +104,17 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
     return sorted(unique.values(), key=lambda f: (-f.severity.rank, f.kind, f.subject, f.scope))
 
 
+def _covers(have: str, grant: str) -> bool:
+    """Whether the action pattern `have` allows everything `grant` allows. Unsure is no."""
+    if have == grant:
+        return True
+    if "*" in grant or "?" in grant:
+        # Two wildcard patterns: only a plain `prefix*` is compared.
+        prefix = have[:-1]
+        return have.endswith("*") and "*" not in prefix and "?" not in prefix and grant.startswith(prefix)
+    return aws_pattern_matches(grant, have)
+
+
 def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFinding]) -> List[ExposureFinding]:
     """Exposures that are absent from `before`, or were less severe there."""
     known = {(f.kind, f.subject, f.scope): f for f in before}
@@ -111,7 +122,7 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
     def added(finding: ExposureFinding) -> bool:
         old = known.get((finding.kind, finding.subject, finding.scope))
         return old is None or old.severity.rank < finding.severity.rank or any(
-            not any(aws_pattern_matches(grant.lower(), have.lower()) for have in old.grants)
+            not any(_covers(have.lower(), grant.lower()) for have in old.grants)
             for grant in finding.grants)
     return [f for f in after if added(f)]
 
