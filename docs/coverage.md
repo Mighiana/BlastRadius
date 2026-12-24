@@ -49,10 +49,27 @@ fields that do not affect modeled security are not blanket failures.
 
 Plan configuration references recover candidate relationships only. Prior-state
 links use prior-state identities and cannot be overwritten by candidate
-configuration. Module/indexed addresses remain outside coverage, avoiding
-collisions with root addresses. Duplicate resource addresses are diagnosed and
+configuration. Duplicate resource addresses are diagnosed and
 excluded from graph construction. Ambiguous plan identity matches are not
 selected arbitrarily; unresolved relationship members remain diagnostic.
+
+### Modules, `count` and `for_each` in plans
+
+A plan lists every instance, so resources inside modules and with `count` or
+`for_each` join the graph under their full address, for example
+`module.app["blue"].aws_instance.web[0]`. Links use the resolved value first. When
+the value is still unknown, the reference is followed through module inputs and
+outputs. It counts only when it names one instance, by index or because just one exists.
+
+A plan shows that `each.key` or `count.index` takes part in a value, but not how.
+In a first plan, a link such as `aws_security_group.web[each.key].id` is therefore
+not drawn, and the result needs review. After the first apply the IDs are known and
+the link is exact. Locals are not followed either, because a plan does not contain them.
+
+A resource that the plan moves to a new address (`previous_address`) is compared
+with itself, so moving code into a module does not look like a new path.
+
+In source files, modules, `count` and `for_each` are still not expanded.
 
 ## Supported resources
 
@@ -169,8 +186,8 @@ because its resources are not read; that input already needs review. In plan
 mode only resource instances count (a destroy plan keeps its module
 declarations, so a declaration is not a resource), and buckets in modules are
 checked for the sensitive tag. A `removed` block, including one with `destroy = false`, gives no
-exemption. `moved` blocks are read from HCL only; in plan mode a renamed
-protected resource is reported and needs review.
+exemption. `moved` blocks are read from HCL; in plan mode a renamed
+resource is recognized by the `previous_address` that Terraform writes.
 
 CLI JSON and the server result add `nothing_to_analyze` (boolean) and
 `new_findings` (`kind`, `severity`, `resource`, `title`).

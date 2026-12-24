@@ -15,6 +15,7 @@ from typing import List, Tuple
 
 from blastradius.parser.limits import read_bounded
 from blastradius.parser.models import INTERNET_ID, NodeType, ParsedConfig, Relationship, Risk
+from blastradius.parser.plan_addresses import restore
 from blastradius.parser.variable_files import variable_file_paths
 from blastradius.security import exposures, hcl_edit, rules
 
@@ -168,7 +169,7 @@ def recommend(config: ParsedConfig, graph=None) -> List[Recommendation]:
                 )
 
     recommendations.sort(key=lambda r: -r.severity.rank)
-    return recommendations
+    return restore(recommendations, config.aliases)
 
 
 def _descendants(graph) -> set:
