@@ -80,6 +80,8 @@ describe('report evidence and graph', () => {
     render(<ReportView report={{ ...safe, analysis_complete: false, change_analysis_complete: true }} />);
     expect(screen.queryByText('The analysis result is inconsistent')).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('SAFE for this change. Some existing, unchanged parts were not analyzed.');
+    expect(screen.queryByText(/The decision is REVIEW REQUIRED/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Why this needs review')).not.toBeInTheDocument();
   });
   it('explains a demo baseline without implying that a candidate change exists', async () => {
     render(<ReportView report={{ ...safe, responsible_changes: [], demo: {
