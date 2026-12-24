@@ -87,9 +87,9 @@ ignored, because they add nothing:
 | Security group `ingress` range | it belongs to a separate rule that this plan changes or deletes, and the group itself does not change |
 
 Everything else still needs review, for example a public grant, a policy added by hand
-or a value that is unknown until apply. The plan does not name the owner of a
-bucket, so check the noted grant if another account may have been given access. The first plan of new infrastructure
-usually needs review, because many values are not known yet.
+or a value that is unknown until apply, apart from the cases below. The plan does not
+name the owner of a bucket, so check the noted grant if another account may have been
+given access.
 
 ### New resources in plans
 
