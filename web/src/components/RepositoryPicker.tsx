@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Globe, Lock, RefreshCw } from 'lucide-react';
 import { repositoriesSchema, type Installation, type ListedRepository } from '../api';
+import { brand } from '../brand';
 import { useResource } from '../hooks';
 import { ErrorNotice, Loading } from './UI';
 
@@ -69,7 +70,7 @@ export function RepositoryPicker({ organizationId, projectId, installations, bus
         {pages > 1 && <nav className="pagination" aria-label="Repository pages"><button type="button" className="button secondary" aria-disabled={page <= 1 || list.loading} onClick={() => turn(page - 1)}>Previous</button><span role="status">{list.loading ? 'Loading page…' : `Page ${data.page} of ${pages}`}</span><button type="button" className="button secondary" aria-disabled={page >= pages || list.loading} onClick={() => turn(page + 1)}>Next</button></nav>}
       </>}
       {selected && !confirming && <button type="button" className="button primary" onClick={() => setConfirming(true)}>Connect {selected.full_name}</button>}
-      {selected && confirming && <div className="notice confirm-connect" role="group" aria-label="Confirm connection"><span>BlastRadius will check every pull request in <strong>{selected.full_name}</strong> ({selected.private ? 'private' : 'public'}) and publish a check and a comment there. Access is verified again with GitHub before connecting.</span>
+      {selected && confirming && <div className="notice confirm-connect" role="group" aria-label="Confirm connection"><span>{brand.name} will check every pull request in <strong>{selected.full_name}</strong> ({selected.private ? 'private' : 'public'}) and publish a check and a comment there. Access is verified again with GitHub before connecting.</span>
         <button type="button" className="button primary" disabled={busy} onClick={() => onConnect(installation.id, selected)}>Confirm connection</button>
         <button type="button" className="button secondary" disabled={busy} onClick={() => setConfirming(false)}>Cancel</button></div>}
     </>}

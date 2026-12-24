@@ -4,6 +4,7 @@ import { CheckCircle2, Circle } from 'lucide-react';
 import { canManage, githubConfigSchema, githubHealthSchema, githubProjectSchema, installationsSchema, jobError, mutate, safeGitHubUrl, type Installation, type Organization, type Project } from '../api';
 import { useAction, useResource } from '../hooks';
 import { useOrganization } from '../session';
+import { brand } from '../brand';
 import { AuthGate } from '../components/AuthGate';
 import { WorkspaceNav } from '../components/WorkspaceNav';
 import { ProjectPicker, useProjectSelection } from '../components/ProjectPicker';
@@ -51,7 +52,7 @@ function ProjectConnection({ project, org, available, installations, installUrl 
       <Step done={verified} title="Install the GitHub App">{verified ? 'The App is installed and the operator has verified it for this workspace.' : available ? 'A GitHub account admin installs the App for the repositories to check. Then the operator verifies the installation for this workspace; installing alone does not connect it.' : 'Waiting for the operator to configure GitHub.'}
         {!verified && installUrl && available && <> <a className="text-link" href={installUrl} target="_blank" rel="noreferrer">Open GitHub App installation</a></>}</Step>
       <Step done={!!active} title="Choose a repository">{active ? `${connection.full_name} is connected to this project.` : 'Pick the repository from the list below.'}</Step>
-      <Step done={published} title="Run the first check">{published && run ? `Pull request #${run.pull_number} was checked.` : active && run ? `Pull request #${run.pull_number} was received, but no result is published yet. See “Latest retained PR run” below.` : 'Open a pull request that changes a Terraform file. BlastRadius adds a check and a comment within a few minutes. To block risky merges, mark the “BlastRadius” check as required in the branch protection of the repository.'}</Step>
+      <Step done={published} title="Run the first check">{published && run ? `Pull request #${run.pull_number} was checked.` : active && run ? `Pull request #${run.pull_number} was received, but no result is published yet. See “Latest retained PR run” below.` : `Open a pull request that changes a Terraform file. ${brand.name} adds a check and a comment within a few minutes. To block risky merges, mark the “${brand.name}” check as required in the branch protection of the repository.`}</Step>
     </ol></section>
   <section className="panel"><div className="panel-heading"><h2>Project connection</h2><button className="button secondary" onClick={() => { status.reload(); checked.reload(); }}>Refresh connection</button></div>
     <ErrorNotice error={status.error} retry={status.reload} /><ErrorNotice error={action.error} />

@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Callable
 
+from blastradius.brand import NAME
 from blastradius.parser.limits import read_bounded
 from blastradius.security.decision import Decision
 
@@ -88,7 +89,7 @@ def _read(path: Path) -> dict:
         _validate(report)
         return report
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
-        raise ValueError(f"{path}: invalid BlastRadius JSON report ({exc})") from exc
+        raise ValueError(f"{path}: invalid {NAME} JSON report ({exc})") from exc
 
 
 def _changes(old: list, new: list, key: Callable) -> dict:
