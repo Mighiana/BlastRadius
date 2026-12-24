@@ -120,6 +120,10 @@ def test_the_plan_workflow_keeps_the_trusted_job_and_isolates_the_plan():
     plan, gate = planned["jobs"]["plan"], planned["jobs"]["blast-radius"]
     assert plan["permissions"] == {"contents": "read", "id-token": "write"}
     assert "head.repo.full_name == github.repository" in plan["if"]
+    # A maintainer who edits a Dependabot pull request becomes the actor of that run.
+    assert "github.actor != 'dependabot[bot]'" in plan["if"]
+    assert "github.event.pull_request.user.login != 'dependabot[bot]'" in plan["if"]
+    assert plan["env"]["TF_WORKSPACE"] == "${{ vars.BLASTRADIUS_TERRAFORM_WORKSPACE }}"
     scripts = "\n".join(step.get("run", "") for step in plan["steps"])
     assert "github.token" not in str(plan) and "apply" not in scripts
     assert "-lockfile=readonly" in scripts and "show -json" in scripts and "blastradius.plan_export" in scripts
@@ -135,3 +139,11 @@ def test_the_plan_workflow_keeps_the_trusted_job_and_isolates_the_plan():
     assert line in analyze["run"]
     analyze["run"] = analyze["run"].replace(line, "")
     assert {**gate, "steps": steps} == plain["jobs"]["blast-radius"]
+
+
+def test_only_the_analysis_decides_the_result_of_a_copied_workflow():
+    for name in ("docs/github-action.yml", "docs/github-action-plan.yml", "examples/github-action/blastradius-pr-check.yml"):
+        job = yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))["jobs"]["blast-radius"]
+        upload = next(s for s in job["steps"] if s.get("name") == "Upload security reports")
+        assert upload["continue-on-error"] is True, name
+        assert job["outputs"]["exit_code"] == "${{ steps.analysis.outputs.exit_code }}", name

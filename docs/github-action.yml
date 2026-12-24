@@ -46,6 +46,7 @@ jobs:
       security_score_after: ${{ steps.analysis.outputs.security_score_after }}
       critical_paths_added: ${{ steps.analysis.outputs.critical_paths_added }}
       sensitive_resources_added: ${{ steps.analysis.outputs.sensitive_resources_added }}
+      exit_code: ${{ steps.analysis.outputs.exit_code }}
     defaults:
       run:
         shell: bash
@@ -99,6 +100,7 @@ jobs:
 
       - name: Upload security reports
         if: always()
+        continue-on-error: true # the result must not depend on the upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: blastradius-security-report
@@ -126,6 +128,6 @@ jobs:
         run: |
           case "$ANALYSIS_EXIT" in
             0) exit 0 ;;
-            1) echo "::error::BlastRadius blocked this infrastructure change."; exit 1 ;;
+            1) echo "::error::This infrastructure change is blocked or needs review; see the report."; exit 1 ;;
             *) echo "::error::BlastRadius analysis did not complete successfully."; exit 2 ;;
           esac
