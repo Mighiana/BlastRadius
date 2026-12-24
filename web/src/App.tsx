@@ -3,6 +3,7 @@ import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams
 import { ArrowUpRight, GitBranch, Menu, Moon, Sun, X } from 'lucide-react';
 import Landing from './pages/Landing';
 import Demo from './pages/Demo';
+import Overview from './pages/Overview';
 import Workspace from './pages/Workspace';
 import Billing, { Pricing } from './pages/Billing';
 import Guide from './pages/Guide';
@@ -137,7 +138,7 @@ function Header() {
 export default function App() {
   return <><a className="skip-link" href="#main">Skip to content</a><Header /><RouteFocus /><main id="main" tabIndex={-1}>
     <ErrorBoundary><Routes><Route path="/" element={<Landing />} /><Route path="/demo" element={<Demo />} />
-      <Route path="/dashboard" element={<Workspace />} /><Route path="/history" element={<Workspace />} />
+      <Route path="/overview" element={<Overview />} /><Route path="/dashboard" element={<Workspace />} /><Route path="/history" element={<Workspace />} />
       <Route path="/pricing" element={<Pricing />} /><Route path="/billing" element={<Billing />} /><Route path="/guide" element={<Guide />} />
       <Route path="/beta" element={<BetaInterest />} />
       <Route path="/operator" element={<Operator />} />

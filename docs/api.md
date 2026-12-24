@@ -72,6 +72,13 @@ never echo source/token values. Every response has `X-Request-ID` and no-store.
   without control characters.
 * `PATCH /api/organizations/{id} {name}` → `{id,name,plan}`; owner/admin.
 * `DELETE /api/organizations/{id}` → 204; owner only, cascading deletion.
+* `GET /api/organizations/{id}/overview?days=30` → `{days,generated_at,totals,
+  project_total,projects,recent}` for any member. `days` (1 to 365) never exceeds
+  the plan's retention; the response has the number that was used. `totals` counts
+  saved analyses by result, the critical paths they added and removed, and
+  `verified_fixes`: checks that were not safe and whose patch was analyzed again
+  as safe. `projects` has the 50 most recently used projects with their newest
+  check; `recent` has the six newest checks of the workspace.
 * `GET /api/organizations/{id}/usage` → `{period,analyses,exports,projects,members,
   pending_invitations,limits,features,plan}`; any member.
 * `GET /api/organizations/{id}/billing` → `{enabled:false,mode:"commercial_beta",

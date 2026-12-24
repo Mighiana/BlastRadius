@@ -9,7 +9,7 @@ from starlette.routing import Match, Mount
 from starlette.types import Scope
 
 PAGES = frozenset({
-    ".", "demo", "dashboard", "history", "pricing", "billing", "beta", "operator", "guide",
+    ".", "demo", "dashboard", "overview", "history", "pricing", "billing", "beta", "operator", "guide",
     "account", "settings", "team", "integrations", "security", "privacy", "terms",
     "invitations/accept",
 })

@@ -6,6 +6,7 @@ import { canAnalyze, canManage, historySchema, jobError, jobSchema, jobStatus, m
 import { useResource } from '../hooks';
 import { useOrganization, useSession } from '../session';
 import { AnalysisForm } from '../components/AnalysisForm';
+import { CheckComparison } from '../components/CheckComparison';
 import { AnalysisFeedback } from '../components/AnalysisFeedback';
 import { AuthGate } from '../components/AuthGate';
 import { Decision, Empty, ErrorNotice, Loading, PageHeading } from '../components/UI';
@@ -56,6 +57,7 @@ function JobView({ id, onComplete }: { id: string; onComplete: () => void }) {
       {(job.status === 'queued' || job.status === 'running') && <Loading>{job.status === 'queued' ? 'Queued — waiting for an available worker…' : 'Analyzing Terraform in an isolated worker…'}</Loading>}
       {job.status === 'failed' && <ErrorNotice error={new Error(jobError(job.error, job.error_location))} />}
       {job.status === 'succeeded' && job.result && <ReportView report={job.result} jobId={id} />}
+      {job.status === 'succeeded' && job.result && <CheckComparison key={`compare-${job.id}`} job={job} />}
       {(job.status === 'succeeded' || job.status === 'failed') && <AnalysisFeedback key={job.id} analysisId={job.id} />}
       <div className="analysis-heading"><h3>{job.base_label} <ArrowRight size={20} aria-hidden="true" /> {job.candidate_label}</h3></div>
       <details className="panel"><summary>Analysis provenance & trusted policy</summary><dl className="facts"><div><dt>Input</dt><dd>{job.input_type ?? 'Not recorded'}</dd></div><div><dt>Base ref / SHA</dt><dd><code>{job.base_ref ?? 'Not recorded'} / {job.base_sha ?? 'Not recorded'}</code></dd></div><div><dt>Candidate ref / SHA</dt><dd><code>{job.candidate_ref ?? 'Not recorded'} / {job.candidate_sha ?? 'Not recorded'}</code></dd></div></dl>{job.policy_snapshot ? <pre><code>{JSON.stringify(job.policy_snapshot, null, 2)}</code></pre> : <p>No policy snapshot was recorded for this analysis.</p>}</details>

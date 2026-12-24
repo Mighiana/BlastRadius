@@ -43,8 +43,9 @@ async function contained(page: Page) {
   const controls = await page.locator('button,input:not([type="hidden"]),select,.button,.repository-option').evaluateAll(elements =>
     elements.filter(element => element.getClientRects().length).map(element => ({ name: element.textContent, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height })));
   for (const control of controls) {
-    expect(control.width, control.name ?? '').toBeGreaterThanOrEqual(44);
-    expect(control.height, control.name ?? '').toBeGreaterThanOrEqual(44);
+    // A control at a fractional position can measure 43.99997 pixels.
+    expect(Math.round(control.width * 100) / 100, control.name ?? '').toBeGreaterThanOrEqual(44);
+    expect(Math.round(control.height * 100) / 100, control.name ?? '').toBeGreaterThanOrEqual(44);
   }
 }
 async function open(page: Page, width: number) {
