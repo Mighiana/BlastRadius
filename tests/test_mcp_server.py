@@ -261,14 +261,15 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
                     assert preview["reason"] and "diff" not in preview
                 assert (root / name / "main.tf").read_bytes() == original
 
-            # Blocked by a route alone: there is no single finding, but there is an explanation.
+            # Blocked by a route; the finding only names that `s3:*` also changes and deletes objects.
             scenario = Path(__file__).resolve().parents[1] / "examples" / "scenarios" / "broad_iam"
             for name in ("before", "after"):
                 (root / f"iam-{name}").mkdir()
                 (root / f"iam-{name}" / "main.tf").write_bytes((scenario / name / "main.tf").read_bytes())
             iam = {name: str(root / f"iam-{name}") for name in ("before", "after")}
             explanation = await call("explain_change", iam)
-            assert explanation["decision"] == "BLOCK CHANGE" and explanation["findings"] == []
+            assert explanation["decision"] == "BLOCK CHANGE"
+            assert [f["evidence"]["kind"] for f in explanation["findings"]] == ["identity_permissions"]
             assert "The analysis found a new critical route." in explanation["overview"]
             assert [route["nodes"][-1] for route in explanation["critical_routes"]] == ["sensitive_data.customer_data"]
             assert "diff" not in await call("preview_fix", iam)
