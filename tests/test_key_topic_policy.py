@@ -446,6 +446,9 @@ def test_a_grant_that_everyone_already_has_is_not_new(tmp_path):
     before = _statements(key, _grant("kms:*"))
     diff = _diff(tmp_path, before, _statements(key, _grant("kms:*"), _grant("kms:DescribeKey", LIMIT)))
     assert not diff.new_findings and decide(diff).decision is Decision.SAFE
+    removed = _diff(tmp_path, _statements(key, _grant("kms:*"), _grant("kms:DescribeKey", LIMIT)),
+                    _statements(key, _grant("kms:DescribeKey", LIMIT)))
+    assert not removed.new_findings and decide(removed).decision is Decision.SAFE
     more = _diff(tmp_path, _statements(key, _grant("kms:Decrypt")),
                  _statements(key, _grant("kms:Decrypt"), _grant("kms:Encrypt", LIMIT)))
     assert more.new_findings and decide(more).decision is not Decision.SAFE
