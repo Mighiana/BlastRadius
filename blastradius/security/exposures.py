@@ -242,7 +242,10 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
         def finding(kind: str, title: str, detail: str, current: str, severity: Risk, how: str = fix,
                     scope: str = "", parties: tuple[str, ...] = (),
                     statements: Iterable = ()) -> ExposureFinding:
+            statements = list(statements)
             grants = tuple(sorted({a for s in statements for a in s.actions}))
+            if not scope:  # a public finding is identified by its principals and conditions too
+                scope = ";".join(sorted({s.detail for s in statements}))
             return ExposureFinding(kind=f"{kind}_{policy.service}_policy", title=title, detail=detail,
                                    current=current, fix=how, severity=severity, resource=policy.address,
                                    subject=subject, scope=f"{policy.target} {scope}".strip(), parties=parties,
