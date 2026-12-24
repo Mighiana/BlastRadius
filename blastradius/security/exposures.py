@@ -9,6 +9,7 @@ they also work for resources whose surroundings are outside the model.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import Iterable, List, Optional
 
@@ -135,6 +136,12 @@ def protected_removed_finding(address: str, what: str) -> ExposureFinding:
     )
 
 
+def _shown(text: str) -> str:
+    """Condition values come from the change under review: show plain characters only, bounded."""
+    plain = re.sub(r"[^A-Za-z0-9 ,:/.*?-]", "?", text)
+    return plain if len(plain) <= 160 else plain[:157] + "..."
+
+
 def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
     """Roles that anyone, another account, or a conditioned public audience may assume."""
     findings = []
@@ -172,7 +179,7 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     ))
             elif statement.audience is Audience.RESTRICTED:
                 parties = statement.parties
-                limit = ", ".join(parties)
+                limit = _shown(", ".join(parties))
                 findings.append(ExposureFinding(
                     kind=RESTRICTED_ROLE_TRUST,
                     title=f"{address} can be assumed by any identity that meets a condition ({limit})",
