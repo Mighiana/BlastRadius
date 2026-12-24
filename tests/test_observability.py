@@ -180,6 +180,8 @@ class Receiver:
 def test_error_webhook_is_off_by_default_and_requires_https_in_production(tmp_path, monkeypatch):
     logger = logging.getLogger("blastradius")
     before = list(logger.handlers)
+    levels = [(item, item.level) for item in (logger, *before)]
+    propagate = logger.propagate
     try:
         configure_logging(Settings(data_dir=tmp_path))
         assert not any(isinstance(handler, ErrorWebhookHandler) for handler in logger.handlers)
@@ -203,6 +205,9 @@ def test_error_webhook_is_off_by_default_and_requires_https_in_production(tmp_pa
         assert receivers() == [] and not logger.isEnabledFor(logging.WARNING)
     finally:
         logger.handlers[:] = before
+        for item, level in levels:
+            item.setLevel(level)
+        logger.propagate = propagate
     assert "hooks.example" not in repr(Settings(error_webhook_url="https://hooks.example/abc"))
     with pytest.raises(ValueError, match="BR_ERROR_WEBHOOK_URL"):
         Settings(error_webhook_url="ftp://hooks.example/abc").validate()
