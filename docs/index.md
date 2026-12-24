@@ -17,7 +17,7 @@ separates verified implementation, external configuration and launch blockers.
 | Commercial beta | [Customer guide](beta-guide.md), [interest/feedback/operator API](beta-api.md) |
 | Customer validation | [Synthetic samples](customer-samples.md), [demo scripts](demo-sales.md), [interview](customer-interview.md), [buyer hypotheses](buyer-personas.md) |
 | Policies | [Trusted policy and inheritance](policy.md) |
-| Reports | [Evidence and exports](reports.md), [sample report](sample-report.md) |
+| Reports | [Evidence and exports](reports.md), [plain explanations](explanations.md), [sample report](sample-report.md) |
 | Deployment | [Containers, migration and ingress](deployment.md), [Backup and restore](backup-restore.md) |
 | Authentication | [OIDC, sessions, CSRF and email](auth.md) |
 | Organizations | [Workspaces, roles, invitations and projects](organizations.md) |
