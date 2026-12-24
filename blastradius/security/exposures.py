@@ -39,6 +39,7 @@ DENY_REMOVED = "deny_removed"
 PROVIDER_TARGET_CHANGED = "provider_target_changed"
 SERVER_TOKENS_OPTIONAL = "server_tokens_optional"
 STARTUP_SCRIPT_CHANGED = "startup_script_changed"
+BUCKET_ENCRYPTION_CHANGED = "bucket_encryption_changed"
 PUBLIC_ROLE_TRUST = "public_role_trust"
 EXTERNAL_ROLE_TRUST = "external_role_trust"
 RESTRICTED_ROLE_TRUST = "restricted_role_trust"
@@ -249,6 +250,56 @@ def bucket_guards(config: ParsedConfig) -> dict[str, list[str]]:
             if bucket:
                 found.setdefault(bucket, set()).update(f for f in GUARD_FLAGS if block.get(f) is True)
     return {bucket: sorted(flags) for bucket, flags in found.items()}
+
+
+_ENCRYPTION = "aws_s3_bucket_server_side_encryption_configuration"
+_OTHER_KEY = "other key "
+
+
+def bucket_encryption(config: ParsedConfig) -> dict[str, tuple[str, str]]:
+    """{bucket: (algorithm, key)}. The key is an address in this configuration, or a digest of any other key."""
+    keys = {str(r.get(name)): r.module_address or r.address for r in _all(config) if r.type == "aws_kms_key"
+            for name in ("arn", "id", "key_id") if r.get(name)}
+    found = {}
+    for setting in _all(config):
+        if setting.type != _ENCRYPTION or _disabled(setting):
+            continue
+        used = [d for rule in as_list(setting.get("rule")) if isinstance(rule, dict)
+                for d in as_list(rule.get("apply_server_side_encryption_by_default")) if isinstance(d, dict)]
+        algorithm = str(used[0].get("sse_algorithm") or "").strip().lower() if len(used) == 1 else "unknown" if used else ""
+        key = used[0].get("kms_master_key_id") if used else None
+        named = [ref for ref in references(key) if ref.startswith("aws_kms_key.")]
+        text = named[0] if len(named) == 1 else keys.get(str(key), "") if key else ""
+        if key and not text:
+            text = _OTHER_KEY + hashlib.sha256(str(key).encode()).hexdigest()
+        found[_bucket_of(setting.get("bucket"), config) or setting.module_address or setting.address] = (algorithm, text)
+    return found
+
+
+def encryption_finding(bucket: str, old: Optional[tuple[str, str]],
+                       new: Optional[tuple[str, str]]) -> Optional[ExposureFinding]:
+    """Adding encryption is harmless. Losing a KMS key, or depending on an unknown one, is not."""
+    algorithm, key = new or ("", "")
+    had_key = old is not None and old[0].startswith("aws:kms")
+    if new == old:
+        return None
+    if algorithm not in ("", "aes256", "aws:kms", "aws:kms:dsse"):
+        title, detail = "uses an encryption setting that could not be read", "The algorithm is not a known literal value."
+    elif had_key and not algorithm.startswith("aws:kms"):
+        title = "is no longer encrypted with a KMS key"
+        detail = "New objects get the default encryption of S3. Permissions of the key no longer protect them."
+    elif key.startswith(_OTHER_KEY):
+        title = "is encrypted with a key that is not in this configuration"
+        detail = "Whoever controls that key can stop access to new objects."
+    elif had_key and old is not None and key != old[1]:
+        title, detail = "is encrypted with another key", "The permissions of the new key decide who can read new objects."
+    else:
+        return None
+    return ExposureFinding(
+        kind=BUCKET_ENCRYPTION_CHANGED, title=f"{bucket} {title}", detail=detail,
+        current=f"Algorithm: {_shown(algorithm) or 'not set'}",
+        fix="Confirm that this change of the encryption is intended.",
+        severity=Risk.MEDIUM, resource=bucket, subject=bucket)
 
 
 _DENY_TARGETS = ("role", "user", "group", "bucket", "queue_url", "secret_arn", "repository", "key_id", "arn")

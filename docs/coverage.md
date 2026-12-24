@@ -469,10 +469,15 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 `aws_cloudwatch_log_group`, `aws_cloudwatch_metric_alarm`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
 `aws_ebs_snapshot`, `aws_volume_attachment`, `aws_placement_group`,
 `aws_db_subnet_group`, `aws_db_parameter_group`, `aws_db_option_group`,
-`aws_ecr_repository`, `aws_ssm_parameter`, `aws_acm_certificate`,
+`aws_ecr_repository`, `aws_ssm_parameter`, `aws_s3_bucket_server_side_encryption_configuration`,
+`aws_acm_certificate`,
 `aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`,
 `random_string`, `random_id`, `random_password`, `random_pet`, `null_resource`,
 `time_sleep`, `local_file`, `tls_private_key`.
+
+One setting of a bucket's encryption is checked: a bucket that loses its KMS key, gets
+another key, or gets a key that is not in the analyzed configuration needs review.
+Adding encryption, or removing the default `AES256` setting, does not.
 
 ### Explicit exclusions
 

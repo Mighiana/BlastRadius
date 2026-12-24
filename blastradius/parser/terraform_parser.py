@@ -67,6 +67,7 @@ EXPOSURE_TYPES = (
     "aws_sns_topic",
     "aws_kms_key_policy",
     "aws_sns_topic_policy",
+    "aws_s3_bucket_server_side_encryption_configuration",
 )
 
 _HEREDOC_RE = re.compile(r"^<<[-~]?(?P<marker>\w+)\r?\n(?P<body>.*?)\r?\n?(?P=marker)\s*$", re.DOTALL)

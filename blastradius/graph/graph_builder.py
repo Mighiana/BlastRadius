@@ -190,6 +190,7 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     graph.graph["exposures"] = exposures.exposure_findings(config)
     graph.graph["diagnostics"].extend(exposures.permission_notes(config))
     graph.graph["bucket_guards"] = exposures.bucket_guards(config)
+    graph.graph["bucket_encryption"] = exposures.bucket_encryption(config)
     graph.graph["denies"] = exposures.deny_statements(config)
     graph.graph["public_trust"] = {
         f.subject: f.title for f in graph.graph["exposures"] if f.kind == exposures.PUBLIC_ROLE_TRUST}

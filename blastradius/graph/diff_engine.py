@@ -33,6 +33,7 @@ from blastradius.security.exposures import (
     protected_removed_finding,
     provider_changed_finding,
     provider_targets,
+    encryption_finding,
     server_findings,
     with_new_names,
 )
@@ -286,6 +287,13 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
         lost = set(flags) - set(new_guards.get(now, ()))
         if lost and now in present:
             findings.append(guard_removed_finding(now, lost, bucket in sensitive or now in sensitive))
+    new_encryption = after.graph.graph.get("bucket_encryption", {})
+    old_encryption = {renamed.get(b, b): (algorithm, renamed.get(key, key)) for b, (algorithm, key)
+                      in before.graph.graph.get("bucket_encryption", {}).items()}
+    for bucket in sorted(set(old_encryption) | set(new_encryption)):
+        found = encryption_finding(bucket, old_encryption.get(bucket), new_encryption.get(bucket))
+        if found and (bucket in present or bucket in new_encryption):
+            findings.append(found)
     new_denies = after.graph.graph.get("denies", {})
     for target, denies in sorted(before.graph.graph.get("denies", {}).items()):
         now = renamed.get(target, target)

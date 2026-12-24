@@ -425,6 +425,37 @@ SETTINGS += [
 ]
 
 
+ENC = """resource "aws_s3_bucket_server_side_encryption_configuration" "e" {
+  bucket = aws_s3_bucket.d.id
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "%s"
+      %s
+    }
+    bucket_key_enabled = true
+  }
+}
+"""
+KEY = 'resource "aws_kms_key" "%s" {\n  enable_key_rotation = true\n}\n'
+KMS = ENC % ("aws:kms", "kms_master_key_id = aws_kms_key.k.arn")
+FOREIGN = ENC % ("aws:kms", 'kms_master_key_id = "arn:aws:kms:eu-west-1:999988887777:key/1"')
+SETTINGS += [
+    ("default encryption added", "SAFE", B, B + ENC % ("AES256", "")),
+    ("AWS managed key added", "SAFE", B, B + ENC % ("aws:kms", "")),
+    ("own key added", "SAFE", B, B + KEY % "k" + KMS),
+    ("default encryption removed", "SAFE", B + ENC % ("AES256", ""), B),
+    ("default encryption to own key", "SAFE", B + KEY % "k" + ENC % ("AES256", ""), B + KEY % "k" + KMS),
+    ("own key removed", "REVIEW", B + KEY % "k" + KMS, B + KEY % "k"),
+    ("own key to default", "REVIEW", B + KEY % "k" + KMS, B + KEY % "k" + ENC % ("AES256", "")),
+    ("own key to another", "REVIEW", B + KEY % "k" + KEY % "j" + KMS,
+     B + KEY % "k" + KEY % "j" + KMS.replace("key.k.", "key.j.")),
+    ("foreign key added", "REVIEW", B, B + FOREIGN),
+    ("foreign key kept", "SAFE", B + FOREIGN, B + FOREIGN + OTHER),
+    ("unreadable algorithm", "REVIEW", B, B + 'variable "a" {}\n' + ENC % ("${var.a}", "")),
+    ("encrypted bucket with new open policy", "BLOCK", B, B + ENC % ("AES256", "") + OPEN_WRITE % "aws_s3_bucket.d.id"),
+]
+
+
 @pytest.mark.parametrize("expected, before, after", [case[1:] for case in SETTINGS], ids=[case[0] for case in SETTINGS])
 def test_provider_and_server_settings(tmp_path, expected, before, after):
     _, decision = result(tmp_path, before, after)
@@ -513,3 +544,20 @@ def test_a_login_in_a_variable_file(tmp_path, name, old, new, expected):
         sides.append(analyze(build_graph(parse_directory(folder)), side))
     decision = decide(compare(*sides))
     assert decision.decision.value.startswith(expected), decision.headline
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+@pytest.mark.parametrize("algorithm, key, expected", [
+    ("AES256", None, "SAFE"), ("aws:kms", "arn:aws:kms:eu-west-1:111122223333:key/own", "SAFE"),
+    ("aws:kms", "arn:aws:kms:eu-west-1:999988887777:key/1", "REVIEW"),
+])
+def test_bucket_encryption_in_a_plan(algorithm, key, expected, reduced):
+    own = "arn:aws:kms:eu-west-1:111122223333:key/own"
+    data = plan({"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"},
+                 "aws_kms_key.k": {"arn": own, "id": "own", "key_id": "own"},
+                 "aws_s3_bucket_server_side_encryption_configuration.e": {"bucket": "d", "rule": [
+                     {"apply_server_side_encryption_by_default": [
+                         {"sse_algorithm": algorithm, "kms_master_key_id": key}]}]}})
+    decision = plan_decision(reduce_plan(data) if reduced else data)
+    assert decision.decision.value.startswith(expected), decision.headline
+    assert "999988887777" not in decision.headline

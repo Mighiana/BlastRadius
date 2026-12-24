@@ -69,6 +69,7 @@ INERT_TYPES = frozenset({
     "aws_db_option_group",
     "aws_ecr_repository",
     "aws_ssm_parameter",
+    "aws_s3_bucket_server_side_encryption_configuration",
     "aws_acm_certificate",
     "aws_acm_certificate_validation",
     "aws_route53_zone",
