@@ -91,7 +91,16 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
             findings.extend(_admin_permission_findings(resource))
     findings.extend(_role_trust_findings(config))
     findings.extend(_access_policy_findings(config))
-    unique = {(f.kind, f.subject, f.scope): f for f in findings}
+    unique: dict[tuple[str, str, str], ExposureFinding] = {}
+    for found in findings:
+        key = (found.kind, found.subject, found.scope)
+        same = unique.get(key)
+        if same is None:
+            unique[key] = found
+        else:
+            # Two statements for the same audience are one finding with the actions of both.
+            kept = found if found.severity.rank > same.severity.rank else same
+            unique[key] = replace(kept, grants=tuple(sorted({*same.grants, *found.grants})))
     return sorted(unique.values(), key=lambda f: (-f.severity.rank, f.kind, f.subject, f.scope))
 
 

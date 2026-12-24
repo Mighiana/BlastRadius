@@ -339,3 +339,21 @@ def test_an_unevaluated_policy_note_does_not_show_the_worker_path(tmp_path):
     result = _result(tmp_path, VPC + 'resource "aws_ssm_parameter" "p" {\n  name = "p"\n  policy = "{}"\n}\n')
     notes = [d for d in result.diagnostics if d.code == "UNSUPPORTED_CONTROL"]
     assert [d.source_file for d in notes] == ["main.tf"]
+
+
+def _two(first: str, second: str) -> str:
+    partner = '{ AWS = "arn:aws:iam::222233334444:root" }'
+    return key('jsonencode({ Version = "2012-10-17", Statement = ['
+               f'{{ Effect = "Allow", Principal = {partner}, Action = {first}, Resource = "*" }}, '
+               f'{{ Effect = "Allow", Principal = {partner}, Action = {second}, Resource = "*" }}] }})')
+
+
+@pytest.mark.parametrize("before, after, new", [
+    (('"kms:Decrypt"', '"kms:CreateGrant"'), ('"kms:CreateGrant"', '"kms:Decrypt"'), []),
+    (('"kms:Decrypt"', '"kms:CreateGrant"'), ('["kms:Decrypt", "kms:PutKeyPolicy"]', '"kms:CreateGrant"'),
+     ["external_kms_policy"]),
+    (('"kms:Decrypt"', '"kms:CreateGrant"'), ('"kms:Decrypt"', '["kms:CreateGrant", "kms:PutKeyPolicy"]'),
+     ["external_kms_policy"]),
+])
+def test_statements_for_the_same_audience_are_compared_together(tmp_path, before, after, new):
+    assert _new(tmp_path, _two(*before), _two(*after)) == new
