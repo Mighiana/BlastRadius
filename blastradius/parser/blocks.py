@@ -22,9 +22,10 @@ _OUTSIDE = re.compile(r"(?<![\w.])(?:file\w*|templatefile)\s*\(|(?<![\w.-])terra
 # Other ways a block reads something that is not in the Terraform files: the module's folder,
 # a provisioner, an attribute that names a local file, or a literal that looks like a file name.
 _PATH = re.compile(r"(?<![\w.-])path\s*\.\s*(?:module|root|cwd)\b")
-_FILE_KEY = re.compile(r"(?:^|_)(?:source|filename|file|path|script|template|archive|zip|package|body|content|command)(?:_|$)")
+_FILE_KEY = re.compile(r"(?:^|_)(?:source|filename|file|path|script|template|archive|zip|package|command)(?:_|$)")
 _FILE_NAME = re.compile(r"\.(?:json|ya?ml|zip|jar|tar|t?gz|tpl|tmpl|tftpl|sh|bash|ps1|py|js|rb|txt|pem|crt|cer|key|pub|sql|xml|html?|conf|cfg|ini|toml|env|csv)$",
                         re.IGNORECASE)
+_MANAGED = re.compile(r"\$\{[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:\.[\w\[\]*.-]+)?\}")
 # Data sources of these providers read files, run programs or fetch URLs when Terraform runs.
 _LOCAL_DATA = re.compile(r"(?:local|external|archive|template|http|null|terraform)(?:_|$)")
 _OVERRIDE = re.compile(r"(?:^|_)override\.tf(?:\.json)?$")
@@ -75,7 +76,9 @@ def pinned_module(body: Mapping[str, Any]) -> bool:
 
 def _names_a_file(value: Any, key: str = "") -> bool:
     if isinstance(value, dict):
-        return any(str(k) in ("provisioner", "connection") or _names_a_file(item, str(k)) for k, item in value.items())
+        # Tag keys and values are free text, not attributes.
+        return any(str(k) in ("provisioner", "connection") or _names_a_file(item, str(k))
+                   for k, item in value.items() if str(k) not in ("tags", "tags_all"))
     if isinstance(value, list):
         return any(_names_a_file(item, key) for item in value)
     if not isinstance(value, str):
@@ -83,9 +86,10 @@ def _names_a_file(value: Any, key: str = "") -> bool:
     text = _unquote(value)
     if _FILE_NAME.search(text):
         return True
-    # A reference is followed through the dependency chain; an IAM-style path (`/`, `/team/`) is not a file.
-    return bool(_FILE_KEY.search(_unquote(key).lower()) and text and not text.startswith(("${", "arn:"))
-                and not (text.startswith("/") and text.endswith("/")))
+    # In a file attribute only a reference to a managed resource, an ARN or an IAM-style path
+    # (`/`, `/team/`) is known not to be a file: a local, a variable or a module output may hold a path.
+    return bool(_FILE_KEY.search(_unquote(key).lower()) and text and not text.startswith("arn:")
+                and not _MANAGED.fullmatch(text) and not (text.startswith("/") and text.endswith("/")))
 
 
 def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> Block:

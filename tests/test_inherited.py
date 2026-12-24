@@ -154,6 +154,14 @@ READS_OUTSIDE = {
     "path-cwd": QUEUE % 'path.cwd',
     "object-source": '\nresource "aws_s3_object" "o" {\n  bucket = "b"\n  key    = "k"\n  source = "p"\n}\n',
     "file-name": '\nresource "aws_lb" "front" {\n  name   = "front"\n  access = "rules.yaml"\n}\n',
+    "name-in-a-local": 'locals {\n  p = "../policies/p.json"\n}\n'
+                       '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = local.p\n}\n',
+    "plain-name-in-a-local": 'locals {\n  p = "../policies/p"\n}\n'
+                             '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = local.p\n}\n',
+    "folder-in-a-local": 'locals {\n  d = "../policies"\n}\n'
+                         '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = "${local.d}/p"\n}\n',
+    "indexed-local": 'locals {\n  p = { a = "../policies/p" }\n}\n'
+                     '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = local.p["a"]\n}\n',
     "provisioner": '\nresource "aws_lb" "front" {\n  name = "front"\n  provisioner "local-exec" {\n'
                    '    command = "run"\n  }\n}\n',
     "through-a-local": 'data "local_file" "f" {\n  filename = "p"\n}\nlocals {\n  doc = data.local_file.f.content\n}\n'
@@ -167,6 +175,22 @@ def test_a_gap_that_reads_outside_the_terraform_files_is_not_inherited(tmp_path,
     diff = _diff(tmp_path, SAFE + extra, _retag(SAFE) + extra)
     assert not diff.complete, "the case needs a coverage gap"
     assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
+
+
+NOT_FILES = {
+    "tag-named-source": '\nresource "aws_lb" "front" {\n  name = "front"\n  tags = {\n    Source = "terraform"\n  }\n}\n',
+    "literal-body": '\nresource "aws_lb_listener" "l" {\n  port = 80\n  default_action {\n    type = "fixed-response"\n'
+                    '    fixed_response {\n      content_type = "text/plain"\n      message_body = "ok"\n    }\n  }\n}\n',
+    "resource-reference": '\nresource "aws_lb" "front" {\n  name   = "front"\n  source = aws_s3_bucket.customer_data.arn\n}\n',
+    "iam-path": '\nresource "aws_lb" "front" {\n  name = "front"\n  path = "/team/"\n}\n',
+}
+
+
+@pytest.mark.parametrize("name", sorted(NOT_FILES))
+def test_literal_metadata_is_not_a_file(tmp_path, name):
+    extra = NOT_FILES[name]
+    diff = _diff(tmp_path, SAFE + extra, _retag(SAFE) + extra)
+    assert not diff.complete and diff.change_complete and decide(diff).decision is Decision.SAFE
 
 
 def _repository(tmp_path, before: dict[str, str], after: dict[str, str]) -> Path:

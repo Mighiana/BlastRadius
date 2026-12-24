@@ -311,9 +311,10 @@ both sides. It is **not** inherited when that chain:
 * uses `path.module`, `path.root` or `path.cwd`;
 * contains a data source of the `local`, `external`, `archive`, `template`, `http`, `null` or
   `terraform` providers, which read files, run programs or fetch URLs;
-* contains a `provisioner` or `connection` block, an attribute that names a local file
-  (for example `source`, `filename`, `source_dir`, `content`), or a literal that ends in a
-  file extension such as `.json` or `.zip`;
+* contains a `provisioner` or `connection` block, a file attribute (for example `source`,
+  `filename`, `source_dir`, `output_path`) that holds anything other than a reference to a
+  managed resource, an ARN or an IAM-style path, or a literal that ends in a file extension
+  such as `.json` or `.zip`. A file name held in a local, a variable or a module output counts;
 * contains a reference the reader cannot follow (it is treated as referring to everything);
 * contains a module call that is not pinned.
 
