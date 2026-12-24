@@ -26,6 +26,7 @@ know which parser was used.
 
 from __future__ import annotations
 
+import re
 import json
 import copy
 from collections import Counter
@@ -553,9 +554,31 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
-                          exposure_resources=exposure_resources, inventory=inventory, aliases=aliases)
+                          exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
+                          commands=_commands(data) if phase == "after" else {})
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
+
+
+def _commands(data: Dict[str, Any]) -> Dict[str, str]:
+    """Resources this plan creates that have a provisioner; Terraform runs it when it creates them."""
+    configured = set()
+
+    def visit(module: object, prefix: str) -> None:
+        if not isinstance(module, dict):
+            return
+        for resource in module.get("resources") or []:
+            if resource.get("provisioners"):
+                configured.add(prefix + str(resource.get("address") or ""))
+        for name, call in (module.get("module_calls") or {}).items():
+            visit(call.get("module"), f"{prefix}module.{name}.")
+
+    visit((data.get("configuration") or {}).get("root_module"), "")
+    return {
+        str(entry["address"]): "created" for entry in data.get("resource_changes") or []
+        if entry.get("address") and "create" in ((entry.get("change") or {}).get("actions") or [])
+        and re.sub(r"\[[^\]]*\]", "", str(entry["address"])) in configured
+    }
 
 
 def _keep_for_exposure_checks(entry: Dict[str, Any], source: str, kept: List[TerraformResource]) -> None:

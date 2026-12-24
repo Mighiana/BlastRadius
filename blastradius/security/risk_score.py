@@ -48,6 +48,7 @@ PENALTIES = {
     "public_ecr_policy": (15, 30, "ECR repository open to anyone with AWS credentials"),
     "public_kms_policy": (40, 40, "KMS key that anyone with AWS credentials can use"),
     "public_sns_policy": (15, 30, "SNS topic open to anyone with AWS credentials"),
+    "public_s3_policy": (20, 40, "Bucket that anyone on the internet can change or list"),
     "public_role_trust": (40, 40, "IAM role that anyone with AWS credentials can assume"),
 }
 

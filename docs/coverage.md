@@ -359,6 +359,41 @@ apply"; that needs review too.
 These checks add no graph paths. Only secrets get the protected removal check
 among these three types.
 
+### S3 bucket policies
+
+A bucket policy is checked for who it lets in, like the policies above. Anonymous
+object reads stay an edge in the graph. Everything else is a named finding:
+
+| Policy lets in | Bucket marked sensitive | Other bucket |
+|---|---|---|
+| anyone, to write, delete, list, or change the policy, ACL or settings | BLOCK | REVIEW |
+| anyone, for other actions | REVIEW | REVIEW |
+| an account that is not listed under `trust` | REVIEW | REVIEW |
+
+`restrict_public_buckets = true` suppresses unconditional public statements. A
+principal that could not be read gives `RESOURCE_POLICY_UNRESOLVED`.
+
+### Permissions the graph does not follow
+
+The graph follows S3 reads. Any other action a role, user, group or managed policy
+newly allows is a named finding and gives REVIEW, unless it is on the short list of
+harmless actions (`HARMLESS_ACTIONS` in `blastradius/security/permissions.py`:
+writing logs and metrics, and similar). An action that is not on the list is never
+treated as safe, so new AWS services need no update to be noticed.
+
+When every known user of a role is a private EC2 server, ordinary permissions are a
+note (`ACTIONS_NOT_MODELED`) and the SAFE text says they were not judged. Permissions
+that lead to more permissions, such as `iam:*`, `iam:PassRole` and `sts:AssumeRole`,
+need review for every role. Removing or narrowing permissions gives no finding.
+
+### Commands and removed protections
+
+These give REVIEW when a change adds them: a `provisioner` or `data "external"`
+that is new or different (the command itself is never read or run), a public access
+block setting that is no longer on, and a deny statement that was removed or
+changed. A policy that contains only deny statements does not need review by itself.
+Pure plan input shows provisioners only for resources that the plan creates.
+
 ### Unchanged parts outside coverage (inherited)
 
 In HCL input (two folders or two Git revisions), a coverage gap that exists on both

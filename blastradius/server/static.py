@@ -1,19 +1,40 @@
 import base64
 import hashlib
+import html
 import re
 
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
-from starlette.responses import Response
+from starlette.responses import FileResponse, HTMLResponse, Response
 from starlette.routing import Match, Mount
 from starlette.types import Scope
 
-PAGES = frozenset({
-    ".", "demo", "dashboard", "overview", "history", "pricing", "billing", "beta", "operator", "guide",
-    "account", "settings", "team", "integrations", "security", "privacy", "terms",
-    "invitations/accept",
-})
+from blastradius.brand import NAME
+
+# The website shows the same titles (web/src/pageTitles.json); a test compares the two.
+TITLES = {
+    "demo": "Demo",
+    "dashboard": "Check a change",
+    "overview": "Overview",
+    "history": "Past checks",
+    "pricing": "Pricing",
+    "billing": "Usage and plans",
+    "beta": "Join the beta",
+    "operator": "Operations",
+    "guide": "Documentation",
+    "account": "Account",
+    "settings": "Settings",
+    "team": "Team",
+    "integrations": "GitHub",
+    "security": "Security",
+    "privacy": "Privacy",
+    "terms": "Beta terms",
+    "invitations/accept": "Accept an invitation",
+}
+PAGES = frozenset({".", *TITLES})
+NOT_FOUND_TITLE = "Page not found"
 _INLINE_SCRIPT = re.compile(r"<script>(.*?)</script>", re.DOTALL)
+_TITLE = re.compile(r"<title>.*?</title>", re.DOTALL)
 
 
 class FrontendMount(Mount):
@@ -50,8 +71,10 @@ class FrontendFiles(StaticFiles):
         super().__init__(directory=directory)
         page = (directory / "index.html").read_bytes().decode("utf-8")
         self._policy = content_security_policy(page)
+        self._page = page
 
     async def get_response(self, path: str, scope: Scope) -> Response:
+        title = TITLES.get(path)
         if path in PAGES:
             path = "index.html"
         try:
@@ -62,5 +85,14 @@ class FrontendFiles(StaticFiles):
                 raise
             response = await super().get_response("index.html", scope)
             response.status_code = 404
+            title = NOT_FOUND_TITLE
+        if title and isinstance(response, FileResponse):
+            response = self._titled(title, response)
         response.headers["Content-Security-Policy"] = self._policy
         return response
+
+    def _titled(self, title: str, file: FileResponse) -> Response:
+        """The page with its own title, for search results and link previews that do not run scripts."""
+        text = _TITLE.sub(lambda _: f"<title>{html.escape(f'{title} — {NAME}')}</title>", self._page, count=1)
+        kept = {name: file.headers[name] for name in ("last-modified", "etag") if name in file.headers}
+        return HTMLResponse(text, status_code=file.status_code, headers=kept)

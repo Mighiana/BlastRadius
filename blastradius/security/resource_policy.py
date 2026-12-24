@@ -20,7 +20,7 @@ from enum import Enum
 from typing import Iterable, Optional
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.values import as_list, evaluate_policy_document
+from blastradius.parser.values import as_list, evaluate_policy_document, parse_policy_document, policy_statements
 from blastradius.security.rules import aws_pattern_matches
 
 TRUST_POLICY_UNRESOLVED = "TRUST_POLICY_UNRESOLVED"
@@ -671,6 +671,17 @@ ECR_ACTIONS = tuple("ecr:" + name for name in (
     "BatchImportUpstreamImage", "ReplicateImage"))
 
 
+S3_ACTIONS = tuple("s3:" + name for name in (
+    "GetObject", "GetObjectVersion", "PutObject", "DeleteObject", "DeleteObjectVersion", "ListBucket",
+    "ListBucketVersions", "ListBucketMultipartUploads", "AbortMultipartUpload", "RestoreObject", "ReplicateObject",
+    "ReplicateDelete", "PutObjectAcl", "PutObjectVersionAcl", "PutObjectTagging", "DeleteObjectTagging",
+    "PutObjectRetention", "PutObjectLegalHold", "BypassGovernanceRetention", "ObjectOwnerOverrideToBucketOwner",
+    "PutBucketPolicy", "DeleteBucketPolicy", "PutBucketAcl", "PutBucketPublicAccessBlock",
+    "PutBucketOwnershipControls", "PutBucketVersioning", "PutLifecycleConfiguration", "PutReplicationConfiguration",
+    "PutEncryptionConfiguration", "PutBucketCORS", "PutBucketLogging", "PutBucketNotification", "PutBucketWebsite",
+    "PutBucketTagging", "DeleteBucket", "DeleteBucketWebsite"))
+
+
 def has_relevant_action(service: str, actions: Iterable[str]) -> bool:
     """Whether any of the action patterns covers an action on the service's list."""
     relevant = next(grants for key, _, _, grants in POLICY_OWNERS.values() if key == service)
@@ -684,9 +695,10 @@ POLICY_OWNERS = {
     "aws_ecr_repository": ("ecr", "aws_ecr_repository_policy", "repository", ECR_ACTIONS),
     "aws_kms_key": ("kms", "aws_kms_key_policy", "key_id", KMS_ACTIONS),
     "aws_sns_topic": ("sns", "aws_sns_topic_policy", "arn", SNS_ACTIONS),
+    "aws_s3_bucket": ("s3", "aws_s3_bucket_policy", "bucket", S3_ACTIONS),
 }
 POLICY_TYPES = frozenset(POLICY_OWNERS) | {separate for _, separate, _, _ in POLICY_OWNERS.values()}
-_OWNER_REFERENCE = re.compile(r"(?:\$\{)?\s*(aws_[a-z0-9_]+\.[A-Za-z_][\w-]*)\.(id|arn|key_id|url|name)\s*\}?")
+_OWNER_REFERENCE = re.compile(r"(?:\$\{)?\s*(aws_[a-z0-9_]+\.[A-Za-z_][\w-]*)\.(id|arn|key_id|url|name|bucket)\s*\}?")
 
 
 @dataclass(frozen=True)
@@ -720,6 +732,7 @@ _IDENTIFIERS = {
     "queue_url": ("url", "id"),
     "secret_arn": ("arn", "id"),
     "repository": ("name", "id"),
+    "bucket": ("id", "bucket"),
 }
 
 
@@ -746,8 +759,8 @@ def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
         separate = [(r, _owners(r.get(link), link, owners)) for r in resources
                     if r.type == separate_type and not _disabled(r)]
         covered = Counter(_address(found[0]) for _, found in separate if len(found) == 1)
-        # ECR only accepts a separate policy. The parser diagnoses an inline policy.
-        inline = {_address(r) for r in owners if service != "ecr" and "policy" in r.attributes}
+        # ECR only accepts a separate policy. The parser diagnoses an inline ECR or S3 policy.
+        inline = {_address(r) for r in owners if service not in ("ecr", "s3") and "policy" in r.attributes}
         entries = [(r, _address(r), True, bool(covered[_address(r)])) for r in owners if _address(r) in inline]
         for carrier, found in separate:
             linked = len(found) == 1
@@ -787,10 +800,16 @@ def access_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         def note(code: str, message: str, attribute: str = "policy", blocks: bool = True) -> Diagnostic:
             return Diagnostic(code, message, resource=policy.address, attribute=attribute,
                               source_file=_source(policy.carrier), blocks_analysis=blocks)
+        if policy.service == "s3" and (policy.unresolved or policy.carrier in config.resources and any(
+                "NotPrincipal" in s or "NotAction" in s for s in policy_statements(
+                    parse_policy_document(policy.carrier.get("policy"))))):
+            continue   # parser.coverage already reports these for bucket policies
         reasons = [policy.unresolved] if policy.unresolved else list(dict.fromkeys(
             s.reason for s in policy.any_action if s.audience is Audience.UNKNOWN))
         for reason in reasons:
             findings.append(note(RESOURCE_POLICY_UNRESOLVED, f"Who this policy lets in could not be decided: {reason}."))
+        if policy.service == "s3":
+            continue   # links, repeated policies and denies of buckets are reported by parser.coverage
         public = any(s.audience is Audience.PUBLIC for s in policy.any_action)
         owner = "key or topic" if policy.service in ("kms", "sns") else "resource"
         if not policy.linked and (not public or policy.service not in ("kms", "sns")):

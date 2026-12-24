@@ -138,7 +138,8 @@ def _configured_module(module: Mapping[str, Any]) -> dict[str, Any]:
         "resources": [
             {**_identity(r), "expressions": {
                 name: _references(expression) for name, expression in sorted((r.get("expressions") or {}).items())
-                if name in KEPT_ATTRIBUTES}}
+                if name in KEPT_ATTRIBUTES},
+             **({"provisioners": [{}]} if r.get("provisioners") else {})}   # its presence only, never the command
             for r in module.get("resources") or []],
         "module_calls": {
             name: {"expressions": {key: _references(e) for key, e in (call.get("expressions") or {}).items()},

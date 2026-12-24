@@ -41,6 +41,22 @@ _FINDINGS = {
         "The change grants administrator permissions.",
         "Check whether full administrator access is needed.",
     ),
+    "identity_permissions": (
+        "The change grants permissions that the analysis does not follow.",
+        "Check each permission and who receives it.",
+    ),
+    "runs_command": (
+        "Terraform runs a command or program that the analysis does not read.",
+        "Read the command before you apply the change.",
+    ),
+    "bucket_guard_removed": (
+        "A bucket lost settings that block public access.",
+        "Check whether the public access block should stay.",
+    ),
+    "deny_removed": (
+        "A rule that refused access was removed or changed.",
+        "Check what the rule refused before the change.",
+    ),
     "protected_resource_removed": (
         "A protected resource left the configuration.",
         "Check whether the removal was intended.",
@@ -60,6 +76,7 @@ for service, subject in {
     "secret": "secret",
     "sqs": "message queue",
     "ecr": "container image repository",
+    "s3": "storage bucket",
 }.items():
     for audience, (description, check) in {
         "public": ("grants public access", "who needs access"),

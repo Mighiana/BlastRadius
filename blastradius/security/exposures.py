@@ -9,15 +9,17 @@ they also work for resources whose surroundings are outside the model.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field, replace
 from typing import Iterable, List, Optional
 
+from blastradius.brand import NAME
 from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
 from blastradius.parser.ingress_rules import linked_groups, standalone_ingress
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
-from blastradius.parser.values import as_list, parse_policy_document, policy_statements
-from blastradius.security import resource_policy, rules
+from blastradius.parser.values import as_list, parse_policy_document, policy_statements, references
+from blastradius.security import permissions, resource_policy, rules
 from blastradius.security.resource_policy import Audience, Grant
 from blastradius.security.rules import aws_pattern_matches
 
@@ -28,6 +30,10 @@ PUBLIC_ADMIN_PORT = "public_admin_port"
 MARKER_REMOVED = "sensitive_marker_removed"
 ALL_REMOVED = "all_resources_removed"
 PROTECTED_REMOVED = "protected_resource_removed"
+IDENTITY_PERMISSIONS = "identity_permissions"
+RUNS_COMMAND = "runs_command"
+BUCKET_GUARD_REMOVED = "bucket_guard_removed"
+DENY_REMOVED = "deny_removed"
 PUBLIC_ROLE_TRUST = "public_role_trust"
 EXTERNAL_ROLE_TRUST = "external_role_trust"
 RESTRICTED_ROLE_TRUST = "restricted_role_trust"
@@ -37,6 +43,7 @@ PUBLIC_SECRET_POLICY = "public_secret_policy"
 PUBLIC_SQS_POLICY = "public_sqs_policy"
 PUBLIC_ECR_POLICY = "public_ecr_policy"
 PUBLIC_SNS_POLICY = "public_sns_policy"
+PUBLIC_S3_POLICY = "public_s3_policy"
 PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST) + tuple(
     f"{kind}_{service}_policy" for service, _, _, _ in resource_policy.POLICY_OWNERS.values()
     for kind in ("external", "restricted")
@@ -98,6 +105,9 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
             findings.extend(_admin_permission_findings(resource))
     findings.extend(_role_trust_findings(config))
     findings.extend(_access_policy_findings(config))
+    findings.extend(_identity_permission_findings(config, permissions.role_reach(
+        config, lambda group: _is_open(effective.get(group.address, group)))))
+    findings.extend(_command_finding(address, digest) for address, digest in config.commands.items())
     unique: dict[tuple[str, str, str], ExposureFinding] = {}
     for found in findings:
         key = (found.kind, found.subject, found.scope)
@@ -161,7 +171,10 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
         old = known.get((finding.kind, finding.subject, finding.scope))
         if finding.allows:
             # Going from everyone to one account is not new access. Only a full match counts.
-            previous = [f for f in known.values() if f.subject == finding.subject]
+            # What a role may do and who may use it are separate questions about one subject.
+            identity = finding.kind == IDENTITY_PERMISSIONS
+            previous = [f for f in known.values() if f.subject == finding.subject
+                        and (f.kind == IDENTITY_PERMISSIONS) == identity]
             if previous and all(f.allows for f in previous):
                 for grant in finding.allows:
                     actions = [a for f in previous for have in f.allows if _includes(have, grant)
@@ -181,6 +194,118 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
         return old is None or old.severity.rank < finding.severity.rank or any(
             not any(_covers(have, grant.lower()) for have in had) for grant in finding.grants)
     return [f for f in after if added(f)]
+
+
+def _is_open(group: TerraformResource) -> bool:
+    return bool(rules.public_ingress_findings(group))
+
+
+def permission_notes(config: ParsedConfig) -> list:
+    """Permissions that were left out because only private servers use the role."""
+    groups = {r.address: r for r in with_standalone_ingress(
+        [r for r in _all(config) if r.type == "aws_security_group"], _all(config))}
+    return permissions.private_role_notes(
+        config, permissions.role_reach(config, lambda group: _is_open(groups.get(group.address, group))))
+
+
+GUARD_FLAGS = ("block_public_acls", "ignore_public_acls", "block_public_policy", "restrict_public_buckets")
+
+
+def bucket_guards(config: ParsedConfig) -> dict[str, list[str]]:
+    """{bucket: public access block settings that are on}."""
+    found: dict[str, set[str]] = {}
+    for block in _all(config):
+        if block.type == "aws_s3_bucket_public_access_block" and not _disabled(block):
+            for bucket in references(block.get("bucket")):
+                found.setdefault(bucket, set()).update(f for f in GUARD_FLAGS if block.get(f) is True)
+    return {bucket: sorted(flags) for bucket, flags in found.items()}
+
+
+_DENY_TARGETS = ("role", "user", "group", "bucket", "queue_url", "secret_arn", "repository", "key_id", "arn")
+
+
+def deny_statements(config: ParsedConfig) -> dict[str, list[str]]:
+    """{what a policy belongs to: its deny statements}, without their names."""
+    found: dict[str, set[str]] = {}
+    for policy in _all(config):
+        if _disabled(policy) or not policy.get("policy"):
+            continue
+        document, _ = resource_policy.resolve_policy(policy.get("policy"), config)
+        denies = {json.dumps({k: v for k, v in s.items() if k != "Sid"}, sort_keys=True, default=str)
+                  for s in as_list((document or {}).get("Statement")) if isinstance(s, dict) and s.get("Effect") == "Deny"}
+        if not denies:
+            continue
+        separate = policy.type.endswith("_policy") and policy.type != "aws_iam_policy"
+        targets = [ref for name in _DENY_TARGETS for ref in references(policy.get(name))] if separate else []
+        for target in targets or [policy.address]:
+            found.setdefault(target, set()).update(denies)
+    return {target: sorted(denies) for target, denies in found.items()}
+
+
+def guard_removed_finding(bucket: str, flags: Iterable[str], sensitive: bool) -> ExposureFinding:
+    """A bucket loses settings that keep it private whatever its policy or ACL says."""
+    names = ", ".join(sorted(flags))
+    return ExposureFinding(
+        kind=BUCKET_GUARD_REMOVED,
+        title=f"{bucket} loses its protection against public access",
+        detail=(f"These public access block settings are no longer on: {names}. A later policy or ACL could then make "
+                "the bucket public."),
+        current=f"Not set: {names}",
+        fix="Keep the aws_s3_bucket_public_access_block for this bucket, with all four settings true.",
+        severity=Risk.HIGH if sensitive else Risk.MEDIUM, resource=bucket, subject=bucket, scope=names,
+    )
+
+
+def deny_removed_finding(address: str) -> ExposureFinding:
+    """A rule that refused access is gone or different, which can only widen access."""
+    return ExposureFinding(
+        kind=DENY_REMOVED,
+        title=f"A deny rule for {address} was removed or changed",
+        detail="A deny rule refuses access whatever other policies allow. Without it, access may be wider than before.",
+        current="The earlier deny statement is not present",
+        fix="Restore the deny statement, or confirm that what it refused is now meant to be allowed.",
+        severity=Risk.MEDIUM, resource=address, subject=address,
+    )
+
+
+def _command_finding(address: str, digest: str) -> ExposureFinding:
+    return ExposureFinding(
+        kind=RUNS_COMMAND,
+        title=f"{address} runs a command or program during Terraform",
+        detail=(f"Terraform runs it with the permissions of whoever applies the change. {NAME} does not read or "
+                "run commands, so what it does is not checked."),
+        current="A provisioner or an external program",
+        fix="Read the command, and confirm that it is needed and does only what it should.",
+        severity=Risk.HIGH, resource=address, subject=address, scope=digest,
+    )
+
+
+def _identity_permission_findings(config: ParsedConfig, reach: dict[str, bool]) -> List[ExposureFinding]:
+    """Permissions that the attack graph does not follow."""
+    findings = []
+    for who, policies in permissions.holders(config).items():
+        for policy, granted in permissions.grants(policies, config).items():
+            if reach.get(who) is False:   # only private servers use it: ordinary permissions are a note
+                granted = [replace(g, actions=tuple(a for a in g.actions if permissions.powerful(a))) for g in granted]
+                granted = [g for g in granted if g.actions]
+            if not granted:
+                continue
+            actions = sorted({a for g in granted for a in g.actions})
+            spelled = permissions.spelling(policies)
+            shown = _shown(", ".join(spelled.get(a, a) for a in actions[:4]) + (f" and {len(actions) - 4} more" if len(actions) > 4 else ""))
+            power = any(map(permissions.powerful, actions))
+            user = "A server that is open to the internet uses this role. " if reach.get(who) else ""
+            findings.append(ExposureFinding(
+                kind=IDENTITY_PERMISSIONS,
+                title=f"{who} is allowed to use {shown}",
+                detail=user + ("With these permissions it can give itself or others more access." if power else
+                               f"{NAME} does not follow what these permissions reach, so check them by hand."),
+                current=f"Allow {shown}",
+                fix="List only the actions and resources that are really needed.",
+                severity=Risk.HIGH if power or user else Risk.MEDIUM,
+                resource=policy, subject=who, scope=policy, allows=tuple(granted), grants=tuple(actions),
+            ))
+    return findings
 
 
 def marker_removed_finding(bucket: str) -> ExposureFinding:
@@ -287,6 +412,8 @@ _POLICY_WORDS = {
             "Limit access to the producers and consumers of the queue."),
     "ecr": ("ECR repository", "pull, push or delete images or change repository access",
             "Limit access to the roles that publish or pull images."),
+    "s3": ("S3 bucket", "read, write, list or delete objects or change the bucket's access",
+           "Name the accounts, roles or services that use the bucket instead of \"*\"."),
     "kms": ("KMS key", "decrypt data, create grants or change the key policy",
             "Name the accounts, roles or services that use the key instead of \"*\"."),
     "sns": ("SNS topic", "publish to, subscribe to or reconfigure the topic",
@@ -295,12 +422,37 @@ _POLICY_WORDS = {
 }
 
 
+def _bucket_policy(policy: resource_policy.AccessPolicy, config: ParsedConfig) -> resource_policy.AccessPolicy:
+    """The statements that the attack graph and the public access block do not already settle."""
+    guarded = any(
+        r.type == "aws_s3_bucket_public_access_block" and not _disabled(r)
+        and policy.carrier.get("bucket") == r.get("bucket") and r.get("restrict_public_buckets") is True
+        for r in _all(config))
+
+    def left(statements: tuple) -> tuple:
+        return tuple(
+            s for s in statements
+            if s.audience not in (Audience.PUBLIC, Audience.RESTRICTED)
+            or not (all(_reads_objects(a) for a in s.actions)
+                    or guarded and s.audience is Audience.PUBLIC and s.detail == resource_policy.ANYONE))
+
+    return replace(policy, statements=left(policy.statements), any_action=left(policy.any_action))
+
+
+def _reads_objects(action: str) -> bool:
+    return action.lower() in ("s3:getobject", "s3:getobjectversion")
+
+
 def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
     """Resource policies that let in anyone, another account, or a conditioned public audience."""
     findings = []
+    sensitive = {r.module_address or r.address for r in _all(config)
+                 if r.type == "aws_s3_bucket" and rules.is_sensitive_bucket(r)}
     for policy in resource_policy.access_policies(config):
         thing, can, fix = _POLICY_WORDS[policy.service]
         subject = policy.subject
+        if policy.service == "s3":
+            policy = _bucket_policy(policy, config)
 
         def finding(kind: str, title: str, detail: str, current: str, severity: Risk, how: str = fix,
                     scope: str = "", parties: tuple[str, ...] = (),
@@ -325,25 +477,32 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     groups.setdefault(s.detail, []).append(s)
             return [groups[detail] for detail in sorted(groups)]
 
+        # A bucket answers requests that are not signed; the other services need some AWS account.
+        anyone = "anyone on the internet" if policy.service == "s3" else "anyone with AWS credentials"
+
+        def did(group: list) -> str:
+            return can if policy.service != "s3" else \
+                "use " + _shown(", ".join(sorted({a for s in group for a in s.actions})))
+
         listed = by_detail(policy.statements)
         for group in listed:
             findings.append(finding(
-                "public", f"{thing} {subject} can be used by anyone with AWS credentials",
-                f"The policy lets anyone with AWS credentials {can}.",
+                "public", f"{thing} {subject} can be used by {anyone}",
+                f"The policy lets {anyone} {did(group)}.",
                 '"Principal": "*" without a recognized narrowing condition',
-                Risk.CRITICAL if policy.service in ("kms", "secret") else Risk.HIGH,
+                Risk.CRITICAL if policy.service in ("kms", "secret") or subject in sensitive else Risk.HIGH,
                 statements=group))
         shown = {s.detail for group in listed for s in group}
         for group in by_detail(s for s in policy.any_action if s.detail not in shown):
             findings.append(finding(
-                "open", f"{thing} {subject} allows some actions to anyone with AWS credentials",
+                "open", f"{thing} {subject} allows some actions to {anyone}",
                 "The policy is open to everyone for actions that do not read or change data by themselves. "
                 "Confirm that this is intended.",
                 '"Principal": "*" on low-impact actions', Risk.MEDIUM,
                 statements=group))
         # Another account or a conditioned audience is reported for any action, listed or not.
         for statement in policy.any_action:
-            allows = can if resource_policy.has_relevant_action(policy.service, statement.actions) else \
+            allows = can if policy.service != "s3" and resource_policy.has_relevant_action(policy.service, statement.actions) else \
                 "use the actions the statement lists (" + _shown(", ".join(statement.actions)) + ")"
             if statement.audience is Audience.EXTERNAL:
                 for account in statement.parties:
