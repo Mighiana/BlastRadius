@@ -18,7 +18,8 @@ from typing import Any, Mapping, Optional, Sequence
 
 from blastradius.parser.coverage import INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
 from blastradius.parser.limits import MAX_INPUT_BYTES
-from blastradius.parser.plan_parser import HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan
+from blastradius.parser.plan_parser import HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan, validate_shape
+from blastradius.parser.terraform_parser import EXPOSURE_TYPES
 from blastradius.parser.values import DuplicateKeyError, unique_object
 
 MAX_FULL_PLAN_BYTES = 64 * 1024 * 1024
@@ -27,11 +28,18 @@ MAX_FULL_PLAN_BYTES = 64 * 1024 * 1024
 KEPT_ATTRIBUTES = frozenset(
     {name for table in (SECURITY_ATTRIBUTES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES)
      for names in table.values() for name in names}
-    | {"id", "arn", "name", "bucket", "tags",
+    | {"id", "arn", "name", "bucket", "tags", "url",
        "security_group_id", "source_security_group_id", "referenced_security_group_id",
        "prefix_list_id", "prefix_list_ids", "self",
        "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type"}
 )
+# Fields inside settings that are lists of blocks.
+_KEPT_FIELDS = {
+    "ingress": ("from_port", "to_port", "protocol", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
+                "prefix_list_ids", "self"),
+    "grant": ("id", "type", "permissions", "uri"),
+    "inline_policy": ("name", "policy"),
+}
 _COPIED = ("format_version", "terraform_version", "complete", "errored", "applyable")
 _IDENTITY = ("address", "previous_address", "mode", "type", "name", "index")
 
@@ -39,6 +47,7 @@ _IDENTITY = ("address", "previous_address", "mode", "type", "name", "index")
 def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     """The parts of a plan that the analysis reads. Never copies an unknown field."""
     check_plan(data)
+    validate_shape(data, bounded=False)
     hidden: set[str] = set()
     plan: dict[str, Any] = {name: data[name] for name in _COPIED if isinstance(data.get(name), (str, bool))}
     if "planned_values" in data:
@@ -76,15 +85,24 @@ def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidde
         return None
     if entry.get("mode") == "data" or entry.get("type") not in KNOWN_TYPES:
         return {}
-    if entry.get("type") in INERT_TYPES:
+    if entry.get("type") in INERT_TYPES and entry.get("type") not in EXPOSURE_TYPES:
         return {"policy": None} if "policy" in values else {}  # Only its presence is read.
     kept = {}
     for name in KEPT_ATTRIBUTES & values.keys():
         if sensitive is True or isinstance(sensitive, dict) and _marked(sensitive.get(name)):
             hidden.add(str(entry.get("address")))
         else:
-            kept[name] = values[name]
+            kept[name] = _fields(name, values[name])
     return dict(sorted(kept.items()))
+
+
+def _fields(name: str, value: Any) -> Any:
+    fields = _KEPT_FIELDS.get(name)
+    if fields is None:
+        return value
+    if isinstance(value, list):
+        return [_fields(name, item) for item in value]
+    return {field: value[field] for field in fields if field in value} if isinstance(value, dict) else value
 
 
 def _values(values: object, hidden: set[str]) -> dict[str, Any]:

@@ -31,7 +31,7 @@ import copy
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.plan_defaults import settle
@@ -114,16 +114,18 @@ def check_plan(data: object, name: str = "The input") -> None:
         raise PlanParseError(f"{name} is a plan that ended with an error, so it is not complete")
 
 
-def _validate_shape(data: dict) -> None:
+def validate_shape(data: Mapping[str, Any], *, bounded: bool = True) -> None:
+    """Raise unless every part of the plan that is read has the right JSON type."""
     try:
-        check_structure(data)
+        if bounded:
+            check_structure(data)
     except InputLimitError as error:
         raise PlanParseError(str(error)) from error
     object_fields = {"planned_values", "prior_state", "values", "root_module",
                      "configuration", "expressions", "module_calls", "module", "change",
                      "proposed_unknown", "before", "after"}
     list_fields = {"resources", "resource_changes", "child_modules", "references"}
-    pending = [data]
+    pending: list[Mapping[str, Any]] = [data]
     entries = 0
     while pending:
         item = pending.pop()
@@ -134,7 +136,7 @@ def _validate_shape(data: dict) -> None:
                 raise PlanParseError(f"Plan {key} must be an array")
             if key in ("resources", "resource_changes"):
                 entries += len(value or [])
-                if entries > MAX_RESOURCES * 4:
+                if bounded and entries > MAX_RESOURCES * 4:
                     raise PlanParseError("Plan exceeds resource budget")
                 for entry in value or []:
                     if not isinstance(entry, dict):
@@ -455,7 +457,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
 
     if not isinstance(data, dict):
         raise PlanParseError("Plan must be a JSON object")
-    _validate_shape(data)
+    validate_shape(data)
     source = safe_source(source)
     resources: List[TerraformResource] = []
     exposure_resources: List[TerraformResource] = []

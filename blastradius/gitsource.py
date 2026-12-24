@@ -9,11 +9,14 @@ developer is actively working in.
 from __future__ import annotations
 
 import hashlib
+import json
 import posixpath
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Literal, Optional, Sequence, overload
+
+from blastradius.parser.limits import check_text_depth
 
 GIT_TIMEOUT_SECONDS = 30
 
@@ -164,10 +167,30 @@ def _materialize_variable_files(repo: Path, ref: str, directory: str, target: Pa
         file.write_bytes(_run(repo, ["show", f"{ref}:{path}"], binary=True))
 
 
-def has_json_configuration(repo: Path, ref: str, directory: str) -> bool:
-    """Whether `directory` holds `.tf.json` files at `ref`. They are not extracted or analyzed."""
-    args = ["ls-tree", "--name-only", "-z", ref] + ([] if directory == "." else ["--", f"{directory}/"])
-    return any(path.endswith(".tf.json") for path in _run(repo, args).split("\0"))
+def json_declarations(repo: Path, ref: str, directory: str) -> set[str]:
+    """Resources and modules in the `.tf.json` files of `directory` at `ref`, which are not analyzed."""
+    args = ["ls-tree", "-z", ref] + ([] if directory == "." else ["--", f"{directory}/"])
+    found: set[str] = set()
+    for entry in _run(repo, args).split("\0"):
+        details, _, path = entry.partition("\t")
+        if not path.endswith(".tf.json") or not details.startswith("100"):
+            continue
+        try:
+            text = _run(repo, ["show", f"{ref}:{path}"])
+            check_text_depth(text)
+            data = json.loads(text)
+        except (ValueError, RecursionError) as error:
+            raise GitAnalysisError(f"{path} is not valid JSON") from error
+        for block in _blocks(data):
+            found.update(f"module.{name}" for module in _blocks(block.get("module")) for name in module)
+            found.update(f"{kind}.{name}" for kinds in _blocks(block.get("resource"))
+                         for kind, bodies in kinds.items() for body in _blocks(bodies) for name in body)
+    return found
+
+
+def _blocks(value: object) -> List[dict]:
+    """Terraform's JSON syntax allows one object or a list of objects for a block."""
+    return [item for item in (value if isinstance(value, list) else [value]) if isinstance(item, dict)]
 
 
 def other_files(repo: Path, ref: str, directory: str) -> str:

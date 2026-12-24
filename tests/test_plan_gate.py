@@ -14,10 +14,12 @@ from blastradius import plan_export
 from blastradius.cli import json_payload, run
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser.plan_parser import HIDDEN_VALUES, PlanParseError, load_plan, parse_plan
+from blastradius.parser.terraform_parser import parse_directory
 from blastradius.plan_export import KEPT_ATTRIBUTES, reduce_plan
 from blastradius.security.decision import decide
 from tests.test_github_context import event_environment
 from tests.test_gitsource import _git
+from tests.test_incorrect_safe import CASES, plan_document, write_side
 
 PLANS = Path(__file__).parent / "data" / "plans"
 SECRET = "hunter2-very-secret"
@@ -133,6 +135,23 @@ def test_a_plan_never_removes_a_finding(change):
     assert "never removes one" in result["policy_notes"][0]
 
 
+def test_a_finding_in_the_files_is_named_when_the_plan_decides(change):
+    plan = {**declare(quiet(), "aws_security_group.extra"), "complete": False}
+    _, result = change(ROOT + OPEN_SSH, plan)
+    assert result["checked"]["reported"] == "saved_plan"
+    assert "Terraform files also show" in result["policy_notes"][0] and "SSH" in result["policy_notes"][0]
+
+
+@pytest.mark.parametrize("text, code", [
+    ('{"resource": {"aws_iam_role": {"other": {}}}}', 0),
+    ('{"resource": [{"aws_iam_role": [{"other": {}}]}]}', 0),
+    ("{}", 2), ("{", 2),
+])
+def test_declarations_in_json_files_count(text, code, change, tmp_path):
+    (tmp_path / "repo" / "more.tf.json").write_text(text, encoding="utf-8")
+    assert change(ROOT, declare(quiet(), "aws_iam_role.other"))[0] in ((0, 1) if code == 0 else (2,))
+
+
 def test_without_a_plan_the_files_decide_and_the_report_says_so(change):
     code, result = change(ROOT.replace("10.0.0.0/24", "10.1.0.0/24"))
     assert (code, result["decision"]) == (1, "REVIEW REQUIRED")
@@ -144,6 +163,7 @@ def test_without_a_plan_the_files_decide_and_the_report_says_so(change):
     (lambda p: p["configuration"]["root_module"]["module_calls"].pop("app"), "lacks module.app"),
     (lambda p: p.pop("configuration"), "lacks"),
     (lambda p: p.update(errored=True), "ended with an error"),
+    (lambda p: p["configuration"]["root_module"].update(resources=[None]), "must be objects"),
 ])
 def test_a_plan_of_other_code_or_a_failed_plan_is_an_error(edit, message, change):
     plan = quiet()
@@ -176,6 +196,35 @@ def test_a_reduced_plan_gives_the_same_result(path):
     assert reduce_plan(reduced) == reduced
 
 
+def values_of(side, directory):
+    config = parse_directory(write_side(directory, side))
+    return {"root_module": {"resources": [
+        {"address": r.address, "mode": "managed", "type": r.type, "name": r.name, "values": r.attributes}
+        for r in (*config.resources, *config.exposure_resources)]}}
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
+def test_known_cases_give_the_same_result_from_a_reduced_plan(case, tmp_path):
+    if case.before.plan is None or case.after.plan is None:  # Exists only as Terraform files.
+        plan = {"prior_state": {"values": values_of(case.before, tmp_path / "before")},
+                "planned_values": values_of(case.after, tmp_path / "after"), "resource_changes": []}
+    else:
+        plan = json.loads(json.dumps(plan_document(case.before, case.after)))
+    assert analysis(reduce_plan(plan)) == analysis(plan)
+
+
+def test_a_separate_registry_policy_keeps_its_owner():
+    policy = json.dumps({"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "ecr:BatchGetImage"}]})
+    values = {"root_module": {"resources": [
+        {"address": f"{kind}.x", "mode": "managed", "type": kind, "name": "x", "values": v} for kind, v in (
+            ("aws_ecr_repository", {"id": "prod", "name": "prod"}),
+            ("aws_ecr_repository_policy", {"repository": "prod", "policy": policy}))]}}
+    plan = {"planned_values": values, "prior_state": {"values": values}, "resource_changes": []}
+    assert analysis(plan)["decision"] == "SAFE TO MERGE"
+    assert analysis(reduce_plan(plan)) == analysis(plan)
+
+
 def test_secrets_do_not_survive(tmp_path):
     plan = quiet()
     plan["variables"] = {"password": {"value": SECRET}}
@@ -197,6 +246,9 @@ def test_secrets_do_not_survive(tmp_path):
             {**resource, "values": {**values, "tags": {"Name": SECRET} if kind == "random_password" else {}}})
         plan["resource_changes"].append({**resource, "change": {
             "actions": ["update"], "before": values, "after": values, "after_unknown": {"password": True}}})
+    group = {"address": "aws_security_group.x", "mode": "managed", "type": "aws_security_group", "name": "x"}
+    plan["planned_values"]["root_module"]["resources"].append({**group, "values": {"ingress": [
+        {"from_port": 443, "to_port": 443, "protocol": "tcp", "cidr_blocks": [], "description": SECRET}]}})
     reduced = json.dumps(reduce_plan(plan))
     assert SECRET in json.dumps(plan) and SECRET not in reduced
     assert "aws_db_instance.x" in reduced
@@ -232,6 +284,7 @@ def test_every_setting_that_a_check_reads_is_kept():
 
 @pytest.mark.parametrize("text, code", [(json.dumps(load("close_ssh")), 0), ("{", 2), ("[]", 2), ("{}", 2),
                                         ('{"planned_values": {"root_module": [1]}}', 2),
+                                        ('{"planned_values": "x"}', 2),
                                         ('{"a": "' + SECRET, 2)])
 def test_the_command_reads_a_pipe_and_does_not_repeat_the_plan(text, code, tmp_path):
     output = tmp_path / "reduced.json"

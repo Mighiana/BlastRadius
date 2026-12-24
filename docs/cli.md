@@ -41,7 +41,7 @@ independent proof, and a SAFE result still needs a normal code review.
 * A plan that Terraform reports as failed is refused. A plan made with `-target` needs review.
 * With `--github-action`, a missing plan file is not an error: the files are checked alone and
   the report says so. Pull requests from forks usually have no plan.
-* `result.json` lists both results under `checked`.
+* `result.json` lists both results under `checked`. The report also names what the other side found.
 
 `terraform show -json` prints secrets in plain text. Remove them before the plan leaves
 the job that made it:

@@ -289,7 +289,7 @@ def _run_analysis(args, out):
             before = analyze(build_graph(before_config), str(before_dir))
             after = analyze(build_graph(after_config), str(after_dir))
             saved = _read_plan(args, comparison, after_config) if git_mode and args.plan else None
-        except (PlanMismatchError, PlanParseError) as error:
+        except (PlanMismatchError, PlanParseError, gitsource.GitAnalysisError) as error:
             print(f"error: {error}", file=out)
             return EXIT_USAGE
         except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:
@@ -309,11 +309,12 @@ def _read_plan(args, comparison, head_config):
         args.diagnostics.append("no saved plan was available; only the Terraform files were checked")
         return None
     data = load_plan(args.plan)
-    check_same_code(data, head_config, has_json_files=gitsource.has_json_configuration(
-        comparison.repo, comparison.head_sha, comparison.terraform_dir))
     source = safe_source(args.plan)
-    return [analyze(build_graph(parse_plan(data, phase, source)), f"{source} ({label})")
-            for phase, label in (("before", "prior state"), ("after", "planned"))]
+    sides = [(parse_plan(data, phase, source), f"{source} ({label})")
+             for phase, label in (("before", "prior state"), ("after", "planned"))]
+    check_same_code(data, set(head_config.inventory or {}) | gitsource.json_declarations(
+        comparison.repo, comparison.head_sha, comparison.terraform_dir))
+    return [analyze(build_graph(config), label) for config, label in sides]
 
 
 def _report(

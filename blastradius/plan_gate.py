@@ -13,10 +13,9 @@ leave open (modules, variables, `count`), but it never removes a finding:
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any, Mapping, Optional
+from typing import Any, Collection, Mapping, Optional
 
 from blastradius.graph.diff_engine import GraphDiff
-from blastradius.parser.models import ParsedConfig
 from blastradius.policy import Policy
 from blastradius.security.decision import Decision, DeploymentDecision, decide
 
@@ -34,13 +33,12 @@ class Combined:
     by_plan: Decision
 
 
-def check_same_code(plan: Mapping[str, Any], config: ParsedConfig, *, has_json_files: bool = False) -> None:
-    """Raise unless the plan configures the resources and modules that the files declare."""
+def check_same_code(plan: Mapping[str, Any], declared: Collection[str]) -> None:
+    """Raise unless the plan configures exactly the resources and modules in `declared`."""
     root = (plan.get("configuration") or {}).get("root_module") or {}
     planned = {str(r.get("address")) for r in root.get("resources") or [] if r.get("mode", "managed") == "managed"}
     planned |= {f"module.{name}" for name in root.get("module_calls") or {}}
-    declared = set(config.inventory or {})
-    missing, extra = declared - planned, set() if has_json_files else planned - declared
+    missing, extra = set(declared) - planned, planned - set(declared)
     if missing or extra:
         listed = sorted(missing or extra)
         raise PlanMismatchError(
@@ -52,8 +50,13 @@ def check_same_code(plan: Mapping[str, Any], config: ParsedConfig, *, has_json_f
 
 def combine(source: GraphDiff, plan: GraphDiff, policy: Optional[Policy] = None) -> Combined:
     by_source, by_plan = decide(source, policy), decide(plan, policy)
+    # What each side found, apart from what it could not read.
+    in_files, in_plan = decide(_without_gaps(source), policy), decide(_without_gaps(plan), policy)
 
     def result(diff: GraphDiff, decision: DeploymentDecision, note: str) -> Combined:
+        other, name = (in_files, "Terraform files") if diff is plan else (in_plan, "saved plan")
+        if other.decision is not Decision.SAFE:
+            note += f" The {name} also show: {other.headline}" if diff is plan else f" The {name} also shows: {other.headline}"
         return Combined(diff, _noted(decision, note), diff is plan, by_source.decision, by_plan.decision)
 
     if by_source.decision is Decision.BLOCK:
@@ -62,7 +65,7 @@ def combine(source: GraphDiff, plan: GraphDiff, policy: Optional[Policy] = None)
         return result(source, by_source, "Decided from the Terraform files. " + note)
     if by_plan.decision is not Decision.SAFE:
         return result(plan, by_plan, "Decided from the saved plan.")
-    if by_source.decision is Decision.REVIEW and decide(_without_gaps(source), policy).decision is not Decision.SAFE:
+    if by_source.decision is Decision.REVIEW and in_files.decision is not Decision.SAFE:
         return result(source, by_source, "Decided from the Terraform files. "
                                          "The saved plan has no finding, but it never removes one.")
     note = ("Decided from the saved plan, which answers what the Terraform files leave open."
