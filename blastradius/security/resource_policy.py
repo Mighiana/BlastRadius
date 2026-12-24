@@ -337,9 +337,13 @@ def _data_document(block: TerraformResource, callers: frozenset[str]) -> tuple[O
     return {"Statement": statements}, None
 
 
-def resolve_policy(raw: object, config: ParsedConfig) -> tuple[Optional[dict], Optional[str]]:
-    """The policy document behind an attribute value, or the reason it cannot be read."""
-    callers = _callers(config)
+def resolve_policy(raw: object, config: ParsedConfig, own_known: bool = True) -> tuple[Optional[dict], Optional[str]]:
+    """The policy document behind an attribute value, or the reason it cannot be read.
+
+    `own_known` is False for a resource on an aliased provider: the default
+    provider's account is then not known to be the resource's own.
+    """
+    callers = _callers(config) if own_known else frozenset()
     if isinstance(raw, str):
         reference = _DOCUMENT_REFERENCE.fullmatch(raw.strip())
         if reference:
@@ -379,15 +383,20 @@ def role_trusts(config: ParsedConfig) -> list[RoleTrust]:
     resources = _all(config)
     local = frozenset(r.address for r in resources if r.type in ("aws_iam_role", "aws_iam_user"))
     results = []
+    everyone = local
     for role in resources:
         if role.type != "aws_iam_role":
             continue
+        # A role on another provider may live in another account: nothing is known to be its own.
+        local = frozenset(r.address for r in resources if r.type in ("aws_iam_role", "aws_iam_user")
+                          and r.get("provider") == role.get("provider")) if "provider" in role.attributes else everyone
         if "assume_role_policy" not in role.attributes:
             continue  # Terraform requires it; a plan marks an unknown one, which the plan reader reports
         if role.get("assume_role_policy") is None:
             results.append(RoleTrust(role, unresolved="assume_role_policy is null"))
             continue
-        document, reason = resolve_policy(role.get("assume_role_policy"), config)
+        document, reason = resolve_policy(role.get("assume_role_policy"), config,
+                                          own_known="provider" not in role.attributes)
         statements = as_list(document.get("Statement")) if document else []
         if document is not None and not statements:
             reason = "the trust policy has no statements"

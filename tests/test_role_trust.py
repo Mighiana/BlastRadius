@@ -319,6 +319,17 @@ def test_a_default_inside_a_policy_document_stays_an_assumption(tmp_path):
     assert decide(_diff(tmp_path, VPC + text, VPC.replace("10.0.0.0/16", "10.1.0.0/16") + text)).decision is Decision.SAFE
 
 
+def test_a_role_on_another_provider_has_no_known_own_account(tmp_path):
+    aliased = role_block(encoded('{ AWS = "arn:aws:iam::${data.aws_caller_identity.me.account_id}:root" }')).replace(
+        'name = "x"', 'name = "x"\n  provider = aws.other') + CALLER
+    assert _codes(_result(tmp_path, aliased, "caller")) == ["TRUST_POLICY_UNRESOLVED"]
+    other = role_block(encoded("{ AWS = aws_iam_role.other.arn }")).replace(
+        'name = "x"', 'name = "x"\n  provider = aws.other') + role_block(EC2, "other")
+    assert _codes(_result(tmp_path, other, "role")) == ["TRUST_POLICY_UNRESOLVED"]
+    same = other.replace('name = "other"', 'name = "other"\n  provider = aws.other')
+    assert _codes(_result(tmp_path, same, "same")) == []
+
+
 # --- findings, gate and graph -----------------------------------------------
 
 def test_public_trust_blocks_with_its_own_headline_and_a_graph_link(tmp_path):
