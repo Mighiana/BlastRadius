@@ -440,7 +440,8 @@ a policy that could not be read, always ask for review.
 Everything keeps asking for review when the plan adds an incoming rule for an address range or
 a prefix list, when nothing changes, when tags change and a resource selects by tag, and when
 the plan is partial, does not say that it is complete (Terraform before 1.8), or has no
-configuration or prior state. The link through a private address
+configuration or prior state. The same holds when a changed resource uses an encryption key from
+outside the project. The link through a private address
 range that was already open is not looked at.
 
 `python -m blastradius.plan_export` finds this out in the full plan and passes on only the

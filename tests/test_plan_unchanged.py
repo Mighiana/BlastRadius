@@ -265,24 +265,33 @@ KEY_ARN = "arn:aws:kms:eu-central-1:123456789012:key/" + KEY
 @pytest.mark.parametrize("changed, unread", [
     (KEY, KEY_ARN), (KEY_ARN, KEY), (KEY, KEY), (KEY_ARN, KEY_ARN),
     ("alias/shop", "arn:aws:kms:eu-central-1:123456789012:alias/shop"), ("alias/shop", KEY_ARN), (KEY_ARN, "alias/shop"),
-    ("arn:aws:kms:eu-central-1:123456789012:alias/shop", KEY_ARN), ("mrk-" + KEY.replace("-", ""), KEY_ARN)])
+    ("arn:aws:kms:eu-central-1:123456789012:alias/shop", KEY_ARN), ("mrk-" + KEY.replace("-", ""), KEY_ARN), (KEY, "nothing"), ("alias/aws/sqs", "nothing")])
 def test_a_key_outside_the_project(changed, unread):
     plan = copy.deepcopy(PLAN)
     edited(plan, "aws_sqs_queue.q", kms_master_key_id=changed)
     everywhere(plan, "aws_ecs_task_definition.d", container_definitions=json.dumps([{"environment": [{"value": unread}]}]))
-    assert decision(plan) is (Decision.SAFE if changed.startswith("mrk") else Decision.REVIEW)
+    assert decision(plan) is (Decision.SAFE if changed == "alias/aws/sqs" else Decision.REVIEW)
 
 
 @pytest.mark.parametrize("used", [KEY, KEY_ARN, "alias/shop", KEY_ARN.replace("key/" + KEY, "alias/shop"), "some-key"])
 @pytest.mark.parametrize("actions, resource, expected", [
     ("kms:Decrypt", "*", Decision.REVIEW), ("*", "*", Decision.REVIEW),
-    ("kms:Decrypt", KEY_ARN[:-4] + "*", Decision.REVIEW), ("kms:Decrypt", KEY_ARN.replace(KEY, "*"), Decision.REVIEW),
-    ("s3:GetObject", "arn:aws:s3:::other/*", Decision.SAFE)])
+    ("kms:Decrypt", KEY_ARN[:-4] + "*", Decision.REVIEW), ("kms:Decrypt", KEY_ARN.replace(KEY, "*"), Decision.REVIEW)])
 def test_a_wildcard_permission_for_a_key_outside_the_project(used, actions, resource, expected):
     plan = copy.deepcopy(PLAN)
     edited(plan, "aws_sqs_queue.q", kms_master_key_id=used)
     _wildcard(actions, resource)(plan)
     assert decision(plan) is expected
+
+
+@pytest.mark.parametrize("used", [KEY, KEY_ARN, "alias/shop", KEY_ARN.replace("key/" + KEY, "alias/shop")])
+def test_a_grant_for_a_key_outside_the_project(used):
+    plan = copy.deepcopy(PLAN)
+    edited(plan, "aws_sqs_queue.q", kms_master_key_id=used)
+    values = {"id": KEY_ARN + ":g1", "key_id": KEY_ARN, "operations": ["Decrypt"]}
+    plan["resource_changes"].append({"address": "aws_kms_grant.g", "mode": "managed", "type": "aws_kms_grant", "name": "g",
+                                     "change": {"actions": ["no-op"], "before": values, "after": values}})
+    assert "aws_kms_grant" not in unchanged_parts(plan)
 
 
 def test_a_rule_that_moves_to_another_group():
