@@ -89,7 +89,11 @@ ROUTES = [
     Route("DELETE", "/api/organizations/{org}/policy", MANAGERS, success=204),
     Route("GET", "/api/organizations/{org}/audit", MANAGERS),
     Route("GET", "/api/organizations/{org}/github/installations"),
+    Route(
+        "GET", "/api/organizations/{org}/github/installations/{installation}/repositories", MANAGERS
+    ),
     Route("GET", "/api/projects/{project}/github"),
+    Route("GET", "/api/projects/{project}/github/health"),
     Route("PUT", "/api/projects/{project}/github", MANAGERS, "github"),
     Route("DELETE", "/api/projects/{project}/github", MANAGERS, success=204),
     Route("GET", "/api/account/sessions", tenant=False),
@@ -126,7 +130,7 @@ def provider(request):
         return httpx.Response(
             201,
             json={
-                "token": f"local-{body['repository_ids'][0]}",
+                "token": f"local-{body.get('repository_ids', [0])[0]}",
                 "permissions": body["permissions"],
                 "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
             },
@@ -148,15 +152,16 @@ def provider(request):
         return httpx.Response(
             200,
             json={
-                "total_count": 1,
+                "total_count": 1 if repo else 0,
                 "repositories": [
                     {
                         "id": repo,
+                        "private": True,
                         "full_name": f"tenant-{repo}/infra",
                         "owner": {"id": repo, "login": f"tenant-{repo}"},
                         "default_branch": "main",
                     }
-                ],
+                ][: 1 if repo else 0],
             },
         )
     raise AssertionError(f"Unexpected provider request {request.method} {path}")
@@ -408,6 +413,7 @@ def test_authenticated_route_inventory():
         "{invitation_id}": "{invite}",
         "{session_id}": "{own_session}",
         "{artifact_id}": "{json}",
+        "{installation_id}": "{installation}",
     }
     covered = {(route.method, route.path.split("?")[0]) for route in [*ROUTES, ACCEPT]}
     for filename in ("app.py", "lifecycle.py", "github_routes.py"):

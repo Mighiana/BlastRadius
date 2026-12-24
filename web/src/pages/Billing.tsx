@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { brand } from '../brand';
 import { Check, Minus } from 'lucide-react';
 import { planHistorySchema, plansSchema, usageHistorySchema, usageSchema } from '../api';
 import { useResource } from '../hooks';
@@ -88,7 +89,7 @@ export function Pricing() {
     <section className="panel pricing-note"><h2>Before you start</h2><div className="faq">{[
       ['What counts as an analysis?', 'A job accepted for processing counts toward the monthly UTC quota, including a job that later fails. Rejected submissions and public demos do not count.'],
       ['Do I need AWS credentials?', 'No. Bring baseline and candidate Terraform files, or a Terraform plan JSON generated in your trusted environment. Static analysis does not require AWS access.'],
-      ['Does BlastRadius deploy or execute anything?', 'It does not deploy infrastructure, run Terraform or providers, or execute candidate repository scripts. Suggested patches require human review.'],
+      [`Does ${brand.name} deploy or execute anything?`, 'It does not deploy infrastructure, run Terraform or providers, or execute candidate repository scripts. Suggested patches require human review.'],
       ['What does SAFE TO MERGE mean?', 'No new modeled blocking findings were detected under the selected model and policy. It is not proof that infrastructure is secure: existing exposure and coverage gaps may remain.'],
       ['Can I use GitHub Actions without the SaaS?', 'Yes. Use the documented CLI and Actions workflow in your own environment. A SaaS account and GitHub App installation are not required; CI results do not automatically enter workspace history.'],
       ['How long are results retained?', 'The server catalog above is authoritative. Reports become unavailable after the current plan’s retention window. Operators manage physical cleanup and backups; deleting a report does not erase copies already exported.'],

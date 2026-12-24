@@ -28,6 +28,20 @@
     "before": "CRITICAL",
     "after": "LOW"
   },
+  "new_critical_path_details": [],
+  "removed_critical_path_details": [
+    {
+      "nodes": [
+        "INTERNET",
+        "aws_security_group.web",
+        "aws_instance.web_server",
+        "aws_iam_role.app",
+        "aws_s3_bucket.customer_data",
+        "sensitive_data.customer_data"
+      ],
+      "id": "br1-a86f7f6484f45c38388d7423"
+    }
+  ],
   "new_critical_paths": [],
   "removed_critical_paths": [
     [

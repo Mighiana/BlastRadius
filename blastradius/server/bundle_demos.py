@@ -3,16 +3,17 @@
 from pathlib import Path
 from pprint import pformat
 
-from blastradius.scenarios import SCENARIOS
+from blastradius.scenarios import WEB_SCENARIOS
 
 
 def main() -> None:
     fixtures = {}
-    for scenario in SCENARIOS:
+    for scenario in WEB_SCENARIOS:
         fixtures[scenario.id] = {
             "title": scenario.title,
             "root_cause": scenario.root_cause,
             "change": scenario.change,
+            "limit": scenario.limit,
             "before_files": {
                 p.name: p.read_text(encoding="utf-8") for p in sorted(scenario.before.glob("*.tf"))
             },

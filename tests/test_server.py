@@ -382,7 +382,19 @@ def terminal(client, analysis_id):
 
 def test_real_demo_fixtures_are_safe_risky_and_remediated(client, demo_results):
     scenarios = client.get("/api/demo/scenarios").json()["scenarios"]
-    assert {s["id"] for s in scenarios} == {"public_ssh", "broad_iam", "public_bucket"}
+    decisions = {s["id"]: s["decision"] for s in scenarios}
+    assert decisions == {
+        "public_ssh": "BLOCK CHANGE",
+        "broad_iam": "BLOCK CHANGE",
+        "public_bucket": "BLOCK CHANGE",
+        "role_trust": "BLOCK CHANGE",
+        "kms_key": "BLOCK CHANGE",
+        "public_database": "REVIEW REQUIRED",
+        "unknown_range": "REVIEW REQUIRED",
+        "instance_size": "SAFE TO MERGE",
+    }
+    paths = {"public_ssh", "broad_iam", "public_bucket", "role_trust"}
+    assert sum(len(s["stages"]) for s in scenarios) == len(demo_results)
     for scenario in scenarios:
         files_response = client.get(f"/api/demo/{scenario['id']}/files")
         assert files_response.status_code == 200
@@ -402,12 +414,16 @@ def test_real_demo_fixtures_are_safe_risky_and_remediated(client, demo_results):
             assert response.status_code == 200
             report = response.json()
             assert report == demo_results[(scenario["id"], stage)]
-            assert report["passed"] == (stage != "risky")
+            expected = decisions[scenario["id"]] if stage == "risky" else "SAFE TO MERGE"
+            assert report["decision"] == expected
+            assert report["analysis_complete"] is not (
+                scenario["id"] == "unknown_range" and stage == "risky"
+            )
             baseline_score = demo_results[(scenario["id"], "safe")]["score"]["after"]
-            if stage == "risky":
+            if stage == "risky" and scenario["id"] in paths:
                 assert report["score"]["after"] < baseline_score
                 assert report["new_critical_paths"]
-            else:
+            elif stage != "risky":
                 assert report["score"]["after"] == baseline_score
                 assert not report["new_critical_paths"]
             assert report["after"]["graph"]["nodes"]

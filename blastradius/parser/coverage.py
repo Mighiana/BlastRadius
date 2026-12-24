@@ -25,12 +25,21 @@ SECURITY_ATTRIBUTES = {
         "block_public_policy", "restrict_public_buckets",
     ),
 }
-# Keys, topics and their policy resources: only the policy is read (security.resource_policy).
-POLICY_CHECKED_TYPES = frozenset({"aws_kms_key", "aws_sns_topic", "aws_kms_key_policy", "aws_sns_topic_policy"})
+# Policy owners and the attributes used to link separate policies.
+ACCESS_ATTRIBUTES = {
+    "aws_sqs_queue": ("policy", "redrive_policy", "redrive_allow_policy"),
+    "aws_sqs_queue_policy": ("policy", "queue_url"),
+    "aws_secretsmanager_secret": ("policy",),
+    "aws_secretsmanager_secret_policy": ("policy", "secret_arn", "block_public_policy"),
+    "aws_ecr_repository": ("policy", "name"),
+    "aws_ecr_repository_policy": ("policy", "repository"),
+}
 POLICY_CHECKED_ATTRIBUTES = {
+    **ACCESS_ATTRIBUTES,
     "aws_kms_key": ("policy",), "aws_sns_topic": ("policy",),
     "aws_kms_key_policy": ("policy", "key_id"), "aws_sns_topic_policy": ("policy", "arn"),
 }
+POLICY_CHECKED_TYPES = frozenset(POLICY_CHECKED_ATTRIBUTES)
 _REFERENCE = re.compile(r"aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?")
 _TRAVERSAL = re.compile(r"(?<![\w.-])([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_-]*)\.[A-Za-z_]")
 _EXPRESSION = re.compile(r"\$\{|(?:var|local|module|data|each|count)\.|\b\w+\s*\(")
@@ -267,11 +276,27 @@ def _rule_diagnostics(rule: TerraformResource, groups: list[TerraformResource]) 
     return findings
 
 
+def _access_diagnostics(resource: TerraformResource) -> list[Diagnostic]:
+    findings = [diagnostic(resource, "UNEXPANDED_RESOURCE", f"{name} is not expanded.", name)
+                for name in ("count", "for_each", "dynamic") if name in resource.attributes]
+    if resource.module_address:
+        findings.append(diagnostic(resource, "UNEXPANDED_RESOURCE", "Module or indexed resource is outside coverage."))
+    for name in ("redrive_policy", "redrive_allow_policy", "block_public_policy"):
+        # A plan lists settings that are not set as null or "". `false` is the default of
+        # block_public_policy, and the policy itself is evaluated either way.
+        value = resource.get(name)
+        if value in (None, "") or (name == "block_public_policy" and isinstance(value, bool)):
+            continue
+        findings.append(diagnostic(resource, "UNSUPPORTED_CONTROL", f"Check {name} for access changes.", name))
+    return findings
+
+
 def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     """Settings that rely on a variable default, which uploaded files cannot confirm."""
     findings = []
     for resource in [*config.resources, *config.exposure_resources]:
         relevant = SECURITY_ATTRIBUTES.get(resource.type) or RULE_ATTRIBUTES.get(resource.type) or (
+            ACCESS_ATTRIBUTES[resource.type] if resource.type in ACCESS_ATTRIBUTES else
             ("policy",) if resource.type in POLICY_CHECKED_TYPES else
             _DATABASE_ATTRIBUTES if resource.type in DATABASE_TYPES else
             ("statement",) if resource.type == "data.aws_iam_policy_document" else ())
@@ -302,6 +327,8 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         ))
     groups = config.of_type("aws_security_group")
     for rule in config.exposure_resources:
+        if rule.type in ACCESS_ATTRIBUTES:
+            findings.extend(_access_diagnostics(rule))
         if rule.type in RULE_TYPES and not rule.module_address:
             findings.extend(_rule_diagnostics(rule, groups))
     findings.extend(_default_diagnostics(config))

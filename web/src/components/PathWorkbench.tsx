@@ -1,3 +1,4 @@
+import { brand } from '../brand';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, CircleHelp, FileCode2, Info, MousePointerClick, Network, Route, ShieldCheck, TriangleAlert, UserCheck, Wrench } from 'lucide-react';
 import type { Report } from '../api';
@@ -131,7 +132,7 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
       <div>
         {baseline ? <span className="decision baseline"><ShieldCheck size={16} aria-hidden="true" />BASELINE</span> : <Decision decision={report.decision} />}
         <h2>{title}</h2>
-        <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? 'Analysis coverage incomplete. BlastRadius could not completely evaluate this change. Zero paths here does not mean safe.' : <span>{caveat}</span>}</span></p>
+        <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? `Analysis coverage incomplete. ${brand.name} could not completely evaluate this change. Zero paths here does not mean safe.` : <span>{caveat}</span>}</span></p>
       </div>
       <Score score={report.score} kind={kind} />
     </div>

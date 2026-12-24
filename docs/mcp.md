@@ -1,7 +1,7 @@
 # Local Terraform checks over MCP
 
-A coding assistant can check a change before you open a pull request. Both
-read-only tools return the [CLI](cli.md) JSON report.
+A coding assistant can check a change before you open a pull request. All four
+tools are read-only. The three checks return the [CLI](cli.md) JSON report.
 
 - `check_directories(before, after, policy=None)` compares two Terraform
   folders. Supply a trusted policy file or let the CLI look in the baseline
@@ -10,6 +10,12 @@ read-only tools return the [CLI](cli.md) JSON report.
   revisions. Use the repository root. Policy comes from the base revision.
   For multiple Terraform roots, specify a repository-relative folder such as
   `infra` unless the base policy selects one. Uncommitted changes are ignored.
+- `check_plan(plan, policy=None)` compares prior state with planned changes in
+  a regular JSON file from `terraform show -json`. The file must be at most
+  4 MiB. Policy lookup starts in the plan folder, then checks the allowed
+  working folder. Supply a trusted policy path to override lookup.
+- `get_coverage()` lists the engine's `supported_types` and `exposure_types`
+  and returns a short reminder in `limits`.
 
 **REVIEW REQUIRED is not an approval.** SAFE TO MERGE applies only inside
 the [documented coverage](coverage.md). Check diagnostics before merging.
@@ -33,6 +39,13 @@ The equivalent command is `blastradius-mcp --root /work/project`. It waits for
 stdio messages. With a client configuration below, the client starts it for you.
 
 ## Configure a client
+
+| Client | Verification |
+| --- | --- |
+| Official Python MCP client library | Direct stdio test of all four tools |
+| Claude Code 2.1.358 on Linux | Added with the command below; connected. Tools not called from it yet |
+| Cursor | Configuration documented only |
+| Codex CLI 0.180.0 on Linux | All four tools called; a folder outside `--root` was refused |
 
 Replace the executable and project paths with absolute paths on your machine.
 
@@ -86,3 +99,15 @@ the hosted service or write to the working tree. Git snapshots use temporary
 storage. Reports can contain file paths, resource names and policy details.
 Your assistant receives the report and may share it according to its own
 privacy settings. Allow only folders you want it to inspect.
+
+## Troubleshooting
+
+- **Missing MCP support** — install `.[mcp]` in the environment that owns
+  the configured executable.
+- **Sign-in warning** — keep the hosted server and MCP in separate environments.
+  The warning goes to stderr and the local server continues.
+- **Outside the allowed roots** — check link targets and add a trusted
+  folder with another `--root` if needed.
+- **Unknown revision** — check that both refs exist locally in the named repo.
+- **Plan rejected** — export JSON from a saved plan. The analyzer reads files
+  up to 4 MiB; split a larger plan by Terraform folder.

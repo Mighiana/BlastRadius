@@ -55,4 +55,5 @@ exclude = ["tests", "examples"]
 include-package-data = false
 
 [tool.setuptools.package-data]
+blastradius = ["brand.json"]
 "blastradius.server.migrations" = ["script.py.mako"]

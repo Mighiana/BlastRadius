@@ -42,8 +42,22 @@ JSON/SARIF stdout is one parseable document. Inspect coverage warnings.
 
 For a BLOCK or REVIEW in directory or Git mode, BlastRadius checks any
 generated patch on a temporary copy. Your files, decision, score and exit code
-stay unchanged. SAFE results and plan inputs skip this check. The owner must
-review the patch before using it.
+stay unchanged. It also checks newly disabled S3 safeguards on SAFE changes.
+Plan inputs skip this check. Review every patch before using it.
+
+| Setting | Proposed change |
+| --- | --- |
+| Inline SSH or RDP ingress | Restore the earlier ranges of the same rule. Without them, remove the public ranges; if none is left, use the example `10.0.0.0/24`, which you must replace with your own range. |
+| Public bucket ACLs | Make the ACL private. |
+| Standalone SSH or RDP rules | Restore earlier IPv4 or IPv6 ranges. A single public range can be removed if another source stays. |
+| RDS instances, RDS cluster instances and Redshift clusters | Restore `publicly_accessible = false`. |
+| S3 public access blocks | Restore any of the four flags changed from `true` to `false`. |
+| Lambda function URLs | Restore `authorization_type = "AWS_IAM"`. URL coverage remains incomplete. |
+| IAM permissions, role trust, KMS and SNS policies | Guidance only. Check principals, actions, resources and conditions. |
+
+Restoration requires a new finding and an earlier safe literal on the same
+resource and setting. Duplicate addresses, repeated or dynamic blocks, heredocs
+and expressions can make an edit ambiguous. Review those settings manually.
 
 ## Repository policy
 
