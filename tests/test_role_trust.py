@@ -328,6 +328,7 @@ def test_a_role_on_another_provider_has_no_known_own_account(tmp_path):
     assert _codes(_result(tmp_path, other, "role")) == ["TRUST_POLICY_UNRESOLVED"]
     same = other.replace('name = "other"', 'name = "other"\n  provider = aws.other')
     assert _codes(_result(tmp_path, same, "same")) == []
+    assert _codes(_result(tmp_path, other.replace("aws.other", "aws"), "default")) == []
 
 
 # --- findings, gate and graph -----------------------------------------------

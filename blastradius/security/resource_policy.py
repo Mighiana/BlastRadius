@@ -394,6 +394,16 @@ class RoleTrust:
         return Audience.UNKNOWN if self.unresolved else widest(s.audience for s in self.statements)
 
 
+def _provider(resource: TerraformResource) -> str:
+    """The provider a resource uses; `provider = aws` is the default one written out."""
+    name = str(resource.get("provider") or "aws").strip()
+    return name[2:-1].strip() if name.startswith("${") and name.endswith("}") else name
+
+
+def _aliased(resource: TerraformResource) -> bool:
+    return _provider(resource) != "aws"
+
+
 def role_trusts(config: ParsedConfig) -> list[RoleTrust]:
     """Who may assume each IAM role in the input, including module and indexed roles."""
     resources = _all(config)
@@ -404,15 +414,16 @@ def role_trusts(config: ParsedConfig) -> list[RoleTrust]:
         if role.type != "aws_iam_role":
             continue
         # A role on another provider may live in another account: nothing is known to be its own.
+        aliased = _aliased(role)
         local = frozenset(r.address for r in resources if r.type in ("aws_iam_role", "aws_iam_user")
-                          and r.get("provider") == role.get("provider")) if "provider" in role.attributes else everyone
+                          and _provider(r) == _provider(role)) if aliased else everyone
         if "assume_role_policy" not in role.attributes:
             continue  # Terraform requires it; a plan marks an unknown one, which the plan reader reports
         if role.get("assume_role_policy") is None:
             results.append(RoleTrust(role, unresolved="assume_role_policy is null"))
             continue
         document, reason = resolve_policy(role.get("assume_role_policy"), config,
-                                          own_known="provider" not in role.attributes)
+                                          own_known=not aliased)
         statements = as_list(document.get("Statement")) if document else []
         if document is not None and not statements:
             reason = "the trust policy has no statements"
