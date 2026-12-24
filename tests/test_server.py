@@ -1219,6 +1219,28 @@ def test_page_files_do_not_use_up_the_request_limit(settings, demo_results, monk
         assert [client.get("/pricing").status_code for _ in range(2)] == [200, 429]   # still limited
 
 
+@pytest.mark.parametrize("root_path", ["", "/sub"])
+def test_limits_and_caching_use_the_path_inside_the_application(
+    settings, demo_results, monkeypatch, tmp_path, root_path
+):
+    monkeypatch.setattr("blastradius.server.app.build_demos", lambda _: demo_results)
+    site = tmp_path / "site"
+    (site / "assets").mkdir(parents=True)
+    (site / "index.html").write_text("<title>x</title>", "utf-8")
+    (site / "assets" / "index-DqeiBatm.js").write_text("1", "utf-8")
+    app = create_app(replace(settings, rate_limit=2, static_dir=site))
+    with TestClient(app, root_path=root_path) as client:
+        hashed = client.get(f"{root_path}/assets/index-DqeiBatm.js")
+        assert hashed.status_code == 200
+        assert hashed.headers["cache-control"] == "public, max-age=31536000, immutable"
+        missing = client.get(f"{root_path}/assets/index-AAAAAAAA.js")
+        assert missing.headers["cache-control"] == "no-store"
+        # Health checks count as API requests (limit 2), not as page files (limit 20).
+        codes = [client.get(f"{root_path}/health/live").status_code for _ in range(3)]
+        assert codes == [200, 200, 429]
+        assert client.get(f"{root_path}/assets/index-DqeiBatm.js").status_code == 200
+
+
 def test_quota_capacity_and_deleted_running_jobs(client, app, monkeypatch):
     me = login(client)
     proj = project(client, me)

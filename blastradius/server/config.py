@@ -43,6 +43,7 @@ class Settings:
     rate_limit: int = 180
     auth_rate_limit: int = 15
     demo_rate_limit: int = 60
+    webhook_rate_limit: int = 600
     auto_migrate: bool = True
     lease_wait_seconds: int = 0
     shutdown_drain_seconds: int = 20
@@ -183,6 +184,7 @@ class Settings:
                 self.rate_limit,
                 self.auth_rate_limit,
                 self.demo_rate_limit,
+                self.webhook_rate_limit,
             )
             < 1
         ):
@@ -263,6 +265,7 @@ class Settings:
             rate_limit=int(env.get("BR_RATE_LIMIT", "180")),
             auth_rate_limit=int(env.get("BR_AUTH_RATE_LIMIT", "15")),
             demo_rate_limit=int(env.get("BR_DEMO_RATE_LIMIT", "60")),
+            webhook_rate_limit=int(env.get("BR_WEBHOOK_RATE_LIMIT", "600")),
             auto_migrate=env.get("BR_AUTO_MIGRATE", "false" if production else "true") == "true",
             lease_wait_seconds=int(env.get("BR_LEASE_WAIT_SECONDS", "0")),
             shutdown_drain_seconds=int(env.get("BR_SHUTDOWN_DRAIN_SECONDS", "20")),

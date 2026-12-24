@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import re
@@ -23,6 +25,9 @@ _HEX_SEGMENT = re.compile(r"^[0-9a-fA-F]{32,}$")
 _HASHED_FILE = re.compile(r"^/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2|svg|png)$")
 # Pages and their files are cheap, and one page load needs several of them.
 _STATIC_SHARE = 10
+# Requests to the webhook address that fail before or at the signature check, per
+# address and minute. Real deliveries never count here.
+_WEBHOOK_FAILURES = 30
 _DETAIL = re.compile(r"^[a-z_]{1,64}$")
 
 
@@ -43,6 +48,15 @@ def _sanitized_path(path: str) -> str:
     return "/" + "/".join(segments)
 
 
+def _route_path(scope: Scope) -> str:
+    """The path inside this application, without the prefix it is mounted under."""
+    path: str = scope["path"]
+    root: str = scope.get("root_path", "").rstrip("/")
+    if root and (path == root or path.startswith(root + "/")):
+        return path[len(root) :] or "/"
+    return path
+
+
 def _error_detail(body: bytearray, too_large: bool) -> str | None:
     if too_large:
         return None
@@ -60,12 +74,15 @@ class GuardMiddleware:
         self.settings = settings
         self.buckets: dict[tuple[str, str], tuple[float, int]] = {}
         self.submissions: dict[str, tuple[float, int]] = {}
+        self.webhook_failures: dict[str, tuple[float, int]] = {}
+        self.webhooks: tuple[float, int] = (0.0, 0)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         start = time.monotonic()
+        path = _route_path(scope)
         request_id = str(uuid.uuid4())
         scope.setdefault("state", {})["request_id"] = request_id
         status = 500
@@ -81,7 +98,7 @@ class GuardMiddleware:
                 headers = MutableHeaders(scope=message)
                 headers["X-Request-ID"] = request_id
                 headers["X-Content-Type-Options"] = "nosniff"
-                keep = status in (200, 206, 304) and _HASHED_FILE.fullmatch(scope["path"])
+                keep = status in (200, 206, 304) and _HASHED_FILE.fullmatch(path)
                 headers["Cache-Control"] = "public, max-age=31536000, immutable" if keep else "no-store"
                 headers["Referrer-Policy"] = "no-referrer"
                 headers["X-Frame-Options"] = "DENY"
@@ -108,7 +125,6 @@ class GuardMiddleware:
             if headers.get("content-encoding", "identity") != "identity":
                 await error(415, "content_encoding_unsupported")
                 return
-            path = scope["path"]
             submission = (
                 "beta"
                 if path.rstrip("/") == "/api/beta-interest" and scope["method"] == "POST"
@@ -131,8 +147,23 @@ class GuardMiddleware:
                 else "static"
             )
             client = scope.get("client")
-            key = (client[0] if client else "unknown", category)
+            address = client[0] if client else "unknown"
+            key = (address, category)
             now = time.monotonic()
+            webhook = path.rstrip("/") == "/api/github/webhook" and scope["method"] == "POST"
+
+            def webhook_failed() -> None:
+                if not webhook:
+                    return
+                # A full table shares one entry, so it stays bounded.
+                name = (
+                    address
+                    if address in self.webhook_failures or len(self.webhook_failures) < 10000
+                    else "overflow"
+                )
+                window, count = self.webhook_failures.get(name, (now, 0))
+                self.webhook_failures[name] = (window, count + 1)
+
             self.buckets = {k: v for k, v in self.buckets.items() if now - v[0] < 60}
             limit = {
                 "auth": self.settings.auth_rate_limit,
@@ -142,11 +173,25 @@ class GuardMiddleware:
                 "beta": 5,
                 "feedback": 30,
             }[category]
-            window, count = self.buckets.get(key, (now, 0))
-            if count >= limit or (key not in self.buckets and len(self.buckets) >= 10000):
-                await error(429, "rate_limit_exceeded")
-                return
-            self.buckets[key] = (window, count + 1)
+            if webhook:
+                # GitHub sends every delivery from a few addresses and does not send a
+                # refused one again, so deliveries are counted apart from the API limit
+                # and only after the signature is known (below).
+                self.webhook_failures = {
+                    k: v for k, v in self.webhook_failures.items() if now - v[0] < 60
+                }
+                failures = self.webhook_failures.get(
+                    address if address in self.webhook_failures else "overflow", (now, 0)
+                )[1]
+                if failures >= _WEBHOOK_FAILURES:
+                    await error(429, "rate_limit_exceeded")
+                    return
+            else:
+                window, count = self.buckets.get(key, (now, 0))
+                if count >= limit or (key not in self.buckets and len(self.buckets) >= 10000):
+                    await error(429, "rate_limit_exceeded")
+                    return
+                self.buckets[key] = (window, count + 1)
             if submission:
                 global_window, global_count = self.submissions.get(submission, (now, 0))
                 if now - global_window >= 60:
@@ -164,9 +209,11 @@ class GuardMiddleware:
             try:
                 length = int(headers.get("content-length", "0"))
             except ValueError:
+                webhook_failed()
                 await error(400, "invalid_content_length")
                 return
             if length < 0 or length > body_limit:
+                webhook_failed()
                 await error(413, "body_too_large")
                 return
             body = bytearray()
@@ -175,16 +222,39 @@ class GuardMiddleware:
                     while True:
                         message = await receive()
                         if message["type"] == "http.disconnect":
+                            webhook_failed()
                             return
                         body.extend(message.get("body", b""))
                         if len(body) > body_limit:
+                            webhook_failed()
                             await error(413, "body_too_large")
                             return
                         if not message.get("more_body", False):
                             break
             except TimeoutError:
+                webhook_failed()
                 await error(408, "request_timeout")
                 return
+            if webhook:
+                expected = (
+                    "sha256="
+                    + hmac.new(
+                        self.settings.github_webhook_secret.encode(), bytes(body), hashlib.sha256
+                    ).hexdigest()
+                )
+                if self.settings.github_enabled and hmac.compare_digest(
+                    headers.get("x-hub-signature-256", "").encode(), expected.encode()
+                ):
+                    window, count = self.webhooks
+                    if now - window >= 60:
+                        window, count = now, 0
+                    if count >= self.settings.webhook_rate_limit:
+                        await error(429, "rate_limit_exceeded")
+                        return
+                    self.webhooks = (window, count + 1)
+                else:
+                    # The route answers 401 (or 503 when GitHub is not configured).
+                    webhook_failed()
             delivered = False
 
             async def replay() -> Message:

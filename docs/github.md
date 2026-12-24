@@ -207,12 +207,54 @@ silently downgraded to successful analysis.
 `X-GitHub-Delivery`, and `X-GitHub-Event`. HMAC-SHA256 covers the exact raw bytes,
 compared in constant time before JSON parsing. The existing middleware enforces
 `BR_MAX_BODY_BYTES` (default 1 MiB), rejects content encoding, bounds receive time
-to 15 seconds, and rate limits requests. The per-client `api` rate limit
-(`BR_RATE_LIMIT`, default 180 per minute; pages and their files have their own limit,
-ten times as high) is applied by the middleware before
-signature validation, so a burst from one address, including GitHub's shared
-egress, receives 429 `rate_limit_exceeded` instead of 202 and is not persisted;
-GitHub redelivers on its own schedule. Delivery IDs are limited to 100
+to 15 seconds. These limits and the signature check are unchanged.
+
+Webhook requests do not count against the per-address `api` limit
+(`BR_RATE_LIMIT`), and API requests do not count against the webhook limits, so
+a burst of deliveries and normal use of the service cannot block each other.
+The middleware reads the bounded body, checks the signature in constant time,
+and then counts the request in one of two places:
+
+- **Correctly signed deliveries** share one allowance for the whole service:
+  `BR_WEBHOOK_RATE_LIMIT`, default 600 per minute. It is not per address,
+  because GitHub sends from few addresses and only GitHub knows the secret. It
+  bounds how fast deliveries can be written to the database; 600 a minute is
+  far above a normal burst (one push to a repository with many open pull
+  requests sends one delivery for each). Above it the answer is 429
+  `rate_limit_exceeded` and nothing is stored.
+- **Failed requests** (wrong or missing signature, body too large, bad
+  `Content-Length`, receive timeout, disconnect) count per sending address, 30
+  per minute. After that the address gets 429 before its body is read, for the
+  rest of that minute. A wrong signature therefore costs at most one hash of a
+  bounded body, 30 times a minute per address, and never uses the allowance of
+  signed deliveries.
+
+Known limit of this choice: while an address is blocked for failed requests, a
+signed delivery from the same address is refused too. A stranger cannot cause
+that for GitHub's addresses, because the address is taken from the connection
+(or from the trusted proxy, see `BR_TRUST_PROXY_HEADERS` in
+[deployment](deployment.md)). If all requests appear to come from one proxy
+address, proxy trust is configured wrongly and must be corrected.
+
+### Recovering a missed delivery
+
+GitHub does **not** send a failed delivery again by itself
+([GitHub documentation](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries),
+read on 2026-12-24). A delivery answered with 429, 503 or a timeout is not stored,
+and that pull request gets no check until one of these happens:
+
+1. **A new push to the pull request** (or closing and reopening it). This sends
+   a new event and is the simplest recovery for a user.
+2. **Manual redelivery by the App owner**: GitHub App settings, Advanced,
+   Recent Deliveries, Redeliver. GitHub keeps deliveries for 3 days
+   ([Redelivering webhooks](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks)).
+   A redelivery is signed like the original and is accepted as a normal
+   delivery, because the refused one was never stored.
+
+The service does not ask GitHub for missed deliveries by itself. The "Re-run"
+button of a GitHub check sends a `check_run` event, which this service ignores.
+
+Delivery IDs are limited to 100
 alphanumeric/hyphen characters. Verified supported webhook metadata is persisted
 after validation and the request returns 202 after commit; pull-request and
 installation payloads contain metadata only, never Terraform source or tokens.
