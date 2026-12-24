@@ -19,6 +19,10 @@ _UUID_SEGMENT = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 _HEX_SEGMENT = re.compile(r"^[0-9a-fA-F]{32,}$")
+# The build puts a hash of the content in these names, so a new version has a new name.
+_HASHED_FILE = re.compile(r"^/assets/[A-Za-z0-9_.-]+-[A-Za-z0-9_-]{8}\.(?:js|css|woff2|svg|png)$")
+# Pages and their files are cheap, and one page load needs several of them.
+_STATIC_SHARE = 10
 _DETAIL = re.compile(r"^[a-z_]{1,64}$")
 
 
@@ -77,7 +81,8 @@ class GuardMiddleware:
                 headers = MutableHeaders(scope=message)
                 headers["X-Request-ID"] = request_id
                 headers["X-Content-Type-Options"] = "nosniff"
-                headers["Cache-Control"] = "no-store"
+                keep = status in (200, 206, 304) and _HASHED_FILE.fullmatch(scope["path"])
+                headers["Cache-Control"] = "public, max-age=31536000, immutable" if keep else "no-store"
                 headers["Referrer-Policy"] = "no-referrer"
                 headers["X-Frame-Options"] = "DENY"
                 if self.settings.production:
@@ -121,6 +126,9 @@ class GuardMiddleware:
                 else "demo"
                 if path.startswith("/api/demo")
                 else "api"
+                if path.strip("/").split("/", 1)[0] in ("api", "health")
+                or scope["method"] not in ("GET", "HEAD")
+                else "static"
             )
             client = scope.get("client")
             key = (client[0] if client else "unknown", category)
@@ -130,6 +138,7 @@ class GuardMiddleware:
                 "auth": self.settings.auth_rate_limit,
                 "demo": self.settings.demo_rate_limit,
                 "api": self.settings.rate_limit,
+                "static": self.settings.rate_limit * _STATIC_SHARE,
                 "beta": 5,
                 "feedback": 30,
             }[category]

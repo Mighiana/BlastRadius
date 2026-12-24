@@ -60,7 +60,8 @@ Errors are `{"detail":"stable_code"}`: 401 unauthenticated; 403 role/CSRF/origin
 owner, archived project, unavailable report or invitation conflict; 413 input
 size/resource limit; 422 invalid strict request; 429 capacity/rate limit; 503
 disabled auth/not ready; 500 sanitized unexpected error. Validation responses
-never echo source/token values. Every response has `X-Request-ID` and no-store.
+never echo source/token values. Every response has `X-Request-ID` and no-store,
+except built website files with a content hash in their name, which browsers may keep.
 
 ## Catalog, workspaces, usage and invitations
 

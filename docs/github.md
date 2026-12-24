@@ -208,7 +208,8 @@ silently downgraded to successful analysis.
 compared in constant time before JSON parsing. The existing middleware enforces
 `BR_MAX_BODY_BYTES` (default 1 MiB), rejects content encoding, bounds receive time
 to 15 seconds, and rate limits requests. The per-client `api` rate limit
-(`BR_RATE_LIMIT`, default 180 per minute) is applied by the middleware before
+(`BR_RATE_LIMIT`, default 180 per minute; pages and their files have their own limit,
+ten times as high) is applied by the middleware before
 signature validation, so a burst from one address, including GitHub's shared
 egress, receives 429 `rate_limit_exceeded` instead of 202 and is not persisted;
 GitHub redelivers on its own schedule. Delivery IDs are limited to 100
