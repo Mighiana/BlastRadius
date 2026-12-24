@@ -206,10 +206,20 @@ trust policy that is unknown until apply is unresolved. A role with no
 `assume_role_policy` attribute at all gets no note.
 
 An unreadable trust policy does not block a change that leaves it alone: when
-the expression and every variable, local, data block and resource it refers to
-are identical on both sides and the change adds no node, link or finding, the
-note stays visible but does not require review. This cannot be shown for plans
-or for a trust built from a module output.
+the expression and every local, policy document and resource it refers to are
+identical on both sides and the change adds no node, link or finding, the note
+stays visible but does not require review. This is never assumed when the
+expression, or anything it refers to, uses a variable (a `.tfvars` file or
+`-var` can set it), a function other than `jsonencode` (`file`,
+`templatefile`), any other data source such as `local_file`, or a module
+output, and never for plans. Those always need review.
+
+Each finding is identified by the role and by the exact principals and
+condition values of its statement, so a wider grant to a party that was already
+trusted (a role to its whole account, one repository to the owner) is a new
+finding. A trusted account or organization accepts a finding only when every
+principal in that statement that is not your own is trusted. A role with a
+`provider` alias has no known own account.
 
 ### Inert (non-blocking) types
 
