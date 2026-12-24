@@ -61,6 +61,10 @@ the storage bucket and once a week on a machine that holds the private key.
 It proves that the archive is complete and readable. Only a restore proves
 that the data loads; do one each month and after every migration.
 
+`prune` keeps the newest file without knowing whether it is readable. Run
+`verify` on the newest backup before pruning, so that the last good backup is
+never the one that is deleted.
+
 ## Recovery checklist
 
 1. Stop writes: put the service in maintenance or scale it to zero. Note the time.
