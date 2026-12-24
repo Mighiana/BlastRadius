@@ -123,6 +123,15 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
     return "Review the new internet-facing exposure before merging."
 
 
+def _score_caveat(diff: "GraphDiff") -> str:
+    """An empty configuration scores 100; say that this is not good news."""
+    if diff.nothing_to_analyze:
+        return " (nothing was analyzed; the score says nothing about safety)"
+    if diff.all_removed:
+        return " (all resources were removed; the score says nothing about safety)"
+    return ""
+
+
 def build_report(
     diff: "GraphDiff",
     decision: Optional[DeploymentDecision] = None,
@@ -155,7 +164,7 @@ def build_report(
     lines.extend(f"Policy: {note}" for note in decision.policy_notes)
     lines.append(
         f"Security score: {diff.before.score} -> {diff.after.score} "
-        f"({diff.score_delta:+d})"
+        f"({diff.score_delta:+d})" + _score_caveat(diff)
     )
     lines.append("")
 
@@ -217,7 +226,7 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None):
     unsupported = _unsupported_coverage(diff)
     lines = [MARKER, '## BlastRadius Security Check', '',
              f'**Decision: {decision.icon} {decision.decision.value}**', '',
-             f'**Security score:** {diff.before.score} → {diff.after.score}',
+             f'**Security score:** {diff.before.score} → {diff.after.score}' + _score_caveat(diff),
              f'**New critical attack paths:** {len(diff.new_critical_paths)}',
              f'**Newly reachable sensitive resources:** {len(diff.newly_reachable_sensitive)}',
              f'**Newly internet-reachable resources:** {len(diff.newly_exposed)}', '']

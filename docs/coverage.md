@@ -129,6 +129,36 @@ recognized, the result is at least REVIEW. If the same change also makes that bu
 reachable from the internet, it is still judged as sensitive and blocked. A bucket
 that is renamed in the same change is treated as a new bucket.
 
+### Empty input and removed resources
+
+Each side is counted separately: managed resources of every type (including
+unsupported ones) and module calls. Variables, locals, outputs, providers, data
+sources and comments do not count.
+
+| Before | After | Result |
+|---|---|---|
+| none | none | `NOTHING_TO_ANALYZE` blocking diagnostic, REVIEW, `complete = false` |
+| none | some | Normal analysis; `EMPTY_BASELINE` non-blocking note |
+| some | none | `all_resources_removed` finding (HIGH), REVIEW |
+
+Removed attack paths are still listed when everything is removed, but the result
+is never called an improvement, and the reports say that a score of 100 for an
+empty configuration says nothing about safety. Git mode still exits 2 when no
+`.tf` file exists at either ref, and a `.tf.json` file still adds
+`UNSUPPORTED_HCL_JSON`.
+
+`protected_resource_removed` (HIGH, REVIEW) is reported when a bucket marked
+sensitive, a database (`aws_db_instance`, `aws_rds_cluster_instance`,
+`aws_redshift_cluster`) or an `aws_kms_key` is in the baseline and not in the
+change. The only exemption is a literal `moved` block in the change whose `from`
+is the old address and whose `to` is a resource of the same type that exists in
+the change. A `removed` block, including one with `destroy = false`, gives no
+exemption. `moved` blocks are read from HCL only; in plan mode a renamed
+protected resource is reported and needs review.
+
+CLI JSON and the server result add `nothing_to_analyze` (boolean) and
+`new_findings` (`kind`, `severity`, `resource`, `title`).
+
 ### Inert (non-blocking) types
 
 These resource types have no edge in the reachability model and remain listed

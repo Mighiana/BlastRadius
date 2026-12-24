@@ -392,6 +392,10 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     entries = _values_resources(data, phase)
     if len(entries) > MAX_RESOURCES:
         raise PlanParseError(f"Plan side exceeds {MAX_RESOURCES} resources")
+    inventory = {
+        str(entry.get("address") or f"{entry.get('type', '')}.{entry.get('name', '')}"): str(entry.get("type") or "")
+        for entry in entries if entry.get("mode", "managed") == "managed"
+    }
     for entry in entries:
         if entry.get("mode", "managed") == "data":
             continue
@@ -438,7 +442,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
-                          exposure_resources=exposure_resources)
+                          exposure_resources=exposure_resources, inventory=inventory)
     config.diagnostics = config_diagnostics(config)
     return config
 

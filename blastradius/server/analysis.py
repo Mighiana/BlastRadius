@@ -189,6 +189,11 @@ def analyze_input(
         "removed_attack_paths": [path_payload(p, before) for p in diff.removed_attack_paths],
         "new_critical_paths": [path_payload(p, after) for p in diff.new_critical_paths],
         "removed_critical_paths": [path_payload(p, before) for p in diff.removed_critical_paths],
+        "nothing_to_analyze": diff.nothing_to_analyze,
+        "new_findings": [
+            {"kind": f.kind, "severity": f.severity.value, "resource": f.resource, "title": f.title}
+            for f in diff.new_findings
+        ],
         "newly_exposed": diff.newly_exposed,
         "newly_reachable_sensitive": diff.newly_reachable_sensitive,
         "new_nodes": diff.new_nodes,

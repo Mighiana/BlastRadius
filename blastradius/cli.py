@@ -117,6 +117,14 @@ def _summary_lines(diff: GraphDiff, decision: DeploymentDecision) -> List[str]:
     return lines
 
 
+def finding_payloads(diff: GraphDiff) -> list[dict]:
+    """Named findings this change introduces, by stable kind."""
+    return [
+        {"kind": f.kind, "severity": f.severity.value, "resource": f.resource, "title": f.title}
+        for f in diff.new_findings
+    ]
+
+
 def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
     return {
         "decision": decision.decision.value,
@@ -150,6 +158,8 @@ def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
         ],
         "newly_exposed": diff.newly_exposed,
         "newly_reachable_sensitive": diff.newly_reachable_sensitive,
+        "nothing_to_analyze": diff.nothing_to_analyze,
+        "new_findings": finding_payloads(diff),
         "reasons": [
             {"label": r.label, "detail": r.detail, "delta": r.delta, "severity": r.severity.value}
             for r in decision.reasons

@@ -110,6 +110,21 @@ class ParsedConfig:
     exposure_resources: List[TerraformResource] = field(default_factory=list)
     # {(address, attribute): {variable: fingerprint}} for defaults that were assumed.
     assumed_defaults: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
+    # {address: type} of every managed resource and module call in the input,
+    # including unsupported ones. None when the config was built by hand.
+    inventory: Optional[dict[str, str]] = None
+    # Literal `moved` blocks: {old address: new address}.
+    moved: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def managed(self) -> dict[str, str]:
+        """Managed resources and module calls; variables, data and providers do not count."""
+        if self.inventory is not None:
+            return self.inventory
+        return {
+            r.module_address or r.address: r.type
+            for r in [*self.resources, *self.exposure_resources] if not r.type.startswith("data.")
+        }
 
     @property
     def complete(self) -> bool:

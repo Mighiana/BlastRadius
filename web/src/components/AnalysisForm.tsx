@@ -66,6 +66,10 @@ function FileEditor({ title, files, setFiles, disabled }: {
     <ErrorNotice error={error} />
   </fieldset>;
 }
+const RESOURCE_BLOCK = /^\s*(resource|module)\s+"/m;
+const hasBlocks = (files: Record<string, string>) => Object.values(files).some(text => RESOURCE_BLOCK.test(text));
+const hasText = (files: Record<string, string>) => Object.values(files).some(text => text.trim());
+
 export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; onSubmitted: (job: Job) => void }) {
   const [mode, setMode] = useState<'hcl' | 'plan'>('hcl');
   const [before, setBefore] = useState<Record<string, string>>({});
@@ -84,6 +88,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
+  const nothingToAnalyze = mode === 'hcl' && (hasText(before) || hasText(after)) && !hasBlocks(before) && !hasBlocks(after);
   async function uploadPlan(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -136,6 +141,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
           <label htmlFor="terraform-plan">Plan JSON</label><textarea id="terraform-plan" rows={12} spellCheck={false} value={plan} onChange={e => setPlan(e.target.value)} placeholder="Paste terraform show -json output" />
           <p className="muted">The plan contains both prior and proposed state. Source patch generation is unavailable for plan input.</p></div>}
     </fieldset>
+    {nothingToAnalyze && <p className="notice warning" role="status">Neither version contains a <code>resource</code> or <code>module</code> block, so there is nothing to analyze. You can still submit; the result will need review.</p>}
     <ErrorNotice error={error} />
     <div className="submit-row"><span className="muted">Up to 1 MiB and 300 resources per version</span><button className="button primary" disabled={busy || reading} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
   </form>;

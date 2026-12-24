@@ -44,6 +44,8 @@
   "removed_critical_paths": [],
   "newly_exposed": [],
   "newly_reachable_sensitive": [],
+  "nothing_to_analyze": false,
+  "new_findings": [],
   "reasons": [
     {
       "label": "New critical attack paths",

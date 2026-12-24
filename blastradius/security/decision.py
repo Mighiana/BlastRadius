@@ -235,6 +235,10 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
             "This change opens a new path from the public internet to data marked sensitive."
             if new_critical or new_sensitive else (f"{named}. " if named else "") + "; ".join(violations) + "."
         )
+    elif diff.nothing_to_analyze and not findings:
+        decision = Decision.REVIEW
+        headline = ("Nothing to analyze: neither side contains a Terraform resource or module call. "
+                    "Check that the right files were supplied.")
     elif not diff.complete:
         decision = Decision.REVIEW
         headline = (

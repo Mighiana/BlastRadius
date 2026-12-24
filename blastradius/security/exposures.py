@@ -23,6 +23,8 @@ PUBLIC_FUNCTION = "public_function"
 ADMIN_PERMISSIONS = "admin_permissions"
 PUBLIC_ADMIN_PORT = "public_admin_port"
 MARKER_REMOVED = "sensitive_marker_removed"
+ALL_REMOVED = "all_resources_removed"
+PROTECTED_REMOVED = "protected_resource_removed"
 
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
@@ -91,6 +93,32 @@ def marker_removed_finding(bucket: str) -> ExposureFinding:
         current="No recognized sensitive tag",
         fix="Restore the tag, or confirm that the bucket no longer holds sensitive data.",
         severity=Risk.HIGH, resource=bucket, subject=bucket,
+    )
+
+
+def all_removed_finding(count: int) -> ExposureFinding:
+    """Every managed resource is gone; an empty result is not evidence of safety."""
+    return ExposureFinding(
+        kind=ALL_REMOVED,
+        title="All Terraform resources were removed",
+        detail=(f"The baseline has {count} managed resource{'' if count == 1 else 's'} or module calls and "
+                "the change has none, so there is nothing left to analyze."),
+        current="No managed resources",
+        fix="Confirm that deleting or abandoning every resource is intended, and that the right directory was analyzed.",
+        severity=Risk.HIGH, resource="", subject="*",
+    )
+
+
+def protected_removed_finding(address: str, what: str) -> ExposureFinding:
+    """A data-holding resource leaves this configuration without a `moved` block."""
+    return ExposureFinding(
+        kind=PROTECTED_REMOVED,
+        title=f"{address} was removed",
+        detail=(f"This {what} is no longer in the configuration. Terraform will destroy it, or stop managing it "
+                "if a `removed` block keeps it."),
+        current="Not present after the change",
+        fix="Confirm the removal is intended, or add a `moved` block if the resource was renamed.",
+        severity=Risk.HIGH, resource=address, subject=address,
     )
 
 
