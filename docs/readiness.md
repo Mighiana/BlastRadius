@@ -1,5 +1,9 @@
 # Authenticated SaaS readiness
 
+> **This page is a record from September 2026.** It describes the tests and gaps of that
+> time. For the present state see [before a public launch](launch/checklist.md) and
+> [coverage](coverage.md).
+
 Assessment: **2026-09-20 — INTERNAL ALPHA**. Private/public beta promotion remains
 subject to hosted-provider and owner gates; the local container promotion gate
 passes with the adopted Alpine database image. Local shell and current-revision browser/responsive acceptance of the
