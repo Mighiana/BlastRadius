@@ -332,3 +332,27 @@ def test_json_and_sarif_list_the_new_ranges(tmp_path):
     assert [(r["level"], r["properties"]["terraformResource"]) for r in results] == [("warning", "aws_security_group.g")]
     assert sarif["runs"][0]["tool"]["driver"]["rules"][results[0]["ruleIndex"]]["id"] == "BR006"
     json.dumps(sarif)
+
+
+# --- review of step 5 --------------------------------------------------------
+
+def test_an_icmp_rule_is_a_fact_whatever_its_type_and_code(tmp_path):
+    facts = _facts(tmp_path, group(rule(8, 0, "8.8.0.0/16", protocol="icmp")))
+    assert facts[("ipv4", "icmp", 0, 65535)].addresses == 2 ** 16
+    assert facts[("ipv4", "icmp", 0, 65535)].ports == "protocol icmp"
+    diff = _diff(tmp_path, group(), group(rule(8, 0, "8.0.0.0/8", protocol="icmp")))
+    assert sum(item.addresses for item in diff.new_ingress_facts) == 2 ** 24
+
+
+def test_narrowing_all_protocols_to_icmp_is_not_new(tmp_path):
+    before = group(rule(0, 0, "8.8.0.0/16", protocol="-1"))
+    assert _diff(tmp_path, before, group(rule(8, 0, "8.8.0.0/16", protocol="icmp"))).new_ingress_facts == []
+    wider = _diff(tmp_path, before, group(rule(8, 0, "8.0.0.0/8", protocol="icmp")))
+    assert sum(item.addresses for item in wider.new_ingress_facts) == 2 ** 24 - 2 ** 16
+
+
+def test_a_group_that_drops_under_the_work_limit_is_compared_with_all_its_earlier_rules(tmp_path, monkeypatch):
+    monkeypatch.setattr(ingress_facts, "MAX_GROUP_RULES", 3)
+    rules = [rule(port, port, "8.8.8.0/24") for port in range(100, 105)]
+    diff = _diff(tmp_path, group(*rules), group(*rules[2:]))
+    assert diff.new_ingress_facts == []
