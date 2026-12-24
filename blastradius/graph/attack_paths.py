@@ -128,7 +128,12 @@ def analyze(graph: nx.DiGraph, label: str = "") -> AnalysisResult:
                             exposures=list(graph.graph.get("exposures", [])))
 
     sensitive = nodes_of_type(graph, NodeType.SENSITIVE_DATA)
-    reaching = set().union(*(nx.ancestors(graph, n) for n in sensitive)) if sensitive else set()
+    reaching, pending = set(sensitive), list(sensitive)   # every node with a way to sensitive data
+    while pending:
+        for node in graph.predecessors(pending.pop()):
+            if node not in reaching:
+                reaching.add(node)
+                pending.append(node)
     result.ingress_facts, notes = public_ingress_facts(graph.graph.get("ingress_groups", {}), reaching)
     result.diagnostics.extend(notes)
 
