@@ -120,6 +120,13 @@ def test_an_unreadable_policy_is_never_inherited(tmp_path):
     assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
 
 
+def test_terraform_settings_split_over_two_blocks(tmp_path):
+    settings = '\nterraform {\n  required_version = ">= 1.5"\n}\nterraform {\n  backend "s3" {}\n}\n'
+    assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + settings) is Decision.SAFE
+    changed = settings.replace("1.5", "1.6")
+    assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + changed) is Decision.REVIEW
+
+
 # --- section 5.4: which module calls can be inherited
 
 @pytest.mark.parametrize("source, version, pinned", [

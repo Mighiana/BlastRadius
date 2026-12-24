@@ -83,7 +83,11 @@ def read_blocks(documents: Iterable[tuple[str, dict]]) -> dict[str, Block]:
     def add(address: str, kind: str, type_: str, source_file: str, raw: Any) -> None:
         block = _block(address, kind, type_, source_file, raw)
         old = found.get(address)
-        if old is not None:   # two blocks under one address: keep both fingerprints, in a stable order
+        if old is not None and kind == "terraform":   # settings may be split over several blocks
+            both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
+            block = Block(address, kind, type_, old.source_file, both, old.references | block.references,
+                          old.everything or block.everything, old.outside or block.outside, False, None)
+        elif old is not None:   # two blocks under one address: keep both fingerprints, in a stable order
             both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
             block = Block(address, kind, type_, old.source_file, both, old.references | block.references,
                           old.everything or block.everything, old.outside or block.outside, True, None)
