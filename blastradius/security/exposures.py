@@ -241,7 +241,7 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                         "trust.own_accounts or trust.trusted_accounts in blastradius.yml.",
                         scope=f"{account}:{statement.detail}", parties=(account, *statement.others)))
             elif statement.audience is Audience.RESTRICTED:
-                limit = ", ".join(statement.parties)
+                limit = _shown(", ".join(statement.parties))
                 findings.append(finding(
                     "restricted", f"{thing} {subject} can be used by any identity that meets a condition ({limit})",
                     "The policy is open to everyone and relies on a condition to narrow it.",

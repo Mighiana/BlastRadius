@@ -564,7 +564,6 @@ def _owners(value: object, candidates: list[TerraformResource]) -> list[Terrafor
 def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
     """Every key and topic policy in the input, with who it lets in."""
     resources = _all(config)
-    local = frozenset(r.address for r in resources if r.type in ("aws_iam_role", "aws_iam_user"))
     results: list[AccessPolicy] = []
     for owner_type, (service, separate_type, link, actions) in POLICY_OWNERS.items():
         owners = [r for r in resources if r.type == owner_type]
@@ -579,7 +578,7 @@ def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
         for carrier, subject, linked, both in entries:
             aliased = _aliased(carrier)
             known = frozenset(r.address for r in resources if r.type in ("aws_iam_role", "aws_iam_user")
-                              and _provider(r) == _provider(carrier)) if aliased else local
+                              and _provider(r) == _provider(carrier))
             document, reason = (None, "the policy is null or not known yet") if carrier.get("policy") is None \
                 else resolve_policy(carrier.get("policy"), config, own_known=not aliased)
             if document is not None and not as_list(document.get("Statement")):
