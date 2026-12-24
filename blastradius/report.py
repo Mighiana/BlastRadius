@@ -63,11 +63,14 @@ def _terraform_text(directory: Path) -> str:
 
 
 def coverage_lines(diff: "GraphDiff") -> list[str]:
-    lines = ["", "Analysis coverage: " + ("complete within documented model" if diff.complete else "INCOMPLETE")]
+    lines = ["", "Analysis coverage: " + (
+        "complete within documented model" if diff.complete else
+        "complete for this change only; the unchanged parts marked 'inherited' were not analyzed"
+        if diff.change_complete else "INCOMPLETE")]
     for phase, result in (("before", diff.before), ("after", diff.after)):
         for item in result.diagnostics[:25]:
             location = ": ".join(part for part in (item.source_file, item.resource, item.attribute) if part)
-            lines.append(f"- {_safe_markdown(phase)} [{item.code}] {_safe_markdown(location)}: {_safe_markdown(item.message)}")
+            lines.append(f"- {_safe_markdown(phase)} [{item.code}]{' (inherited)' if item.inherited else ''} {_safe_markdown(location)}: {_safe_markdown(item.message)}")
         if len(result.diagnostics) > 25:
             lines.append(f"- {len(result.diagnostics) - 25} additional diagnostics; see JSON/SARIF.")
     return lines
@@ -104,7 +107,7 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
     findings = named_findings(diff)
     if findings and not diff.new_critical_paths:
         return " ".join(dict.fromkeys(f.fix for f in findings[:3]))
-    if not diff.complete:
+    if not (diff.complete or diff.change_complete):
         return "Resolve coverage diagnostics and re-analyze; missing paths do not establish safety."
 
     changed = {(e.source, e.target) for e in diff.new_edges}
@@ -158,6 +161,8 @@ def build_report(
         lines.append(decision.headline)
     elif diff.removed_critical_paths:
         lines.append("This infrastructure change removes an existing attack path.")
+    elif diff.inherited_only:
+        lines.append(decision.headline)
     else:
         lines.append("No new critical attack paths detected.")
     lines.append("")

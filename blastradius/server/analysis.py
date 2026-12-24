@@ -174,6 +174,7 @@ def analyze_input(
     return {
         "schema_version": 1,
         "analysis_complete": diff.complete,
+        "change_analysis_complete": diff.change_complete,
         "decision": decision.decision.value,
         "passed": decision.passed,
         "headline": decision.headline,

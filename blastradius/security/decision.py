@@ -191,6 +191,17 @@ def _some(texts: list[str]) -> str:
     return "; ".join(texts[:3]) + (f"; and {len(texts) - 3} more" if len(texts) > 3 else "")
 
 
+INHERITED_HEADLINE = "SAFE for this change. Some existing, unchanged parts were not analyzed."
+INHERITED_NOTE = "Not analyzed, and not touched by this change:"
+
+
+def _inherited_parts(diff: GraphDiff) -> str:
+    parts = list(dict.fromkeys(
+        (d.resource or d.message.rsplit(": ", 1)[-1] if d.code != "UNEXPANDED_MODULE" else "module calls")
+        + f" [{d.code}]" for d in diff.inherited_diagnostics))
+    return ", ".join(parts[:10]) + (f" and {len(parts) - 10} more." if len(parts) > 10 else ".")
+
+
 def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDecision:
     """Turn a graph diff into a merge decision plus its justification."""
     new_critical = len(diff.new_critical_paths)
@@ -315,7 +326,11 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
     if (new_sensitive or open_databases) and not policy.block_new_sensitive_exposure:
         notes.append("Sensitive-exposure blocking disabled by explicit policy; findings remain visible")
     notes.extend(violations)
-    if not diff.complete:
+    covered = diff.complete or (diff.change_complete and not policy.strict_coverage)
+    if diff.inherited_only:
+        notes.append(INHERITED_NOTE + " " + _inherited_parts(diff) + (
+            " The policy sets strict_coverage, so this still needs review." if policy.strict_coverage else ""))
+    elif not diff.complete:
         notes.append("Analysis incomplete: resolve coverage diagnostics before treating this change as safe.")
 
     named = _join_titles(findings)
@@ -329,7 +344,7 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         decision = Decision.REVIEW
         headline = ("Nothing to analyze: neither side contains a Terraform resource or module call. "
                     "Check that the right files were supplied.")
-    elif not diff.complete:
+    elif not covered:
         decision = Decision.REVIEW
         headline = (
             f"{named}. Other parts could not be fully analyzed; manual review is required." if named
@@ -352,6 +367,8 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
                 f"{_plural(len(diff.removed_critical_paths), 'critical attack path')} removed and "
                 "no new exposure introduced."
             )
+        if diff.inherited_only:
+            headline = INHERITED_HEADLINE
 
     return DeploymentDecision(
         decision=decision, headline=headline, reasons=reasons, policy=policy, policy_notes=notes

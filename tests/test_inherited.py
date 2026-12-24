@@ -1,0 +1,271 @@
+"""Stage A of section 5: a coverage gap the change did not touch does not force REVIEW.
+
+Every case here either shows the one narrow way to get "SAFE for this change", or a
+way that must keep giving REVIEW.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+from pathlib import Path
+
+import pytest
+
+from blastradius.cli import json_payload
+from blastradius.graph.attack_paths import analyze
+from blastradius.graph.diff_engine import compare
+from blastradius.graph.graph_builder import build_graph
+from blastradius.parser.blocks import pinned_module
+from blastradius.parser.terraform_parser import parse_directory
+from blastradius.policy import load_policy_data
+from blastradius.report import build_report
+from blastradius.sarif import build_sarif
+from blastradius.security.decision import INHERITED_HEADLINE, Decision, decide
+
+SAFE = (Path(__file__).resolve().parents[1] / "examples" / "safe" / "main.tf").read_text(encoding="utf-8")
+NAME = 'Name = "web-server"'
+RENAMED = 'Name = "web2"'
+assert NAME in SAFE
+LB = '\nresource "aws_lb" "front" {\n  name     = "front"\n  internal = true\n}\n'
+MODULE = '\nmodule "network" {\n  source = "%s"\n%s  name   = "main"\n}\n'
+PINNED = MODULE % ("terraform-aws-modules/vpc/aws", '  version = "5.1.0"\n')
+
+
+def _diff(tmp_path: Path, before: str, after: str, inherit: bool = True, extra: dict[str, str] | None = None):
+    results = []
+    for label, text in (("before", before), ("after", after)):
+        directory = tmp_path / f"{label}-{len(list(tmp_path.iterdir()))}"
+        directory.mkdir()
+        (directory / "main.tf").write_text(text, encoding="utf-8")
+        for name, content in (extra or {}).items():
+            (directory / name).write_text(content, encoding="utf-8")
+        results.append(analyze(build_graph(parse_directory(directory)), label))
+    return compare(*results, inherit=inherit)
+
+
+def _retag(text: str) -> str:
+    return text.replace(NAME, RENAMED)
+
+
+def _decision(tmp_path, before: str, after: str) -> Decision:
+    return decide(_diff(tmp_path, before, after)).decision
+
+
+# --- the cases that become SAFE for this change
+
+def test_a_tag_edit_beside_an_untouched_load_balancer(tmp_path):
+    diff = _diff(tmp_path, SAFE + LB, _retag(SAFE) + LB)
+    decision = decide(diff)
+    assert decision.decision is Decision.SAFE and decision.headline == INHERITED_HEADLINE
+    assert not diff.complete and diff.change_complete
+    assert [d.code for d in diff.inherited_diagnostics] == ["UNSUPPORTED_RESOURCE"]
+    assert any("aws_lb [UNSUPPORTED_RESOURCE]" in note for note in decision.policy_notes)
+
+
+def test_the_outputs_never_call_the_analysis_complete(tmp_path):
+    diff = _diff(tmp_path, SAFE + LB, _retag(SAFE) + LB)
+    decision = decide(diff)
+    payload = json_payload(diff, decision)
+    assert payload["analysis_complete"] is False and payload["change_analysis_complete"] is True
+    assert {d["inherited"] for d in payload["coverage_diagnostics"] if d["blocks_analysis"]} == {True}
+    properties = build_sarif(diff, decision)["runs"][0]["properties"]
+    assert properties["analysisComplete"] is False and properties["changeAnalysisComplete"] is True
+    report = build_report(diff, decision)
+    assert INHERITED_HEADLINE in report and "complete for this change only" in report and "(inherited)" in report
+    assert "complete within documented model" not in report
+
+
+def test_a_complete_analysis_is_unchanged(tmp_path):
+    diff = _diff(tmp_path, SAFE, _retag(SAFE))
+    decision = decide(diff)
+    assert diff.complete and diff.change_complete and not diff.inherited_only
+    assert decision.decision is Decision.SAFE and decision.headline != INHERITED_HEADLINE
+    assert json_payload(diff, decision)["analysis_complete"] is True
+
+
+def test_strict_coverage_keeps_review(tmp_path):
+    diff = _diff(tmp_path, SAFE + LB, _retag(SAFE) + LB)
+    strict = load_policy_data({"version": 1, "gate": {"strict_coverage": True}})
+    decision = decide(diff, strict)
+    assert decision.decision is Decision.REVIEW
+    assert any("strict_coverage" in note for note in decision.policy_notes)
+    assert decide(diff, load_policy_data({"version": 1})).decision is Decision.SAFE
+
+
+def test_the_feature_can_be_switched_off(tmp_path):
+    diff = _diff(tmp_path, SAFE + LB, _retag(SAFE) + LB, inherit=False)
+    assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
+
+
+def test_a_description_edit_on_a_listed_type(tmp_path):
+    key = '\nresource "aws_iam_role" "extra" {\n  name = "extra"\n  description = "%s"\n  assume_role_policy = ' \
+          'jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", ' \
+          'Principal = { Service = "ec2.amazonaws.com" } }] })\n}\n'
+    assert _decision(tmp_path, SAFE + LB + key % "one", SAFE + LB + key % "two") is Decision.SAFE
+    group = SAFE.replace('description = "', 'description = "x ', 1)
+    assert group != SAFE and _decision(tmp_path, SAFE + LB, group + LB) is Decision.REVIEW
+
+
+def test_identical_inputs_inherit_nothing(tmp_path):
+    diff = _diff(tmp_path, SAFE + LB, SAFE + LB)
+    assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
+
+
+# --- section 5.4: which module calls can be inherited
+
+@pytest.mark.parametrize("source, version, pinned", [
+    ("terraform-aws-modules/vpc/aws", '  version = "5.1.0"\n', True),
+    ("terraform-aws-modules/vpc/aws", "", False),
+    ("terraform-aws-modules/vpc/aws", '  version = "~> 5.1"\n', False),
+    ("terraform-aws-modules/vpc/aws", '  version = ">= 5.1.0"\n', False),
+    ("git::https://example.com/vpc.git?ref=" + "a" * 40, "", True),
+    ("git::https://example.com/vpc.git?ref=v1.2.0", "", False),
+    ("git::https://example.com/vpc.git?ref=main", "", False),
+    ("git::https://example.com/vpc.git", "", False),
+    ("github.com/hashicorp/example", "", False),
+    ("./modules/vpc", "", False),
+    ("../shared/vpc", "", False),
+], ids=["exact", "none", "range", "minimum", "commit", "tag", "branch", "no-ref", "github", "local", "parent"])
+def test_module_sources(tmp_path, source, version, pinned):
+    call = MODULE % (source, version)
+    expected = Decision.SAFE if pinned else Decision.REVIEW
+    assert _decision(tmp_path, SAFE + call, _retag(SAFE) + call) is expected
+
+
+def test_a_computed_module_source_is_not_pinned():
+    assert not pinned_module({"source": '"${var.source}"', "version": '"5.1.0"'})
+    assert not pinned_module({"source": '"terraform-aws-modules/vpc/aws"', "version": "${var.v}"})
+    assert pinned_module({"source": '"terraform-aws-modules/vpc/aws"', "version": '"5.1.0"'})
+
+
+# --- section 5.6: these must still give REVIEW
+
+USES_LOCAL = '\nlocals {\n  lb_name = "%s"\n}\nresource "aws_lb" "front" {\n  name     = local.lb_name\n  internal = true\n}\n'
+USES_DATA = ('\ndata "aws_vpc" "main" {\n  id = "%s"\n}\nresource "aws_lb" "front" {\n  name     = "front"\n'
+             '  subnets  = [data.aws_vpc.main.id]\n}\n')
+USES_VAR = '\nvariable "lb_name" {\n  default = "front"\n}\nresource "aws_lb" "front" {\n  name = var.lb_name\n}\n'
+PRIVATE_GROUP = '\nresource "aws_security_group" "extra" {\n  name = "extra"\n  ingress {\n    from_port = 5432\n' \
+                '    to_port = 5432\n    protocol = "tcp"\n    cidr_blocks = ["10.0.0.0/16"]\n  }\n}\n'
+PROFILE = "  iam_instance_profile   = aws_iam_instance_profile.app.name\n"
+PROVIDER = '\nprovider "aws" {\n  region = "%s"\n}\n'
+ALIASED = '\nprovider "aws" {\n  alias  = "%s"\n  region = "us-east-1"\n}\n'
+ASSUMED = '\nprovider "aws" {\n  region = "us-east-1"\n  assume_role {\n    role_arn = "arn:aws:iam::111122223333:role/%s"\n  }\n}\n'
+CONDITION = ('\nresource "aws_iam_policy" "abac" {\n  name   = "abac"\n  policy = jsonencode({ Version = "2012-10-17", '
+             'Statement = [{ Effect = "Allow", Action = "ec2:StartInstances", Resource = "*", '
+             'Condition = { StringEquals = { "%s/Name" = "web-server" } } }] })\n}\n')
+assert PROFILE in SAFE
+
+READS_TAG = 'internal = aws_instance.web_server.tags.Name == "x"'
+
+STILL_REVIEW = {
+    "local-changed": (SAFE + USES_LOCAL % "front", _retag(SAFE) + USES_LOCAL % "front2"),
+    "local-only": (SAFE + USES_LOCAL % "front", SAFE + USES_LOCAL % "front2"),
+    "data-changed": (SAFE + USES_DATA % "vpc-1", _retag(SAFE) + USES_DATA % "vpc-2"),
+    "variable-changed": (SAFE + USES_VAR, _retag(SAFE) + USES_VAR.replace('"front"', '"other"')),
+    "variable-used": (SAFE + USES_VAR, _retag(SAFE) + USES_VAR),
+    "server-gains-role": (SAFE.replace(PROFILE, "") + LB, SAFE + LB),
+    "module-output-used": (
+        SAFE + PINNED,
+        SAFE.replace('cidr_blocks = ["10.0.0.0/24"]', "cidr_blocks = module.network.private_cidrs", 1) + PINNED),
+    "private-ingress": (SAFE + LB, SAFE + LB + PRIVATE_GROUP),
+    "marker-removed": (SAFE + LB, SAFE.replace('Sensitive = "true"', 'Sensitive = "false"') + LB),
+    "marker-added": (SAFE + LB, SAFE.replace(NAME, NAME + '\n    DataClass = "pii"') + LB),
+    "tag-in-condition": (SAFE + LB + CONDITION % "aws:ResourceTag",
+                         _retag(SAFE) + LB + CONDITION % "aws:ResourceTag"),
+    "principal-tag": (SAFE + LB + CONDITION % "aws:PrincipalTag", _retag(SAFE) + LB + CONDITION % "aws:PrincipalTag"),
+    "provider-region": (SAFE + LB + PROVIDER % "us-east-1", _retag(SAFE) + LB + PROVIDER % "eu-west-1"),
+    "provider-alias": (SAFE + LB + ALIASED % "one", _retag(SAFE) + LB + ALIASED % "two"),
+    "provider-role": (SAFE + LB + ASSUMED % "deploy", _retag(SAFE) + LB + ASSUMED % "admin"),
+    "count": (SAFE + LB, SAFE.replace('resource "aws_lb" "front" {', 'resource "aws_lb" "front" {\n  count = 2') + LB.replace(
+        'resource "aws_lb" "front" {', 'resource "aws_lb" "front" {\n  count = 2')),
+    "for-each": (SAFE + LB, _retag(SAFE) + LB.replace("  internal = true", '  internal = true\n  for_each = toset(["a"])')),
+    "renamed": (SAFE + LB + LB.replace('"front"', '"back"'),
+                SAFE + LB.replace('"front"', '"back"').replace("internal = true", "internal = false")
+                + LB.replace('resource "aws_lb" "front"', 'resource "aws_lb" "spare"')),
+    "swapped": (SAFE + LB + LB.replace('"front"', '"back"').replace("true", "false"),
+                SAFE + LB.replace("true", "false") + LB.replace('"front"', '"back"')),
+    "block-added": (SAFE + LB, _retag(SAFE) + LB + '\noutput "name" {\n  value = "x"\n}\n'),
+    "block-removed": (SAFE + LB + '\noutput "name" {\n  value = "x"\n}\n', _retag(SAFE) + LB),
+    "lb-edited": (SAFE + LB, SAFE + LB.replace("true", "false")),
+    "lb-retagged-by-reference": (SAFE + LB, SAFE.replace(NAME, "Name = aws_lb.front.name") + LB),
+    "tag-from-function": (SAFE + LB, SAFE.replace(NAME, 'Name = upper("web")') + LB),
+    "controller-tag": (SAFE + LB, SAFE.replace(NAME, NAME + '\n    "kubernetes.io/cluster/main" = "owned"') + LB),
+    "tag-read-elsewhere": (SAFE + LB.replace("internal = true", READS_TAG),
+                           _retag(SAFE) + LB.replace("internal = true", READS_TAG)),
+    "data-filter-by-tag": (SAFE + LB + '\ndata "aws_instances" "all" {\n  instance_tags = {\n    Name = "web-server"\n  }\n}\n',
+                           _retag(SAFE) + LB + '\ndata "aws_instances" "all" {\n  instance_tags = {\n    Name = "web-server"\n  }\n}\n'),
+    "file-read": (SAFE + LB.replace('name     = "front"', 'name     = file("name.txt")'),
+                  _retag(SAFE) + LB.replace('name     = "front"', 'name     = file("name.txt")')),
+    "workspace": (SAFE + LB.replace('name     = "front"', "name     = terraform.workspace"),
+                  _retag(SAFE) + LB.replace('name     = "front"', "name     = terraform.workspace")),
+    "other-spelling": (SAFE + '\nlocals {\n  n = "a"\n}\n' + LB.replace('name     = "front"', 'name     = local["n"]'),
+                       _retag(SAFE) + '\nlocals {\n  n = "a"\n}\n' + LB.replace('name     = "front"', 'name     = local["n"]')),
+    "duplicate": (SAFE + LB + LB, _retag(SAFE) + LB + LB),
+    "unpinned-module": (SAFE + MODULE % ("terraform-aws-modules/vpc/aws", ""),
+                        _retag(SAFE) + MODULE % ("terraform-aws-modules/vpc/aws", "")),
+    "module-version": (SAFE + PINNED, _retag(SAFE) + PINNED.replace("5.1.0", "5.2.0")),
+    "terraform-block": (SAFE + LB + '\nterraform {\n  required_version = ">= 1.5"\n}\n',
+                        _retag(SAFE) + LB + '\nterraform {\n  required_version = ">= 1.6"\n}\n'),
+}
+
+
+@pytest.mark.parametrize("name", sorted(STILL_REVIEW))
+def test_still_review(tmp_path, name):
+    before, after = STILL_REVIEW[name]
+    assert before != after or name in ("variable-used",)
+    diff = _diff(tmp_path, before, after)
+    assert not diff.complete, "the case must have a coverage gap to be meaningful"
+    assert not diff.change_complete
+    assert decide(diff).decision is Decision.REVIEW
+
+
+def test_a_json_file_beside_the_change_is_not_inherited(tmp_path):
+    diff = _diff(tmp_path, SAFE, _retag(SAFE), extra={"extra.tf.json": "{}"})
+    assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
+
+
+def test_a_blocking_result_is_never_softened(tmp_path):
+    opened = SAFE.replace('cidr_blocks = ["10.0.0.0/24"]', 'cidr_blocks = ["0.0.0.0/0"]', 1)
+    for extra in (LB, PINNED):
+        assert _decision(tmp_path, SAFE + extra, opened + extra) is Decision.BLOCK
+        assert _decision(tmp_path, SAFE + extra, _retag(opened) + extra) is Decision.BLOCK
+
+
+# --- property: the switch only ever turns REVIEW into SAFE, and only for a neutral change
+
+EDITS = {
+    "none": lambda text: text,
+    "retag": _retag,
+    "tag-added": lambda text: text.replace(NAME, NAME + '\n    Team = "payments"'),
+    "ssh-open": lambda text: text.replace('cidr_blocks = ["10.0.0.0/24"]', 'cidr_blocks = ["0.0.0.0/0"]', 1),
+    "ssh-wide": lambda text: text.replace('cidr_blocks = ["10.0.0.0/24"]', 'cidr_blocks = ["8.0.0.0/9"]', 1),
+    "unmark": lambda text: text.replace('Sensitive = "true"', 'Sensitive = "false"'),
+    "lb-public": lambda text: text.replace("internal = true", "internal = false"),
+    "group-added": lambda text: text + PRIVATE_GROUP,
+    "module-bumped": lambda text: text.replace("5.1.0", "5.2.0"),
+}
+NEUTRAL = {"none", "retag", "tag-added"}
+GAPS = {"lb": LB, "pinned": PINNED, "unpinned": MODULE % ("terraform-aws-modules/vpc/aws", ""), "both": LB + PINNED,
+        "none": ""}
+
+
+@pytest.mark.parametrize("gap, first, second", [
+    pytest.param(gap, first, second, id=f"{gap}-{first}-{second}")
+    for gap in GAPS for first, second in itertools.combinations_with_replacement(sorted(EDITS), 2)
+])
+def test_the_switch_only_relaxes_neutral_changes(tmp_path, gap, first, second):
+    before = SAFE + GAPS[gap]
+    middle = EDITS[first](before)
+    after = EDITS[second](middle)
+    applied = {name for name, was, now in ((first, before, middle), (second, middle, after)) if was != now}
+    off = decide(_diff(tmp_path, before, after, inherit=False)).decision
+    diff = _diff(tmp_path, before, after)
+    on = decide(diff).decision
+    if on is not off:
+        assert (off, on) == (Decision.REVIEW, Decision.SAFE)
+        assert applied and applied <= NEUTRAL and gap in ("lb", "pinned", "both")
+        assert not diff.complete and diff.change_complete
+    if off is Decision.BLOCK:
+        assert on is Decision.BLOCK
+    assert json.dumps(json_payload(diff, decide(diff))["analysis_complete"]) == json.dumps(diff.complete)

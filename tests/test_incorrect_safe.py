@@ -370,9 +370,9 @@ CASES = [
                     [*BASE.plan, *plan_entries([PRIVATE_GROUP])]),
          BASE, "SAFE", True, None, 4),
     # --- section 5: dependency-aware REVIEW (HCL only) ---------------------
-    Case("R1", hcl_only(LB), hcl_only(LB, RETAG_SWAP), "SAFE", False, "inherited:UNSUPPORTED_RESOURCE", 5, ("hcl",)),
+    Case("R1", hcl_only(LB), hcl_only(LB, RETAG_SWAP), "SAFE", False, "inherited:UNSUPPORTED_RESOURCE", 5),
     Case("R2", hcl_only(UNPINNED), hcl_only(UNPINNED, RETAG_SWAP), "REVIEW", False, "UNEXPANDED_MODULE", 5),
-    Case("R7", hcl_only(PINNED), hcl_only(PINNED, RETAG_SWAP), "SAFE", False, "inherited:UNEXPANDED_MODULE", 5, ("hcl",)),
+    Case("R7", hcl_only(PINNED), hcl_only(PINNED, RETAG_SWAP), "SAFE", False, "inherited:UNEXPANDED_MODULE", 5),
     Case("R3", hcl_only(LB), hcl_only(LB.replace("internal = true", "internal = false")),
          "REVIEW", False, "UNSUPPORTED_RESOURCE", 5),
     Case("R4", hcl_only(PINNED), hcl_only(BUMPED), "REVIEW", False, "UNEXPANDED_MODULE", 5),

@@ -391,6 +391,7 @@
       "properties": {
         "decision": "BLOCK CHANGE",
         "analysisComplete": true,
+        "changeAnalysisComplete": true,
         "pathsTruncated": false,
         "unsupportedResourceTypes": []
       }

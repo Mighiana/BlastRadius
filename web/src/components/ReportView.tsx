@@ -19,7 +19,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
   const [error, setError] = useState<Error | null>(null);
   const [exporting, setExporting] = useState(false);
   const sarifAvailable = !!report.reports.sarif;
-  if (report.analysis_complete === false && report.decision === 'SAFE TO MERGE') {
+  if (report.analysis_complete === false && report.change_analysis_complete !== true && report.decision === 'SAFE TO MERGE') {
     return <ErrorNotice error={new Error('The analysis result is inconsistent. Submit a new analysis.')} />;
   }
   async function exportAs(format: 'json' | 'markdown' | 'sarif') {

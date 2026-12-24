@@ -47,6 +47,7 @@ class Result(BaseModel):
     model_config = ConfigDict(strict=True)
     schema_version: int
     analysis_complete: bool
+    change_analysis_complete: bool = False
     decision: str
     passed: bool
     headline: str
@@ -81,7 +82,10 @@ def validate_result(result: dict) -> None:
         parsed.schema_version != 1
         or parsed.analysis_complete != complete
         or (complete and (parsed.before.paths_truncated or parsed.after.paths_truncated))
-        or (decision is Decision.SAFE and not complete)
+        or (decision is Decision.SAFE and not (complete or parsed.change_analysis_complete))
+        or (parsed.change_analysis_complete and (
+            parsed.before.paths_truncated or parsed.after.paths_truncated
+            or any(d.get("blocks_analysis") is True and d.get("inherited") is not True for d in parsed.diagnostics)))
         or parsed.passed != decision.passed
         or parsed.score.before != parsed.before.score
         or parsed.score.after != parsed.after.score

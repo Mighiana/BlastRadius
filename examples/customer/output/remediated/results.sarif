@@ -92,6 +92,7 @@
       "properties": {
         "decision": "SAFE TO MERGE",
         "analysisComplete": true,
+        "changeAnalysisComplete": true,
         "pathsTruncated": false,
         "unsupportedResourceTypes": []
       }

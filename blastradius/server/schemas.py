@@ -97,6 +97,7 @@ class GateRules(StrictModel):
     block_new_critical_paths: bool = True
     block_new_sensitive_exposure: bool = True
     block_public_admin_ports: bool = True
+    strict_coverage: bool = False
 
 
 class AllowedRules(StrictModel):

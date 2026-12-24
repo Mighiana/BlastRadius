@@ -14,6 +14,7 @@ from typing import Dict, List, Tuple
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of
+from blastradius.graph.inherited import mark_inherited
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.security import explain
@@ -73,6 +74,21 @@ class GraphDiff:
     @property
     def complete(self) -> bool:
         return self.before.complete and self.after.complete
+
+    @property
+    def change_complete(self) -> bool:
+        """Every gap on both sides is one this change did not touch. Never implies `complete`."""
+        return not (self.before.paths_truncated or self.after.paths_truncated) and all(
+            d.inherited for result in (self.before, self.after) for d in result.diagnostics if d.blocks_analysis)
+
+    @property
+    def inherited_only(self) -> bool:
+        """Incomplete, but only because of parts this change did not touch."""
+        return self.change_complete and not self.complete
+
+    @property
+    def inherited_diagnostics(self) -> List[Diagnostic]:
+        return list(dict.fromkeys(d for d in self.after.diagnostics if d.inherited))
 
     @property
     def nothing_to_analyze(self) -> bool:
@@ -189,7 +205,7 @@ def _determine_verdict(diff: GraphDiff) -> Verdict:
         return Verdict.REGRESSION
     if any(f.severity is Risk.CRITICAL for f in diff.new_findings):
         return Verdict.REGRESSION
-    if not diff.complete:
+    if not (diff.complete or diff.change_complete):
         return Verdict.INCOMPLETE
     if any(f.kind in (MARKER_REMOVED, ALL_REMOVED, PROTECTED_REMOVED) for f in diff.new_findings):
         return Verdict.REGRESSION
@@ -250,8 +266,11 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult) -> List[Exp
     return findings
 
 
-def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
-    """Compute the security diff between a BEFORE and an AFTER analysis."""
+def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True) -> GraphDiff:
+    """Compute the security diff between a BEFORE and an AFTER analysis.
+
+    `inherit=False` leaves every coverage gap as it is, whether or not the change touched it.
+    """
     old, new = _managed(before), _managed(after)
     if old is not None and new is not None and not old:
         if new:
@@ -262,6 +281,11 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
             after = _with_diagnostic(
                 after, NOTHING_TO_ANALYZE,
                 "Neither side contains a managed resource or module call, so nothing was analyzed.", True)
+    if inherit:
+        old_notes, new_notes = mark_inherited(
+            before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics)
+        if old_notes is not before.diagnostics:
+            before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
     diff = GraphDiff(before=before, after=after)
 
     before_nodes, after_nodes = set(before.graph.nodes), set(after.graph.nodes)
@@ -330,7 +354,9 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     elif diff.all_removed:
         diff.summary = ("Every managed resource was removed, so there is nothing left to analyze. "
                         "Removed paths are listed, but an empty configuration is not evidence of safety.")
-    if not diff.complete:
+    if diff.inherited_only:
+        diff.summary += " Some existing, unchanged parts were not analyzed."
+    elif not diff.complete:
         diff.summary += " Analysis is incomplete; absent or removed paths do not establish safety."
     return diff
 

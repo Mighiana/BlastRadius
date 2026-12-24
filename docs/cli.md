@@ -49,6 +49,7 @@ gate:
   block_new_critical_paths: true
   block_new_sensitive_exposure: true
   block_public_admin_ports: true
+  strict_coverage: false   # true: REVIEW whenever anything is outside coverage, even unchanged parts
 allowed:
   public_https: true
 thresholds:
