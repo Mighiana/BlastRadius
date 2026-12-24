@@ -42,6 +42,12 @@ def test_only_a_database_on_this_machine_is_accepted(capsys: pytest.CaptureFixtu
     assert bench.disposable(None, False) is None
     assert bench.disposable("postgresql+psycopg://u@127.0.0.1:5432/x", False) is None
     assert bench.disposable("postgresql+psycopg://u@db.example.com/x", True) is None
+    for url in (
+        "postgresql+psycopg://u@/x",
+        "postgresql+psycopg://u@localhost/x?host=db.example.com",
+        "postgresql+psycopg://u@localhost/x?service=production",
+    ):
+        assert bench.disposable(url, False)
     with pytest.raises(SystemExit) as stopped:
         bench.main(["--database-url", "postgresql+psycopg://u@db.example.com/x"])
     assert stopped.value.code == 2

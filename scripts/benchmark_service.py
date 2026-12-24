@@ -52,7 +52,7 @@ REPOSITORIES = 2000
 REPEATS = 15
 CONCURRENCY = (1, 2, 8)
 NOISE_MS = 2.0
-LOCAL_HOSTS = {"", "localhost", "127.0.0.1", "::1"}
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 @dataclass
@@ -453,10 +453,24 @@ def compare_run(rows: list[Result], path: Path, limit: float) -> None:
 def disposable(database_url: str | None, allow_remote: bool) -> str | None:
     if not database_url or database_url.startswith("sqlite"):
         return None
-    host = make_url(database_url).host or ""
-    if host in LOCAL_HOSTS or allow_remote:
+    if allow_remote:
+        return None
+    url = make_url(database_url)
+    # Without a host, or with these options, the driver may connect somewhere else.
+    if url.host in LOCAL_HOSTS and not {"host", "hostaddr", "service"} & set(url.query):
         return None
     return "refusing a database that is not on this machine; it must be disposable"
+
+
+def installed_from_checkout() -> bool:
+    """The worker runs isolated and imports the installed package, not this directory."""
+    found = subprocess.run(
+        [sys.executable, "-I", "-c", "import blastradius; print(blastradius.__file__)"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT.parent,
+    )
+    return found.returncode == 0 and Path(found.stdout.strip()).resolve().is_relative_to(ROOT)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -472,6 +486,8 @@ def main(argv: list[str] | None = None) -> int:
     refused = disposable(args.database_url, args.allow_remote_database)
     if refused:
         parser.error(refused)
+    if not installed_from_checkout():
+        parser.error("blastradius is not installed from this checkout (pip install -e .)")
 
     rows = run(args.database_url)
     if args.compare:

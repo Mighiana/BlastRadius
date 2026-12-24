@@ -57,7 +57,8 @@ Linux, Python 3.13.18, BlastRadius 0.1.0. These values are illustrative.
 ## Service benchmark
 
 `scripts/benchmark_service.py` measures the hosted service from a source
-checkout with the server dependencies installed: API response time, database
+checkout installed in editable mode
+(`pip install -e ".[server,dev]"`; the worker imports the installed package): API response time, database
 queries, the queue, the worker process and the repository list.
 
 ```sh
