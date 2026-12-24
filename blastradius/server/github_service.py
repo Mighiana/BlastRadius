@@ -22,6 +22,7 @@ from blastradius.server.events import analysis_event
 from blastradius.server.db import Database
 from blastradius.server.failures import FailureCode
 from blastradius.server.github_api import GitHubAPI, GitHubError
+from blastradius.server.github_repos import RepositoryLists
 from blastradius.server.github_publish import active, publish
 from blastradius.server.github_types import LifecycleEvent, PullEvent
 from blastradius.server.jobs import JobManager, execute
@@ -109,6 +110,7 @@ class GitHubService:
         self.api_factory: Callable[[], GitHubAPI] = lambda: GitHubAPI(
             settings, stop=self.jobs.stopping.is_set
         )
+        self.repository_lists = RepositoryLists()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="github")
         self.futures: set[Future] = set()
         self.active: set[str] = set()
@@ -495,6 +497,8 @@ class GitHubService:
         return {"status": DispatchStatus.DEFERRED}
 
     def _lifecycle(self, session: Session, event: str, payload: LifecycleEvent) -> None:
+        # Any change to an installation makes its cached repository list stale.
+        self.repository_lists.forget(payload.installation.id)
         installation = session.get(GitHubInstallation, payload.installation.id)
         if not installation:
             return

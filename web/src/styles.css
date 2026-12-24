@@ -647,3 +647,27 @@ fieldset .check-field+.check-field{margin-top:-8px}
 .fix-check:not([data-status="verified"]){background:var(--warn-soft);border-color:var(--warn-line)}
 .fix-check:not([data-status="verified"])>svg{color:var(--warn)}
 .fix-check>svg{flex:none;margin-top:2px}
+.notice.ok{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok)}
+.setup-steps{list-style:none;padding:0;margin:0;display:grid;gap:14px}
+.setup-steps li{display:flex;gap:12px;align-items:flex-start;color:var(--muted)}
+.setup-steps li>svg{flex-shrink:0;margin-top:3px}
+.setup-steps li.done>svg,.setup-steps li.done .tag{color:var(--ok);border-color:var(--ok-line)}
+.setup-steps strong{color:var(--text)}
+.setup-steps p{margin:4px 0 0;font-size:0.875rem;line-height:1.65}
+.repository-picker{display:grid;gap:14px;max-width:720px}
+.repository-picker>*{margin:0}
+.repository-search{display:grid;grid-template-columns:1fr auto;gap:8px 10px;align-items:end}
+.repository-search label{grid-column:1/-1}
+.repository-list{border:1px solid var(--line-strong);border-radius:8px;padding:0;min-width:0;overflow:hidden}
+.repository-option{position:relative;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px 12px;min-height:48px;padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}
+.repository-option:last-child{border-bottom:0}
+.repository-option input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.repository-option input:disabled{cursor:not-allowed}
+.repository-option:hover{background:var(--raised)}
+.repository-option.selected{background:var(--brand-soft);box-shadow:inset 3px 0 0 var(--brand)}
+.repository-option:has(input:focus-visible){outline:2px solid var(--brand);outline-offset:-2px}
+.repository-option:has(input:disabled){opacity:.65}
+.repository-name{min-width:0;overflow-wrap:anywhere;flex:1 1 180px;color:var(--text)}
+.confirm-connect{flex-wrap:wrap;align-items:center}
+.confirm-connect>span{flex:1 1 100%}
+@media (max-width:520px){.repository-search{grid-template-columns:1fr}}

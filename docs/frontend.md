@@ -169,9 +169,13 @@ unavailable reason. Installation requires independent operator registration;
 opening the installation link is never treated as connection success.
 
 Only active registered workspace installations appear in the connection selector.
-The operator supplies a stable numeric repository ID because no repository
-discovery endpoint exists. The PUT sends exactly `{installation_id,repository_id}`;
-the backend verifies access with GitHub. DELETE disconnects the project after
+An owner or admin picks the repository by name from a searchable, paged list
+(`GET .../installations/{installation_id}/repositories`) that shows owner, name
+and visibility; no GitHub number is shown or typed. After a confirmation step the
+PUT sends exactly `{installation_id,repository_id}`; the backend verifies access
+with GitHub again. A three-step progress list (install, choose, first check) and
+a live health line (`GET /api/projects/{id}/github/health`) show where setup
+stands and what to do when something is wrong. DELETE disconnects the project after
 confirmation, without claiming to uninstall the App or erase retained reports.
 
 PR/check links are constructed only from the backend’s validated repository name,

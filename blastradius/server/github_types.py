@@ -46,6 +46,17 @@ class Repositories(ProviderModel):
     repositories: list[Repository]
 
 
+class ListedRepository(Identity):
+    full_name: FullName
+    owner: Account
+    private: bool
+
+
+class RepositoryPage(ProviderModel):
+    total_count: int = Field(ge=0)
+    repositories: list[ListedRepository] = Field(max_length=100)
+
+
 class Ref(ProviderModel):
     sha: Sha
     ref: str = Field(min_length=1, max_length=120)
