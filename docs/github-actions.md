@@ -43,6 +43,10 @@ Set it up only if everyone who can push a branch may do that with the role you g
 2. Set the repository variables `BLASTRADIUS_PLAN_ROLE`, `BLASTRADIUS_AWS_REGION` and
    `BLASTRADIUS_TERRAFORM_VERSION` (an exact version that you trust), and
    `BLASTRADIUS_TERRAFORM_DIR` if the files are not in the root.
+   If you deploy from another workspace than `default`, set
+   `BLASTRADIUS_TERRAFORM_WORKSPACE` too. Otherwise the plan compares with an empty or
+   wrong state. Check the spelling: Terraform gives no error for a name that does not exist. The job uses the backend in your files and no extra `-var` or
+   `-backend-config` options; if you deploy with such options, add them to the job.
 3. Commit `.terraform.lock.hcl`. The job does not accept providers that are not in it.
 4. Copy the file to `.github/workflows/blastradius.yml`, instead of the standard one.
 
@@ -55,6 +59,8 @@ you choose a Terraform version or update providers.
   Actions artifacts can read it.
 * Pull requests from forks and from Dependabot get no plan. If the plan fails, the files are
   checked alone too. The report says so in both cases.
+* **Both REVIEW and BLOCK make the check fail.** This includes a pull request without a
+  plan whose files alone leave something open. Read the `decision` output to tell them apart.
 * The plan compares with the deployed infrastructure, the file check with the base branch.
   If the base branch is not applied yet, the plan also shows its changes.
 * The job does not support Terraform Cloud, private modules or other clouds without your

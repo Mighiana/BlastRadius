@@ -30,6 +30,7 @@ jobs:
       security_score_after: ${{ steps.analysis.outputs.security_score_after }}
       critical_paths_added: ${{ steps.analysis.outputs.critical_paths_added }}
       sensitive_resources_added: ${{ steps.analysis.outputs.sensitive_resources_added }}
+      exit_code: ${{ steps.analysis.outputs.exit_code }}
     defaults:
       run:
         shell: bash
