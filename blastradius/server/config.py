@@ -49,6 +49,8 @@ class Settings:
     retention_sweep_seconds: int = 0
     demo_cache: Path | None = None
     log_level: str = "INFO"
+    # Off unless set. The address may contain a secret, so it is never logged.
+    error_webhook_url: str = field(default="", repr=False)
 
     @property
     def production(self) -> bool:
@@ -201,6 +203,8 @@ class Settings:
             raise ValueError("BR_RETENTION_SWEEP_SECONDS must be 0 or between 60 and 86400")
         if self.log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
             raise ValueError("BR_LOG_LEVEL must be DEBUG, INFO, WARNING or ERROR")
+        if self.error_webhook_url and not self.error_webhook_url.startswith("https://"):
+            raise ValueError("BR_ERROR_WEBHOOK_URL must be an https:// address")
         if self.workers > self.max_jobs:
             raise ValueError("Workers cannot exceed job capacity")
 
@@ -265,6 +269,7 @@ class Settings:
             retention_sweep_seconds=int(env.get("BR_RETENTION_SWEEP_SECONDS", "0")),
             demo_cache=Path(env["BR_DEMO_CACHE"]) if env.get("BR_DEMO_CACHE") else None,
             log_level=env.get("BR_LOG_LEVEL", "INFO"),
+            error_webhook_url=env.get("BR_ERROR_WEBHOOK_URL", ""),
         )
         settings.validate()
         return settings
