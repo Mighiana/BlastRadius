@@ -122,6 +122,12 @@ BLOCK. A default is still an assumption (`VARIABLE_DEFAULT_ASSUMED`), because a
 `.tfvars` file or `-var` flag can override it. It therefore needs review, unless the
 resource and the default are the same on both sides and the change adds no node or link.
 
+A change to what `.tfvars` or `.tfvars.json` files set for such a variable also needs
+review. Directory and Git input read these files in the Terraform folder and below it
+(`env/prod.tfvars`), but not in folders that start with a dot. The analysis still uses the
+default, because the command line can decide which file applies. `TF_VAR_` settings, `-var`
+flags and variable files elsewhere are not seen. Use plan JSON to check the real values.
+
 ### Removed sensitive tags
 
 When a change removes a bucket's sensitive tag, or changes it to a value that is not

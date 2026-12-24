@@ -125,9 +125,9 @@ def _select_directory(
 
 
 def materialize(repo: Path, ref: str, directory: str, target: Path) -> List[str]:
-    """Write the `.tf` files of `directory` at `ref` into `target`.
+    """Write the `.tf` files of `directory` at `ref` into `target`, and its variable files.
 
-    Returns the file names written. Terraform itself is non-recursive, so only
+    Returns the `.tf` file names written. Terraform itself is non-recursive, so only
     files directly inside `directory` are extracted.
     """
     target.mkdir(parents=True, exist_ok=True)
@@ -142,7 +142,25 @@ def materialize(repo: Path, ref: str, directory: str, target: Path) -> List[str]
             raise GitAnalysisError(f"Unsafe snapshot filename: {path!r}")
         (target / name).write_bytes(content)
         written.append(name)
+    _materialize_variable_files(repo, ref, directory, target)
     return sorted(written)
+
+
+def _materialize_variable_files(repo: Path, ref: str, directory: str, target: Path) -> None:
+    """Write the `.tfvars` files in and below `directory`, so a change to one is noticed."""
+    from blastradius.parser.variable_files import SUFFIXES
+
+    args = ["ls-tree", "-rz", ref] + ([] if directory == "." else ["--", directory])
+    for entry in _run(repo, args).split("\0"):
+        details, _, path = entry.partition("\t")
+        if not path.endswith(SUFFIXES) or not details.startswith("100"):   # regular files only
+            continue
+        relative = posixpath.relpath(path, directory)
+        if "\\" in relative or ":" in relative or ".." in relative.split("/"):
+            raise GitAnalysisError(f"Unsafe snapshot filename: {path!r}")
+        file = target / relative
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(_run(repo, ["show", f"{ref}:{path}"], binary=True))
 
 
 @dataclass

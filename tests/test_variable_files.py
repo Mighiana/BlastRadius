@@ -1,0 +1,105 @@
+"""A change in a .tfvars file can change what a variable really is, so it is never ignored."""
+
+import subprocess
+
+import pytest
+
+from blastradius import gitsource
+from blastradius.graph import analyze, build_graph, compare
+from blastradius.parser import parse_directory
+from blastradius.parser.limits import InputLimitError
+from blastradius.security.decision import Decision, decide
+
+CONFIG = '''
+variable "cidr" {
+  default = "10.0.0.0/8"
+}
+variable "size" {
+  default = "t3.micro"
+}
+resource "aws_security_group" "admin" {
+  name = var.size
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [var.cidr]
+  }
+}
+'''
+OPEN = 'cidr = "0.0.0.0/0"\n'
+
+
+def _write(folder, files):
+    for name, text in {"main.tf": CONFIG, **files}.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def _judge(tmp_path, before, after):
+    results = []
+    for side, files in (("before", before), ("after", after)):
+        _write(tmp_path / side, files)
+        results.append(analyze(build_graph(parse_directory(tmp_path / side))))
+    return decide(compare(*results)).decision
+
+
+@pytest.mark.parametrize("before, after", [
+    ({}, {"terraform.tfvars": OPEN}),
+    ({}, {"prod.auto.tfvars": OPEN}),
+    ({}, {"prod.tfvars": OPEN}),
+    ({}, {"env/prod.tfvars": OPEN}),
+    ({}, {"terraform.tfvars.json": '{"cidr": "0.0.0.0/0"}'}),
+    ({"terraform.tfvars": 'cidr = "10.1.0.0/16"\n'}, {"terraform.tfvars": OPEN}),
+    ({"terraform.tfvars": 'cidr = "10.1.0.0/16"\n'}, {}),
+    ({}, {"terraform.tfvars": "cidr = \n"}),
+    ({}, {"terraform.tfvars.json": "[1]"}),
+], ids=["added", "auto", "named", "subfolder", "json", "changed", "removed", "invalid", "invalid-json"])
+def test_changed_value_needs_review(tmp_path, before, after):
+    assert _judge(tmp_path, before, after) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("before, after", [
+    ({"terraform.tfvars": OPEN}, {"terraform.tfvars": OPEN}),
+    ({"terraform.tfvars": "size = \"a\"\n"}, {"terraform.tfvars": "size = \"b\"\n"}),
+    ({}, {"terraform.tfvars": 'cidr = "10.0.0.0/8" # the default\n'}),
+    ({}, {"terraform.tfvars.json": '{"cidr": "10.0.0.0/8"}'}),
+    ({}, {".terraform/modules/m/terraform.tfvars": OPEN}),
+], ids=["same", "unrelated-variable", "repeats-default", "repeats-default-json", "downloaded-module"])
+def test_other_values_do_not_need_review(tmp_path, before, after):
+    assert _judge(tmp_path, before, after) is Decision.SAFE
+
+
+def test_values_are_not_kept(tmp_path):
+    _write(tmp_path, {"terraform.tfvars": 'cidr = "secret-value"\n'})
+    assert "secret-value" not in repr(parse_directory(tmp_path))
+
+
+def test_too_many_variable_files(tmp_path):
+    _write(tmp_path, {f"{n}.tfvars": "" for n in range(129)})
+    with pytest.raises(InputLimitError):
+        parse_directory(tmp_path)
+
+
+@pytest.mark.parametrize("folder, name", [
+    ("infra", "terraform.tfvars"), ("infra", "env/prod.tfvars"), (".", "terraform.tfvars")])
+def test_git_comparison_sees_variable_files(tmp_path, folder, name):
+    repo = tmp_path / "repo"
+    _write(repo / folder, {})
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                       cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-qm", "baseline")
+    git("checkout", "-q", "-b", "feature")
+    _write(repo / folder, {name: OPEN})
+    git("add", "-A")
+    git("commit", "-qm", "open")
+    comparison = gitsource.prepare_comparison(repo, "main", "feature", tmp_path / "work")
+    results = [analyze(build_graph(parse_directory(d))) for d in (comparison.before_dir, comparison.after_dir)]
+    assert comparison.head_files == ["main.tf"]
+    assert decide(compare(*results)).decision is Decision.REVIEW
