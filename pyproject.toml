@@ -20,6 +20,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+mcp = ["mcp==2.4.1"]
 ui = ["streamlit>=1.67,<2", "pillow>=13.0.0", "pyvis==0.3.2"]
 dev = ["pytest>=8.4.2,<10", "httpx==0.28.1", "ruff==0.12.12", "mypy==1.17.1"]
 server = [
@@ -35,6 +36,7 @@ server = [
 ]
 
 [project.scripts]
+blastradius-mcp = "blastradius.mcp_server:main"
 blastradius = "blastradius.cli:main"
 blastradius-comment = "blastradius.github_pr:main"
 blastradius-admin = "blastradius.server.admin:main"
