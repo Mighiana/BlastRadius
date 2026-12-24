@@ -124,7 +124,6 @@ function Header() {
       onClick={e => { if ((e.target as HTMLElement).closest('a')) setOpen(false); }}
       onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}>
       <NavLink to="/demo">Product demo</NavLink><NavLink to="/guide">Documentation</NavLink><NavLink to="/pricing">Pricing</NavLink><NavLink to="/security">Security</NavLink>
-      {session?.authenticated && <NavLink to={`/history${search}`}>History</NavLink>}
       {session?.authenticated && session.capabilities?.platform_admin === true && <NavLink to="/operator">Operator</NavLink>}
       {!session?.authenticated && <NavLink to="/account">Sign in</NavLink>}
       <ThemeToggle />

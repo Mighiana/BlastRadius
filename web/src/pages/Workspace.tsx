@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { ArrowRight, FolderPlus, RefreshCw, Trash2 } from 'lucide-react';
-import { canAnalyze, canManage, historySchema, jobError, jobSchema, mutate, projectSchema, request, type Job, type Organization } from '../api';
+import { canAnalyze, canManage, historySchema, jobError, jobSchema, jobStatus, mutate, projectSchema, request, type Job, type Organization } from '../api';
 import { useResource } from '../hooks';
 import { useOrganization, useSession } from '../session';
 import { AnalysisForm } from '../components/AnalysisForm';
@@ -52,9 +52,9 @@ function JobView({ id, onComplete }: { id: string; onComplete: () => void }) {
   return <section ref={resultRef} tabIndex={-1} aria-label="Selected analysis" className="selected-analysis">
     <ErrorNotice error={error} retry={() => setRetry(n => n + 1)} />
     {!job && !error && <Loading>Opening analysis…</Loading>}
-    {job && <><div className="analysis-heading"><h2>Analysis result</h2><span className="tag">{job.status}</span></div>
+    {job && <><div className="analysis-heading"><h2>Analysis result</h2><span className="tag">{jobStatus[job.status]}</span></div>
       {(job.status === 'queued' || job.status === 'running') && <Loading>{job.status === 'queued' ? 'Queued — waiting for an available worker…' : 'Analyzing Terraform in an isolated worker…'}</Loading>}
-      {job.status === 'failed' && <ErrorNotice error={new Error(jobError(job.error))} />}
+      {job.status === 'failed' && <ErrorNotice error={new Error(jobError(job.error, job.error_location))} />}
       {job.status === 'succeeded' && job.result && <ReportView report={job.result} jobId={id} />}
       {(job.status === 'succeeded' || job.status === 'failed') && <AnalysisFeedback key={job.id} analysisId={job.id} />}
       <div className="analysis-heading"><h3>{job.base_label} <ArrowRight size={20} aria-hidden="true" /> {job.candidate_label}</h3></div>
@@ -159,7 +159,7 @@ function WorkspaceContent() {
               }
               setAppliedFilters(query.size ? `&${query}` : ''); setHistoryPage(0);
             }}><div className="form-grid">
-              <label>Status<select value={filters.status} onChange={e => setFilters({ ...filters, status: e.target.value })}><option value="">All statuses</option>{['queued', 'running', 'succeeded', 'failed'].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+              <label>Status<select value={filters.status} onChange={e => setFilters({ ...filters, status: e.target.value })}><option value="">All statuses</option>{Object.entries(jobStatus).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
               <label>Decision<select value={filters.decision} onChange={e => setFilters({ ...filters, decision: e.target.value })}><option value="">All decisions</option>{['SAFE TO MERGE', 'REVIEW REQUIRED', 'BLOCK CHANGE'].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
               <label>Input type<select value={filters.input_type} onChange={e => setFilters({ ...filters, input_type: e.target.value })}><option value="">All inputs</option><option value="hcl">Uploaded HCL</option><option value="plan">Plan JSON</option><option value="github">GitHub pull request</option></select></label>
               <label>Candidate branch<input maxLength={120} value={filters.branch} onChange={e => setFilters({ ...filters, branch: e.target.value })} /></label>
@@ -171,7 +171,7 @@ function WorkspaceContent() {
             {!history.loading && !history.data?.analyses.length && !history.error && <p className="muted">{appliedFilters ? 'No analyses match these filters on this page.' : 'No analyses on this page. Upload Terraform to run your first comparison.'}</p>}
             <div className="history-list">{history.data?.analyses.map(job => <article key={job.id} className={job.id === analysisId ? 'selected' : ''}>
               <button className="history-open" onClick={() => setParams({ organization: project.organization_id, project: project.id, analysis: job.id })}><span><strong>{job.base_label} → {job.candidate_label}</strong><small>{new Date(job.created_at * 1000).toLocaleString()} · {job.input_type ?? 'input not recorded'}{job.candidate_ref && ` · ${job.candidate_ref}`}</small></span>
-                {job.summary ? <Decision decision={job.summary.decision} /> : <span className="tag">{job.status}</span>}</button>
+                {job.summary ? <Decision decision={job.summary.decision} /> : <span className="tag">{jobStatus[job.status]}</span>}</button>
               {canWrite && (confirmDelete === job.id ? <div className="confirm-delete"><span>Delete this analysis and report? Usage is not refunded.</span><button className="button danger" disabled={busy} onClick={() => { void deleteAnalysis(job.id); }}>Confirm delete</button><button className="button secondary" onClick={() => setConfirmDelete('')}>Cancel</button></div>
                 : <button className="icon-button" disabled={busy} aria-label={`Delete analysis ${job.base_label} to ${job.candidate_label}`} onClick={() => setConfirmDelete(job.id)}><Trash2 size={16} aria-hidden="true" /></button>)}
             </article>)}</div>

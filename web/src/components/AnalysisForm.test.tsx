@@ -29,6 +29,19 @@ describe('AnalysisForm public example loader', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it('renames the check when the example is edited, but keeps a typed name', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
+    await user.type(await screen.findByLabelText('Candidate HCL'), '# edited');
+    expect(screen.getByLabelText('Candidate label')).toHaveValue('aws_security_group.web changed');
+    await user.clear(screen.getByLabelText('Candidate label'));
+    await user.type(screen.getByLabelText('Candidate label'), 'my check');
+    await user.type(screen.getByLabelText('Candidate HCL'), '# again');
+    expect(screen.getByLabelText('Candidate label')).toHaveValue('my check');
+  });
+
   it('shows an API error and leaves editors empty when the example is unavailable', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail: 'not_found' }), { status: 404 })));
     const user = userEvent.setup();

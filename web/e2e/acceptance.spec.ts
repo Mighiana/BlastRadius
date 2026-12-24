@@ -200,7 +200,7 @@ for (const width of widths) {
       await page.getByRole('button', { name: 'Delete analysis plan-before to plan-after' }).click();
       await page.getByRole('button', { name: 'Confirm delete' }).click();
       await expect(page.getByRole('button', { name: 'Delete analysis plan-before to plan-after' })).toHaveCount(0);
-      await page.getByRole('button', { name: /baseline-with-a-long-resource-name.*candidate/ }).first().click();
+      await page.getByRole('button', { name: /baseline-with-a-long-resource-name.*aws_security_group\.web changed/ }).first().click();
       await expect(page.getByLabel('Analysis decision')).toBeVisible();
       const workspaceNav = page.getByRole('navigation', { name: 'Workspace navigation' });
       await workspaceNav.getByRole('link', { name: 'Settings & policy' }).click();

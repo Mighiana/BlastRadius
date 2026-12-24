@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal, TypedDict
 
 
 class FailureCode(StrEnum):
@@ -17,3 +18,31 @@ class FailureCode(StrEnum):
     SERVER_RESTARTED = "server_restarted"
     SERVICE_LEASE_LOST = "service_lease_lost"
     WORKER_FAILED = "worker_failed"
+
+
+class FailureLocation(TypedDict):
+    snapshot: str
+    line: int
+    file: str
+
+
+_SEPARATOR = "|"
+# analyses.error holds 100 characters; a file name may be longer.
+_MAX_FILE = 55
+
+
+def syntax_failure(snapshot: Literal["baseline", "candidate"], file: str, line: int) -> str:
+    """The input failure code together with where the file is broken."""
+    name = file if len(file) <= _MAX_FILE else file[: _MAX_FILE - 1] + "\u2026"
+    return _SEPARATOR.join((FailureCode.INVALID_ANALYSIS_INPUT, snapshot, str(line), name))
+
+
+def failure_code(error: str | None) -> str | None:
+    return error.split(_SEPARATOR, 1)[0] if error else error
+
+
+def failure_location(error: str | None) -> FailureLocation | None:
+    parts = (error or "").split(_SEPARATOR, 3)
+    if len(parts) != 4 or not parts[2].isdecimal():
+        return None
+    return {"snapshot": parts[1], "line": int(parts[2]), "file": parts[3]}

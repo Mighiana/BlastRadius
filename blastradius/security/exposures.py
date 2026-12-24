@@ -21,6 +21,7 @@ PUBLIC_DATABASE = "public_database"
 PUBLIC_FUNCTION = "public_function"
 ADMIN_PERMISSIONS = "admin_permissions"
 PUBLIC_ADMIN_PORT = "public_admin_port"
+MARKER_REMOVED = "sensitive_marker_removed"
 
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
@@ -78,6 +79,18 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
     """Exposures that are absent from `before`, or were less severe there."""
     known = {(f.kind, f.subject, f.scope): f.severity.rank for f in before}
     return [f for f in after if known.get((f.kind, f.subject, f.scope), -1) < f.severity.rank]
+
+
+def marker_removed_finding(bucket: str) -> ExposureFinding:
+    """The change itself stopped marking a bucket sensitive, which hides paths to it."""
+    return ExposureFinding(
+        kind=MARKER_REMOVED,
+        title=f"{bucket} is no longer marked as sensitive",
+        detail="Its sensitive tag was removed or changed, so paths to it no longer count as critical.",
+        current="No recognized sensitive tag",
+        fix="Restore the tag, or confirm that the bucket no longer holds sensitive data.",
+        severity=Risk.HIGH, resource=bucket, subject=bucket,
+    )
 
 
 def _all(config: ParsedConfig) -> List[TerraformResource]:

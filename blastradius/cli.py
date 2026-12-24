@@ -29,8 +29,8 @@ from blastradius.graph.diff_engine import GraphDiff
 from blastradius.parser.inputs import parse_input
 from blastradius.parser.limits import InputLimitError
 from blastradius.parser.coverage import safe_source
-from lark.exceptions import UnexpectedInput
 from blastradius.parser.plan_parser import PlanParseError, parse_plan_pair
+from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.report import build_report, build_pr_comment, coverage_lines
 from blastradius.actions_output import deliver_error, deliver_success, step_outputs
 from blastradius.github_context import GitHubContextError, PullRequestContext
@@ -271,8 +271,9 @@ def _run_analysis(args, out):
                     ]
             before = analyze(build_graph(before_config), str(before_dir))
             after = analyze(build_graph(after_config), str(after_dir))
-        except (OSError, UnexpectedInput, PlanParseError, InputLimitError, UnicodeError) as error:
-            print(f"error: invalid analysis input ({type(error).__name__})", file=out)
+        except (OSError, TerraformSyntaxError, PlanParseError, InputLimitError, UnicodeError) as error:
+            reason = str(error) if isinstance(error, TerraformSyntaxError) else type(error).__name__
+            print(f"error: invalid analysis input ({reason})", file=out)
             return EXIT_USAGE
 
         return _report(args, compare(before, after), before_dir, after_dir, out)

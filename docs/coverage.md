@@ -111,6 +111,13 @@ they can complete an attack path. With plan JSON these checks also cover
 resources inside modules and `count`/`for_each`. Values from variables or module
 inputs are resolved only in plan JSON, not in source files.
 
+### Removed sensitive tags
+
+When a change removes a bucket's sensitive tag, or changes it to a value that is not
+recognized, the result is at least REVIEW. If the same change also makes that bucket
+reachable from the internet, it is still judged as sensitive and blocked. A bucket
+that is renamed in the same change is treated as a new bucket.
+
 ### Inert (non-blocking) types
 
 These resource types have no edge in the reachability model and remain listed

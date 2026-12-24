@@ -1,7 +1,8 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { FileUp, Play, X } from 'lucide-react';
 import { z } from 'zod';
 import { demoFilesSchema, jobSchema, request, type AnalysisInput, type Job } from '../api';
+import { fileLabels, planLabels, type Labels } from './analysisLabels';
 import { ErrorNotice } from './UI';
 
 export function validateFiles(files: Record<string, string>) {
@@ -70,8 +71,16 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   const [before, setBefore] = useState<Record<string, string>>({});
   const [after, setAfter] = useState<Record<string, string>>({});
   const [plan, setPlan] = useState('');
-  const [baseLabel, setBaseLabel] = useState('baseline');
-  const [candidateLabel, setCandidateLabel] = useState('candidate');
+  // Names the user typed. Without one, the name follows the current input.
+  const [typed, setTyped] = useState<Partial<Labels>>({});
+  const [example, setExample] = useState<{ before: Record<string, string>; after: Record<string, string> } | null>(null);
+  const automatic = useMemo(() => {
+    if (mode === 'plan') return planLabels(plan);
+    if (example && before === example.before && after === example.after) return { base: 'example-baseline', candidate: 'example-public-ssh' };
+    return fileLabels(before, after);
+  }, [mode, plan, before, after, example]);
+  const baseLabel = typed.base ?? automatic.base;
+  const candidateLabel = typed.candidate ?? automatic.candidate;
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
@@ -92,8 +101,8 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       const example = await request('/api/demo/public_ssh/files', demoFilesSchema);
       setBefore(example.before_files);
       setAfter(example.after_files);
-      setBaseLabel('example-baseline');
-      setCandidateLabel('example-public-ssh');
+      setExample({ before: example.before_files, after: example.after_files });
+      setTyped({});
       setMode('hcl');
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not load the example.')); }
     finally { setReading(false); }
@@ -108,6 +117,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       const body = JSON.stringify(payload);
       if (new TextEncoder().encode(body).length > 1_048_576) throw new Error('The full request exceeds 1 MiB. Use a smaller Terraform scope.');
       const job = await request('/api/analyses', jobSchema, { method: 'POST', body });
+      setTyped({});
       onSubmitted(job);
     } catch (err) { setError(err instanceof Error ? err : new Error('Submission failed.')); }
     finally { setBusy(false); }
@@ -120,7 +130,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       </div></div>
     <p className="muted form-hint">Baseline is what you have now. Candidate is the change. Do not upload secrets. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Loading example…' : 'Load an example'}</button></p>
     <fieldset disabled={busy || reading} className="form-fields">
-      <div className="form-grid"><label>Baseline label<input required maxLength={120} value={baseLabel} onChange={e => setBaseLabel(e.target.value)} /></label><label>Candidate label<input required maxLength={120} value={candidateLabel} onChange={e => setCandidateLabel(e.target.value)} /></label></div>
+      <div className="form-grid"><label>Baseline label<input required maxLength={120} value={baseLabel} onChange={e => setTyped({ ...typed, base: e.target.value })} /></label><label>Candidate label<input required maxLength={120} value={candidateLabel} onChange={e => setTyped({ ...typed, candidate: e.target.value })} /></label></div>
       {mode === 'hcl' ? <div className="form-grid"><FileEditor title="Baseline" files={before} setFiles={setBefore} disabled={busy} /><FileEditor title="Candidate" files={after} setFiles={setAfter} disabled={busy} /></div>
         : <div className="plan-editor"><label className="upload"><FileUp size={20} aria-hidden="true" /><span>Choose Terraform plan JSON<input aria-label="Terraform plan file" type="file" accept=".json" onChange={event => { void uploadPlan(event); }} /></span></label>
           <label htmlFor="terraform-plan">Plan JSON</label><textarea id="terraform-plan" rows={12} spellCheck={false} value={plan} onChange={e => setPlan(e.target.value)} placeholder="Paste terraform show -json output" />
