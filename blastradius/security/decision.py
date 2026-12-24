@@ -25,10 +25,11 @@ from blastradius.parser.models import Risk, NodeType, TerraformResource
 from blastradius.policy import Policy
 from blastradius.security.exposures import (
     PARTY_KINDS, PUBLIC_ADMIN_PORT, PUBLIC_DATABASE, PUBLIC_KMS_POLICY, PUBLIC_ROLE_TRUST,
-    PUBLIC_SECRET_POLICY, ExposureFinding,
+    PUBLIC_S3_POLICY, PUBLIC_SECRET_POLICY, ExposureFinding,
 )
 from blastradius.parser.values import cidr_intervals, interval_size, subtract_intervals
 from blastradius.security.ingress_facts import NewPublicIngress
+from blastradius.security.permissions import ACTIONS_NOT_MODELED
 from blastradius.security.rules import public_ingress_findings
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -216,6 +217,8 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
             detail=(
                 f"{_plural(new_critical, 'new path')} from the internet to data marked sensitive"
                 if new_critical
+                else "The bucket below was marked sensitive before this change, so it counts as sensitive"
+                if new_sensitive
                 else "No new internet-to-sensitive-data path"
             ),
             severity=Risk.CRITICAL if new_critical else Risk.NONE,
@@ -272,7 +275,10 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
             violations.append("Opening a KMS key to anyone is prohibited")
         if any(f.kind == PUBLIC_SECRET_POLICY for f in critical):
             violations.append("Opening a Secrets Manager secret to anyone is prohibited")
-        if any(f.kind not in (PUBLIC_DATABASE, PUBLIC_ROLE_TRUST, PUBLIC_KMS_POLICY, PUBLIC_SECRET_POLICY) for f in critical):
+        if any(f.kind == PUBLIC_S3_POLICY for f in critical):
+            violations.append("Letting anyone change or list a bucket marked sensitive is prohibited")
+        if any(f.kind not in (PUBLIC_DATABASE, PUBLIC_ROLE_TRUST, PUBLIC_KMS_POLICY, PUBLIC_SECRET_POLICY,
+                              PUBLIC_S3_POLICY) for f in critical):
             violations.append("New critical exposure is prohibited")
 
     blocked_ranges, review_ranges, small_ranges = [], [], []
@@ -372,6 +378,12 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
             )
         if diff.inherited_only:
             headline = INHERITED_HEADLINE
+        known = {(d.resource, d.message) for d in diff.before.diagnostics if d.code == ACTIONS_NOT_MODELED}
+        unjudged = [d for d in diff.after.diagnostics
+                    if d.code == ACTIONS_NOT_MODELED and (d.resource, d.message) not in known]
+        if unjudged:
+            headline += " Some new permissions were not judged; see the notes."
+            notes.extend(f"{d.resource}: {d.message}" for d in unjudged)
 
     return DeploymentDecision(
         decision=decision, headline=headline, reasons=reasons, policy=policy, policy_notes=notes

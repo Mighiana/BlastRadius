@@ -1,6 +1,7 @@
 """Coverage validation for normalized resources; never evaluates Terraform."""
 
 from collections import Counter
+from dataclasses import replace
 from pathlib import PurePosixPath
 from ipaddress import ip_network
 import re
@@ -150,6 +151,9 @@ def policy_diagnostics(resource: TerraformResource, raw: object, attribute: str 
     statements = as_list(policy["Statement"])
     if not statements:
         return [diagnostic(resource, "INVALID_POLICY", "Policy contains no statements.", attribute)]
+    # A policy that only refuses access cannot open anything, whatever its exact effect is.
+    # Taking a deny away is found when the two sides are compared.
+    only_denies = all(isinstance(s, dict) and s.get("Effect") == "Deny" for s in statements)
     for statement in statements:
         if not isinstance(statement, dict):
             findings.append(diagnostic(resource, "INVALID_POLICY", "Policy statement must be an object.", attribute))
@@ -185,6 +189,9 @@ def policy_diagnostics(resource: TerraformResource, raw: object, attribute: str 
                 if text != "*" and ("*" in text or "?" in text):
                     findings.append(diagnostic(resource, "INVALID_PRINCIPAL",
                         "Partial wildcard principals are not modeled as anonymous access.", attribute))
+    if only_denies:
+        findings = [replace(f, blocks_analysis=False) if f.code in ("UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED")
+                    else f for f in findings]
     return findings
 
 
@@ -246,6 +253,9 @@ def _ingress_diagnostics(resource: TerraformResource, ingress: object) -> list[D
                 ip_network(cidr)
             except ValueError:
                 findings.append(diagnostic(resource, "INVALID_INGRESS", "Ingress CIDR is invalid or unresolved.", name))
+    if ingress.get("prefix_list_ids"):
+        findings.append(diagnostic(resource, "UNSUPPORTED_CONTROL",
+            "Prefix lists are not resolved, so who this rule lets in is not known.", "prefix_list_ids"))
     if ingress.get("security_groups") or ingress.get("self"):
         findings.append(diagnostic(resource, "UNMODELED_SG_HOP", "Security-group-to-security-group traffic is not modeled.", "ingress"))
     return findings
@@ -265,7 +275,7 @@ def _rule_diagnostics(rule: TerraformResource, groups: list[TerraformResource]) 
     source_group = rule.get("source_security_group_id") or rule.get("referenced_security_group_id")
     prefix_lists = rule.get("prefix_list_ids") or rule.get("prefix_list_id")
     findings.extend(_ingress_diagnostics(rule, {
-        **ingress, "security_groups": source_group, "self": str(rule.get("self")).lower() not in ("none", "false")}))
+        **ingress, "prefix_list_ids": None, "security_groups": source_group, "self": str(rule.get("self")).lower() not in ("none", "false")}))
     if prefix_lists:
         findings.append(diagnostic(rule, "UNSUPPORTED_CONTROL", "Prefix lists are not resolved.", "prefix_list_ids"))
     elif not (source_group or rule.get("self") or ingress["cidr_blocks"] or ingress["ipv6_cidr_blocks"]):

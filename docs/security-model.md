@@ -67,7 +67,9 @@ blocks and other unsupported controls produce coverage diagnostics. Explicit
 deny precedence, SCPs, session policies, cross-account evaluation, trust
 policies, and resource-policy/identity-policy intersections are not evaluated.
 Known `Allow` edges can remain as possible paths even when a deny or condition
-could remove them. Such graphs are incomplete; they cannot receive SAFE.
+could remove them. Such graphs are incomplete; they cannot receive SAFE. A policy
+with only `Deny` statements grants nothing, so its diagnostics do not block; taking
+a deny away is a finding.
 
 Only AWS-style `*` and `?` wildcards are matched; shell character classes are
 not treated as IAM wildcards. Principal `"*"` and `{"AWS":"*"}` (including a
@@ -84,7 +86,7 @@ authenticated-user access rather than an `INTERNET` edge.
 For bucket policies, the model requires an `Allow`, anonymous principal, a
 matching object-read action, and a `Resource` covering at least one object in
 that bucket. List/write/delete/ACL-metadata actions alone do not create public
-data-read edges. Bucket-only ARNs do not authorize object reads. Object prefixes
+data-read edges; they are [named findings](coverage.md#s3-bucket-policies) instead. Bucket-only ARNs do not authorize object reads. Object prefixes
 and wildcard bucket patterns mean possible access to some objects, not every
 object in a bucket.
 

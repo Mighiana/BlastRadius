@@ -188,6 +188,9 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
         if g.get("count") not in (0, "0")}   # Terraform creates no group for `count = 0`
     graph.graph["trust_sources"] = resource_policy.trust_sources(config)
     graph.graph["exposures"] = exposures.exposure_findings(config)
+    graph.graph["diagnostics"].extend(exposures.permission_notes(config))
+    graph.graph["bucket_guards"] = exposures.bucket_guards(config)
+    graph.graph["denies"] = exposures.deny_statements(config)
     graph.graph["public_trust"] = {
         f.subject: f.title for f in graph.graph["exposures"] if f.kind == exposures.PUBLIC_ROLE_TRUST}
     counts = Counter(r.address for r in config.resources)

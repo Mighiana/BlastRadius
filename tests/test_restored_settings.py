@@ -110,7 +110,7 @@ def test_cli_preserves_decision_for_disabled_safeguard(tmp_path):
     output = io.StringIO()
     assert cli.run(["--before", str(before), "--after", str(after), "--format", "json"], output) == 0
     result = json.loads(output.getvalue())
-    assert result["decision"] == "SAFE TO MERGE"
+    assert result["decision"] == "REVIEW REQUIRED"
     assert result["fix"]["status"] == "verified"
     assert result["fix"]["removed_findings"] == [
         {"kind": "block_public_policy", "resource": "aws_s3_bucket_public_access_block.guard"}]

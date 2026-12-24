@@ -21,10 +21,13 @@ from blastradius.security import explain
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
 from blastradius.security.exposures import (
     ALL_REMOVED,
+    PUBLIC_S3_POLICY,
     MARKER_REMOVED,
     PROTECTED_REMOVED,
     ExposureFinding,
     all_removed_finding,
+    deny_removed_finding,
+    guard_removed_finding,
     marker_removed_finding,
     new_findings,
     protected_removed_finding,
@@ -268,6 +271,25 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult) -> List[Exp
     return findings
 
 
+def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[ExposureFinding]:
+    """Protections that this change takes away from something that stays."""
+    renamed, present = _renames(before, after), _managed(after) or {}
+    sensitive = _sensitive_buckets(before) | _sensitive_buckets(after)
+    findings = []
+    new_guards = after.graph.graph.get("bucket_guards", {})
+    for bucket, flags in sorted(before.graph.graph.get("bucket_guards", {}).items()):
+        now = renamed.get(bucket, bucket)
+        lost = set(flags) - set(new_guards.get(now, ()))
+        if lost and now in present:
+            findings.append(guard_removed_finding(now, lost, bucket in sensitive or now in sensitive))
+    new_denies = after.graph.graph.get("denies", {})
+    for target, denies in sorted(before.graph.graph.get("denies", {}).items()):
+        now = renamed.get(target, target)
+        if now in present and set(denies) - set(new_denies.get(now, ())):
+            findings.append(deny_removed_finding(now))
+    return findings
+
+
 def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
@@ -335,7 +357,12 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
 
     diff.new_findings = [
         *new_findings(before.exposures, after.exposures), *map(marker_removed_finding, unmarked),
-        *_removal_findings(before, after),
+        *_removal_findings(before, after), *_weakened_findings(before, after),
+    ]
+    # Dropping the tag does not make opening the bucket less serious.
+    diff.new_findings = [
+        replace(f, severity=Risk.CRITICAL) if f.kind == PUBLIC_S3_POLICY and f.subject in unmarked else f
+        for f in diff.new_findings
     ]
 
     diff.new_ingress_facts = new_public_ingress(
@@ -349,6 +376,10 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
         len(before.reachable_sensitive),
         len(after.reachable_sensitive),
     )
+    if hidden := sorted(set(unmarked) & set(diff.newly_reachable_sensitive)):
+        diff.summary = (
+            f"This change makes {', '.join(hidden)} reachable from the internet and also removes the tag that marks "
+            "it as sensitive. It counts as sensitive here, because it was before the change.")
     if diff.new_findings:
         diff.summary += " It also introduces: " + "; ".join(f.title for f in diff.new_findings) + "."
     if diff.nothing_to_analyze:

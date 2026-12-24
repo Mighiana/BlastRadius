@@ -16,6 +16,7 @@ import Trust from './pages/Trust';
 import BetaInterest from './pages/BetaInterest';
 import Operator from './pages/Operator';
 import { brand } from './brand';
+import pageTitles from './pageTitles.json';
 import { BrandLink } from './components/BrandLink';
 import { mutate } from './api';
 import { useOrganization, useSession } from './session';
@@ -39,8 +40,8 @@ function decodeFragment(fragment: string): string {
 function RouteFocus() {
   const { pathname, hash } = useLocation();
   useEffect(() => {
-    const title = pathname === '/' ? brand.headline : pathname.slice(1).replace(/^\w/, c => c.toUpperCase());
-    document.title = `${brand.name} ${brand.stage} — ${title}`;
+    const title = (pageTitles as Record<string, string>)[pathname.replace(/^\/|\/$/g, '')] ?? 'Page not found';
+    document.title = pathname === '/' ? `${brand.name} — ${brand.headline}` : `${title} — ${brand.name}`;
     const target = hash ? document.getElementById(decodeFragment(hash.slice(1))) : null;
     if (target) {
       target.scrollIntoView({ behavior: 'instant', block: 'start' });

@@ -62,6 +62,19 @@ def _unquote(value: object) -> str:
     return text[1:-1] if len(text) >= 2 and text[0] == '"' and text[-1] == '"' else text
 
 
+def command_blocks(blocks: Mapping[str, Block]) -> dict[str, str]:
+    """{address: fingerprint} of blocks that make Terraform run a command: provisioners and `data "external"`."""
+    found = {}
+    for address, block in blocks.items():
+        if block.kind == "data" and block.type == "external":
+            found[address] = block.fingerprint
+        elif block.kind == "resource" and isinstance(block.body, dict) and block.body.get("provisioner"):
+            text = json.dumps([block.body["provisioner"], block.body.get("triggers"),
+                               block.body.get("triggers_replace")], sort_keys=True, default=str)
+            found[address] = hashlib.sha256(text.encode()).hexdigest()[:12]
+    return found
+
+
 def pinned_module(body: Mapping[str, Any]) -> bool:
     """Whether a module call names contents that cannot change: an exact registry version or a full commit."""
     source, version = body.get("source"), body.get("version")

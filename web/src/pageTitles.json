@@ -1,0 +1,19 @@
+{
+  "demo": "Demo",
+  "dashboard": "Check a change",
+  "overview": "Overview",
+  "history": "Past checks",
+  "pricing": "Pricing",
+  "billing": "Usage and plans",
+  "beta": "Join the beta",
+  "operator": "Operations",
+  "guide": "Documentation",
+  "account": "Account",
+  "settings": "Settings",
+  "team": "Team",
+  "integrations": "GitHub",
+  "security": "Security",
+  "privacy": "Privacy",
+  "terms": "Beta terms",
+  "invitations/accept": "Accept an invitation"
+}

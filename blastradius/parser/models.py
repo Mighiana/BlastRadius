@@ -125,6 +125,8 @@ class ParsedConfig:
     definitions: Optional[dict[str, str]] = None
     # {address: parser.blocks.Block} for every block of an HCL input. None for plans.
     blocks: Optional[dict[str, Any]] = None
+    # {address: fingerprint} of blocks that make Terraform run a command or program.
+    commands: dict[str, str] = field(default_factory=dict)
 
     @property
     def managed(self) -> dict[str, str]:

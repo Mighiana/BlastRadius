@@ -347,7 +347,7 @@ def test_attaching_administrator_access_is_named(tmp_path, resource_type):
     _policy("*", "arn:aws:s3:::logs/*"), _policy("*", effect="Deny"), _policy("ec2:*")])
 def test_limited_policies_are_not_called_administrator(tmp_path, policy):
     text = f'resource "aws_iam_policy" "p" {{\n  policy = <<EOT\n{policy}\nEOT\n}}\n'
-    assert not _hcl_diff(tmp_path, "", text).new_findings
+    assert "admin_permissions" not in {f.kind for f in _hcl_diff(tmp_path, "", text).new_findings}
 
 
 # --- reporting -------------------------------------------------------------
