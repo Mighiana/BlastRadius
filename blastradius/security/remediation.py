@@ -191,20 +191,24 @@ def patch_public_admin_cidrs(
 
 def generate_safer_config(
     source_dir: str | Path, prefix: Path = Path("."), baseline_dir: str | Path | None = None,
+    *, config: ParsedConfig | None = None, baseline_config: ParsedConfig | None = None,
 ) -> RemediationPlan:
-    """Build a remediation plan (recommendations + patched Terraform) for a dir."""
+    """Build a remediation plan (recommendations + patched Terraform) for a dir.
+
+    A caller that already parsed the same directories passes the results as
+    ``config`` and ``baseline_config``; parsing is most of the time of a check.
+    """
     from blastradius.parser.terraform_parser import parse_directory
 
     directory = Path(source_dir)
-    config = parse_directory(directory)
+    config = config or parse_directory(directory)
     plan = RemediationPlan(recommendations=recommend(config))
-    baseline = {}
+    baseline: dict[str, dict[str, hcl_edit.Value]] = {}
     previous = []
     ingress: dict[str, list[str]] = {}
     if baseline_dir and Path(baseline_dir).is_dir() and any(Path(baseline_dir).glob("*.tf")):
-        before = parse_directory(baseline_dir)
-        baseline = hcl_edit.baseline_values(Path(baseline_dir), before)
-        ingress = hcl_edit.baseline_ingress(Path(baseline_dir), before)
+        before = baseline_config or parse_directory(baseline_dir)
+        baseline, ingress = hcl_edit.baseline(Path(baseline_dir), before)
         previous = exposures.exposure_findings(before)
     targets: dict[str, set[str]] = {}
     for finding in exposures.new_findings(previous, exposures.exposure_findings(config)):

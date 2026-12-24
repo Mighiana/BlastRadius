@@ -140,7 +140,12 @@ def analyze_input(
             source=f"{policy_snapshot['source']} policy v{policy_snapshot['version']}",
         )
     decision = decide(diff, policy)
-    remediation = generate_safer_config(after_dir, baseline_dir=before_dir) if after_dir else None
+    remediation = (
+        generate_safer_config(
+            after_dir, baseline_dir=before_dir, config=after_config, baseline_config=before_config
+        )
+        if after_dir else None
+    )
     verification = (
         verify_fix(before, after, remediation, after_dir, workdir / "patched", policy)
         if remediation and after_dir else None

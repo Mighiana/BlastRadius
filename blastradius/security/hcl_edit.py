@@ -220,15 +220,25 @@ def _without_sources(block: str) -> str:
     return re.sub(r"\s+", "", _SOURCE_LIST_RE.sub("", block))
 
 
-def baseline_ingress(directory: Path, config: ParsedConfig) -> dict[str, list[str]]:
-    """The literal inline ingress blocks of each security group before the change."""
+def baseline(
+    directory: Path, config: ParsedConfig,
+) -> tuple[dict[str, dict[str, Value]], dict[str, list[str]]]:
+    """The settings and the literal inline ingress blocks before the change, read in one pass."""
+    values: dict[str, dict[str, Value]] = {}
     blocks: dict[str, list[str]] = {}
     for path in directory.glob("*.tf"):
         source = read_bounded(path)
         for address, kind, body in _resources(source, config):
+            if kind in _SETTINGS:
+                values[address] = _values(source, body)
             if kind == "aws_security_group":
                 blocks[address] = [text for _, _, text in _ingress_blocks(source, body)]
-    return blocks
+    return values, blocks
+
+
+def baseline_ingress(directory: Path, config: ParsedConfig) -> dict[str, list[str]]:
+    """The literal inline ingress blocks of each security group before the change."""
+    return baseline(directory, config)[1]
 
 
 def _earlier_ingress(block: str, earlier: list[str]) -> str | None:
@@ -245,13 +255,7 @@ def _earlier_ingress(block: str, earlier: list[str]) -> str | None:
 
 
 def baseline_values(directory: Path, config: ParsedConfig) -> dict[str, dict[str, Value]]:
-    values = {}
-    for path in directory.glob("*.tf"):
-        source = read_bounded(path)
-        for address, kind, body in _resources(source, config):
-            if kind in _SETTINGS:
-                values[address] = _values(source, body)
-    return values
+    return baseline(directory, config)[0]
 
 
 def _ranges(name: str, text: str) -> list[str]:
