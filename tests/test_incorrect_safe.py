@@ -670,7 +670,6 @@ INERT_REASONS = {
     "time_offset": "no cloud resource",
     "time_rotating": "no cloud resource",
     "terraform_data": "no cloud resource; its commands are reported on their own",
-    "local_sensitive_file": "no cloud resource",
     "tls_cert_request": "no cloud resource",
     "tls_self_signed_cert": "no cloud resource",
     "aws_acm_certificate": "a certificate; grants nothing",

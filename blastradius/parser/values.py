@@ -55,7 +55,7 @@ def references(value: object) -> list[str]:
 
 
 _ONE_RESOURCE = re.compile(
-    r"(?:\$\{\s*)?(aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*)(?:\[(?:\d+|\"[^\"\]]*\")\])?"
+    r"(?:\$\{\s*)?(aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*)(\[(?:\d+|\"[^\"\]]*\")\])?"
     r"(?:\.(?:id|arn|name|bucket|key_id|key_arn))?(?:\s*\})?"
 )
 
@@ -64,9 +64,10 @@ def named_resource(value: object) -> str:
     """The resource that a value is a plain reference to, or an empty string.
 
     `true ? "other" : aws_s3_bucket.d.id` mentions a bucket but does not name it.
+    An index stays in the answer: `aws_kms_key.k[0]` and `aws_kms_key.k[1]` are different keys.
     """
     match = _ONE_RESOURCE.fullmatch(value.strip()) if isinstance(value, str) else None
-    return match[1] if match else ""
+    return match[1] + (match[2] or "") if match else ""
 
 
 def policy_references(value: object) -> list[str]:

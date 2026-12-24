@@ -92,6 +92,35 @@ def test_a_link_that_is_not_certain(tmp_path, address, attribute):
     assert decision(plan, tmp_path) == "REVIEW REQUIRED"
 
 
+def test_a_guard_that_may_belong_to_another_bucket(tmp_path):
+    plan = load()
+    configured(plan, "aws_s3_bucket_public_access_block.data")["bucket"]["references"] += [
+        "aws_s3_bucket.logs.id", "aws_s3_bucket.logs"]
+    assert decision(plan, tmp_path) == "REVIEW REQUIRED"
+
+
+@pytest.mark.parametrize("groups", [[], ["sg-of-another-project"]])
+def test_a_server_without_a_known_group(tmp_path, groups):
+    plan = load()
+    for values in (change(plan, "aws_instance.app")["change"]["after"], planned(plan, "aws_instance.app")):
+        values["vpc_security_group_ids"] = groups
+    del change(plan, "aws_instance.app")["change"]["after_unknown"]["vpc_security_group_ids"]
+    configured(plan, "aws_instance.app")["vpc_security_group_ids"] = {}
+    assert decision(plan, tmp_path) == "REVIEW REQUIRED"
+
+
+def test_incoming_rules_from_an_unknown_list(tmp_path):
+    """Terraform shows a `dynamic "ingress"` with unknown content as a list with one entry, never as unset."""
+    plan = load()
+    group = change(plan, "aws_security_group.app")["change"]
+    row = {"ipv6_cidr_blocks": [], "prefix_list_ids": [], "security_groups": [], "self": False}
+    group["after"]["ingress"] = [row]
+    planned(plan, "aws_security_group.app")["ingress"] = [row]
+    group["after_unknown"]["ingress"] = [{"cidr_blocks": True, "from_port": True, "protocol": True, "to_port": True}]
+    configured(plan, "aws_security_group.app").pop("ingress", None)
+    assert decision(plan, tmp_path) == "REVIEW REQUIRED"
+
+
 @pytest.mark.parametrize("old, new", [
     ('resource "aws_iam_role" "app" {\n', 'resource "aws_iam_role" "app" {\n  dynamic "inline_policy" {\n'
      '    for_each = local.x\n    content {\n      name = "a"\n      policy = "{}"\n    }\n  }\n'),

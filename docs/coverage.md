@@ -498,7 +498,7 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 `aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`,
 `aws_egress_only_internet_gateway`, `aws_main_route_table_association`, `aws_budgets_budget`,
 `aws_resourcegroups_group`, `random_integer`, `random_uuid`, `random_bytes`, `random_shuffle`,
-`time_static`, `time_offset`, `time_rotating`, `terraform_data`, `local_sensitive_file`,
+`time_static`, `time_offset`, `time_rotating`, `terraform_data`,
 `tls_cert_request`, `tls_self_signed_cert`, `aws_acm_certificate`,
 `aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`, `random_string`,
 `random_id`, `random_password`, `random_pet`, `null_resource`, `time_sleep`, `local_file`,

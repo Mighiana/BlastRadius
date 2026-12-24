@@ -106,7 +106,8 @@ def left_to_aws(change: Mapping[str, Any], attribute: str, configured: Optional[
     if kind == "aws_instance":
         # A launch template can bring a role, and a server without any group gets the network's default one.
         return after.get("launch_template") == [] and (
-            attribute != "security_groups" or "vpc_security_group_ids" in configured)
+            attribute != "security_groups" or bool(after.get("vpc_security_group_ids"))
+            or bool(unknown.get("vpc_security_group_ids")) and "vpc_security_group_ids" in configured)
     return True
 
 

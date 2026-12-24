@@ -498,6 +498,10 @@ SETTINGS += [
      TWO_KEYS + KMS.replace("aws_kms_key.k.arn", 'true ? "alias/other" : aws_kms_key.k.arn')),
     ("own key through its alias", "SAFE", TWO_KEYS, TWO_KEYS + ALIAS + KMS.replace("aws_kms_key.k.arn", "aws_kms_alias.a.arn")),
     ("own key with an index", "SAFE", TWO_KEYS, TWO_KEYS + KMS.replace("key.k.arn", "key.k[0].arn")),
+    ("own key with another index", "REVIEW", TWO_KEYS + KMS.replace("key.k.arn", "key.k[0].arn"),
+     TWO_KEYS + KMS.replace("key.k.arn", "key.k[1].arn")),
+    ("own key with another name", "REVIEW", TWO_KEYS + KMS.replace("key.k.arn", 'key.k["x"].arn'),
+     TWO_KEYS + KMS.replace("key.k.arn", 'key.k["y"].arn')),
     ("algorithm behind a variable changes", "REVIEW", B + 'variable "a" {\n default = "aws:kms"\n}\n' + ENC % ("${var.a}", ""),
      B + 'variable "a" {\n default = "AES256"\n}\n' + ENC % ("${var.a}", "")),
     ("algorithm behind a variable stays", "SAFE", B + 'variable "a" {\n default = "aws:kms"\n}\n' + ENC % ("${var.a}", ""),
@@ -654,3 +658,16 @@ def test_a_renamed_part_of_an_old_attack_path(tmp_path):
         assert not diff.new_critical_paths and not diff.newly_reachable_sensitive, kind
         assert not diff.removed_attack_paths and decision.decision.value == "SAFE TO MERGE", decision.headline
         assert result(_made(tmp_path / f"{kind}-again"), text, new)[1].decision.value == "BLOCK CHANGE"
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+def test_unknown_encryption_only_in_the_older_field(reduced):
+    kind = "aws_s3_bucket_server_side_encryption_configuration"
+    default = "apply_server_side_encryption_by_default"
+    bucket = {"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"}}
+    data = plan({**bucket, f"{kind}.e": {"bucket": "d", "rule": [{default: [{"sse_algorithm": "aws:kms"}]}]}})
+    assert plan_decision(data).decision.value.startswith("SAFE")
+    data["proposed_unknown"] = {"root_module": {"resources": [
+        {"address": f"{kind}.e", "mode": "managed", "type": kind, "name": "e",
+         "values": {"rule": [{default: [{"kms_master_key_id": True}]}]}}]}}
+    assert plan_decision(reduce_plan(data) if reduced else data).decision.value.startswith("REVIEW")

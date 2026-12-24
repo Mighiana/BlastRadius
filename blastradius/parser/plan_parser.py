@@ -409,7 +409,7 @@ def _link_attribute(
     unknown = any(value is None for value in values)
     referenced = links.references(real, attribute) if unknown or unresolved else []
     direct = links.direct(real, referenced, target_types)
-    if direct:
+    if direct and (listed or len(direct) == 1):
         addresses, unresolved = list(dict.fromkeys([*addresses, *direct])), []
     elif unknown and referenced and links.configuration:
         targets = links.configuration.targets(real, referenced, target_types)
@@ -454,13 +454,16 @@ def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource]
 
     A key that the same change creates is unknown too; the configuration says which one it is.
     """
-    masks = {str(c.get("address")): (c.get("change") or {}).get("after_unknown")
-             for c in data.get("resource_changes") or [] if c.get("type") == ENCRYPTION}
+    masks: Dict[str, List[Any]] = {}
+    for change in data.get("resource_changes") or []:
+        masks.setdefault(str(change.get("address")), []).append((change.get("change") or {}).get("after_unknown"))
+    for entry in _iter_module_resources((data.get("proposed_unknown") or {}).get("root_module") or {}):
+        masks.setdefault(str(entry.get("address")), []).append(entry.get("values"))
     for resource in resources:
         address = resource.module_address or resource.address
-        mask = masks.get(address)
-        unknown = True if mask is True else mask.get("rule") if isinstance(mask, dict) else None
-        if resource.type != ENCRYPTION or not unknown:
+        unknown = [True if mask is True else mask.get("rule") if isinstance(mask, dict) else None
+                   for mask in masks.get(address, ())]
+        if resource.type != ENCRYPTION or not _has_unknown(unknown):
             continue
         references = _expression_references(_nested(
             configuration.expressions(address).get("rule") if configuration else None,
@@ -471,16 +474,12 @@ def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource]
             resource.attributes["rule"] = [{DEFAULT_ENCRYPTION: [
                 {"sse_algorithm": _UNKNOWN_LINK, "kms_master_key_id": key}]}]
             continue
-        rules = resource.attributes.get("rule")
-        for rule, rule_mask in zip(rules if isinstance(rules, list) else [], unknown if isinstance(unknown, list) else []):
-            defaults = rule.get(DEFAULT_ENCRYPTION) if isinstance(rule, dict) else None
-            for default in defaults if isinstance(defaults, list) else []:
-                if not isinstance(default, dict):
-                    continue
-                if _has_unknown(_nested([rule_mask], DEFAULT_ENCRYPTION, "sse_algorithm")):
-                    default["sse_algorithm"] = _UNKNOWN_LINK
-                if _has_unknown(_nested([rule_mask], DEFAULT_ENCRYPTION, "kms_master_key_id")):
-                    default["kms_master_key_id"] = key
+        # A bucket has one rule, so it does not matter which one a mask belongs to.
+        for default in _flat(_nested(resource.attributes.get("rule"), DEFAULT_ENCRYPTION)):
+            if isinstance(default, dict) and _has_unknown(_nested(unknown, DEFAULT_ENCRYPTION, "sse_algorithm")):
+                default["sse_algorithm"] = _UNKNOWN_LINK
+            if isinstance(default, dict) and _has_unknown(_nested(unknown, DEFAULT_ENCRYPTION, "kms_master_key_id")):
+                default["kms_master_key_id"] = key
 
 
 def _nested(value: Any, *names: str) -> List[Any]:

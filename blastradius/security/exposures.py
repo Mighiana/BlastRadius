@@ -299,7 +299,9 @@ def bucket_encryption(config: ParsedConfig) -> dict[str, tuple[str, str]]:
             alias = (config.blocks or {}).get(named)
             named = named_resource(_behind_locals(
                 alias.body.get("target_key_id"), config)) if alias and isinstance(alias.body, dict) else ""
-        return named if named in own else keys.get(str(key), "")
+        if named in own or named.split("[")[0] in own:
+            return named
+        return str(key) if key in own else keys.get(str(key), "")
 
     found = {}
     for setting in _all(config):
