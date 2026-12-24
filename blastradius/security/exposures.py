@@ -263,12 +263,15 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                 "Confirm that this is intended.",
                 '"Principal": "*" on low-impact actions', Risk.MEDIUM,
                 statements=[s for s in policy.any_action if s.audience is Audience.PUBLIC]))
-        for statement in policy.statements:
+        # Another account or a conditioned audience is reported for any action, listed or not.
+        for statement in policy.any_action:
+            allows = can if resource_policy.has_relevant_action(policy.service, statement.actions) else \
+                "use the actions the statement lists (" + _shown(", ".join(statement.actions)) + ")"
             if statement.audience is Audience.EXTERNAL:
                 for account in statement.parties:
                     findings.append(finding(
                         "external", f"{thing} {subject} can be used from AWS account {account}",
-                        f"The policy names an account that is not known to be yours. It can {can} if its own "
+                        f"The policy names an account that is not known to be yours. It can {allows} if its own "
                         "account allows it.",
                         f"Principal in account {account}", Risk.HIGH,
                         "Confirm the account is intended. If it is yours or a trusted partner, list it under "
@@ -279,7 +282,8 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                 limit = _shown(", ".join(statement.parties))
                 findings.append(finding(
                     "restricted", f"{thing} {subject} can be used by any identity that meets a condition ({limit})",
-                    "The policy is open to everyone and relies on a condition to narrow it.",
+                    f"The policy is open to everyone and relies on a condition to narrow it. Whoever meets it can "
+                    f"{allows}.",
                     f"Open principal limited by a condition: {limit}", Risk.MEDIUM,
                     "Confirm the condition is as narrow as intended. Trusted accounts and organizations can be "
                     "listed under trust in blastradius.yml.",

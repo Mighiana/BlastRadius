@@ -112,7 +112,7 @@ def test_sns_actions(action, expected):
     (key(policy(ANYONE, '"kms:DescribeKey"')), Decision.REVIEW, ["open_kms_policy"], []),
     (key(policy(ROOT_OTHER)), Decision.REVIEW, ["external_kms_policy"], []),
     (key(policy('{ AWS = "arn:aws:iam::%s:root" }' % OWN)), Decision.REVIEW, ["external_kms_policy"], []),
-    (key(policy(ROOT_OTHER, '"kms:DescribeKey"')), Decision.SAFE, [], []),
+    (key(policy(ROOT_OTHER, '"kms:DescribeKey"')), Decision.REVIEW, ["external_kms_policy"], []),
     (key(policy(ANYONE, extra=ORG)), Decision.REVIEW, ["restricted_kms_policy"], []),
     (key(policy(ANYONE, extra=VIA)), Decision.REVIEW, [], ["RESOURCE_POLICY_UNRESOLVED"]),
     (key(policy(ROOT_OWN)) + CALLER, Decision.SAFE, [], []),
@@ -362,3 +362,37 @@ def _two(first: str, second: str) -> str:
 ])
 def test_statements_for_the_same_audience_are_compared_together(tmp_path, before, after, new):
     assert _new(tmp_path, _two(*before), _two(*after)) == new
+
+
+# --- review by Claude Code: any action for another account or a conditioned audience
+PARTNER = '{ AWS = "arn:aws:iam::111111111111:root" }'
+ORG_B = ', Condition = { StringEquals = { "aws:PrincipalOrgID" = "o-bbbbbbbbbb" } }'
+
+
+@pytest.mark.parametrize("text, kind", [
+    *[(key(policy(PARTNER, f'"kms:{action}"')), "external_kms_policy")
+      for action in ("Sign", "GenerateMac", "DeriveSharedSecret", "ReplicateKey", "Encrypt", "DescribeKey")],
+    (key(policy(ANYONE, '"kms:Sign"', ORG_B)), "restricted_kms_policy"),
+    (topic(policy(PARTNER, '"sns:RemovePermission"')), "external_sns_policy"),
+    (topic(policy(ANYONE, '"sns:GetTopicAttributes"', ORG_B)), "restricted_sns_policy"),
+    (key() + key_policy(policy(PARTNER, '"kms:Sign"')), "external_kms_policy"),
+])
+def test_another_account_or_a_condition_needs_review_for_any_action(tmp_path, text, kind):
+    diff = _diff(tmp_path, VPC, VPC + text)
+    assert (decide(diff).decision, _kinds(diff.after)) == (Decision.REVIEW, [kind])
+    found = next(f for f in diff.new_findings if f.kind == kind)
+    assert "decrypt data" not in found.detail and "publish to" not in found.detail
+    assert "use the actions the statement lists" in found.detail
+
+
+def test_the_text_names_data_access_only_when_the_statement_allows_it(tmp_path):
+    diff = _diff(tmp_path, VPC, VPC + key(policy(PARTNER, '"kms:Decrypt"')))
+    assert "decrypt data" in diff.new_findings[0].detail
+
+
+def test_trusted_parties_still_settle_any_action(tmp_path):
+    from blastradius.policy import load_policy_data
+    diff = _diff(tmp_path, VPC, VPC + key(policy(PARTNER, '"kms:Sign"')))
+    trusted = load_policy_data({"version": 1, "trust": {"trusted_accounts": ["111111111111"]}})
+    assert decide(diff, trusted).decision is Decision.SAFE
+    assert decide(diff).decision is Decision.REVIEW
