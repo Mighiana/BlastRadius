@@ -8,10 +8,32 @@ from typing import Any
 import pytest
 
 from blastradius.cli import json_payload
-from blastradius.evidence_text import explain, main, markdown
+from blastradius.evidence_text import Statement, explain as render, main, markdown
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
 from blastradius.security.decision import decide
+
+
+def resolve(payload: dict[str, Any], pointer: str) -> Any:
+    assert pointer.startswith("/")
+    value: Any = payload
+    for part in pointer.split("/")[1:]:
+        key = part.replace("~1", "/").replace("~0", "~")
+        value = value[int(key)] if isinstance(value, list) else value[key]
+    return value
+
+
+def explain(payload: dict[str, Any], style: str = "technical") -> list[Statement]:
+    statements = render(payload, style)
+    for row in statements:
+        assert row["role"] in {"changed", "reason", "evidence", "uncertain", "action", "result"}
+        assert row["pointers"]
+        for pointer in row["pointers"]:
+            resolve(payload, pointer)
+        if "finding" in row:
+            assert 0 <= row["finding"] < len(payload["new_findings"])
+            assert any(ref.startswith(f"/new_findings/{row['finding']}") for ref in row["pointers"])
+    return statements
 
 
 def report(before: str, after: str) -> dict[str, Any]:
@@ -61,13 +83,7 @@ def test_safe() -> None:
 def test_evidence(before: str, after: str) -> None:
     payload = report(before, after)
     for statement in explain(payload):
-        fields = []
-        for pointer in statement["pointers"]:
-            value: Any = payload
-            for key in pointer.split("/")[1:]:
-                value = value[int(key)] if isinstance(value, list) else value[key]
-            fields.append(value)
-        assert fields
+        fields = [resolve(payload, pointer) for pointer in statement["pointers"]]
         evidence = json.dumps(fields)
         sentence = statement["sentence"]
         for token in re.findall(r"aws_\w+\.\w+|[0-9.]+/\d+|(?<!\w)-?\d+", sentence):
