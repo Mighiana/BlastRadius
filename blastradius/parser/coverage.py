@@ -25,6 +25,12 @@ SECURITY_ATTRIBUTES = {
         "block_public_policy", "restrict_public_buckets",
     ),
 }
+# Keys, topics and their policy resources: only the policy is read (security.resource_policy).
+POLICY_CHECKED_TYPES = frozenset({"aws_kms_key", "aws_sns_topic", "aws_kms_key_policy", "aws_sns_topic_policy"})
+POLICY_CHECKED_ATTRIBUTES = {
+    "aws_kms_key": ("policy",), "aws_sns_topic": ("policy",),
+    "aws_kms_key_policy": ("policy", "key_id"), "aws_sns_topic_policy": ("policy", "arn"),
+}
 _REFERENCE = re.compile(r"aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?")
 _TRAVERSAL = re.compile(r"(?<![\w.-])([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_-]*)\.[A-Za-z_]")
 _EXPRESSION = re.compile(r"\$\{|(?:var|local|module|data|each|count)\.|\b\w+\s*\(")
@@ -42,8 +48,6 @@ INERT_TYPES = frozenset({
     "aws_flow_log",
     "aws_cloudwatch_log_group",
     "aws_cloudwatch_metric_alarm",
-    "aws_sns_topic",
-    "aws_kms_key",
     "aws_kms_alias",
     "aws_key_pair",
     "aws_ebs_volume",
@@ -268,6 +272,7 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = []
     for resource in [*config.resources, *config.exposure_resources]:
         relevant = SECURITY_ATTRIBUTES.get(resource.type) or RULE_ATTRIBUTES.get(resource.type) or (
+            ("policy",) if resource.type in POLICY_CHECKED_TYPES else
             _DATABASE_ATTRIBUTES if resource.type in DATABASE_TYPES else
             ("statement",) if resource.type == "data.aws_iam_policy_document" else ())
         for name in relevant:
@@ -284,6 +289,8 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     for unsupported in config.unsupported:
         if unsupported in INERT_TYPES:
             message = f"Outside modeled coverage (no reachability effect): {unsupported}"
+        elif unsupported in POLICY_CHECKED_TYPES:
+            message = f"Checked for who its policy lets in only: {unsupported}"
         elif unsupported in checked_databases:
             message = f"Checked for direct public access only; paths through servers are not modeled: {unsupported}"
         else:
@@ -291,7 +298,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         findings.append(Diagnostic(
             "UNSUPPORTED_RESOURCE",
             message,
-            blocks_analysis=unsupported not in INERT_TYPES and unsupported not in checked_databases,
+            blocks_analysis=unsupported not in INERT_TYPES | POLICY_CHECKED_TYPES and unsupported not in checked_databases,
         ))
     groups = config.of_type("aws_security_group")
     for rule in config.exposure_resources:

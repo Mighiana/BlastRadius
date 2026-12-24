@@ -242,6 +242,49 @@ finding. A trusted account or organization accepts a finding only when every
 principal in that statement that is not your own is trusted. A role with a
 `provider` alias has no known own account.
 
+### KMS key and SNS topic policies
+
+`aws_kms_key`, `aws_sns_topic`, `aws_kms_key_policy` and `aws_sns_topic_policy`
+are no longer inert. Their `policy` is read with the same evaluator as role
+trust (same audiences, conditions, source forms and own-account rules). They
+give findings only; there are no key or topic nodes in the graph.
+
+| Policy lets in | KMS key | SNS topic |
+|---|---|---|
+| anyone, for a relevant action | `public_kms_policy`, critical, BLOCK | `public_sns_policy`, high, REVIEW |
+| anyone, only for other actions (for example `kms:DescribeKey`) | `open_kms_policy`, medium, REVIEW | `open_sns_policy`, medium, REVIEW |
+| another account, for any action | `external_kms_policy`, high, REVIEW | `external_sns_policy`, high, REVIEW |
+| anyone who meets a recognized condition, for any action | `restricted_kms_policy`, medium, REVIEW | `restricted_sns_policy`, medium, REVIEW |
+| cannot be decided | `RESOURCE_POLICY_UNRESOLVED`, REVIEW | same |
+| your own account or an AWS service | nothing | nothing |
+
+The action list below only decides between BLOCK and REVIEW when the policy
+lets in anyone. Another account or a conditioned audience needs review for
+every action, including ones AWS adds later (`kms:Sign`, `kms:Encrypt`,
+`sns:RemovePermission`).
+
+Relevant KMS actions: `Decrypt`, `ReEncrypt*`, `GenerateDataKey*`,
+`CreateGrant`, `PutKeyPolicy`, `ScheduleKeyDeletion`, `DisableKey`, `kms:*`.
+Relevant SNS actions: `Subscribe`, `Publish`, `AddPermission`,
+`SetTopicAttributes`, `DeleteTopic`, `sns:*`. `Resource = "*"` in a key policy
+means that key and is not administrator access.
+
+A key or topic with no `policy` attribute is quiet, because AWS applies its
+default policy. A `policy` that is present but null, unknown until apply or
+unreadable needs review. A separate policy resource is linked by `key_id` or
+`arn`; when the key or topic is not in the input or more than one matches, a
+public policy is still reported and anything else gives
+`UNRESOLVED_RELATIONSHIP`. When a key or topic has both an inline and a
+separate policy, or two separate ones, each is evaluated and `AMBIGUOUS_CONTROL`
+requires review. External and restricted findings follow the `trust` lists of
+the policy file, like role trust. Unlike role trust, an unreadable key or topic
+policy needs review on every change, also one that leaves it alone.
+
+`aws_kms_grant`, `aws_kms_replica_key`, `aws_kms_external_key` and
+`aws_sns_topic_data_protection_policy` are not evaluated and require review. A
+`policy` attribute on any inert type gives `UNSUPPORTED_CONTROL` and requires
+review.
+
 ### Inert (non-blocking) types
 
 These resource types have no edge in the reachability model and remain listed
@@ -250,8 +293,7 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 `aws_vpc`, `aws_subnet`, `aws_route_table`, `aws_route_table_association`,
 `aws_route`, `aws_internet_gateway`, `aws_nat_gateway`, `aws_eip`,
 `aws_vpc_dhcp_options`, `aws_vpc_dhcp_options_association`, `aws_flow_log`,
-`aws_cloudwatch_log_group`, `aws_cloudwatch_metric_alarm`, `aws_sns_topic`,
-`aws_kms_key`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
+`aws_cloudwatch_log_group`, `aws_cloudwatch_metric_alarm`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
 `aws_ebs_snapshot`, `aws_volume_attachment`, `aws_placement_group`,
 `aws_db_subnet_group`, `aws_db_parameter_group`, `aws_db_option_group`,
 `aws_ecr_repository`, `aws_ssm_parameter`, `aws_acm_certificate`,

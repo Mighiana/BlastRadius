@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from enum import Enum
 from typing import Iterable, Optional
@@ -200,7 +201,8 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
         return unknown("NotAction is not evaluated")
     if actions is None or not all(_ACTION.fullmatch(action) for action in actions):
         return unknown("Action is missing or not literal")
-    matched = tuple(a for a in actions if any(aws_pattern_matches(r.lower(), a.lower()) for r in relevant))
+    matched = tuple(a for a in actions
+                    if relevant == ("*",) or any(aws_pattern_matches(r.lower(), a.lower()) for r in relevant))
     if not matched:
         return PolicyAudience(Audience.NONE, (), (), "no relevant action")
     if "NotPrincipal" in statement:
@@ -243,9 +245,17 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
     others = tuple(dict.fromkeys(
         p for audience, name, ps in result if audience not in (overall, Audience.OWN, Audience.NONE)
         for p in (ps or (name,)) if p not in parties))
-    exact = json.dumps([sorted(name for _, name, _ in result), sorted((key, sorted(values)) for key, values in conditions.items())], sort_keys=True)
     return PolicyAudience(overall, names, matched, _REASONS[overall], parties,
-                          hashlib.sha256(exact.encode()).hexdigest()[:12], others)
+                          _detail([name for _, name, _ in result], conditions), others)
+
+
+def _detail(names: Iterable[str], conditions: dict[tuple[str, str], list[str]]) -> str:
+    exact = json.dumps([sorted(names), sorted((key, sorted(values)) for key, values in conditions.items())],
+                       sort_keys=True)
+    return hashlib.sha256(exact.encode()).hexdigest()[:12]
+
+
+ANYONE = _detail(["*"], {})   # `"Principal": "*"` with no condition
 
 
 _REASONS = {
@@ -262,13 +272,14 @@ def _short(text: str) -> str:
     return text if len(text) <= 120 else text[:117] + "..."
 
 
-def evaluate_audience(document: object, relevant_actions: Iterable[str], own_accounts: Iterable[str] = (),
+def evaluate_audience(document: object, relevant_actions: Optional[Iterable[str]], own_accounts: Iterable[str] = (),
                       local_principals: Iterable[str] = ()) -> list[PolicyAudience]:
     """One entry per Allow statement of a normalized policy document; never collapsed.
 
     Deny statements are skipped: a Deny never lowers what an Allow grants here.
+    `relevant_actions` are concrete action names; None means any action counts.
     """
-    relevant = tuple(relevant_actions)
+    relevant = ("*",) if relevant_actions is None else tuple(relevant_actions)
     own, local = frozenset(own_accounts), frozenset(local_principals)
     statements = as_list(document.get("Statement")) if isinstance(document, dict) else []
     results = []
@@ -595,3 +606,130 @@ def trust_sources(config: ParsedConfig) -> dict[str, Optional[str]]:
                     break
         result[address] = json.dumps([text, sorted(seen.items())]) if known else None
     return result
+
+
+# --- KMS key and SNS topic policies ----------------------------------------
+
+RESOURCE_POLICY_UNRESOLVED = "RESOURCE_POLICY_UNRESOLVED"
+KMS_ACTIONS = tuple("kms:" + name for name in (
+    "Decrypt", "ReEncryptFrom", "ReEncryptTo", "GenerateDataKey", "GenerateDataKeyWithoutPlaintext",
+    "GenerateDataKeyPair", "GenerateDataKeyPairWithoutPlaintext", "CreateGrant", "PutKeyPolicy",
+    "ScheduleKeyDeletion", "DisableKey"))
+SNS_ACTIONS = tuple("sns:" + name for name in (
+    "Subscribe", "Publish", "AddPermission", "SetTopicAttributes", "DeleteTopic"))
+
+
+def has_relevant_action(service: str, actions: Iterable[str]) -> bool:
+    """Whether any of the action patterns covers an action on the service's list."""
+    relevant = KMS_ACTIONS if service == "kms" else SNS_ACTIONS
+    return any(a == "*" or aws_pattern_matches(r.lower(), a.lower()) for a in actions for r in relevant)
+
+
+# owner type -> (short name, separate policy type, attribute that names the owner, relevant actions)
+POLICY_OWNERS = {
+    "aws_kms_key": ("kms", "aws_kms_key_policy", "key_id", KMS_ACTIONS),
+    "aws_sns_topic": ("sns", "aws_sns_topic_policy", "arn", SNS_ACTIONS),
+}
+POLICY_TYPES = frozenset(POLICY_OWNERS) | {separate for _, separate, _, _ in POLICY_OWNERS.values()}
+_OWNER_REFERENCE = re.compile(r"(?:\$\{)?\s*(aws_(?:kms_key|sns_topic)\.[A-Za-z_][\w-]*)\.(?:id|arn|key_id)\s*\}?")
+
+
+@dataclass(frozen=True)
+class AccessPolicy:
+    """One `policy` attribute on a key, a topic, or their separate policy resource."""
+    service: str               # "kms" or "sns"
+    carrier: TerraformResource  # the resource that has the `policy` attribute
+    subject: str               # the key or topic address, or the carrier when the link is not known
+    linked: bool
+    statements: tuple[PolicyAudience, ...] = ()   # audiences for the relevant actions
+    any_action: tuple[PolicyAudience, ...] = ()   # audiences when every action counts
+    unresolved: str = ""
+    deny: bool = False
+    both: bool = False         # the same key or topic also has the other kind of policy
+    target: str = ""           # what an unlinked policy says it belongs to
+
+    @property
+    def address(self) -> str:
+        return self.carrier.module_address or self.carrier.address
+
+
+def _disabled(resource: TerraformResource) -> bool:
+    return resource.get("count") in (0, "0")
+
+
+def _address(resource: TerraformResource) -> str:
+    return resource.module_address or resource.address
+
+
+def _owners(value: object, candidates: list[TerraformResource]) -> list[TerraformResource]:
+    """The keys or topics that a `key_id` / `arn` value names."""
+    if not isinstance(value, str) or not value:
+        return []
+    reference = _OWNER_REFERENCE.fullmatch(value.strip())
+    if reference:
+        return [c for c in candidates if c.address == reference[1]]
+    return [c for c in candidates
+            if value in {str(c.get(name)) for name in ("id", "arn", "key_id") if c.get(name)}]
+
+
+def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
+    """Every key and topic policy in the input, with who it lets in."""
+    resources = _all(config)
+    results: list[AccessPolicy] = []
+    for owner_type, (service, separate_type, link, actions) in POLICY_OWNERS.items():
+        owners = [r for r in resources if r.type == owner_type and not _disabled(r)]
+        separate = [(r, _owners(r.get(link), owners)) for r in resources
+                    if r.type == separate_type and not _disabled(r)]
+        covered = Counter(_address(found[0]) for _, found in separate if len(found) == 1)
+        entries = [(r, _address(r), True, bool(covered[_address(r)])) for r in owners if "policy" in r.attributes]
+        for carrier, found in separate:
+            linked = len(found) == 1
+            subject = _address(found[0]) if linked else _address(carrier)
+            both = linked and ("policy" in found[0].attributes or covered[subject] > 1)
+            entries.append((carrier, subject, linked, both))
+        for carrier, subject, linked, both in entries:
+            aliased = _aliased(carrier)
+            known = frozenset(r.address for r in resources if r.type in ("aws_iam_role", "aws_iam_user")
+                              and _provider(r) == _provider(carrier))
+            document, reason = (None, "the policy is null or not known yet") if carrier.get("policy") is None \
+                else resolve_policy(carrier.get("policy"), config, own_known=not aliased)
+            if document is not None and not as_list(document.get("Statement")):
+                reason = "the policy has no statements"
+            target = "" if linked else str(carrier.get(link))
+            if reason:
+                results.append(AccessPolicy(service, carrier, subject, linked, unresolved=reason, both=both,
+                                            target=target))
+                continue
+            results.append(AccessPolicy(
+                service, carrier, subject, linked,
+                tuple(evaluate_audience(document, actions, (), known)),
+                tuple(evaluate_audience(document, None, (), known)),
+                deny=has_deny(document), both=both, target=target))
+    return results
+
+
+def access_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
+    """Notes for key and topic policies that could not be decided or linked."""
+    findings = []
+    for policy in access_policies(config):
+        def note(code: str, message: str, attribute: str = "policy", blocks: bool = True) -> Diagnostic:
+            return Diagnostic(code, message, resource=policy.address, attribute=attribute,
+                              source_file=_source(policy.carrier), blocks_analysis=blocks)
+        reasons = [policy.unresolved] if policy.unresolved else list(dict.fromkeys(
+            s.reason for s in policy.any_action if s.audience is Audience.UNKNOWN))
+        for reason in reasons:
+            findings.append(note(RESOURCE_POLICY_UNRESOLVED, f"Who this policy lets in could not be decided: {reason}."))
+        public = any(s.audience is Audience.PUBLIC for s in policy.any_action)
+        if not policy.linked and not public:
+            findings.append(note("UNRESOLVED_RELATIONSHIP", "The key or topic this policy belongs to is not in the "
+                                 "model, or more than one matches.", POLICY_OWNERS_LINK[policy.carrier.type]))
+        if policy.both:
+            findings.append(note("AMBIGUOUS_CONTROL", "This key or topic has more than one policy; each one is "
+                                 "evaluated, but only one of them applies in AWS."))
+        if policy.deny:
+            findings.append(note("IAM_DENY_NOT_EVALUATED", "Explicit deny precedence is not evaluated; the allow "
+                                 "statements are reported as written."))
+    return findings
+
+
+POLICY_OWNERS_LINK = {separate: link for _, separate, link, _ in POLICY_OWNERS.values()}

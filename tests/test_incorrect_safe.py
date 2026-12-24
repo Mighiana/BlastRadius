@@ -345,14 +345,14 @@ CASES = [
     Case("T12", BASE.plus(role(OPEN_TRUST)), base(RETAG_SWAP, RETAG_EDIT).plus(role(OPEN_TRUST)),
          "SAFE", True, "existing:public_role_trust", 1, absent=("public_role_trust",)),
     # --- section 2: KMS and SNS -------------------------------------------
-    Case("K1", BASE, BASE.plus(key(access(ANYONE))), "BLOCK", True, "public_kms_policy", 2, BOTH),
+    Case("K1", BASE, BASE.plus(key(access(ANYONE))), "BLOCK", True, "public_kms_policy", 2),
     Case("K2", BASE.plus(key(access(ANYONE))),
          base(RETAG_SWAP, RETAG_EDIT).plus(key(access(ANYONE))),
-         "SAFE", True, "existing:public_kms_policy", 2, BOTH, absent=("public_kms_policy",)),
-    Case("K3", BASE, BASE.plus(key(), KEY_POLICY), "BLOCK", True, "public_kms_policy", 2, BOTH),
+         "SAFE", True, "existing:public_kms_policy", 2, absent=("public_kms_policy",)),
+    Case("K3", BASE, BASE.plus(key(), KEY_POLICY), "BLOCK", True, "public_kms_policy", 2),
     Case("K4", BASE, BASE.plus(key(), GRANT), "REVIEW", False, "UNSUPPORTED_RESOURCE", 2),
-    Case("S1", BASE, BASE.plus(topic(access(ANYONE))), "REVIEW", True, "public_sns_policy", 2, BOTH),
-    Case("S2", BASE, BASE.plus(topic(), TOPIC_POLICY), "REVIEW", True, "public_sns_policy", 2, BOTH),
+    Case("S1", BASE, BASE.plus(topic(access(ANYONE))), "REVIEW", True, "public_sns_policy", 2),
+    Case("S2", BASE, BASE.plus(topic(), TOPIC_POLICY), "REVIEW", True, "public_sns_policy", 2),
     # --- section 3: network thresholds -------------------------------------
     Case("N1", BASE, ssh("8.0.0.0/8"), "BLOCK", True, "public_admin_port", 3),
     Case("N2", BASE, ssh("8.0.0.0/9"), "REVIEW", True, "ingress_fact", 3, BOTH),
@@ -384,10 +384,11 @@ CASES = [
 
 # One module case each for T, K and S (plan JSON: HCL modules are not expanded).
 IN_MODULE = {"module": "module.shared"}
+# A key or topic policy in a module is read in full from the plan values, so coverage stays complete.
 MODULE_CASES = [
     Case("TM", BASE, BASE.plus(role(OPEN_TRUST, **IN_MODULE)), "BLOCK", False, "public_role_trust", 1),
-    Case("KM", BASE, BASE.plus(key(access(ANYONE), **IN_MODULE)), "BLOCK", False, "public_kms_policy", 2, ("plan",)),
-    Case("SM", BASE, BASE.plus(topic(access(ANYONE), **IN_MODULE)), "REVIEW", False, "public_sns_policy", 2, ("plan",)),
+    Case("KM", BASE, BASE.plus(key(access(ANYONE), **IN_MODULE)), "BLOCK", True, "public_kms_policy", 2),
+    Case("SM", BASE, BASE.plus(topic(access(ANYONE), **IN_MODULE)), "REVIEW", True, "public_sns_policy", 2),
 ]
 
 
@@ -542,7 +543,7 @@ E2E = {  # case id -> text every output must carry
 EXIT = {"SAFE": 0, "REVIEW": 0, "BLOCK": 1}
 WORDS = {"SAFE": "SAFE TO MERGE", "REVIEW": "REVIEW REQUIRED", "BLOCK": "BLOCK CHANGE"}
 BY_ID = {c.id: c for c in CASES}
-E2E_FIXED = {"E1", "T1"}
+E2E_FIXED = {"E1", "T1", "K1"}
 
 
 def _cli(case: Case, tmp_path: Path, fmt: str, *flags: str) -> tuple[int, str]:
@@ -624,8 +625,6 @@ INERT_REASONS = {
     "aws_flow_log": "logging only",
     "aws_cloudwatch_log_group": "log storage; no policy attribute",
     "aws_cloudwatch_metric_alarm": "monitoring only",
-    "aws_sns_topic": "inert only without a policy attribute (section 2)",
-    "aws_kms_key": "inert only without a policy attribute (section 2)",
     "aws_kms_alias": "a name for a key; grants nothing",
     "aws_key_pair": "a public key; access is decided by network rules",
     "aws_ebs_volume": "storage attached to an instance; no access policy",
@@ -659,8 +658,7 @@ def test_inert_listed():
 
 
 @pytest.mark.parametrize("kind", [
-    pytest.param(kind, id=kind, marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="section 2"))
-    for kind in sorted(INERT_REASONS)
+    pytest.param(kind, id=kind) for kind in sorted(INERT_REASONS)
 ])
 def test_inert_policy(kind, tmp_path):
     """A type is not fully inert when the resource carries a ``policy``."""
