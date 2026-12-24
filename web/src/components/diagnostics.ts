@@ -14,6 +14,7 @@ export const CODE_LABEL: Record<string, string> = {
   IAM_POLICY_EXPRESSION_UNRESOLVED: 'IAM policy not evaluable',
   UNMODELED_SG_HOP: 'Security-group-to-security-group traffic',
   VARIABLE_DEFAULT_ASSUMED: 'Variable defaults assumed',
+  OWNER_GRANT_ASSUMED: 'Bucket access taken to be the owner’s',
 };
 export const CODE_HELP: Record<string, string> = {
   UNSUPPORTED_RESOURCE: 'These types are not in the reachability model. An attack path through them could be missed. Some of them are still checked on their own for direct public access.',
@@ -26,6 +27,7 @@ export const CODE_HELP: Record<string, string> = {
   IAM_POLICY_EXPRESSION_UNRESOLVED: 'The policy document is templated or not literal JSON.',
   UNMODELED_SG_HOP: 'SG-to-SG ingress is not modeled.',
   VARIABLE_DEFAULT_ASSUMED: 'The default from your files was used. A .tfvars file or -var flag can set another value, so confirm the real one or use plan JSON.',
+  OWNER_GRANT_ASSUMED: 'The bucket gives one account full control, and this change leaves that as it is. A plan does not name the owner, so check the account if someone else may have been given access.',
 };
 export const UNSUPPORTED_RESOURCE_HELP = CODE_HELP.UNSUPPORTED_RESOURCE!;
 const MODULE_MARKER = '(module/indexed address not modeled)';

@@ -455,8 +455,12 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
 
     entries = _values_resources(data, phase)
     prior = _after_moves(data, _values_resources(data, "before"))
-    entries = settle(entries, prior, data, phase) if phase == "after" else settle(
+    entries, owned = settle(entries, prior, data, phase) if phase == "after" else settle(
         prior, _values_resources(data, "after"), data, phase)
+    diagnostics += [Diagnostic(
+        "OWNER_GRANT_ASSUMED", "The only grant on this bucket is unchanged and is taken to be the owner's.",
+        severity="info", blocks_analysis=False, resource=address, attribute="grant", source_file=source)
+        for address in owned]
     if len(entries) > MAX_RESOURCES:
         raise PlanParseError(f"Plan side exceeds {MAX_RESOURCES} resources")
     inventory = {

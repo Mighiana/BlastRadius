@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 from typing import Any, Iterable, Mapping
 
+from blastradius.parser.values import as_list
+
 Entry = dict[str, Any]
 
 _RULE_CIDRS = {
@@ -21,8 +23,13 @@ _RULE_CIDRS = {
 }
 
 
-def settle(entries: list[Entry], other: list[Entry], data: Mapping[str, Any], phase: str) -> list[Entry]:
-    """`entries` of one side of a plan without values that add nothing. `other` is the other side."""
+def settle(
+    entries: list[Entry], other: list[Entry], data: Mapping[str, Any], phase: str
+) -> tuple[list[Entry], list[str]]:
+    """One side of a plan without values that add nothing. `other` is the other side.
+
+    Also returns the buckets whose only grant was taken to be the owner's.
+    """
     actions = {str(c.get("address")): (c.get("change") or {}).get("actions") or []
                for c in data.get("resource_changes") or []}
     others = {str(e.get("address")): _values(e) for e in other}
@@ -30,7 +37,10 @@ def settle(entries: list[Entry], other: list[Entry], data: Mapping[str, Any], ph
     replaced = [e for e in other if phase == "after"
                 and {"delete", "update"} & set(actions.get(str(e.get("address")), []))]
     managed = [*entries, *replaced]
-    settled = []
+    # A plan does not name the owner of a bucket. Two different accounts mean one is not the owner.
+    grants = [g for v in _of([*entries, *other], "aws_s3_bucket") for g in as_list(v.get("grant"))]
+    one_account = len({a for a in map(_account, grants) if a}) == 1
+    settled, owned = [], []
     for entry in entries:
         kind, values = entry.get("type"), _values(entry)
         if not values:
@@ -39,7 +49,11 @@ def settle(entries: list[Entry], other: list[Entry], data: Mapping[str, Any], ph
         values = dict(values)
         address = str(entry.get("address"))
         if kind == "aws_s3_bucket":
-            _settle_bucket(values, others.get(address) or {}, managed)
+            grant = values.get("grant")
+            if one_account and grant == (others.get(address) or {}).get("grant") and _owner_only(grant):
+                values["grant"] = []
+                owned.append(address)
+            _settle_bucket(values, managed)
         elif kind == "aws_iam_role":
             _settle_role(values, managed)
         elif kind == "aws_security_group" and phase == "after" and actions.get(address) in ([], ["no-op"], ["read"]):
@@ -47,7 +61,7 @@ def settle(entries: list[Entry], other: list[Entry], data: Mapping[str, Any], ph
                        and set(actions.get(str(e.get("address")), [])) & {"delete", "update"}]
             values["ingress"] = _without_changed_rules(values, changed)
         settled.append({**entry, "values": values})
-    return settled
+    return settled, owned
 
 
 def _values(entry: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -66,15 +80,17 @@ def _same_document(first: object, second: object) -> bool:
         return False
 
 
-def _settle_bucket(values: dict, other: Mapping[str, Any], managed: list[Entry]) -> None:
-    grants = values.get("grant")
+def _account(grant: object) -> str:
+    known = isinstance(grant, dict) and grant.get("type") == "CanonicalUser" and isinstance(grant.get("id"), str)
+    return grant["id"] if known else ""  # type: ignore[index]
+
+
+def _settle_bucket(values: dict, managed: list[Entry]) -> None:
     # `acl` is never read back from AWS; `grant` holds the access that really exists.
     if "acl" in values and values["acl"] is None and "grant" in values:
         del values["acl"]
-    if grants and grants == other.get("grant") and _owner_only(grants):
-        del values["grant"]
     policy = values.get("policy")
-    names = {n for n in (values.get("id"), values.get("bucket")) if n}
+    names = [n for n in (values.get("id"), values.get("bucket")) if n]
     if "policy" in values and (policy == "" or any(
         p.get("bucket") in names and _same_document(policy, p.get("policy"))
         for p in _of(managed, "aws_s3_bucket_policy")
@@ -87,24 +103,32 @@ def _owner_only(grants: object) -> bool:
     if not isinstance(grants, list) or len(grants) != 1 or not isinstance(grants[0], dict):
         return False
     grant = grants[0]
-    return (grant.get("type") == "CanonicalUser" and not grant.get("uri")
+    return (bool(_account(grant)) and not grant.get("uri")
             and grant.get("permissions") == ["FULL_CONTROL"])
 
 
 def _settle_role(values: dict, managed: list[Entry]) -> None:
     if "permissions_boundary" in values and values["permissions_boundary"] in (None, ""):
         del values["permissions_boundary"]
-    names = {n for n in (values.get("id"), values.get("name")) if n}
-    policies = {p.get("name") for p in _of(managed, "aws_iam_role_policy") if p.get("role") in names}
-    attached = {p.get("policy_arn") for p in _of(managed, "aws_iam_role_policy_attachment") if p.get("role") in names}
+    names = [n for n in (values.get("id"), values.get("name")) if n]
+    policies = [p for p in _of(managed, "aws_iam_role_policy") if p.get("role") in names]
+    attached = [p.get("policy_arn") for p in _of(managed, "aws_iam_role_policy_attachment") if p.get("role") in names]
     inline = values.get("inline_policy")
     if isinstance(inline, list):
-        values["inline_policy"] = [
-            p for p in inline
-            if not isinstance(p, dict) or not (p.get("name") in policies if p.get("name") else not p.get("policy"))]
+        values["inline_policy"] = [p for p in inline if not _repeats(p, policies)]
     arns = values.get("managed_policy_arns")
     if isinstance(arns, list):
         values["managed_policy_arns"] = [arn for arn in arns if arn not in attached or arn is None]
+
+
+def _repeats(inline: object, policies: list[Mapping[str, Any]]) -> bool:
+    """Whether a separate resource gives the role this same policy, or the entry is the empty placeholder."""
+    if not isinstance(inline, dict):
+        return False
+    if inline.get("name") == "" and inline.get("policy") == "":
+        return True
+    return any(p.get("name") == inline.get("name") and _same_document(inline.get("policy"), p.get("policy"))
+               for p in policies)
 
 
 def _without_changed_rules(group: Mapping[str, Any], changed: list[Entry]) -> object:

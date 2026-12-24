@@ -79,15 +79,16 @@ ignored, because they add nothing:
 | Value | Ignored when |
 | --- | --- |
 | Bucket `acl` | it is null and the plan shows the bucket's grants |
-| Bucket `grant` | it is a single full-control grant to an account and the change leaves it as it is |
+| Bucket `grant` | it is a single full-control grant to an account, the change leaves it as it is, and all buckets in the plan name the same account. `OWNER_GRANT_ASSUMED` records this without blocking |
 | Bucket `policy` | it is empty, or repeats an `aws_s3_bucket_policy` that is read separately |
-| Role `inline_policy`, `managed_policy_arns` | a separate role policy or attachment for that role has the same name or ARN |
+| Role `inline_policy` | a separate role policy for that role has the same name and content |
+| Role `managed_policy_arns` | a separate attachment for that role has the same ARN |
 | Role `permissions_boundary` | it is empty |
 | Security group `ingress` range | it belongs to a separate rule that this plan changes or deletes, and the group itself does not change |
 
 Everything else still needs review, for example a public grant, a policy added by hand
-or a value that is unknown until apply. A single unchanged grant is taken to be the
-bucket owner's; the plan does not name the owner. The first plan of new infrastructure
+or a value that is unknown until apply. The plan does not name the owner of a
+bucket, so check the noted grant if another account may have been given access. The first plan of new infrastructure
 usually needs review, because many values are not known yet.
 
 ## Supported resources

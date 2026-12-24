@@ -113,3 +113,44 @@ def test_a_policy_of_another_role_with_the_same_name_does_not_count(tmp_path):
         edit(document, side, "aws_iam_role_policy", role="someone-else")
     _, diff, _ = run(document, tmp_path)
     assert any(d.attribute == "inline_policy" and d.blocks_analysis for d in diff.after.diagnostics)
+
+
+def test_a_broader_inline_policy_with_a_known_name_still_needs_review(tmp_path):
+    document = unchanged()
+    broad = json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]})
+    for side in ("before", "after"):
+        edit(document, side, "aws_iam_role", inline_policy=[{"name": "read", "policy": broad}])
+    assert run(document, tmp_path)[2].decision is Decision.REVIEW
+
+
+@pytest.mark.parametrize("entry", [{"policy": None}, {"name": "read", "policy": None}, {"name": None, "policy": ""}, "x"])
+def test_incomplete_inline_policies_still_need_review(entry, tmp_path):
+    document = unchanged()
+    for side in ("before", "after"):
+        edit(document, side, "aws_iam_role", inline_policy=[entry])
+    assert run(document, tmp_path)[2].decision is Decision.REVIEW
+
+
+def test_an_unchanged_owner_grant_is_noted_and_two_accounts_need_review(tmp_path):
+    document = unchanged()
+    _, diff, decision = run(document, tmp_path)
+    notes = [d for d in diff.after.diagnostics if d.code == "OWNER_GRANT_ASSUMED"]
+    assert decision.decision is Decision.SAFE
+    assert {d.resource for d in notes} == {'aws_s3_bucket.data["customers"]', 'aws_s3_bucket.data["logs"]'}
+    for root in (document["planned_values"], document["prior_state"]["values"]):
+        for resource in resources(root["root_module"]):
+            if resource["address"] == 'aws_s3_bucket.data["logs"]':
+                resource["values"]["grant"] = [{**OWNER, "id": "another account"}]
+    assert run(document, tmp_path)[2].decision is Decision.REVIEW
+
+
+@pytest.mark.parametrize("junk", [{"a": 1}, [["x"]], "x", 7, None, [None], [{"id": ["x"], "type": "CanonicalUser"}]])
+def test_malformed_values_do_not_break_the_check(junk, tmp_path):
+    for kind, names in (("aws_s3_bucket", ("grant", "policy", "id")), ("aws_security_group", ("ingress", "id")),
+                        ("aws_iam_role", ("inline_policy", "managed_policy_arns", "name")),
+                        ("aws_iam_role_policy", ("name", "role", "policy"))):
+        for name in names:
+            document = load("close_ssh")
+            for side in ("before", "after"):
+                edit(document, side, kind, **{name: junk})
+            run(document, tmp_path)
