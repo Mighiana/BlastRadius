@@ -4,9 +4,11 @@
 
 1. Copy [github-action.yml](github-action.yml) into the Terraform repository as
    `.github/workflows/blastradius.yml` on a reviewed base branch.
-2. Keep default analyzer SHA `a72c04890640102b315506ab85e5f1ccbe91bb9f`.
+2. Keep default analyzer SHA `c0a16e861ceefd618e8a3263112470f9383239fa`.
    A `BLASTRADIUS_REVISION` repository-variable override must be a reviewed full
    40-character SHA with working packaging. Do not use `main`, `latest` or `v1`.
+   Update copies that pin an older SHA; older revisions can miss public access
+   split across ranges, in separate rules or behind variable defaults.
 3. For multiple Terraform roots, set `BLASTRADIUS_TERRAFORM_DIR=infra` as a
    repository variable, or commit `terraform_dir: infra` to the trusted policy.
 4. Open a controlled Terraform PR. Review the Actions summary, artifact, check
@@ -22,7 +24,7 @@ Keep those restrictions; analysis and gate remain useful without comments.
 The original compatibility example remains at
 [`examples/github-action/blastradius-pr-check.yml`](../examples/github-action/blastradius-pr-check.yml).
 The onboarding copy adds explicit action SHA pins and seven-day artifact
-retention without changing the historical analyzer revision.
+retention; both files pin the same analyzer revision.
 
 ## Trust boundary
 

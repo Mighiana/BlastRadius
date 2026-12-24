@@ -82,9 +82,10 @@ See the [CLI](docs/cli.md), [policy](docs/policy.md) and [report](docs/reports.m
 ### GitHub Actions
 
 Copy the [reviewed consumer workflow](docs/github-action.yml) using
-[Actions onboarding](docs/github-actions.md). Its immutable historical analyzer
-pin remains `a72c04890640102b315506ab85e5f1ccbe91bb9f` until a new release is
-approved; it does not automatically adopt this source branch. The
+[Actions onboarding](docs/github-actions.md). Its immutable analyzer
+pin is `c0a16e861ceefd618e8a3263112470f9383239fa`; it does not automatically
+adopt newer commits. If you copied the workflow with an older pin, update it:
+older revisions can miss public access split across ranges or separate rules. The
 [GitHub App](docs/github.md) is a separate operator-managed integration.
 Neither flow executes candidate code, providers or workflows.
 
@@ -93,8 +94,8 @@ Hosted PR analysis and comment updates are verified for the historical
 same-repository [BLOCK run 35441550348](https://github.com/Mighiana/BlastRadius/actions/runs/35441550348)
 and [SAFE run 35441968970](https://github.com/Mighiana/BlastRadius/actions/runs/35441968970);
 [comment 5741664556](https://github.com/Mighiana/BlastRadius/pull/1#issuecomment-5741664556)
-was updated rather than duplicated. These are historical acceptance results,
-not a new integration run. Fork/read-only-token behavior remains locally tested.
+was updated rather than duplicated. These are historical acceptance results
+from an earlier analyzer revision, not a new integration run. Fork/read-only-token behavior remains locally tested.
 
 ## Architecture
 

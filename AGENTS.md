@@ -110,8 +110,10 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
 * Invoke tests with `python -m pytest`, not the standalone pytest entry point.
   Without an installed project, standalone pytest fails importing blastradius
   from conftest (exit 4); this was reproduced during hosted CI bring-up.
-* Published, install-verified analyzer pin: a72c04890640102b315506ab85e5f1ccbe91bb9f.
+* Published, install-verified analyzer pin: c0a16e861ceefd618e8a3263112470f9383239fa.
   The consumer workflow uses this immutable default; overrides must be full SHAs.
+  Move it after engine fixes; `test_every_workflow_copy_pins_the_same_analyzer` lists
+  the files. The hosted runs below used an earlier revision.
 * GitHub rejects `runner.temp` in job-level defaults.run. Specify it in each
   shell step's working-directory instead. Plain YAML parsing misses this contextual
   validation error; the hosted workflow validator exposed it.
