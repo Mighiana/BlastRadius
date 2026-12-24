@@ -1,0 +1,282 @@
+"""KMS key and SNS topic resource policies (accuracy step 4)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from blastradius.graph.attack_paths import analyze
+from blastradius.graph.diff_engine import compare
+from blastradius.graph.graph_builder import build_graph
+from blastradius.parser.plan_parser import parse_plan_file
+from blastradius.parser.terraform_parser import parse_directory
+from blastradius.policy import load_policy_data
+from blastradius.security.decision import Decision, decide
+from blastradius.security.resource_policy import KMS_ACTIONS, SNS_ACTIONS, Audience, evaluate_audience, widest
+
+OWN, OTHER = "123456789012", "111122223333"
+VPC = 'resource "aws_vpc" "main" {\n  cidr_block = "10.0.0.0/16"\n}\n'
+CALLER = 'data "aws_caller_identity" "current" {}\n'
+ANYONE, ROOT_OTHER = '"*"', '{ AWS = "arn:aws:iam::%s:root" }' % OTHER
+ROOT_OWN = '{ AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }'
+
+
+def policy(principal: str, action: str = '"kms:*"', extra: str = "") -> str:
+    return ('jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", '
+            f'Principal = {principal}, Action = {action}, Resource = "*"{extra} }}] }})')
+
+
+def key(expression: str | None = None, name: str = "k", more: str = "") -> str:
+    line = f"  policy = {expression}\n" if expression is not None else ""
+    return f'resource "aws_kms_key" "{name}" {{\n  description = "data"\n{line}{more}}}\n'
+
+
+def topic(expression: str | None = None, name: str = "t", more: str = "") -> str:
+    line = f"  policy = {expression}\n" if expression is not None else ""
+    return f'resource "aws_sns_topic" "{name}" {{\n  name = "{name}"\n{line}{more}}}\n'
+
+
+def key_policy(expression: str, target: str = "aws_kms_key.k.id", name: str = "k") -> str:
+    return f'resource "aws_kms_key_policy" "{name}" {{\n  key_id = {target}\n  policy = {expression}\n}}\n'
+
+
+def topic_policy(expression: str, target: str = "aws_sns_topic.t.arn", name: str = "t") -> str:
+    return f'resource "aws_sns_topic_policy" "{name}" {{\n  arn = {target}\n  policy = {expression}\n}}\n'
+
+
+def _result(tmp_path, text: str, name: str = "c"):
+    directory = tmp_path / name
+    directory.mkdir(exist_ok=True)
+    (directory / "main.tf").write_text(text, encoding="utf-8")
+    return analyze(build_graph(parse_directory(directory)))
+
+
+def _diff(tmp_path, before: str, after: str):
+    return compare(_result(tmp_path, before, "before"), _result(tmp_path, after, "after"))
+
+
+def _kinds(result) -> list[str]:
+    return sorted(f.kind for f in result.graph.graph["exposures"] if f.kind.endswith(("kms_policy", "sns_policy")))
+
+
+def _codes(result, blocking: bool = True) -> list[str]:
+    return sorted({d.code for d in result.diagnostics if d.blocks_analysis or not blocking})
+
+
+def _added(tmp_path, text: str):
+    diff = _diff(tmp_path, VPC, VPC + text)
+    return decide(diff).decision, _kinds(diff.after), _codes(diff.after)
+
+
+SNS = '"sns:Publish"'
+SOURCE_OWNER = ', Condition = { StringEquals = { "AWS:SourceOwner" = data.aws_caller_identity.current.account_id } }'
+ORG = ', Condition = { StringEquals = { "aws:PrincipalOrgID" = "o-abcdef1234" } }'
+VIA = ', Condition = { StringEquals = { "kms:ViaService" = "s3.eu-west-1.amazonaws.com" } }'
+
+
+# --- action relevance
+@pytest.mark.parametrize("action, expected", [
+    ("kms:Decrypt", Audience.PUBLIC), ("kms:ReEncryptFrom", Audience.PUBLIC), ("kms:ReEncrypt*", Audience.PUBLIC),
+    ("kms:GenerateDataKey", Audience.PUBLIC), ("kms:GenerateDataKey*", Audience.PUBLIC),
+    ("kms:GenerateDataKeyPairWithoutPlaintext", Audience.PUBLIC), ("kms:CreateGrant", Audience.PUBLIC),
+    ("kms:PutKeyPolicy", Audience.PUBLIC), ("kms:ScheduleKeyDeletion", Audience.PUBLIC),
+    ("kms:DisableKey", Audience.PUBLIC), ("kms:*", Audience.PUBLIC), ("*", Audience.PUBLIC),
+    ("KMS:decrypt", Audience.PUBLIC), ("kms:De*", Audience.PUBLIC),
+    ("kms:DescribeKey", Audience.NONE), ("kms:ListGrants", Audience.NONE), ("kms:GetKeyPolicy", Audience.NONE),
+    ("kms:Encrypt", Audience.NONE), ("sns:Publish", Audience.NONE),
+])
+def test_kms_actions(action, expected):
+    document = {"Statement": [{"Effect": "Allow", "Principal": "*", "Action": action, "Resource": "*"}]}
+    assert widest(a.audience for a in evaluate_audience(document, KMS_ACTIONS)) is expected
+
+
+@pytest.mark.parametrize("action, expected", [
+    ("sns:Subscribe", Audience.PUBLIC), ("sns:Publish", Audience.PUBLIC), ("SNS:Publish", Audience.PUBLIC),
+    ("sns:AddPermission", Audience.PUBLIC), ("sns:SetTopicAttributes", Audience.PUBLIC),
+    ("sns:DeleteTopic", Audience.PUBLIC), ("sns:*", Audience.PUBLIC), ("*", Audience.PUBLIC),
+    ("sns:GetTopicAttributes", Audience.NONE), ("sns:ListSubscriptionsByTopic", Audience.NONE),
+    ("kms:Decrypt", Audience.NONE),
+])
+def test_sns_actions(action, expected):
+    document = {"Statement": [{"Effect": "Allow", "Principal": "*", "Action": action, "Resource": "*"}]}
+    assert widest(a.audience for a in evaluate_audience(document, SNS_ACTIONS)) is expected
+
+
+# --- the gate
+@pytest.mark.parametrize("text, decision, kinds, codes", [
+    (key(), Decision.SAFE, [], []),
+    (topic(), Decision.SAFE, [], []),
+    (key(policy(ANYONE)), Decision.BLOCK, ["public_kms_policy"], []),
+    (key(policy('{ AWS = "*" }', '"kms:Decrypt"')), Decision.BLOCK, ["public_kms_policy"], []),
+    (key(policy(ANYONE, '"kms:DescribeKey"')), Decision.REVIEW, ["open_kms_policy"], []),
+    (key(policy(ROOT_OTHER)), Decision.REVIEW, ["external_kms_policy"], []),
+    (key(policy('{ AWS = "arn:aws:iam::%s:root" }' % OWN)), Decision.REVIEW, ["external_kms_policy"], []),
+    (key(policy(ROOT_OTHER, '"kms:DescribeKey"')), Decision.SAFE, [], []),
+    (key(policy(ANYONE, extra=ORG)), Decision.REVIEW, ["restricted_kms_policy"], []),
+    (key(policy(ANYONE, extra=VIA)), Decision.REVIEW, [], ["RESOURCE_POLICY_UNRESOLVED"]),
+    (key(policy(ROOT_OWN)) + CALLER, Decision.SAFE, [], []),
+    (key(policy('{ Service = "cloudtrail.amazonaws.com" }', '"kms:GenerateDataKey*"')), Decision.SAFE, [], []),
+    (key("var.p") + 'variable "p" {\n  type = string\n}\n', Decision.REVIEW, [], ["RESOURCE_POLICY_UNRESOLVED"]),
+    (key("null"), Decision.REVIEW, [], ["RESOURCE_POLICY_UNRESOLVED"]),
+    (key('"not json"'), Decision.REVIEW, [], ["RESOURCE_POLICY_UNRESOLVED"]),
+    (topic(policy(ANYONE, SNS)), Decision.REVIEW, ["public_sns_policy"], []),
+    (topic(policy(ANYONE, '"sns:*"')), Decision.REVIEW, ["public_sns_policy"], []),
+    (topic(policy(ANYONE, '"sns:GetTopicAttributes"')), Decision.REVIEW, ["open_sns_policy"], []),
+    (topic(policy(ROOT_OTHER, SNS)), Decision.REVIEW, ["external_sns_policy"], []),
+    (topic(policy('{ AWS = "*" }', SNS, SOURCE_OWNER)) + CALLER, Decision.SAFE, [], []),
+    (topic(policy('{ AWS = "*" }', SNS, ', Condition = { StringEquals = { "AWS:SourceOwner" = "%s" } }' % OTHER)),
+     Decision.REVIEW, ["restricted_sns_policy"], []),
+    (topic(policy('{ Service = "events.amazonaws.com" }', SNS)), Decision.SAFE, [], []),
+    (topic("null"), Decision.REVIEW, [], ["RESOURCE_POLICY_UNRESOLVED"]),
+    # separate policy resources
+    (key() + key_policy(policy(ANYONE)), Decision.BLOCK, ["public_kms_policy"], []),
+    (topic() + topic_policy(policy(ANYONE, SNS)), Decision.REVIEW, ["public_sns_policy"], []),
+    (key() + key_policy(policy(ROOT_OWN)) + CALLER, Decision.SAFE, [], []),
+    (topic() + topic_policy(policy('{ AWS = "*" }', SNS, SOURCE_OWNER)) + CALLER, Decision.SAFE, [], []),
+    (key_policy(policy(ANYONE), '"1234abcd-12ab-34cd-56ef-1234567890ab"'), Decision.BLOCK, ["public_kms_policy"], []),
+    (key_policy(policy(ROOT_OWN), '"1234abcd-12ab-34cd-56ef-1234567890ab"') + CALLER, Decision.REVIEW, [],
+     ["UNRESOLVED_RELATIONSHIP"]),
+    (topic_policy(policy(ROOT_OTHER, SNS), "var.arn") + 'variable "arn" {\n  type = string\n}\n', Decision.REVIEW,
+     ["external_sns_policy"], ["UNRESOLVED_RELATIONSHIP"]),
+    (key(policy(ROOT_OWN)) + key_policy(policy(ROOT_OWN)) + CALLER, Decision.REVIEW, [], ["AMBIGUOUS_CONTROL"]),
+    (key(policy(ROOT_OWN)) + key_policy(policy(ANYONE)) + CALLER, Decision.BLOCK, ["public_kms_policy"],
+     ["AMBIGUOUS_CONTROL"]),
+    (key() + key_policy(policy(ROOT_OWN)) + key_policy(policy(ROOT_OWN), name="again") + CALLER, Decision.REVIEW, [],
+     ["AMBIGUOUS_CONTROL"]),
+    # still unsupported
+    (key() + 'resource "aws_kms_grant" "g" {\n  name = "g"\n  key_id = aws_kms_key.k.id\n'
+     '  grantee_principal = "arn:aws:iam::%s:role/r"\n  operations = ["Decrypt"]\n}\n' % OTHER,
+     Decision.REVIEW, [], ["UNSUPPORTED_RESOURCE"]),
+    ('resource "aws_kms_replica_key" "r" {\n  primary_key_arn = "arn:aws:kms:us-east-1:%s:key/x"\n}\n' % OWN,
+     Decision.REVIEW, [], ["UNSUPPORTED_RESOURCE"]),
+    ('resource "aws_kms_external_key" "e" {\n  description = "x"\n}\n', Decision.REVIEW, [], ["UNSUPPORTED_RESOURCE"]),
+    (topic() + 'resource "aws_sns_topic_data_protection_policy" "d" {\n  arn = aws_sns_topic.t.arn\n'
+     '  policy = "{}"\n}\n', Decision.REVIEW, [], ["UNSUPPORTED_RESOURCE"]),
+], ids=[
+    "key-no-policy", "topic-no-policy", "key-public", "key-public-decrypt", "key-public-harmless", "key-external",
+    "key-literal-own-root", "key-external-harmless", "key-org", "key-via-service", "key-own-root", "key-service",
+    "key-variable", "key-null", "key-not-json", "topic-public", "topic-public-star", "topic-public-harmless",
+    "topic-external", "topic-source-owner-own", "topic-source-owner-other", "topic-service", "topic-null",
+    "separate-key-public", "separate-topic-public", "separate-key-own", "separate-topic-own",
+    "unlinked-public", "unlinked-own", "unlinked-external", "inline-and-separate", "inline-and-separate-public",
+    "two-separate", "grant", "replica", "external-key", "data-protection",
+])
+def test_gate(tmp_path, text, decision, kinds, codes):
+    assert _added(tmp_path, text) == (decision, kinds, codes)
+
+
+def test_public_key_has_its_own_headline_and_wording(tmp_path):
+    diff = _diff(tmp_path, VPC, VPC + key(policy(ANYONE)))
+    decision = decide(diff)
+    finding = diff.new_findings[0]
+    assert "anyone with AWS credentials" in finding.title and finding.severity.name == "CRITICAL"
+    said = " ".join([decision.headline, *decision.policy_notes])
+    assert "KMS key" in said and "database" not in said.lower()
+    assert diff.after.score < diff.before.score
+
+
+def test_public_topic_is_high_and_never_blocks(tmp_path):
+    diff = _diff(tmp_path, VPC, VPC + topic(policy(ANYONE, '"sns:*"')))
+    assert diff.new_findings[0].severity.name == "HIGH" and decide(diff).decision is Decision.REVIEW
+
+
+def test_policies_add_no_graph_nodes_or_paths(tmp_path):
+    diff = _diff(tmp_path, VPC, VPC + key(policy(ANYONE)) + topic(policy(ANYONE, SNS)))
+    assert not diff.new_attack_paths
+    assert not [n for n in diff.after.graph.nodes if "kms" in str(n) or "sns" in str(n)]
+
+
+def test_kms_resource_star_is_not_admin_access(tmp_path):
+    result = _result(tmp_path, VPC + key(policy(ROOT_OWN)) + CALLER)
+    assert not result.graph.graph["exposures"] and not _codes(result)
+
+
+def test_existing_public_key_is_shown_but_does_not_block_another_edit(tmp_path):
+    text = key(policy(ANYONE))
+    diff = _diff(tmp_path, VPC + text, VPC.replace("10.0.0.0/16", "10.1.0.0/16") + text)
+    assert decide(diff).decision is Decision.SAFE and not diff.new_findings
+    assert _kinds(diff.after) == ["public_kms_policy"]
+
+
+def test_a_wider_grant_is_a_new_finding(tmp_path):
+    narrow = key(policy('{ AWS = "arn:aws:iam::%s:role/app" }' % OTHER))
+    diff = _diff(tmp_path, VPC + narrow, VPC + key(policy(ROOT_OTHER)))
+    assert diff.new_findings and decide(diff).decision is Decision.REVIEW
+
+
+@pytest.mark.parametrize("text, kind", [(key(policy(ROOT_OTHER)), "external_kms_policy"),
+                                        (topic(policy(ROOT_OTHER, SNS)), "external_sns_policy")], ids=["kms", "sns"])
+def test_listing_the_account_stops_the_review_but_keeps_the_finding(tmp_path, text, kind):
+    diff = _diff(tmp_path, VPC, VPC + text)
+    for name in ("own_accounts", "trusted_accounts"):
+        decision = decide(diff, load_policy_data({"trust": {name: [OTHER]}}))
+        assert decision.decision is Decision.SAFE and decision.policy_notes
+    assert _kinds(diff.after) == [kind]
+    assert decide(diff, load_policy_data({"trust": {"trusted_accounts": [OWN]}})).decision is Decision.REVIEW
+
+
+def test_trusted_entries_never_accept_a_public_policy(tmp_path):
+    diff = _diff(tmp_path, VPC, VPC + key(policy(ANYONE)))
+    assert decide(diff, load_policy_data({"trust": {"own_accounts": [OTHER]}})).decision is Decision.BLOCK
+
+
+def test_a_key_on_another_provider_has_no_known_own_account(tmp_path):
+    result = _result(tmp_path, key(policy(ROOT_OWN), more="  provider = aws.other\n") + CALLER)
+    assert _codes(result) == ["RESOURCE_POLICY_UNRESOLVED"]
+
+
+def test_deny_is_reported_and_does_not_hide_the_allow(tmp_path):
+    text = key('jsonencode({ Statement = [{ Effect = "Allow", Principal = "*", Action = "kms:*", Resource = "*" }, '
+               '{ Effect = "Deny", Principal = "*", Action = "kms:*", Resource = "*" }] })')
+    result = _result(tmp_path, text)
+    assert _kinds(result) == ["public_kms_policy"] and "IAM_DENY_NOT_EVALUATED" in _codes(result, blocking=False)
+
+
+def test_a_policy_on_another_inert_type_is_not_silently_ignored(tmp_path):
+    text = 'resource "aws_sqs_queue" "q" {\n  name = "q"\n  policy = %s\n}\n' % policy(ANYONE, '"sqs:*"')
+    decision, _, codes = _added(tmp_path, text)
+    assert decision is Decision.REVIEW and codes
+
+
+# --- plans
+def _plan(tmp_path, resources, unknown=None):
+    changes = [{"address": f"{r['type']}.{r['name']}", "mode": "managed", "type": r["type"], "name": r["name"],
+                "change": {"actions": ["create"], "before": None, "after": r["values"],
+                           "after_unknown": (unknown or {}).get(f"{r['type']}.{r['name']}", {})}} for r in resources]
+    root = [{"address": f"{r['type']}.{r['name']}", "mode": "managed", "type": r["type"], "name": r["name"],
+             "values": r["values"]} for r in resources]
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps({"format_version": "1.2", "terraform_version": "1.7.0",
+                                "planned_values": {"root_module": {"resources": root}},
+                                "resource_changes": changes}), encoding="utf-8")
+    return analyze(build_graph(parse_plan_file(path)))
+
+
+def _json(principal, action="kms:*"):
+    return json.dumps({"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Principal": principal, "Action": action, "Resource": "*"}]})
+
+
+KEY_ARN = f"arn:aws:kms:us-east-1:{OWN}:key/1111"
+
+
+def test_plan_reads_inline_and_separate_policies(tmp_path):
+    inline = _plan(tmp_path, [{"type": "aws_kms_key", "name": "k", "values": {"policy": _json("*")}}])
+    assert _kinds(inline) == ["public_kms_policy"] and not _codes(inline)
+    separate = _plan(tmp_path, [
+        {"type": "aws_kms_key", "name": "k", "values": {"id": "1111", "arn": KEY_ARN, "description": "d"}},
+        {"type": "aws_kms_key_policy", "name": "k", "values": {"key_id": "1111", "policy": _json("*")}}])
+    assert _kinds(separate) == ["public_kms_policy"] and not _codes(separate)
+    assert separate.graph.graph["exposures"][0].subject == "aws_kms_key.k"
+
+
+def test_plan_with_a_policy_unknown_until_apply_needs_review(tmp_path):
+    result = _plan(tmp_path, [{"type": "aws_sns_topic", "name": "t", "values": {"name": "t"}}],
+                   {"aws_sns_topic.t": {"policy": True}})
+    assert "RESOURCE_POLICY_UNRESOLVED" in _codes(result)
+
+
+def test_plan_key_without_a_policy_is_quiet(tmp_path):
+    result = _plan(tmp_path, [{"type": "aws_kms_key", "name": "k", "values": {"description": "d"}}])
+    assert not _kinds(result) and not _codes(result)

@@ -232,7 +232,7 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                         f"Principal in account {account}", Risk.HIGH,
                         "Confirm the account is intended. If it is yours or a trusted partner, list it under "
                         "trust.own_accounts or trust.trusted_accounts in blastradius.yml.",
-                        scope=account, parties=(account,)))
+                        scope=f"{account}:{statement.detail}", parties=(account, *statement.others)))
             elif statement.audience is Audience.RESTRICTED:
                 limit = ", ".join(statement.parties)
                 findings.append(finding(
@@ -241,7 +241,8 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     f"Open principal limited by a condition: {limit}", Risk.MEDIUM,
                     "Confirm the condition is as narrow as intended. Trusted accounts and organizations can be "
                     "listed under trust in blastradius.yml.",
-                    scope=limit, parties=statement.parties))
+                    scope=",".join([*statement.parties, statement.detail]),
+                    parties=(*statement.parties, *statement.others)))
     return findings
 
 

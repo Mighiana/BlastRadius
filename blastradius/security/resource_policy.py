@@ -578,8 +578,11 @@ def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
             both = linked and ("policy" in found[0].attributes or covered[subject] > 1)
             entries.append((carrier, subject, linked, both))
         for carrier, subject, linked, both in entries:
+            aliased = _aliased(carrier)
+            known = frozenset(r.address for r in resources if r.type in ("aws_iam_role", "aws_iam_user")
+                              and _provider(r) == _provider(carrier)) if aliased else local
             document, reason = (None, "the policy is null or not known yet") if carrier.get("policy") is None \
-                else resolve_policy(carrier.get("policy"), config)
+                else resolve_policy(carrier.get("policy"), config, own_known=not aliased)
             if document is not None and not as_list(document.get("Statement")):
                 reason = "the policy has no statements"
             if reason:
@@ -587,8 +590,8 @@ def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
                 continue
             results.append(AccessPolicy(
                 service, carrier, subject, linked,
-                tuple(evaluate_audience(document, actions, (), local)),
-                tuple(evaluate_audience(document, None, (), local)),
+                tuple(evaluate_audience(document, actions, (), known)),
+                tuple(evaluate_audience(document, None, (), known)),
                 deny=has_deny(document), both=both))
     return results
 
