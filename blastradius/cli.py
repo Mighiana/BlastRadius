@@ -29,11 +29,12 @@ from blastradius.graph.diff_engine import GraphDiff
 from blastradius.parser.inputs import parse_input
 from blastradius.parser.limits import InputLimitError
 from blastradius.parser.coverage import safe_source
-from blastradius.parser.plan_parser import PlanParseError, parse_plan_pair
+from blastradius.parser.plan_parser import PlanParseError, load_plan, parse_plan, parse_plan_pair
 from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.report import build_report, build_pr_comment, coverage_lines, fix_summary
 from blastradius.actions_output import deliver_error, deliver_success, step_outputs
 from blastradius.github_context import GitHubContextError, PullRequestContext
+from blastradius.plan_gate import PlanMismatchError, check_same_code, combine, without_plan
 from blastradius.report_compare import finding_id, path_id
 from blastradius.sarif import build_sarif
 from blastradius.security.decision import Decision, DeploymentDecision, decide, ingress_payloads
@@ -68,7 +69,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--plan",
-        help="Terraform plan JSON (`terraform show -json plan.out`); supplies both sides",
+        help="Terraform plan JSON (`terraform show -json plan.out`); supplies both sides. "
+             "With --repo or --github-action it is checked together with the Terraform files",
     )
     parser.add_argument(
         "--format",
@@ -214,7 +216,7 @@ def _run_analysis(args, out):
     if args.github_action:
         args.github_output = args.github_output or os.environ.get("GITHUB_OUTPUT")
         args.github_summary = args.github_summary or os.environ.get("GITHUB_STEP_SUMMARY")
-        if args.base or args.head or args.before or args.after or args.plan:
+        if args.base or args.head or args.before or args.after:
             print("error: --github-action obtains base/head from the event; do not mix input modes", file=out)
             return EXIT_USAGE
         try:
@@ -240,14 +242,14 @@ def _run_analysis(args, out):
     if git_mode and (args.before or args.after):
         print("error: --repo cannot be combined with --before/--after", file=out)
         return EXIT_USAGE
-    if args.plan and (git_mode or args.before or args.after):
-        print("error: --plan cannot be combined with --before/--after or --repo", file=out)
+    if args.plan and (args.before or args.after):
+        print("error: --plan cannot be combined with --before/--after", file=out)
         return EXIT_USAGE
     if not git_mode and not args.plan and not (args.before and args.after):
         print("error: provide --before/--after, --repo/--base/--head, or --plan", file=out)
         return EXIT_USAGE
 
-    if args.plan:
+    if args.plan and not git_mode:
         try:
             before_config, after_config = parse_plan_pair(args.plan)
         except PlanParseError as error:
@@ -286,7 +288,11 @@ def _run_analysis(args, out):
                 prefix_sources(after_config, prefix)
             before = analyze(build_graph(before_config), str(before_dir))
             after = analyze(build_graph(after_config), str(after_dir))
-        except (OSError, TerraformSyntaxError, PlanParseError, InputLimitError, UnicodeError) as error:
+            saved = _read_plan(args, comparison, after_config) if git_mode and args.plan else None
+        except (PlanMismatchError, PlanParseError) as error:
+            print(f"error: {error}", file=out)
+            return EXIT_USAGE
+        except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:
             reason = str(error) if isinstance(error, TerraformSyntaxError) else type(error).__name__
             print(f"error: invalid analysis input ({reason})", file=out)
             return EXIT_USAGE
@@ -294,7 +300,20 @@ def _run_analysis(args, out):
         # In Git mode a changed file beside the Terraform files means no gap counts as untouched.
         inherit = not (git_mode and comparison.other_files_changed)
         return _report(args, before, after, before_dir, after_dir, out,
-                       patched_dir=Path(workdir) / "patched", inherit=inherit, prefix=prefix)
+                       patched_dir=Path(workdir) / "patched", inherit=inherit, prefix=prefix, saved=saved)
+
+
+def _read_plan(args, comparison, head_config):
+    """Both sides of the saved plan. None when a pull request has none, for example from a fork."""
+    if args.github_action and not Path(args.plan).exists():
+        args.diagnostics.append("no saved plan was available; only the Terraform files were checked")
+        return None
+    data = load_plan(args.plan)
+    check_same_code(data, head_config, has_json_files=gitsource.has_json_configuration(
+        comparison.repo, comparison.head_sha, comparison.terraform_dir))
+    source = safe_source(args.plan)
+    return [analyze(build_graph(parse_plan(data, phase, source)), f"{source} ({label})")
+            for phase, label in (("before", "prior state"), ("after", "planned"))]
 
 
 def _report(
@@ -308,6 +327,7 @@ def _report(
     patched_dir: Optional[Path] = None,
     inherit: bool = True,
     prefix: Optional[Path] = None,
+    saved: Optional[list] = None,
 ) -> int:
     diff = compare(before, after, inherit=inherit)
     try:
@@ -318,6 +338,13 @@ def _report(
         print(f"error: {error}", file=out)
         return EXIT_USAGE
     decision = decide(diff, policy)
+    combined = combine(diff, compare(*saved), policy) if saved else None
+    if combined:
+        diff, decision = combined.diff, combined.decision
+        if combined.uses_plan:
+            patched_dir = None  # A plan has no text to patch.
+    elif before_dir and args.plan:
+        decision = without_plan(decision)
     fix = None
     if (patched_dir and after_dir and after_dir.is_dir()
             and (decision.decision is not Decision.SAFE or disabled_safeguards(before, after))):
@@ -344,6 +371,9 @@ def _report(
     exit_code = (0 if decision.decision.value == "SAFE TO MERGE" else 1) if args.fail_on_review else decision.exit_code
     payload = json_payload(diff, decision)
     payload["fix"] = fix
+    if combined:
+        payload["checked"] = {"terraform_files": combined.by_files.value, "saved_plan": combined.by_plan.value,
+                              "reported": "saved_plan" if combined.uses_plan else "terraform_files"}
     payload.update(step_outputs(diff, decision, exit_code))
     payload["diagnostics"] = args.diagnostics
     payload["unsupported_resource_types"] = sorted(set(diff.before.graph.graph.get("unsupported", [])) | set(diff.after.graph.graph.get("unsupported", [])))

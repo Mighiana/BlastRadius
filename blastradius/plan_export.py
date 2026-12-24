@@ -1,0 +1,176 @@
+"""Reduce a Terraform plan to what the analysis reads, so it can be passed between CI jobs.
+
+    terraform show -json tfplan | python -I -m blastradius.plan_export --output plan.json
+
+`terraform show -json` prints passwords, user data and provider settings in plain text.
+The reduced plan holds resource addresses, planned actions, references and an allowlist of
+settings (networks, policies, links, names and tags). Everything else is left out. A listed
+setting that Terraform marks as sensitive is left out too, and the result then needs review.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any, Mapping, Optional, Sequence
+
+from blastradius.parser.coverage import INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
+from blastradius.parser.limits import MAX_INPUT_BYTES
+from blastradius.parser.plan_parser import HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan
+from blastradius.parser.values import DuplicateKeyError, unique_object
+
+MAX_FULL_PLAN_BYTES = 64 * 1024 * 1024
+
+# Settings that some check reads, for every resource type the engine knows.
+KEPT_ATTRIBUTES = frozenset(
+    {name for table in (SECURITY_ATTRIBUTES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES)
+     for names in table.values() for name in names}
+    | {"id", "arn", "name", "bucket", "tags",
+       "security_group_id", "source_security_group_id", "referenced_security_group_id",
+       "prefix_list_id", "prefix_list_ids", "self",
+       "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type"}
+)
+_COPIED = ("format_version", "terraform_version", "complete", "errored", "applyable")
+_IDENTITY = ("address", "previous_address", "mode", "type", "name", "index")
+
+
+def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
+    """The parts of a plan that the analysis reads. Never copies an unknown field."""
+    check_plan(data)
+    hidden: set[str] = set()
+    plan: dict[str, Any] = {name: data[name] for name in _COPIED if isinstance(data.get(name), (str, bool))}
+    if "planned_values" in data:
+        plan["planned_values"] = _values(data["planned_values"], hidden)
+    if "prior_state" in data:
+        plan["prior_state"] = {"values": _values((data["prior_state"] or {}).get("values"), hidden)}
+    if "resource_changes" in data:
+        plan["resource_changes"] = [_change(c, hidden) for c in data["resource_changes"] or []]
+    if "proposed_unknown" in data:
+        plan["proposed_unknown"] = _values(data["proposed_unknown"], hidden)
+    root = (data.get("configuration") or {}).get("root_module")
+    if root:
+        plan["configuration"] = {"root_module": _configured_module(root)}
+    earlier = data.get(HIDDEN_VALUES)
+    hidden.update(a for a in (earlier if isinstance(earlier, list) else []) if isinstance(a, str))
+    if hidden:
+        plan[HIDDEN_VALUES] = sorted(hidden)
+    return plan
+
+
+def _identity(entry: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: entry[name] for name in _IDENTITY if isinstance(entry.get(name), (str, int))}
+
+
+def _marked(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(map(_marked, value.values()))
+    if isinstance(value, list):
+        return any(map(_marked, value))
+    return value is True
+
+
+def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidden: set[str]) -> object:
+    if not isinstance(values, dict):
+        return None
+    if entry.get("mode") == "data" or entry.get("type") not in KNOWN_TYPES:
+        return {}
+    if entry.get("type") in INERT_TYPES:
+        return {"policy": None} if "policy" in values else {}  # Only its presence is read.
+    kept = {}
+    for name in KEPT_ATTRIBUTES & values.keys():
+        if sensitive is True or isinstance(sensitive, dict) and _marked(sensitive.get(name)):
+            hidden.add(str(entry.get("address")))
+        else:
+            kept[name] = values[name]
+    return dict(sorted(kept.items()))
+
+
+def _values(values: object, hidden: set[str]) -> dict[str, Any]:
+    root = values.get("root_module") if isinstance(values, dict) else None
+    return {"root_module": _module(root, hidden)} if root else {}
+
+
+def _module(module: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
+    kept: dict[str, Any] = {"resources": [
+        {**_identity(r), "values": _settings(r, r.get("values"), r.get("sensitive_values"), hidden)}
+        for r in module.get("resources") or []]}
+    children = [_module(child, hidden) for child in module.get("child_modules") or []]
+    return {**kept, "child_modules": children} if children else kept
+
+
+def _change(entry: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
+    change = entry.get("change") or {}
+    kept: dict[str, Any] = {"actions": [a for a in change.get("actions") or [] if isinstance(a, str)]}
+    for side in ("before", "after"):
+        if side in change:
+            kept[side] = _settings(entry, change[side], change.get(f"{side}_sensitive"), hidden)
+    unknown = change.get("after_unknown")
+    if unknown is True:
+        kept["after_unknown"] = True
+    elif isinstance(unknown, dict):
+        kept["after_unknown"] = {name: True for name in sorted(KEPT_ATTRIBUTES & unknown.keys())
+                                 if _marked(unknown[name])}
+    return {**_identity(entry), "change": kept}
+
+
+def _configured_module(module: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "resources": [
+            {**_identity(r), "expressions": {
+                name: _references(expression) for name, expression in sorted((r.get("expressions") or {}).items())
+                if name in KEPT_ATTRIBUTES}}
+            for r in module.get("resources") or []],
+        "module_calls": {
+            name: {"expressions": {key: _references(e) for key, e in (call.get("expressions") or {}).items()},
+                   "module": _configured_module(call.get("module") or {})}
+            for name, call in (module.get("module_calls") or {}).items()},
+        "outputs": {
+            name: {"expression": _references(output.get("expression"))}
+            for name, output in (module.get("outputs") or {}).items() if isinstance(output, dict)},
+    }
+
+
+def _references(expression: object) -> Any:
+    """The expression without literal values: only what it refers to."""
+    if isinstance(expression, dict):
+        kept: dict[str, Any] = {}
+        for name, value in expression.items():
+            if name == "references":
+                kept[name] = [r for r in value if isinstance(r, str)] if isinstance(value, list) else []
+            elif name != "constant_value" and isinstance(value, (dict, list)):
+                kept[name] = _references(value)
+        return kept
+    if isinstance(expression, list):
+        return [_references(item) for item in expression if isinstance(item, (dict, list))]
+    return {}
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m blastradius.plan_export", description=(
+        "Reduce the plan JSON on standard input to what the analysis reads."))
+    parser.add_argument("--output", type=Path, required=True, help="File to write the reduced plan to")
+    args = parser.parse_args(argv)
+    try:
+        raw = sys.stdin.buffer.read(MAX_FULL_PLAN_BYTES + 1)
+        if len(raw) > MAX_FULL_PLAN_BYTES:
+            raise PlanParseError(f"Plan exceeds {MAX_FULL_PLAN_BYTES} bytes")
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+        text = json.dumps(reduce_plan(data), separators=(",", ":"))
+        if len(text.encode()) > MAX_INPUT_BYTES:
+            raise PlanParseError(f"The reduced plan still exceeds {MAX_INPUT_BYTES} bytes")
+        args.output.write_text(text, encoding="utf-8")
+    except PlanParseError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    except (ValueError, RecursionError, DuplicateKeyError, OSError, AttributeError, TypeError) as error:
+        # No detail: the message of a JSON error can quote the plan.
+        print(f"error: the plan could not be reduced ({type(error).__name__})", file=sys.stderr)
+        return 2
+    print(f"Reduced plan: {len(raw)} to {len(text.encode())} bytes")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main())

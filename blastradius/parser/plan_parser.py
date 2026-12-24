@@ -72,6 +72,13 @@ _REFERENCE_ATTRS: Dict[Tuple[str, str], Tuple[Tuple[str, ...], str]] = {
 _IDENTITY_ATTRS = ("id", "arn", "name", "bucket")
 
 
+# Resource types whose settings the engine reads.
+KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYPES
+
+# Addresses with settings that `plan_export` left out because Terraform marks them as sensitive.
+HIDDEN_VALUES = "blastradius_hidden_values"
+
+
 class PlanParseError(ValueError):
     """The supplied file is not usable Terraform plan JSON."""
 
@@ -90,14 +97,21 @@ def load_plan(path: PathLike) -> Dict[str, Any]:
         raise PlanParseError("Plan file is not valid JSON") from error
     except InputLimitError as error:
         raise PlanParseError(str(error)) from error
+    check_plan(data, Path(path).name)
+    return data
+
+
+def check_plan(data: object, name: str = "The input") -> None:
+    """Raise unless `data` is the JSON of a plan that Terraform finished."""
     if not isinstance(data, dict):
-        raise PlanParseError(f"Plan file is not a JSON object: {Path(path).name}")
+        raise PlanParseError(f"Plan file is not a JSON object: {name}")
     if "planned_values" not in data and "resource_changes" not in data:
         raise PlanParseError(
-            f"{Path(path).name} does not look like `terraform show -json` output "
+            f"{name} does not look like `terraform show -json` output "
             "(no planned_values or resource_changes)"
         )
-    return data
+    if data.get("errored") is True:
+        raise PlanParseError(f"{name} is a plan that ended with an error, so it is not complete")
 
 
 def _validate_shape(data: dict) -> None:
@@ -452,6 +466,16 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         diagnostics.append(Diagnostic("PARTIAL_PLAN_SNAPSHOT",
             "Full phase snapshot is absent; resource_changes alone may omit unchanged relationships.",
             source_file=source))
+
+    if phase == "after" and data.get("complete") is False:
+        diagnostics.append(Diagnostic(
+            "PARTIAL_PLAN_SNAPSHOT", "Terraform reports that this plan does not cover the whole change, "
+            "for example because of -target.", source_file=source))
+    hidden = data.get(HIDDEN_VALUES) if phase == "after" else None
+    diagnostics += [Diagnostic(
+        "SENSITIVE_PLAN_VALUE", "A setting that Terraform marks as sensitive was left out of the plan.",
+        resource=address, source_file=source)
+        for address in (hidden if isinstance(hidden, list) else []) if isinstance(address, str)]
 
     entries = _values_resources(data, phase)
     prior = _after_moves(data, _values_resources(data, "before"))

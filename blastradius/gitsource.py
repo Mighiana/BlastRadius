@@ -164,6 +164,12 @@ def _materialize_variable_files(repo: Path, ref: str, directory: str, target: Pa
         file.write_bytes(_run(repo, ["show", f"{ref}:{path}"], binary=True))
 
 
+def has_json_configuration(repo: Path, ref: str, directory: str) -> bool:
+    """Whether `directory` holds `.tf.json` files at `ref`. They are not extracted or analyzed."""
+    args = ["ls-tree", "--name-only", "-z", ref] + ([] if directory == "." else ["--", f"{directory}/"])
+    return any(path.endswith(".tf.json") for path in _run(repo, args).split("\0"))
+
+
 def other_files(repo: Path, ref: str, directory: str) -> str:
     """A digest of everything under `directory` at `ref` except its own `.tf` files."""
     args = ["ls-tree", "-rz", ref] + ([] if directory == "." else ["--", directory])

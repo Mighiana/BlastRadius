@@ -1,0 +1,86 @@
+"""Combine the check of the Terraform files with the check of a saved plan.
+
+The files come from Git at the exact commits of the pull request. The plan is made by
+running the candidate's own code, so it is weaker evidence. It may answer what the files
+leave open (modules, variables, `count`), but it never removes a finding:
+
+* files say BLOCK: BLOCK, whatever the plan says
+* plan says BLOCK: BLOCK
+* files need review for a reason other than coverage: REVIEW stays
+* otherwise the plan decides
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import Any, Mapping, Optional
+
+from blastradius.graph.diff_engine import GraphDiff
+from blastradius.parser.models import ParsedConfig
+from blastradius.policy import Policy
+from blastradius.security.decision import Decision, DeploymentDecision, decide
+
+
+class PlanMismatchError(ValueError):
+    """The plan was not made from the Terraform files of this change."""
+
+
+@dataclass(frozen=True)
+class Combined:
+    diff: GraphDiff
+    decision: DeploymentDecision
+    uses_plan: bool
+    by_files: Decision
+    by_plan: Decision
+
+
+def check_same_code(plan: Mapping[str, Any], config: ParsedConfig, *, has_json_files: bool = False) -> None:
+    """Raise unless the plan configures the resources and modules that the files declare."""
+    root = (plan.get("configuration") or {}).get("root_module") or {}
+    planned = {str(r.get("address")) for r in root.get("resources") or [] if r.get("mode", "managed") == "managed"}
+    planned |= {f"module.{name}" for name in root.get("module_calls") or {}}
+    declared = set(config.inventory or {})
+    missing, extra = declared - planned, set() if has_json_files else planned - declared
+    if missing or extra:
+        listed = sorted(missing or extra)
+        raise PlanMismatchError(
+            "The plan does not belong to this change: "
+            + ("it lacks " if missing else "the Terraform files do not declare ")
+            + ", ".join(listed[:3]) + (f" and {len(listed) - 3} more" if len(listed) > 3 else "")
+            + ". Make the plan from the head commit of the pull request and the same directory.")
+
+
+def combine(source: GraphDiff, plan: GraphDiff, policy: Optional[Policy] = None) -> Combined:
+    by_source, by_plan = decide(source, policy), decide(plan, policy)
+
+    def result(diff: GraphDiff, decision: DeploymentDecision, note: str) -> Combined:
+        return Combined(diff, _noted(decision, note), diff is plan, by_source.decision, by_plan.decision)
+
+    if by_source.decision is Decision.BLOCK:
+        note = ("The saved plan needs a block too." if by_plan.decision is Decision.BLOCK
+                else f"The saved plan alone would give {by_plan.decision.value}. A plan never removes a block.")
+        return result(source, by_source, "Decided from the Terraform files. " + note)
+    if by_plan.decision is not Decision.SAFE:
+        return result(plan, by_plan, "Decided from the saved plan.")
+    if by_source.decision is Decision.REVIEW and decide(_without_gaps(source), policy).decision is not Decision.SAFE:
+        return result(source, by_source, "Decided from the Terraform files. "
+                                         "The saved plan has no finding, but it never removes one.")
+    note = ("Decided from the saved plan, which answers what the Terraform files leave open."
+            if by_source.decision is Decision.REVIEW else "The Terraform files and the saved plan agree.")
+    return result(plan, by_plan, note)
+
+
+def _noted(decision: DeploymentDecision, note: str) -> DeploymentDecision:
+    return replace(decision, policy_notes=[note, *decision.policy_notes])
+
+
+def _without_gaps(diff: GraphDiff) -> GraphDiff:
+    """The same findings, as if everything had been readable."""
+    before, after = (
+        replace(result, diagnostics=[replace(d, blocks_analysis=False) for d in result.diagnostics])
+        for result in (diff.before, diff.after))
+    return replace(diff, before=before, after=after)
+
+
+def without_plan(decision: DeploymentDecision) -> DeploymentDecision:
+    return _noted(decision, "No saved plan was available, so this result comes from the Terraform files alone.")
