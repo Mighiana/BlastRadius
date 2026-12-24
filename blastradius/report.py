@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
+from blastradius.security.remediation import guidance
 from blastradius.security.decision import Decision, DeploymentDecision, decide, named_findings
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, read_bounded, InputLimitError
 from blastradius.parser.variable_files import variable_file_paths
@@ -117,7 +118,7 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
         return "No action required."
     findings = named_findings(diff)
     if findings and not diff.new_critical_paths:
-        return " ".join(dict.fromkeys(f.fix for f in findings[:3]))
+        return " ".join(dict.fromkeys(guidance(f) for f in findings[:3]))
     if not (diff.complete or diff.change_complete):
         return "Resolve coverage diagnostics and re-analyze; missing paths do not establish safety."
 
@@ -127,7 +128,7 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
             if (edge.source, edge.target) not in changed:
                 continue
             if edge.relationship.value == "PUBLIC_TRUST":
-                return "Restrict who can assume the role before merging."
+                return "Check trusted principals and conditions that allow them to assume the role before merging."
             if edge.relationship.value == "PUBLIC_ACCESS":
                 return "Remove public bucket access before merging."
             if edge.relationship.value == "INGRESS_ALLOWS":

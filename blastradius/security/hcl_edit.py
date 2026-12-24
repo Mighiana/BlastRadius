@@ -3,7 +3,7 @@
 Both remediation (narrow a CIDR) and what-if simulation (widen a CIDR) need to
 rewrite the same construct, so the block-aware logic lives here once.
 
-These edits are deliberately conservative:
+Inline ingress edits are deliberately conservative:
   * only `ingress` blocks are touched - public `egress` is normal
   * only blocks that reach an administrative port (22/3389) are touched, so a
     legitimately public listener on 443 is never "fixed" into an outage
@@ -17,9 +17,17 @@ non-greedy block match is sufficient and much safer than a blind replace.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
+from pathlib import Path
 from ipaddress import ip_network
-from typing import Tuple
+from typing import Iterator, Tuple
 
+import hcl2
+from lark import Tree
+
+from blastradius.parser.coverage import DATABASE_TYPES, SECURITY_ATTRIBUTES
+from blastradius.parser.limits import read_bounded
+from blastradius.parser.models import ParsedConfig
 from blastradius.parser.values import broad_public_ranges
 from blastradius.security.rules import ADMIN_PORTS
 
@@ -137,3 +145,208 @@ def make_bucket_acls_private(source: str) -> Tuple[str, int]:
         return f'{match.group("prefix")}"private"'
 
     return _ACL_RE.sub(rewrite, source), replacements
+
+
+ACCESS_BLOCK = "aws_s3_bucket_public_access_block"
+ACCESS_FLAGS = SECURITY_ATTRIBUTES[ACCESS_BLOCK][1:]
+_SETTINGS = {
+    **{kind: ("publicly_accessible",) for kind in DATABASE_TYPES},
+    ACCESS_BLOCK: ACCESS_FLAGS,
+    "aws_lambda_function_url": ("authorization_type",),
+    "aws_security_group_rule": ("cidr_blocks", "ipv6_cidr_blocks"),
+    "aws_vpc_security_group_ingress_rule": ("cidr_ipv4", "cidr_ipv6"),
+}
+
+
+_NARROWED = ("aws_security_group", "aws_s3_bucket", "aws_s3_bucket_acl")
+
+
+@dataclass(frozen=True)
+class Value:
+    start: int
+    end: int
+    text: str
+
+
+def _resources(source: str, config: ParsedConfig) -> Iterator[tuple[str, str, Tree]]:
+    """Restrict edits to unique resource bodies, excluding lookalikes in comments and strings."""
+    tree = hcl2.parses_to_tree(source)
+    for block in tree.children[0].children:
+        if not isinstance(block, Tree) or block.data != "block":
+            continue
+        text = source[block.meta.start_pos:block.meta.end_pos]
+        header = re.match(r'resource\s+"(\w+)"\s+"([\w-]+)"\s*\{', text)
+        if not header:
+            continue
+        kind, name = header.groups()
+        address = f"{kind}.{name}"
+        info = (config.blocks or {}).get(address)
+        if not info or info.duplicate:
+            continue
+        # Narrowing a literal inside one ingress block or ACL is right for every instance.
+        if kind not in _NARROWED and (
+                "<<" in text or any(k in info.body for k in ("count", "for_each", "dynamic"))):
+            continue
+        yield address, kind, block.children[-2]
+
+
+def _values(source: str, body: Tree) -> dict[str, Value]:
+    """Use the original expression spans, never the evaluated variable defaults."""
+    if next(body.find_data("block"), None) is not None:
+        return {}
+    attrs = {}
+    for attr in body.find_data("attribute"):
+        if len(attr.children) != 3:
+            return {}
+        key, _, expr = attr.children
+        name = source[key.meta.start_pos:key.meta.end_pos]
+        if name in attrs:
+            return {}
+        start, end = expr.meta.start_pos, expr.meta.end_pos
+        attrs[name] = Value(start, end, source[start:end])
+    return attrs
+
+
+def _ingress_blocks(source: str, body: Tree) -> Iterator[tuple[int, int, str]]:
+    for block in body.children:
+        if isinstance(block, Tree) and block.data == "block":
+            start, end = block.meta.start_pos, block.meta.end_pos
+            if _INGRESS_BLOCK_RE.fullmatch(source[start:end]):
+                yield start, end, source[start:end]
+
+
+def _without_sources(block: str) -> str:
+    """An ingress block without its address lists and spacing, to find the same rule in the baseline."""
+    return re.sub(r"\s+", "", _SOURCE_LIST_RE.sub("", block))
+
+
+def baseline_ingress(directory: Path, config: ParsedConfig) -> dict[str, list[str]]:
+    """The literal inline ingress blocks of each security group before the change."""
+    blocks: dict[str, list[str]] = {}
+    for path in directory.glob("*.tf"):
+        source = read_bounded(path)
+        for address, kind, body in _resources(source, config):
+            if kind == "aws_security_group":
+                blocks[address] = [text for _, _, text in _ingress_blocks(source, body)]
+    return blocks
+
+
+def _earlier_ingress(block: str, earlier: list[str]) -> str | None:
+    """The customer's own version of an opened rule, when exactly one matches and it was not public."""
+    if not _reaches_admin_port(block) or not _is_public(block):
+        return None
+    same = [text for text in earlier if _without_sources(text) == _without_sources(block)]
+    if len(same) != 1 or _is_public(same[0]):
+        return None
+    lists = list(_SOURCE_LIST_RE.finditer(same[0]))
+    if not lists or not all(_ranges(found["name"], f"[{found['items']}]") for found in lists):
+        return None
+    return same[0]
+
+
+def baseline_values(directory: Path, config: ParsedConfig) -> dict[str, dict[str, Value]]:
+    values = {}
+    for path in directory.glob("*.tf"):
+        source = read_bounded(path)
+        for address, kind, body in _resources(source, config):
+            if kind in _SETTINGS:
+                values[address] = _values(source, body)
+    return values
+
+
+def _ranges(name: str, text: str) -> list[str]:
+    if name.endswith("_blocks"):
+        if not (text.startswith("[") and text.endswith("]")):
+            return []
+        items = text[1:-1].strip().removesuffix(",").split(",")
+    else:
+        items = [text]
+    version = 6 if "ipv6" in name else 4
+    ranges = []
+    for item in items:
+        match = _CIDR_VALUE_RE.fullmatch(item.strip())
+        if not match:
+            return []
+        try:
+            if ip_network(match[1]).version != version:
+                return []
+        except ValueError:
+            return []
+        ranges.append(match[1])
+    return ranges
+
+
+def _restore(name: str, current: str, old: str, attrs: dict[str, Value]) -> str | None:
+    if name in ACCESS_FLAGS:
+        return old if (old, current) == ("true", "false") else None
+    if name == "publicly_accessible":
+        return old if (old, current) == ("false", "true") else None
+    if name == "authorization_type":
+        return old if (old, current) == ('"AWS_IAM"', '"NONE"') else None
+
+    ranges = _ranges(name, current)
+    if not broad_public_ranges(ranges):
+        return None
+    prior = _ranges(name, old)
+    if prior and not broad_public_ranges(prior):
+        if len(prior) == len(ranges):
+            replacements = iter(prior)
+            return _CIDR_VALUE_RE.sub(lambda _: f'"{next(replacements)}"', current)
+        return old
+    # Without a safe earlier list, delete only one broad literal and its separator.
+    public = [item for item in ranges if broad_public_ranges([item])]
+    if len(public) != 1 or not name.endswith("_blocks"):
+        return None
+    ranges.remove(public[0])
+    if not ranges:
+        other = "cidr_blocks" if name == "ipv6_cidr_blocks" else "ipv6_cidr_blocks"
+        ranges = _ranges(other, attrs[other].text) if other in attrs else []
+    if not ranges or broad_public_ranges(ranges):
+        return None
+    left, _, right = current.partition(f'"{public[0]}"')
+    if "," in right:
+        return left + right.replace(",", "", 1)
+    prefix, _, space = left.rpartition(",")
+    return prefix + space + right
+
+
+def restore_settings(source: str, config: ParsedConfig, baseline: dict[str, dict[str, Value]],
+                     targets: dict[str, set[str]], ingress: dict[str, list[str]] | None = None) -> str:
+    edits = []
+    for address, kind, body in _resources(source, config):
+        if kind == "aws_security_group":
+            for start, end, text in _ingress_blocks(source, body):
+                fixed = _earlier_ingress(text, (ingress or {}).get(address, []))
+                if fixed is None:
+                    fixed, _ = restrict_admin_ingress(text)
+                if fixed != text:
+                    edits.append((start, end, fixed))
+            continue
+        if kind in ("aws_s3_bucket", "aws_s3_bucket_acl"):
+            acl = _values(source, body).get("acl")
+            if acl and re.fullmatch(r'"public-[a-z-]+"', acl.text):
+                edits.append((acl.start, acl.end, '"private"'))
+            continue
+        if kind not in _SETTINGS or (kind != ACCESS_BLOCK and address not in targets):
+            continue
+        attrs = _values(source, body)
+        if not attrs:
+            continue
+        if kind == "aws_security_group_rule" and (
+            "type" not in attrs or attrs["type"].text != '"ingress"'
+        ):
+            continue
+        for name in _SETTINGS[kind]:
+            if name not in attrs or (kind != ACCESS_BLOCK and name not in targets[address]):
+                continue
+            value = attrs[name]
+            old = baseline.get(address, {}).get(name)
+            replacement = _restore(name, value.text, old.text if old else "", attrs)
+            if replacement:
+                edits.append((value.start, value.end, replacement))
+    parts: list[str] = []
+    cursor = 0
+    for start, end, replacement in sorted(edits):
+        parts.extend((source[cursor:start], replacement))
+        cursor = end
+    return "".join([*parts, source[cursor:]])

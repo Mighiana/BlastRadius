@@ -155,6 +155,15 @@
     "critical_paths_before": 1,
     "critical_paths_after": 0,
     "summary": "BlastRadius applied this patch to a copy and checked it again: SAFE TO MERGE.",
+    "removed_findings": [
+      {
+        "kind": "public_admin_port",
+        "resource": "aws_security_group.web"
+      }
+    ],
+    "remaining_findings": [],
+    "introduced_findings": [],
+    "coverage_regressed": false,
     "diff": "--- a/main.tf\n+++ b/main.tf\n@@ -9,7 +9,7 @@\n     from_port   = 22\n     to_port     = 22\n     protocol    = \"tcp\"\n-    cidr_blocks = [\"0.0.0.0/0\"]\n+    cidr_blocks = [\"10.0.0.0/24\"]\n   }\n \n   ingress {\n"
   },
   "security_score_before": 100,
