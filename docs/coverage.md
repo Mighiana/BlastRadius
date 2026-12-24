@@ -135,6 +135,216 @@ recognized, the result is at least REVIEW. If the same change also makes that bu
 reachable from the internet, it is still judged as sensitive and blocked. A bucket
 that is renamed in the same change is treated as a new bucket.
 
+### Empty input and removed resources
+
+Each side is counted separately: managed resources of every type (including
+unsupported ones) and module calls. Variables, locals, outputs, providers, data
+sources and comments do not count.
+
+| Before | After | Result |
+|---|---|---|
+| none | none | `NOTHING_TO_ANALYZE` blocking diagnostic, REVIEW, `complete = false` |
+| none | some | Normal analysis; `EMPTY_BASELINE` non-blocking note |
+| some | none | `all_resources_removed` finding (HIGH), REVIEW |
+
+Removed attack paths are still listed when everything is removed, but the result
+is never called an improvement, and the reports say that a score of 100 for an
+empty configuration says nothing about safety. Git mode still exits 2 when no
+`.tf` file exists at either ref, and a `.tf.json` file still adds
+`UNSUPPORTED_HCL_JSON`.
+
+`protected_resource_removed` (HIGH, REVIEW) is reported when a bucket marked
+sensitive, a database (`aws_db_instance`, `aws_rds_cluster_instance`,
+`aws_redshift_cluster`) or an `aws_kms_key` is in the baseline and not in the
+change. The only exemption is a literal `moved` block in the change whose `from`
+is the old address and whose `to` is a resource of the same type that is new in
+the change (it must not exist in the baseline) and is the target of that one
+`moved` block only. A bucket renamed this way keeps its identity for the
+sensitive-tag check, so dropping the tag during a rename is still reported.
+Nothing is reported as removed when the change contains a `.tf.json` file,
+because its resources are not read; that input already needs review. In plan
+mode only resource instances count (a destroy plan keeps its module
+declarations, so a declaration is not a resource), and buckets in modules are
+checked for the sensitive tag. A `removed` block, including one with `destroy = false`, gives no
+exemption. `moved` blocks are read from HCL only; in plan mode a renamed
+protected resource is reported and needs review.
+
+CLI JSON and the server result add `nothing_to_analyze` (boolean) and
+`new_findings` (`kind`, `severity`, `resource`, `title`).
+
+### IAM role trust
+
+`assume_role_policy` of every `aws_iam_role` (root, module and indexed) is read
+by one shared evaluator, `blastradius.security.resource_policy.evaluate_audience`.
+It gives one audience per Allow statement:
+
+| Audience | Meaning | Result |
+| --- | --- | --- |
+| public | `"*"`, `{AWS = "*"}`, or a GitHub Actions provider with no `:sub` condition that names an owner | `public_role_trust`, critical, BLOCK, and an `INTERNET → role` link (`PUBLIC_TRUST`) for root roles |
+| external | an account ID, or a root, role or user ARN in an account not known to be yours | `external_role_trust`, high, REVIEW |
+| restricted | open principal narrowed by a recognized condition; GitHub `:sub` naming an owner | `restricted_role_trust`, medium, REVIEW |
+| unknown | anything else | `TRUST_POLICY_UNRESOLVED`, REVIEW |
+| own | AWS services, a role or user in the same input, your own account | nothing |
+
+An account is yours only if it is in `trust.own_accounts` of the policy file, or
+comes from `data.aws_caller_identity.<name>.account_id` where that data block has
+no `provider` argument. A literal account ID is never assumed to be yours, also
+not in plan mode: a role that names your own account root needs review until the
+account is listed.
+
+Recognized narrowing conditions are `StringEquals`, `StringLike`, `ArnEquals`
+and `ArnLike` on `aws:PrincipalOrgID`, `aws:PrincipalAccount`,
+`aws:PrincipalArn`, `aws:SourceAccount`, `aws:SourceArn`, `aws:SourceOwner` and `kms:CallerAccount`
+with literal values. A `*` value or a wildcard account cancels the narrowing.
+Everything else gives unknown: `...IfExists`, negated operators, `Null`,
+`ForAllValues`/`ForAnyValue`, `aws:SourceIp`, MFA keys, `kms:ViaService`,
+and `sts:ExternalId` on its own. `NotPrincipal`, `NotAction`,
+partial wildcards in a principal, SAML and other OIDC providers are unknown too.
+Deny statements do not lower an Allow; `IAM_DENY_NOT_EVALUATED` is reported.
+
+Source forms: heredoc JSON, literal JSON, `jsonencode`, and
+`data.aws_iam_policy_document` with `statement`, `principals`, `condition`,
+`effect` and `actions`. `source_policy_documents`,
+`override_policy_documents`, `dynamic` blocks, `minified_json`, variables,
+locals, module outputs and functions give `TRUST_POLICY_UNRESOLVED`. A variable
+default is used only when the whole attribute is the variable. In a plan, a
+trust policy that is unknown until apply is unresolved. A role with no
+`assume_role_policy` attribute at all gets no note.
+
+An unreadable trust policy does not block a change that leaves it alone: when
+the expression and every local, policy document and resource it refers to are
+identical on both sides and the change adds no node, link or finding, the note
+stays visible but does not require review. This is never assumed when the
+expression, or anything it refers to, uses a variable (a `.tfvars` file or
+`-var` can set it), a function other than `jsonencode` (`file`,
+`templatefile`), any other data source such as `local_file`, or a module
+output, and never for plans. Those always need review. The same holds when a
+`${...}` contains anything other than a plain `local.name`, resource or policy
+document reference: `local["p"]`, `(local).p` and similar spellings are valid
+Terraform that is not followed, so they are never treated as unchanged.
+
+A value is used only when it looks like what it should be. An action must be `*`
+or `service:Name`, a service principal must end in `.amazonaws.com`, and a
+condition operator and key must be plain names. `toset([...])`, `concat(...)`,
+`format(...)`, `lower(...)` and any other computed action, effect, principal or
+condition value in a policy document gives unknown, never "no relevant action".
+
+A public trust finding is identified by its principals and condition values too,
+so removing a condition from a trust that already counted as public is new.
+
+Not covered: removing `aws:SourceArn` or `aws:SourceAccount` from a **service**
+principal's trust is not reported, because a service principal counts as your own.
+
+Each finding is identified by the role and by the exact principals and
+condition values of its statement, so a wider grant to a party that was already
+trusted (a role to its whole account, one repository to the owner) is a new
+finding. A trusted account or organization accepts a finding only when every
+principal in that statement that is not your own is trusted. A role with a
+`provider` alias has no known own account.
+
+### KMS key and SNS topic policies
+
+`aws_kms_key`, `aws_sns_topic`, `aws_kms_key_policy` and `aws_sns_topic_policy`
+are no longer inert. Their `policy` is read with the same evaluator as role
+trust (same audiences, conditions, source forms and own-account rules). They
+give findings only; there are no key or topic nodes in the graph.
+
+| Policy lets in | KMS key | SNS topic |
+|---|---|---|
+| anyone, for a relevant action | `public_kms_policy`, critical, BLOCK | `public_sns_policy`, high, REVIEW |
+| anyone, only for other actions (for example `kms:DescribeKey`) | `open_kms_policy`, medium, REVIEW | `open_sns_policy`, medium, REVIEW |
+| another account, for any action | `external_kms_policy`, high, REVIEW | `external_sns_policy`, high, REVIEW |
+| anyone who meets a recognized condition, for any action | `restricted_kms_policy`, medium, REVIEW | `restricted_sns_policy`, medium, REVIEW |
+| cannot be decided | `RESOURCE_POLICY_UNRESOLVED`, REVIEW | same |
+| your own account or an AWS service | nothing | nothing |
+
+The action list below only decides between BLOCK and REVIEW when the policy
+lets in anyone. Another account or a conditioned audience needs review for
+every action, including ones AWS adds later (`kms:Sign`, `kms:Encrypt`,
+`sns:RemovePermission`).
+
+Relevant KMS actions: `Decrypt`, `ReEncrypt*`, `GenerateDataKey*`,
+`CreateGrant`, `PutKeyPolicy`, `ScheduleKeyDeletion`, `DisableKey`, `kms:*`.
+Relevant SNS actions: `Subscribe`, `Publish`, `AddPermission`,
+`SetTopicAttributes`, `DeleteTopic`, `sns:*`. `Resource = "*"` in a key policy
+means that key and is not administrator access.
+
+A key or topic with no `policy` attribute is quiet, because AWS applies its
+default policy. A `policy` that is present but null, unknown until apply or
+unreadable needs review. A separate policy resource is linked by `key_id` or
+`arn`; when the key or topic is not in the input or more than one matches, a
+public policy is still reported and anything else gives
+`UNRESOLVED_RELATIONSHIP`. When a key or topic has both an inline and a
+separate policy, or two separate ones, each is evaluated and `AMBIGUOUS_CONTROL`
+requires review. External and restricted findings follow the `trust` lists of
+the policy file, like role trust. Unlike role trust, an unreadable key or topic
+policy needs review on every change, also one that leaves it alone.
+
+`aws_kms_grant`, `aws_kms_replica_key`, `aws_kms_external_key` and
+`aws_sns_topic_data_protection_policy` are not evaluated and require review. A
+`policy` attribute on any inert type gives `UNSUPPORTED_CONTROL` and requires
+review.
+
+### Unchanged parts outside coverage (inherited)
+
+In HCL input (two folders or two Git revisions), a coverage gap that exists on both
+sides and that the change did not touch is marked `inherited`. When every blocking
+gap is inherited, a change with no finding gives
+
+> SAFE for this change. Some existing, unchanged parts were not analyzed.
+
+and the inherited gaps are listed. `analysis_complete` stays `false`;
+`change_analysis_complete` is `true`. Plan JSON input never inherits a gap.
+
+This applies only when the whole change is neutral:
+
+| Rule | Detail |
+|---|---|
+| Something changed | two identical inputs keep REVIEW for every gap |
+| No address is defined twice and there is no override file | `override.tf`, `*_override.tf` |
+| No block is added, removed or renamed | resources, data sources, modules, locals, variables, providers, outputs, `moved`, `terraform` |
+| Only resources change, and only in `tags` / `tags_all` or `description` | `description` only on `aws_iam_role`, `aws_kms_key`, `aws_lambda_function`; a security group description forces replacement and is not neutral |
+| New and old values are literals | a reference or function call in a changed value gives REVIEW |
+| Changed tag keys have no meaning to the tool or to AWS services | not the sensitive markers (`Sensitive`, `Sensitivity`, `DataClass…`); only letters, digits, space, `_`, `-` (so not `aws:…` or `kubernetes.io/…`) |
+| Nothing else in the input reads tags | any mention of tags outside a resource's own `tags`/`tags_all` (a policy condition such as `aws:ResourceTag` or `aws:PrincipalTag`, a data source filter, an expression) gives REVIEW |
+
+A gap is then inherited only if the block it belongs to, and everything that block
+refers to (resources, data sources, locals, modules, `depends_on`), is identical on
+both sides. It is **not** inherited when that chain:
+
+* contains a variable (values can come from `.tfvars` or `-var`, which are not read);
+* reads `file()`, `templatefile()` or `terraform.workspace`;
+* uses `path.module`, `path.root` or `path.cwd`;
+* contains a data source of the `local`, `external`, `archive`, `template`, `http`, `null` or
+  `terraform` providers, which read files, run programs or fetch URLs;
+* contains a `provisioner` or `connection` block, a file attribute (for example `source`,
+  `filename`, `source_dir`, `output_path`) that holds anything other than a reference to a
+  managed resource, an ARN or an IAM-style path, or a literal that ends in a file extension
+  such as `.json` or `.zip`, or any string that starts with `./`, `../` or `~/`, under any
+  attribute name and also in a local. A file name held in a local, a variable or a module output counts;
+* contains a reference the reader cannot follow (it is treated as referring to everything);
+* contains a module call that is not pinned.
+
+| Module source | Inherited? |
+|---|---|
+| Registry with an exact version (`version = "5.1.0"`) | yes |
+| Git with a full 40-character commit (`?ref=<sha>`) | yes |
+| Registry with no version or a range (`~> 5.1`, `>= 5.1.0`) | no |
+| Git with a tag, a branch or no ref | no |
+| Local path (`./modules/x`) | no: module contents are not compared in this version |
+
+With `--repo`, nothing is inherited when any file under the Terraform folder other than its
+own `.tf` files differs between the two commits (a policy document, a `.tfvars` file, an
+archive, a file in a subfolder). With `--before`/`--after` folders and in the hosted service
+only `.tf` files are read, so the rules above are the only protection there.
+
+Only `UNSUPPORTED_RESOURCE` and `UNEXPANDED_MODULE` can be inherited. Every other
+diagnostic, such as an IAM policy or trust policy that could not be read, and a
+truncated path search, keeps REVIEW.
+
+Not covered: a tag read by a policy, controller or automation that is not in the
+analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.
+
 ### Inert (non-blocking) types
 
 These resource types have no edge in the reachability model and remain listed
@@ -143,8 +353,7 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 `aws_vpc`, `aws_subnet`, `aws_route_table`, `aws_route_table_association`,
 `aws_route`, `aws_internet_gateway`, `aws_nat_gateway`, `aws_eip`,
 `aws_vpc_dhcp_options`, `aws_vpc_dhcp_options_association`, `aws_flow_log`,
-`aws_cloudwatch_log_group`, `aws_cloudwatch_metric_alarm`, `aws_sns_topic`,
-`aws_kms_key`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
+`aws_cloudwatch_log_group`, `aws_cloudwatch_metric_alarm`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
 `aws_ebs_snapshot`, `aws_volume_attachment`, `aws_placement_group`,
 `aws_db_subnet_group`, `aws_db_parameter_group`, `aws_db_option_group`,
 `aws_ecr_repository`, `aws_ssm_parameter`, `aws_acm_certificate`,
@@ -247,6 +456,7 @@ CLI JSON adds:
 ```json
 {
   "analysis_complete": false,
+  "change_analysis_complete": false,
   "analysis": {
     "before": {"complete": true, "paths_truncated": false, "path_work": 0},
     "after": {"complete": false, "paths_truncated": false, "path_work": 0}
@@ -259,7 +469,8 @@ CLI JSON adds:
     "resource": "aws_security_group.web",
     "attribute": "ingress",
     "source_file": "plan.json",
-    "blocks_analysis": true
+    "blocks_analysis": true,
+    "inherited": false
   }],
   "edge_evidence": []
 }
@@ -271,13 +482,24 @@ legacy evidence and new properties. Existing keys, including the legacy
 SARIF stdout remain one parseable document on successful analysis.
 
 SARIF rule BR005 reports each new direct exposure. SARIF adds rule BR004, one result per phase/diagnostic, structured diagnostic
-properties, `runs[0].properties.analysisComplete`, and `pathsTruncated`.
+properties, `runs[0].properties.analysisComplete`, `changeAnalysisComplete`, and `pathsTruncated`.
 Attack-path results include `properties.edgeEvidence`. Physical locations are
 relative file paths; logical locations preserve resource addresses.
 
 UI/service consumers must display incompleteness independently of the score or
 path count. A REVIEW result has legacy `passed=True` and exit 0 unless strict
 review gating is selected; do not equate `passed` with coverage completeness.
+
+## Public network ranges
+
+Every public range a security group lets in is recorded as a fact per port,
+including ranges split over several `ingress` blocks or standalone rules. The
+graph and the score still treat a rule as public only from `/8` (IPv4) or `/16`
+(IPv6); smaller new ranges are gated by the `network` limits in
+[repository policy](cli.md#repository-policy). Not covered: prefix lists,
+security-group-to-security-group rules, network ACLs and `aws_vpc_security_group_ingress_rule`
+ranges that are not literal. A group with more than 200 public rules gives
+`INGRESS_FACT_LIMIT` and REVIEW.
 
 ## Verification and integration boundary
 

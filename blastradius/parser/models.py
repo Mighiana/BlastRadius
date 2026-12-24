@@ -28,6 +28,7 @@ class Relationship(str, Enum):
 
     INGRESS_ALLOWS = "INGRESS_ALLOWS"
     PUBLIC_ACCESS = "PUBLIC_ACCESS"
+    PUBLIC_TRUST = "PUBLIC_TRUST"
     PROTECTS = "PROTECTS"
     ASSUMES_ROLE = "ASSUMES_ROLE"
     CAN_ACCESS = "CAN_ACCESS"
@@ -69,6 +70,8 @@ class Diagnostic:
     attribute: str = ""
     source_file: str = ""
     blocks_analysis: bool = True
+    # The same gap exists on both sides and the change did not touch it (set when two sides are compared).
+    inherited: bool = False
 
 
 @dataclass
@@ -110,6 +113,26 @@ class ParsedConfig:
     exposure_resources: List[TerraformResource] = field(default_factory=list)
     # {(address, attribute): {variable: fingerprint}} for defaults that were assumed.
     assumed_defaults: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
+    # {address: type} of every managed resource and module call in the input,
+    # including unsupported ones. None when the config was built by hand.
+    inventory: Optional[dict[str, str]] = None
+    # Literal `moved` blocks: {old address: new address}.
+    moved: dict[str, str] = field(default_factory=dict)
+    # Raw text of every variable, local, data block and resource by name, for
+    # comparing two versions of one expression. None when the input has no source (plans).
+    definitions: Optional[dict[str, str]] = None
+    # {address: parser.blocks.Block} for every block of an HCL input. None for plans.
+    blocks: Optional[dict[str, Any]] = None
+
+    @property
+    def managed(self) -> dict[str, str]:
+        """Managed resources and module calls; variables, data and providers do not count."""
+        if self.inventory is not None:
+            return self.inventory
+        return {
+            r.module_address or r.address: r.type
+            for r in [*self.resources, *self.exposure_resources] if not r.type.startswith("data.")
+        }
 
     @property
     def complete(self) -> bool:

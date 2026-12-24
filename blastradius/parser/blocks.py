@@ -1,0 +1,162 @@
+"""Every block of an HCL input, with a fingerprint and the blocks it refers to.
+
+Used to tell whether a coverage gap is the same gap on both sides of a change
+(`blastradius/graph/inherited.py`). Nothing here evaluates an expression.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Mapping
+
+_NAMED = re.compile(r"(?<![\w.-])(var|local|module)\s*\.\s*([A-Za-z_][\w-]*)")
+_DATA = re.compile(r"(?<![\w.-])data\s*\.\s*([A-Za-z_][\w-]*)\s*\.\s*([A-Za-z_][\w-]*)")
+# Any use of these words as a reference, including spellings such as `local["a"]` or `(var).a`.
+_KEYWORD = re.compile(r"(?<![\w.-])(?:var|local|module|data)\s*[.\[)]")
+_RESOURCE = re.compile(r"(?<![\w.\-/])([a-z][a-z0-9]*_[a-z0-9_]+)\s*\.\s*([A-Za-z_][\w-]*)")
+# Values that come from outside the Terraform files: other files and the selected workspace.
+_OUTSIDE = re.compile(r"(?<![\w.])(?:file\w*|templatefile)\s*\(|(?<![\w.-])terraform\s*\.\s*workspace")
+# Other ways a block reads something that is not in the Terraform files: the module's folder,
+# a provisioner, an attribute that names a local file, or a literal that looks like a file name.
+_PATH = re.compile(r"(?<![\w.-])path\s*\.\s*(?:module|root|cwd)\b")
+_FILE_KEY = re.compile(r"(?:^|_)(?:source|filename|file|path|script|template|archive|zip|package|command)(?:_|$)")
+_FILE_NAME = re.compile(r"\.(?:json|ya?ml|zip|jar|tar|t?gz|tpl|tmpl|tftpl|sh|bash|ps1|py|js|rb|txt|pem|crt|cer|key|pub|sql|xml|html?|conf|cfg|ini|toml|env|csv)$",
+                        re.IGNORECASE)
+_MANAGED = re.compile(r'\$\{[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:[.\[][\w\[\]*."-]+)?\}')
+# Data sources of these providers read files, run programs or fetch URLs when Terraform runs.
+_LOCAL_DATA = re.compile(r"(?:local|external|archive|template|http|null|terraform)(?:_|$)")
+_OVERRIDE = re.compile(r"(?:^|_)override\.tf(?:\.json)?$")
+_EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
+_REGISTRY = re.compile(r"(?:[a-z0-9.-]+/)?[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[a-z0-9]+(?://[A-Za-z0-9_./-]+)?")
+_COMMIT_REF = re.compile(r"[?&]ref=[0-9a-f]{40}(?:&|$)")
+
+
+@dataclass
+class Block:
+    address: str
+    kind: str                       # resource, data, module, local, variable, provider, terraform or other
+    type: str
+    source_file: str
+    fingerprint: str
+    references: frozenset[str]      # addresses of other blocks named in this one
+    everything: bool                # holds a reference that cannot be read: it may refer to any block
+    outside: bool                   # its value depends on something that is not in the Terraform files
+    duplicate: bool = False
+    body: Any = field(default=None, repr=False, compare=False)
+
+
+def _strip(value: Any) -> Any:
+    """The block without the parser's bookkeeping (line numbers, comments)."""
+    if isinstance(value, dict):
+        return {str(key): _strip(item) for key, item in value.items() if not str(key).startswith("__")}
+    if isinstance(value, list):
+        return [_strip(item) for item in value]
+    return value
+
+
+def _unquote(value: object) -> str:
+    text = str(value)
+    return text[1:-1] if len(text) >= 2 and text[0] == '"' and text[-1] == '"' else text
+
+
+def pinned_module(body: Mapping[str, Any]) -> bool:
+    """Whether a module call names contents that cannot change: an exact registry version or a full commit."""
+    source, version = body.get("source"), body.get("version")
+    if not isinstance(source, str) or "${" in source:
+        return False
+    source = _unquote(source)
+    if source.startswith(("git::", "git@", "github.com/", "bitbucket.org/")) or "?ref=" in source:
+        return bool(_COMMIT_REF.search(source))
+    return bool(_REGISTRY.fullmatch(source) and isinstance(version, str)
+                and "${" not in version and _EXACT_VERSION.fullmatch(_unquote(version)))
+
+
+def _names_a_file(value: Any, key: str = "") -> bool:
+    if isinstance(value, dict):
+        # Tag keys and values are free text, not attributes.
+        return any(str(k) in ("provisioner", "connection") or _names_a_file(item, str(k))
+                   for k, item in value.items() if str(k) not in ("tags", "tags_all"))
+    if isinstance(value, list):
+        return any(_names_a_file(item, key) for item in value)
+    if not isinstance(value, str):
+        return False
+    text = _unquote(value)
+    if _FILE_NAME.search(text) or text.startswith(("./", "../", "~/", ".\\", "..\\")):
+        return True   # a file extension, or a relative path under any attribute name
+    # In a file attribute only a reference to a managed resource, an ARN or an IAM-style path
+    # (`/`, `/team/`) is known not to be a file: a local, a variable or a module output may hold a path.
+    return bool(_FILE_KEY.search(_unquote(key).lower()) and text and not text.startswith("arn:")
+                and not _MANAGED.fullmatch(text) and not (text.startswith("/") and text.endswith("/")))
+
+
+def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> Block:
+    body = _strip(raw)
+    text = json.dumps(body, sort_keys=True, default=str)
+    names = {f"{word}.{name}" for word, name in _NAMED.findall(text)}
+    data = {f"data.{t}.{n}" for t, n in _DATA.findall(text)}
+    readable = len(_KEYWORD.findall(text)) == len(_NAMED.findall(text)) + len(_DATA.findall(text))
+    resources = {f"{t}.{n}" for t, n in _RESOURCE.findall(text)}
+    outside = (bool(_OUTSIDE.search(text) or _PATH.search(text))
+               or (kind == "module" and not (isinstance(body, dict) and pinned_module(body)))
+               or (kind == "data" and bool(_LOCAL_DATA.match(type_)))
+               or (kind in ("resource", "data", "local") and _names_a_file(body)))
+    return Block(address, kind, type_, source_file, hashlib.sha256(text.encode()).hexdigest(),
+                 frozenset(names | data | resources) - {address}, not readable, outside, body=body)
+
+
+def read_blocks(documents: Iterable[tuple[str, dict]]) -> dict[str, Block]:
+    """`{address: Block}` for every block in `(file name, parsed HCL)` pairs."""
+    found: dict[str, Block] = {}
+
+    def add(address: str, kind: str, type_: str, source_file: str, raw: Any) -> None:
+        block = _block(address, kind, type_, source_file, raw)
+        # An override file replaces parts of other blocks; that merge is not modeled.
+        block.duplicate = _OVERRIDE.search(source_file) is not None
+        old = found.get(address)
+        if old is not None and kind == "terraform":   # settings may be split over several blocks
+            both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
+            block = Block(address, kind, type_, old.source_file, both, old.references | block.references,
+                          old.everything or block.everything, old.outside or block.outside,
+                          old.duplicate or block.duplicate, None)
+        elif old is not None:   # two blocks under one address: keep both fingerprints, in a stable order
+            both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
+            block = Block(address, kind, type_, old.source_file, both, old.references | block.references,
+                          old.everything or block.everything, old.outside or block.outside, True, None)
+        found[address] = block
+
+    for source_file, document in documents:
+        for section, entries in document.items():
+            if section.startswith("__") or not isinstance(entries, list):
+                continue
+            for index, entry in enumerate(entries):
+                if not isinstance(entry, dict):
+                    add(f"{section}[{source_file}:{index}]", "other", section, source_file, entry)
+                elif section in ("resource", "data"):
+                    for raw_type, bodies in entry.items():
+                        if raw_type.startswith("__") or not isinstance(bodies, dict):
+                            continue
+                        for name, body in bodies.items():
+                            prefix = "data." if section == "data" else ""
+                            add(f"{prefix}{_unquote(raw_type)}.{_unquote(name)}", section, _unquote(raw_type),
+                                source_file, body)
+                elif section == "locals":
+                    for name, body in entry.items():
+                        if not name.startswith("__"):
+                            add(f"local.{_unquote(name)}", "local", "local", source_file, body)
+                elif section == "terraform":
+                    add("terraform", "terraform", "terraform", source_file, entry)
+                elif section in ("variable", "module", "provider"):
+                    for name, body in entry.items():
+                        if name.startswith("__"):
+                            continue
+                        word = "var" if section == "variable" else section
+                        alias = _unquote(body.get("alias", "")) if section == "provider" and isinstance(body, dict) else ""
+                        add(f"{word}.{_unquote(name)}" + (f".{alias}" if alias else ""), section, section,
+                            source_file, body)
+                else:   # output, moved, import, check, removed and anything newer
+                    add(f"{section}[{json.dumps(_strip(entry), sort_keys=True, default=str)}]", "other", section,
+                        source_file, entry)
+    return found

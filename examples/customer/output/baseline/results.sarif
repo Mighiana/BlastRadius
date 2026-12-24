@@ -66,6 +66,19 @@
               "properties": {
                 "security-severity": "8.0"
               }
+            },
+            {
+              "id": "BR006",
+              "name": "NewPublicIngress",
+              "shortDescription": {
+                "text": "New public ingress at or above a policy limit"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "6.0"
+              }
             }
           ]
         }
@@ -79,6 +92,7 @@
       "properties": {
         "decision": "SAFE TO MERGE",
         "analysisComplete": true,
+        "changeAnalysisComplete": true,
         "pathsTruncated": false,
         "unsupportedResourceTypes": []
       }

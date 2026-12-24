@@ -99,6 +99,13 @@ describe('report evidence and graph', () => {
     expect(screen.queryByText('SAFE TO MERGE')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'JSON' })).not.toBeInTheDocument();
   });
+  it('shows a result that is complete for the change only as SAFE with a visible caveat', () => {
+    render(<ReportView report={{ ...safe, analysis_complete: false, change_analysis_complete: true }} />);
+    expect(screen.queryByText('The analysis result is inconsistent')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('SAFE for this change. Some existing, unchanged parts were not analyzed.');
+    expect(screen.queryByText(/The decision is REVIEW REQUIRED/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Why this needs review')).not.toBeInTheDocument();
+  });
   it('explains a demo baseline without implying that a candidate change exists', async () => {
     render(<ReportView report={{ ...safe, responsible_changes: [], demo: {
       scenario_id: 'public_ssh', stage: 'safe', remediation_kind: 'supported_patch', note: '',

@@ -12,7 +12,7 @@ from blastradius.parser.values import as_list, broad_public_ranges, evaluate_pol
 SECURITY_ATTRIBUTES = {
     "aws_security_group": ("ingress",),
     "aws_instance": ("vpc_security_group_ids", "security_groups", "iam_instance_profile"),
-    "aws_iam_role": ("permissions_boundary", "inline_policy", "managed_policy_arns"),
+    "aws_iam_role": ("permissions_boundary", "inline_policy", "managed_policy_arns", "assume_role_policy"),
     "aws_iam_instance_profile": ("role",),
     "aws_iam_role_policy": ("role", "policy"),
     "aws_iam_policy": ("policy",),
@@ -24,6 +24,12 @@ SECURITY_ATTRIBUTES = {
         "bucket", "block_public_acls", "ignore_public_acls",
         "block_public_policy", "restrict_public_buckets",
     ),
+}
+# Keys, topics and their policy resources: only the policy is read (security.resource_policy).
+POLICY_CHECKED_TYPES = frozenset({"aws_kms_key", "aws_sns_topic", "aws_kms_key_policy", "aws_sns_topic_policy"})
+POLICY_CHECKED_ATTRIBUTES = {
+    "aws_kms_key": ("policy",), "aws_sns_topic": ("policy",),
+    "aws_kms_key_policy": ("policy", "key_id"), "aws_sns_topic_policy": ("policy", "arn"),
 }
 _REFERENCE = re.compile(r"aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?")
 _TRAVERSAL = re.compile(r"(?<![\w.-])([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_-]*)\.[A-Za-z_]")
@@ -42,8 +48,6 @@ INERT_TYPES = frozenset({
     "aws_flow_log",
     "aws_cloudwatch_log_group",
     "aws_cloudwatch_metric_alarm",
-    "aws_sns_topic",
-    "aws_kms_key",
     "aws_kms_alias",
     "aws_key_pair",
     "aws_ebs_volume",
@@ -268,7 +272,9 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = []
     for resource in [*config.resources, *config.exposure_resources]:
         relevant = SECURITY_ATTRIBUTES.get(resource.type) or RULE_ATTRIBUTES.get(resource.type) or (
-            _DATABASE_ATTRIBUTES if resource.type in DATABASE_TYPES else ())
+            ("policy",) if resource.type in POLICY_CHECKED_TYPES else
+            _DATABASE_ATTRIBUTES if resource.type in DATABASE_TYPES else
+            ("statement",) if resource.type == "data.aws_iam_policy_document" else ())
         for name in relevant:
             for variable in config.assumed_defaults.get((resource.address, name), ()):
                 findings.append(diagnostic(resource, VARIABLE_DEFAULT,
@@ -283,6 +289,8 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     for unsupported in config.unsupported:
         if unsupported in INERT_TYPES:
             message = f"Outside modeled coverage (no reachability effect): {unsupported}"
+        elif unsupported in POLICY_CHECKED_TYPES:
+            message = f"Checked for who its policy lets in only: {unsupported}"
         elif unsupported in checked_databases:
             message = f"Checked for direct public access only; paths through servers are not modeled: {unsupported}"
         else:
@@ -290,7 +298,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         findings.append(Diagnostic(
             "UNSUPPORTED_RESOURCE",
             message,
-            blocks_analysis=unsupported not in INERT_TYPES and unsupported not in checked_databases,
+            blocks_analysis=unsupported not in INERT_TYPES | POLICY_CHECKED_TYPES and unsupported not in checked_databases,
         ))
     groups = config.of_type("aws_security_group")
     for rule in config.exposure_resources:
@@ -309,6 +317,8 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
             if name not in resource.attributes:
                 continue
             value = resource.attributes[name]
+            if name == "assume_role_policy":
+                continue  # read by security.resource_policy
             if name == "policy":
                 findings.extend(policy_diagnostics(resource, value))
             else:

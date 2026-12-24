@@ -28,7 +28,7 @@ from blastradius.policy import Policy, PolicyError, discover_policy
 from blastradius.parser.models import AttackPath, GraphEdge, NodeType, ResourceNode, Risk
 from blastradius import gitsource, scenarios, simulation
 from blastradius.security import remediation
-from blastradius.security.decision import DeploymentDecision, decide
+from blastradius.security.decision import Decision, DeploymentDecision, decide
 from blastradius.security.risk_score import PENALTIES
 from blastradius.sarif import build_sarif
 from blastradius.cli import json_payload
@@ -423,7 +423,7 @@ def decision_banner(decision: DeploymentDecision, diff: GraphDiff) -> str:
     verdict_color = _VERDICT_COLOR[diff.verdict]
     delta = diff.score_delta
     sign = "+" if delta > 0 else ""
-    incomplete = not diff.complete
+    incomplete = not diff.complete and not (diff.change_complete and decision.decision is Decision.SAFE)
     label = "ANALYSIS INCOMPLETE" if incomplete else decision.decision.value
     headline = (
         "Manual review required — coverage diagnostics prevent a complete result."
@@ -472,7 +472,10 @@ def render_coverage_diagnostics(diff: GraphDiff) -> None:
     if diff.complete:
         st.success("Analysis coverage: complete within documented model")
         return
-    st.warning("Analysis coverage: INCOMPLETE")
+    if diff.change_complete:
+        st.warning("Analysis coverage: complete for this change only. Some existing, unchanged parts were not analyzed.")
+    else:
+        st.warning("Analysis coverage: INCOMPLETE")
     for item in coverage_diagnostics(diff):
         st.markdown(f'<div class="br-reason"><div class="d">{esc(item)}</div></div>', unsafe_allow_html=True)
 
@@ -953,6 +956,8 @@ def _run_git_comparison(repo: str, base: str, head: str, tf_dir: str) -> None:
         return
     st.session_state.git_summary = comparison.summary
     st.session_state.git_policy = (str(comparison.before_dir), str(comparison.after_dir), policy)
+    st.session_state.git_other_changed = (
+        str(comparison.before_dir), str(comparison.after_dir), comparison.other_files_changed)
     queue_scenario(comparison.before_dir, comparison.after_dir)
 
 
@@ -1230,7 +1235,9 @@ def render_app() -> None:
     with st.spinner("Analyzing Terraform…"):
         before = analyze_dir(before_dir, str(before_dir))
         after = analyze_dir(after_dir, str(after_dir))
-    diff = compare(before, after)
+    other = st.session_state.get("git_other_changed")
+    diff = compare(before, after, inherit=not (
+        other and other[:2] == (str(before_dir), str(after_dir)) and other[2]))
     try:
         binding = st.session_state.get("git_policy")
         policy = binding[2] if binding and binding[:2] == (str(before_dir), str(after_dir)) else discover_policy(before_dir)

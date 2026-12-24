@@ -66,6 +66,19 @@
               "properties": {
                 "security-severity": "8.0"
               }
+            },
+            {
+              "id": "BR006",
+              "name": "NewPublicIngress",
+              "shortDescription": {
+                "text": "New public ingress at or above a policy limit"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "6.0"
+              }
             }
           ]
         }
@@ -86,7 +99,8 @@
             "resource": "",
             "attribute": "",
             "source_file": "main.tf",
-            "blocks_analysis": true
+            "blocks_analysis": true,
+            "inherited": false
           },
           "locations": [
             {
@@ -107,6 +121,7 @@
       "properties": {
         "decision": "REVIEW REQUIRED",
         "analysisComplete": false,
+        "changeAnalysisComplete": false,
         "pathsTruncated": false,
         "unsupportedResourceTypes": []
       }

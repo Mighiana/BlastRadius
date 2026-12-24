@@ -135,7 +135,7 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
       </div>
       <Score score={report.score} kind={kind} />
     </div>
-    {incomplete && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>Analysis incomplete. Counts are lower bounds within the modeled coverage. Resolve the coverage diagnostics before treating this change as safe.</span></p>}
+    {incomplete && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>{kind === 'safe' && report.change_analysis_complete === true ? 'SAFE for this change. Some existing, unchanged parts were not analyzed. They are listed under coverage diagnostics.' : 'Analysis incomplete. Counts are lower bounds within the modeled coverage. Resolve the coverage diagnostics before treating this change as safe.'}</span></p>}
     <div className="wb-change" role="group" aria-label="Responsible change">
       {code && cause >= 0 ? <button type="button" className={`wb-code${selection?.kind === 'link' && selection.index === cause ? ' selected' : ''}`} aria-expanded={selection?.kind === 'link' && selection.index === cause}
         onClick={event => select({ kind: 'link', index: cause }, event.currentTarget)}>{code}

@@ -23,7 +23,11 @@ from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.parser.models import Risk, NodeType, TerraformResource
 from blastradius.policy import Policy
-from blastradius.security.exposures import PUBLIC_ADMIN_PORT, ExposureFinding
+from blastradius.security.exposures import (
+    PARTY_KINDS, PUBLIC_ADMIN_PORT, PUBLIC_DATABASE, PUBLIC_KMS_POLICY, PUBLIC_ROLE_TRUST, ExposureFinding,
+)
+from blastradius.parser.values import cidr_intervals, interval_size, subtract_intervals
+from blastradius.security.ingress_facts import NewPublicIngress
 from blastradius.security.rules import public_ingress_findings
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -138,6 +142,66 @@ def _join_titles(findings: List[ExposureFinding], limit: int = 3) -> str:
     return text + (f"; and {extra} more" if extra > 0 else "")
 
 
+def _limits(policy: Policy, family: str) -> tuple[int, Optional[int]]:
+    """How many new public addresses block, and how many need review (None: review is off)."""
+    width = 32 if family == "ipv4" else 128
+    block = getattr(policy, f"block_public_{family}_prefix")
+    review = getattr(policy, f"review_public_{family}_prefix")
+    return 2 ** (width - block), None if review is None else 2 ** (width - review)
+
+
+def ingress_outcome(item: NewPublicIngress, policy: Policy) -> Decision:
+    """What the policy says about one new public range (specification 3.2)."""
+    fact = item.fact
+    block_at, review_at = _limits(policy, fact.family)
+    if item.addresses >= block_at:
+        if fact.reaches_sensitive and policy.block_new_sensitive_exposure:
+            return Decision.BLOCK
+        if fact.admin_port:
+            return Decision.BLOCK if policy.block_public_admin_ports else Decision.REVIEW
+    if review_at is not None and (fact.admin_port or fact.reaches_sensitive):
+        # Trusted ranges are taken out of the review count only, never the block count.
+        untrusted = subtract_intervals(item.new, cidr_intervals(policy.trusted_cidrs, fact.family))
+        if interval_size(untrusted) >= review_at:
+            return Decision.REVIEW
+    return Decision.SAFE
+
+
+def describe_ingress(item: NewPublicIngress) -> str:
+    ranges = ", ".join(r for r in item.ranges if r != "more") + (" and more" if "more" in item.ranges else "")
+    return f"{item.fact.group} opens {item.fact.ports} to {item.addresses:,} new public addresses ({ranges})"
+
+
+def ingress_payloads(diff: "GraphDiff", policy: Optional[Policy] = None) -> list[dict]:
+    """New public ingress for JSON output, with what the policy made of each range."""
+    policy = policy or Policy()
+    return [{
+        "group": item.fact.group, "family": item.fact.family, "protocol": item.fact.protocol,
+        "from_port": item.fact.from_port, "to_port": item.fact.to_port,
+        "ranges": list(item.fact.ranges), "addresses": item.fact.addresses,
+        "new_ranges": list(item.ranges), "new_addresses": item.addresses,
+        "admin_port": item.fact.admin_port, "reaches_sensitive": item.fact.reaches_sensitive,
+        "sources": list(item.fact.sources),
+        "outcome": {Decision.BLOCK: "block", Decision.REVIEW: "review"}.get(ingress_outcome(item, policy), "note"),
+        "summary": describe_ingress(item),
+    } for item in diff.new_ingress_facts]
+
+
+def _some(texts: list[str]) -> str:
+    return "; ".join(texts[:3]) + (f"; and {len(texts) - 3} more" if len(texts) > 3 else "")
+
+
+INHERITED_HEADLINE = "SAFE for this change. Some existing, unchanged parts were not analyzed."
+INHERITED_NOTE = "Not analyzed, and not touched by this change:"
+
+
+def _inherited_parts(diff: GraphDiff) -> str:
+    parts = list(dict.fromkeys(
+        (d.resource or d.message.rsplit(": ", 1)[-1] if d.code != "UNEXPANDED_MODULE" else "module calls")
+        + f" [{d.code}]" for d in diff.inherited_diagnostics))
+    return ", ".join(parts[:10]) + (f" and {len(parts) - 10} more." if len(parts) > 10 else ".")
+
+
 def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDecision:
     """Turn a graph diff into a merge decision plus its justification."""
     new_critical = len(diff.new_critical_paths)
@@ -186,14 +250,51 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
 
     policy = policy or Policy()
     notes = list(policy.warnings)
+    # Parties the policy lists as trusted: the finding stays, only the gate changes.
+    trusted = {*policy.own_accounts, *policy.trusted_accounts, *policy.trusted_organizations}
+    accepted = [f for f in findings if f.kind in PARTY_KINDS and f.parties and set(f.parties) <= trusted]
+    notes.extend(f"Trusted by policy, not gated: {f.title}" for f in accepted)
+    findings = [f for f in findings if f not in accepted]
     violations = []
     if new_critical and policy.block_new_critical_paths:
         violations.append("New critical attack paths are prohibited")
     if new_sensitive and policy.block_new_sensitive_exposure:
         violations.append("New sensitive resource exposure is prohibited")
-    open_databases = any(f.severity is Risk.CRITICAL for f in diff.new_findings)
-    if open_databases and policy.block_new_sensitive_exposure:
-        violations.append("Opening a database to the internet is prohibited")
+    critical = [f for f in diff.new_findings if f.severity is Risk.CRITICAL]
+    open_databases = bool(critical)
+    if critical and policy.block_new_sensitive_exposure:
+        if any(f.kind == PUBLIC_DATABASE for f in critical):
+            violations.append("Opening a database to the internet is prohibited")
+        if any(f.kind == PUBLIC_ROLE_TRUST for f in critical):
+            violations.append("Letting anyone assume an IAM role is prohibited")
+        if any(f.kind == PUBLIC_KMS_POLICY for f in critical):
+            violations.append("Opening a KMS key to anyone is prohibited")
+        if any(f.kind not in (PUBLIC_DATABASE, PUBLIC_ROLE_TRUST, PUBLIC_KMS_POLICY) for f in critical):
+            violations.append("New critical exposure is prohibited")
+
+    blocked_ranges, review_ranges, small_ranges = [], [], []
+    for item in diff.new_ingress_facts:
+        outcome = ingress_outcome(item, policy)
+        text = describe_ingress(item)
+        if outcome is Decision.BLOCK:
+            blocked_ranges.append(text)
+        elif outcome is Decision.REVIEW:
+            review_ranges.append(text)
+        else:
+            small_ranges.append(text)
+    if blocked_ranges:
+        violations.append("New public ingress at or above the block limit is prohibited: " + _some(blocked_ranges))
+    if review_ranges:
+        notes.append("New public ingress at or above the review limit: " + _some(review_ranges))
+    if small_ranges:
+        notes.append("New public ingress below the limits, shown for information: " + _some(small_ranges))
+    if diff.new_ingress_facts:
+        limits = policy.network_limits()
+        notes.append("Network limits in effect: " + "; ".join(
+            f"{name} block /{limits[f'block_public_{family}_prefix']}, review "
+            + ("off" if limits[f"review_public_{family}_prefix"] is None else f"/{limits[f'review_public_{family}_prefix']}")
+            for family, name in (("ipv4", "IPv4"), ("ipv6", "IPv6")))
+            + f"; {len(policy.trusted_cidrs)} trusted range(s)")
 
     def ingress_facts(result):
         facts = set()
@@ -225,7 +326,11 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
     if (new_sensitive or open_databases) and not policy.block_new_sensitive_exposure:
         notes.append("Sensitive-exposure blocking disabled by explicit policy; findings remain visible")
     notes.extend(violations)
-    if not diff.complete:
+    covered = diff.complete or (diff.change_complete and not policy.strict_coverage)
+    if diff.inherited_only:
+        notes.append(INHERITED_NOTE + " " + _inherited_parts(diff) + (
+            " The policy sets strict_coverage, so this still needs review." if policy.strict_coverage else ""))
+    elif not diff.complete:
         notes.append("Analysis incomplete: resolve coverage diagnostics before treating this change as safe.")
 
     named = _join_titles(findings)
@@ -235,7 +340,11 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
             "This change opens a new path from the public internet to data marked sensitive."
             if new_critical or new_sensitive else (f"{named}. " if named else "") + "; ".join(violations) + "."
         )
-    elif not diff.complete:
+    elif diff.nothing_to_analyze and not findings:
+        decision = Decision.REVIEW
+        headline = ("Nothing to analyze: neither side contains a Terraform resource or module call. "
+                    "Check that the right files were supplied.")
+    elif not covered:
         decision = Decision.REVIEW
         headline = (
             f"{named}. Other parts could not be fully analyzed; manual review is required." if named
@@ -244,6 +353,9 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
     elif findings:
         decision = Decision.REVIEW
         headline = f"{named}. Review this before merging."
+    elif review_ranges:
+        decision = Decision.REVIEW
+        headline = f"New public ingress: {_some(review_ranges)}. Review this before merging."
     elif new_paths or new_sensitive or new_exposed or diff.score_delta < 0:
         decision = Decision.REVIEW
         headline = "This change introduces security findings requiring review; see the exposure and policy details."
@@ -255,6 +367,8 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
                 f"{_plural(len(diff.removed_critical_paths), 'critical attack path')} removed and "
                 "no new exposure introduced."
             )
+        if diff.inherited_only:
+            headline = INHERITED_HEADLINE
 
     return DeploymentDecision(
         decision=decision, headline=headline, reasons=reasons, policy=policy, policy_notes=notes

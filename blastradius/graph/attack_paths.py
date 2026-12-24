@@ -24,6 +24,7 @@ from blastradius.parser.models import (
 )
 from blastradius.security import explain
 from blastradius.security.exposures import ExposureFinding
+from blastradius.security.ingress_facts import PublicIngressFact, public_ingress_facts
 from blastradius.security.risk_score import score_analysis
 from blastradius.parser.limits import InputLimitError
 
@@ -57,6 +58,9 @@ class AnalysisResult:
     paths_truncated: bool = False
     path_work: int = 0
     exposures: list[ExposureFinding] = field(default_factory=list)
+    ingress_facts: list[PublicIngressFact] = field(default_factory=list)
+    # Security groups with a way to sensitive data, including those with too many rules for facts.
+    reaching_groups: frozenset[str] = frozenset()
 
     @property
     def complete(self) -> bool:
@@ -124,6 +128,17 @@ def analyze(graph: nx.DiGraph, label: str = "") -> AnalysisResult:
     result = AnalysisResult(graph=graph, label=label,
                             diagnostics=list(graph.graph.get("diagnostics", [])),
                             exposures=list(graph.graph.get("exposures", [])))
+
+    sensitive = nodes_of_type(graph, NodeType.SENSITIVE_DATA)
+    reaching, pending = set(sensitive), list(sensitive)   # every node with a way to sensitive data
+    while pending:
+        for node in graph.predecessors(pending.pop()):
+            if node not in reaching:
+                reaching.add(node)
+                pending.append(node)
+    result.ingress_facts, notes = public_ingress_facts(graph.graph.get("ingress_groups", {}), reaching)
+    result.diagnostics.extend(notes)
+    result.reaching_groups = frozenset(reaching & set(graph.graph.get("ingress_groups", {})))
 
     if not graph.has_node(INTERNET_ID):
         return result

@@ -63,11 +63,14 @@ def _terraform_text(directory: Path) -> str:
 
 
 def coverage_lines(diff: "GraphDiff") -> list[str]:
-    lines = ["", "Analysis coverage: " + ("complete within documented model" if diff.complete else "INCOMPLETE")]
+    lines = ["", "Analysis coverage: " + (
+        "complete within documented model" if diff.complete else
+        "complete for this change only; the unchanged parts marked 'inherited' were not analyzed"
+        if diff.change_complete else "INCOMPLETE")]
     for phase, result in (("before", diff.before), ("after", diff.after)):
         for item in result.diagnostics[:25]:
             location = ": ".join(part for part in (item.source_file, item.resource, item.attribute) if part)
-            lines.append(f"- {_safe_markdown(phase)} [{item.code}] {_safe_markdown(location)}: {_safe_markdown(item.message)}")
+            lines.append(f"- {_safe_markdown(phase)} [{item.code}]{' (inherited)' if item.inherited else ''} {_safe_markdown(location)}: {_safe_markdown(item.message)}")
         if len(result.diagnostics) > 25:
             lines.append(f"- {len(result.diagnostics) - 25} additional diagnostics; see JSON/SARIF.")
     return lines
@@ -104,7 +107,7 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
     findings = named_findings(diff)
     if findings and not diff.new_critical_paths:
         return " ".join(dict.fromkeys(f.fix for f in findings[:3]))
-    if not diff.complete:
+    if not (diff.complete or diff.change_complete):
         return "Resolve coverage diagnostics and re-analyze; missing paths do not establish safety."
 
     changed = {(e.source, e.target) for e in diff.new_edges}
@@ -112,6 +115,8 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
         for edge in path.edges:
             if (edge.source, edge.target) not in changed:
                 continue
+            if edge.relationship.value == "PUBLIC_TRUST":
+                return "Restrict who can assume the role before merging."
             if edge.relationship.value == "PUBLIC_ACCESS":
                 return "Remove public bucket access before merging."
             if edge.relationship.value == "INGRESS_ALLOWS":
@@ -121,6 +126,15 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
     if decision.decision is Decision.BLOCK:
         return "Resolve the blocking paths or repository policy violations before merging."
     return "Review the new internet-facing exposure before merging."
+
+
+def _score_caveat(diff: "GraphDiff") -> str:
+    """An empty configuration scores 100; say that this is not good news."""
+    if diff.nothing_to_analyze:
+        return " (nothing was analyzed; the score says nothing about safety)"
+    if diff.all_removed:
+        return " (all resources were removed; the score says nothing about safety)"
+    return ""
 
 
 def build_report(
@@ -147,6 +161,8 @@ def build_report(
         lines.append(decision.headline)
     elif diff.removed_critical_paths:
         lines.append("This infrastructure change removes an existing attack path.")
+    elif diff.inherited_only:
+        lines.append(decision.headline)
     else:
         lines.append("No new critical attack paths detected.")
     lines.append("")
@@ -155,7 +171,7 @@ def build_report(
     lines.extend(f"Policy: {note}" for note in decision.policy_notes)
     lines.append(
         f"Security score: {diff.before.score} -> {diff.after.score} "
-        f"({diff.score_delta:+d})"
+        f"({diff.score_delta:+d})" + _score_caveat(diff)
     )
     lines.append("")
 
@@ -217,7 +233,7 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None):
     unsupported = _unsupported_coverage(diff)
     lines = [MARKER, '## BlastRadius Security Check', '',
              f'**Decision: {decision.icon} {decision.decision.value}**', '',
-             f'**Security score:** {diff.before.score} → {diff.after.score}',
+             f'**Security score:** {diff.before.score} → {diff.after.score}' + _score_caveat(diff),
              f'**New critical attack paths:** {len(diff.new_critical_paths)}',
              f'**Newly reachable sensitive resources:** {len(diff.newly_reachable_sensitive)}',
              f'**Newly internet-reachable resources:** {len(diff.newly_exposed)}', '']

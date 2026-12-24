@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.coverage import DATABASE_TYPES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source
+from blastradius.parser.coverage import DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
@@ -151,7 +151,8 @@ def _has_unknown(value: object) -> bool:
 
 
 def _unknown_attributes(resource_type: str) -> tuple[str, ...]:
-    return SECURITY_ATTRIBUTES.get(resource_type) or RULE_ATTRIBUTES.get(resource_type, ())
+    return (SECURITY_ATTRIBUTES.get(resource_type) or POLICY_CHECKED_ATTRIBUTES.get(resource_type)
+            or RULE_ATTRIBUTES.get(resource_type, ()))
 
 
 def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
@@ -170,6 +171,18 @@ def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
             continue
         for attribute, value in mask.items():
             if attribute in _unknown_attributes(resource_type) and _has_unknown(value):
+                if attribute == "assume_role_policy":
+                    findings.append(Diagnostic(
+                        "TRUST_POLICY_UNRESOLVED",
+                        "Who can assume this role could not be decided: the trust policy is not known until apply.",
+                        resource=address, attribute=attribute, source_file=source))
+                    continue
+                if resource_type in POLICY_CHECKED_ATTRIBUTES and attribute == "policy":
+                    findings.append(Diagnostic(
+                        "RESOURCE_POLICY_UNRESOLVED",
+                        "Who this policy lets in could not be decided: the policy is not known until apply.",
+                        resource=address, attribute=attribute, source_file=source))
+                    continue
                 findings.append(Diagnostic("UNKNOWN_PLAN_VALUE", "Plan contains an unknown security-relevant value.",
                                            resource=address, attribute=attribute, source_file=source))
     return findings
@@ -392,6 +405,10 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     entries = _values_resources(data, phase)
     if len(entries) > MAX_RESOURCES:
         raise PlanParseError(f"Plan side exceeds {MAX_RESOURCES} resources")
+    inventory = {
+        str(entry.get("address") or f"{entry.get('type', '')}.{entry.get('name', '')}"): str(entry.get("type") or "")
+        for entry in entries if entry.get("mode", "managed") == "managed"
+    }
     for entry in entries:
         if entry.get("mode", "managed") == "data":
             continue
@@ -409,6 +426,10 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
                     unsupported.append(f"{rule_address} (module/indexed address not modeled)")
             elif resource_type not in unsupported:
                 unsupported.append(resource_type)
+            if resource_type in INERT_TYPES and "policy" in (entry.get("values") or {}):
+                diagnostics.append(Diagnostic(
+                    "UNSUPPORTED_CONTROL", f"A policy on {resource_type} is not evaluated.",
+                    resource=str(entry.get("address") or ""), attribute="policy", source_file=source))
             _keep_for_exposure_checks(entry, source, exposure_resources)
             continue
         address = entry.get("address", "")
@@ -438,7 +459,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
-                          exposure_resources=exposure_resources)
+                          exposure_resources=exposure_resources, inventory=inventory)
     config.diagnostics = config_diagnostics(config)
     return config
 

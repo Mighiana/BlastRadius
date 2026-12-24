@@ -1,6 +1,7 @@
 {
   "decision": "REVIEW REQUIRED",
   "analysis_complete": false,
+  "change_analysis_complete": false,
   "analysis": {
     "before": {
       "complete": true,
@@ -22,7 +23,8 @@
       "resource": "",
       "attribute": "",
       "source_file": "main.tf",
-      "blocks_analysis": true
+      "blocks_analysis": true,
+      "inherited": false
     }
   ],
   "edge_evidence": [],
@@ -44,6 +46,16 @@
   "removed_critical_paths": [],
   "newly_exposed": [],
   "newly_reachable_sensitive": [],
+  "nothing_to_analyze": false,
+  "new_findings": [],
+  "new_public_ingress": [],
+  "network_policy": {
+    "block_public_ipv4_prefix": 8,
+    "review_public_ipv4_prefix": 23,
+    "block_public_ipv6_prefix": 16,
+    "review_public_ipv6_prefix": 47,
+    "trusted_cidrs": []
+  },
   "reasons": [
     {
       "label": "New critical attack paths",

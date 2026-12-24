@@ -12,12 +12,14 @@ separates verified implementation, external configuration and launch blockers.
 | Supported resources | [Coverage, diagnostics and budgets](coverage.md) |
 | GitHub | [GitHub App setup](github.md), [Hosted beta owner worksheet](github-app-owner-setup.md), [Actions onboarding](github-actions.md) |
 | CLI | [Inputs, output formats and exits](cli.md) |
+| Performance | [Analysis engine benchmark](performance.md) |
+| MCP | [Local checks from a coding assistant](mcp.md) |
 | API | [Routes, configuration and errors](api.md) |
 | Private beta | [Tester welcome](beta-welcome.md), [per-tester checklist](private-beta-checklist.md), [tester tracking](beta-tester-tracking.md), [Google sign-in for testers](oidc-beta-testers.md), [eleven feedback questions](beta-feedback-form.md) |
 | Commercial beta | [Customer guide](beta-guide.md), [interest/feedback/operator API](beta-api.md) |
 | Customer validation | [Synthetic samples](customer-samples.md), [demo scripts](demo-sales.md), [interview](customer-interview.md), [buyer hypotheses](buyer-personas.md) |
 | Policies | [Trusted policy and inheritance](policy.md) |
-| Reports | [Evidence and exports](reports.md), [sample report](sample-report.md) |
+| Reports | [Evidence and exports](reports.md), [plain explanations](explanations.md), [sample report](sample-report.md) |
 | Deployment | [Containers, migration and ingress](deployment.md), [Backup and restore](backup-restore.md) |
 | Authentication | [OIDC, sessions, CSRF and email](auth.md) |
 | Organizations | [Workspaces, roles, invitations and projects](organizations.md) |

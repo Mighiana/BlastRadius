@@ -9,6 +9,7 @@ they also work for resources whose surroundings are outside the model.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import Iterable, List, Optional
 
@@ -16,13 +17,25 @@ from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
 from blastradius.parser.ingress_rules import linked_groups, standalone_ingress
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
 from blastradius.parser.values import as_list, parse_policy_document, policy_statements
-from blastradius.security import rules
+from blastradius.security import resource_policy, rules
+from blastradius.security.resource_policy import Audience
+from blastradius.security.rules import aws_pattern_matches
 
 PUBLIC_DATABASE = "public_database"
 PUBLIC_FUNCTION = "public_function"
 ADMIN_PERMISSIONS = "admin_permissions"
 PUBLIC_ADMIN_PORT = "public_admin_port"
 MARKER_REMOVED = "sensitive_marker_removed"
+ALL_REMOVED = "all_resources_removed"
+PROTECTED_REMOVED = "protected_resource_removed"
+PUBLIC_ROLE_TRUST = "public_role_trust"
+EXTERNAL_ROLE_TRUST = "external_role_trust"
+RESTRICTED_ROLE_TRUST = "restricted_role_trust"
+# Findings that name other parties; a policy may list those parties as trusted.
+PUBLIC_KMS_POLICY = "public_kms_policy"
+PUBLIC_SNS_POLICY = "public_sns_policy"
+PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST, "external_kms_policy", "restricted_kms_policy",
+               "external_sns_policy", "restricted_sns_policy")
 
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
@@ -49,6 +62,10 @@ class ExposureFinding:
     scope: str = ""
     # The attack graph already scores this exposure through an edge.
     in_graph: bool = False
+    # Account or organization IDs the finding is about (role trust).
+    parties: tuple[str, ...] = ()
+    # Action patterns the finding covers; a later version that adds one is new.
+    grants: tuple[str, ...] = ()
 
 
 def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
@@ -72,14 +89,50 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
             findings.extend(_function_url_findings(resource))
         else:
             findings.extend(_admin_permission_findings(resource))
-    unique = {(f.kind, f.subject, f.scope): f for f in findings}
+    findings.extend(_role_trust_findings(config))
+    findings.extend(_access_policy_findings(config))
+    unique: dict[tuple[str, str, str], ExposureFinding] = {}
+    for found in findings:
+        key = (found.kind, found.subject, found.scope)
+        same = unique.get(key)
+        if same is None:
+            unique[key] = found
+        else:
+            # Two statements for the same audience are one finding with the actions of both.
+            kept = found if found.severity.rank > same.severity.rank else same
+            unique[key] = replace(kept, grants=tuple(sorted({*same.grants, *found.grants})))
     return sorted(unique.values(), key=lambda f: (-f.severity.rank, f.kind, f.subject, f.scope))
+
+
+def _covers(have: str, grant: str) -> bool:
+    """Whether the action pattern `have` allows everything `grant` allows. Unsure is no."""
+    if have == grant:
+        return True
+    if "*" in grant or "?" in grant:
+        # Two wildcard patterns: only a plain `prefix*` is compared.
+        prefix = have[:-1]
+        return have.endswith("*") and "*" not in prefix and "?" not in prefix and grant.startswith(prefix)
+    return aws_pattern_matches(grant, have)
 
 
 def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFinding]) -> List[ExposureFinding]:
     """Exposures that are absent from `before`, or were less severe there."""
-    known = {(f.kind, f.subject, f.scope): f.severity.rank for f in before}
-    return [f for f in after if known.get((f.kind, f.subject, f.scope), -1) < f.severity.rank]
+    known = {(f.kind, f.subject, f.scope): f for f in before}
+
+    def added(finding: ExposureFinding) -> bool:
+        old = known.get((finding.kind, finding.subject, finding.scope))
+        had = [g.lower() for g in old.grants] if old else []
+        if finding.kind.startswith(("public_", "open_")) and finding.kind.endswith("_policy"):
+            # What an unconditional grant to everyone already allowed on the same key or topic adds nothing.
+            had += [g.lower() for f in known.values() if f.subject == finding.subject and f.kind.endswith("_policy")
+                    and f.scope.rpartition(" ")[2] == resource_policy.ANYONE
+                    and f.scope.rpartition(" ")[0] == finding.scope.rpartition(" ")[0] for g in f.grants]
+            if old is None and finding.grants and all(
+                    any(_covers(have, grant.lower()) for have in had) for grant in finding.grants):
+                return False
+        return old is None or old.severity.rank < finding.severity.rank or any(
+            not any(_covers(have, grant.lower()) for have in had) for grant in finding.grants)
+    return [f for f in after if added(f)]
 
 
 def marker_removed_finding(bucket: str) -> ExposureFinding:
@@ -92,6 +145,171 @@ def marker_removed_finding(bucket: str) -> ExposureFinding:
         fix="Restore the tag, or confirm that the bucket no longer holds sensitive data.",
         severity=Risk.HIGH, resource=bucket, subject=bucket,
     )
+
+
+def all_removed_finding(count: int) -> ExposureFinding:
+    """Every managed resource is gone; an empty result is not evidence of safety."""
+    return ExposureFinding(
+        kind=ALL_REMOVED,
+        title="All Terraform resources were removed",
+        detail=(f"The baseline has {count} managed resource{'' if count == 1 else 's'} or module calls and "
+                "the change has none, so there is nothing left to analyze."),
+        current="No managed resources",
+        fix="Confirm that deleting or abandoning every resource is intended, and that the right directory was analyzed.",
+        severity=Risk.HIGH, resource="", subject="*",
+    )
+
+
+def protected_removed_finding(address: str, what: str) -> ExposureFinding:
+    """A data-holding resource leaves this configuration without a `moved` block."""
+    return ExposureFinding(
+        kind=PROTECTED_REMOVED,
+        title=f"{address} was removed",
+        detail=(f"This {what} is no longer in the configuration. Terraform will destroy it, or stop managing it "
+                "if a `removed` block keeps it."),
+        current="Not present after the change",
+        fix="Confirm the removal is intended, or add a `moved` block if the resource was renamed.",
+        severity=Risk.HIGH, resource=address, subject=address,
+    )
+
+
+def _shown(text: str) -> str:
+    """Condition values come from the change under review: show plain characters only, bounded."""
+    plain = re.sub(r"[^A-Za-z0-9 ,:/.*?-]", "?", text)
+    return plain if len(plain) <= 160 else plain[:157] + "..."
+
+
+def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
+    """Roles that anyone, another account, or a conditioned public audience may assume."""
+    findings = []
+    for trust in resource_policy.role_trusts(config):
+        address = trust.address
+        for statement in trust.statements:
+            github = "GitHub Actions" in statement.principals
+            if statement.audience is Audience.PUBLIC:
+                who = ("any GitHub Actions workflow in any repository" if github
+                       else "anyone with AWS credentials")
+                findings.append(ExposureFinding(
+                    kind=PUBLIC_ROLE_TRUST,
+                    title=f"{address} can be assumed by {who}",
+                    detail=(f"The trust policy lets {who} use this role and everything it is allowed to do. "
+                            "No network access to your servers is needed."),
+                    current=('Federated GitHub provider without a ":sub" condition that names an owner' if github
+                             else '"Principal": "*" without a recognized narrowing condition'),
+                    fix=("Add a StringLike condition on token.actions.githubusercontent.com:sub for your "
+                         "organization or repository." if github
+                         else "Name the accounts, roles or services that need this role instead of \"*\"."),
+                    severity=Risk.CRITICAL, resource=address, subject=address, scope=statement.detail,
+                ))
+            elif statement.audience is Audience.EXTERNAL:
+                for account in statement.parties:
+                    findings.append(ExposureFinding(
+                        kind=EXTERNAL_ROLE_TRUST,
+                        title=f"{address} can be assumed from AWS account {account}",
+                        detail=("The trust policy names an account that is not known to be yours. Identities in "
+                                "that account can use this role if their own account allows it."),
+                        current=f"Principal in account {account}",
+                        fix=("Confirm the account is intended. If it is yours or a trusted partner, list it under "
+                             "trust.own_accounts or trust.trusted_accounts in blastradius.yml."),
+                        severity=Risk.HIGH, resource=address, subject=address, scope=f"{account}:{statement.detail}",
+                        parties=(account, *statement.others),
+                    ))
+            elif statement.audience is Audience.RESTRICTED:
+                parties = statement.parties
+                limit = _shown(", ".join(parties))
+                findings.append(ExposureFinding(
+                    kind=RESTRICTED_ROLE_TRUST,
+                    title=f"{address} can be assumed by any identity that meets a condition ({limit})",
+                    detail=("The trust policy is open to everyone and relies on a condition to narrow it. "
+                            "Everything inside that organization, account or repository owner can use the role."),
+                    current=f"Open principal limited by a condition: {limit}",
+                    fix=("Confirm the condition is as narrow as intended. Trusted accounts and organizations can "
+                         "be listed under trust in blastradius.yml."),
+                    severity=Risk.MEDIUM, resource=address, subject=address,
+                    scope=",".join([*parties, statement.detail]), parties=(*parties, *statement.others),
+                ))
+    return findings
+
+
+_POLICY_WORDS = {
+    "kms": ("KMS key", "decrypt data, create grants or change the key policy",
+            "Name the accounts, roles or services that use the key instead of \"*\"."),
+    "sns": ("SNS topic", "publish to, subscribe to or reconfigure the topic",
+            "Name the accounts or services that use the topic, or add an aws:SourceAccount or "
+            "aws:PrincipalOrgID condition."),
+}
+
+
+def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
+    """KMS key and SNS topic policies that let in anyone, another account, or a conditioned public audience."""
+    findings = []
+    for policy in resource_policy.access_policies(config):
+        thing, can, fix = _POLICY_WORDS[policy.service]
+        subject = policy.subject
+
+        def finding(kind: str, title: str, detail: str, current: str, severity: Risk, how: str = fix,
+                    scope: str = "", parties: tuple[str, ...] = (),
+                    statements: Iterable = ()) -> ExposureFinding:
+            statements = list(statements)
+            grants = tuple(sorted({a for s in statements for a in s.actions}))
+            if not scope:  # a public finding is identified by its principals and conditions too
+                scope = ";".join(sorted({s.detail for s in statements}))
+            return ExposureFinding(kind=f"{kind}_{policy.service}_policy", title=title, detail=detail,
+                                   current=current, fix=how, severity=severity, resource=policy.address,
+                                   subject=subject, scope=f"{policy.target} {scope}".strip(), parties=parties,
+                                   grants=grants)
+
+        # One finding per distinct set of principals and conditions: removing one grant leaves the others as they were.
+        def by_detail(statements: Iterable) -> list[list]:
+            groups: dict[str, list] = {}
+            for s in statements:
+                if s.audience is Audience.PUBLIC:
+                    groups.setdefault(s.detail, []).append(s)
+            return [groups[detail] for detail in sorted(groups)]
+
+        listed = by_detail(policy.statements)
+        for group in listed:
+            findings.append(finding(
+                "public", f"{thing} {subject} can be used by anyone with AWS credentials",
+                f"The policy lets anyone with AWS credentials {can}.",
+                '"Principal": "*" without a recognized narrowing condition',
+                Risk.CRITICAL if policy.service == "kms" else Risk.HIGH,
+                statements=group))
+        shown = {s.detail for group in listed for s in group}
+        for group in by_detail(s for s in policy.any_action if s.detail not in shown):
+            findings.append(finding(
+                "open", f"{thing} {subject} allows some actions to anyone with AWS credentials",
+                "The policy is open to everyone for actions that do not read or change data by themselves. "
+                "Confirm that this is intended.",
+                '"Principal": "*" on low-impact actions', Risk.MEDIUM,
+                statements=group))
+        # Another account or a conditioned audience is reported for any action, listed or not.
+        for statement in policy.any_action:
+            allows = can if resource_policy.has_relevant_action(policy.service, statement.actions) else \
+                "use the actions the statement lists (" + _shown(", ".join(statement.actions)) + ")"
+            if statement.audience is Audience.EXTERNAL:
+                for account in statement.parties:
+                    findings.append(finding(
+                        "external", f"{thing} {subject} can be used from AWS account {account}",
+                        f"The policy names an account that is not known to be yours. It can {allows} if its own "
+                        "account allows it.",
+                        f"Principal in account {account}", Risk.HIGH,
+                        "Confirm the account is intended. If it is yours or a trusted partner, list it under "
+                        "trust.own_accounts or trust.trusted_accounts in blastradius.yml.",
+                        scope=f"{account}:{statement.detail}", parties=(account, *statement.others),
+                        statements=[statement]))
+            elif statement.audience is Audience.RESTRICTED:
+                limit = _shown(", ".join(statement.parties))
+                findings.append(finding(
+                    "restricted", f"{thing} {subject} can be used by any identity that meets a condition ({limit})",
+                    f"The policy is open to everyone and relies on a condition to narrow it. Whoever meets it can "
+                    f"{allows}.",
+                    f"Open principal limited by a condition: {limit}", Risk.MEDIUM,
+                    "Confirm the condition is as narrow as intended. Trusted accounts and organizations can be "
+                    "listed under trust in blastradius.yml.",
+                    scope=",".join([*statement.parties, statement.detail]),
+                    parties=(*statement.parties, *statement.others), statements=[statement]))
+    return findings
 
 
 def _all(config: ParsedConfig) -> List[TerraformResource]:

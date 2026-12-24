@@ -34,7 +34,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
   const [error, setError] = useState<Error | null>(null);
   const [exporting, setExporting] = useState(false);
   const sarifAvailable = !!report.reports.sarif;
-  if (report.analysis_complete === false && report.decision === 'SAFE TO MERGE') {
+  if (report.analysis_complete === false && report.change_analysis_complete !== true && report.decision === 'SAFE TO MERGE') {
     return <ErrorNotice error={new Error('The analysis result is inconsistent. Submit a new analysis.')} />;
   }
   async function exportAs(format: 'json' | 'markdown' | 'sarif') {
@@ -116,6 +116,8 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
       {section('report-change', <GitCompare size={20} aria-hidden="true" />, 'What changed', <>
         <ul className="hero-metrics" aria-label="Change in the model">{metrics.map(([count, label, detail]) => <li key={label} className={count ? 'hit' : ''}>
           <strong>{atLeast && <><span aria-hidden="true">≥</span><span className="sr-only">at least </span></>}{count}</strong><span>{label}</span><small>{detail}</small></li>)}</ul>
+        {!!report.new_public_ingress?.length && <><h3>New public ingress</h3><ul className="findings">{report.new_public_ingress.map(item =>
+          <li key={item.summary}><strong>{item.outcome === 'block' ? 'Blocked' : item.outcome === 'review' ? 'Needs review' : 'Below the review limit'}:</strong> {item.summary}</li>)}</ul></>}
         {explanation && <><h3>The path in words</h3><p>{explanation}</p></>}
         <h3>Source changes</h3>
         {pairs && <ChangeLines pairs={pairs} />}
@@ -132,8 +134,10 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
       {report.analysis_complete === false && <div className="why-review">
         <p className="muted">{report.decision === 'BLOCK CHANGE'
           ? 'The change is blocked, and the model also could not fully evaluate it — more paths may exist. Counts are lower bounds.'
-          : 'The decision is REVIEW REQUIRED because the model could not fully evaluate this change. Counts are lower bounds.'}</p>
-        <h3>{report.decision === 'BLOCK CHANGE' ? 'Coverage gaps in this analysis' : 'Why this needs review'}</h3>
+          : report.decision === 'SAFE TO MERGE'
+            ? 'SAFE for this change. Some existing, unchanged parts were not analyzed. Counts are lower bounds.'
+            : 'The decision is REVIEW REQUIRED because the model could not fully evaluate this change. Counts are lower bounds.'}</p>
+        <h3>{report.decision === 'BLOCK CHANGE' ? 'Coverage gaps in this analysis' : report.decision === 'SAFE TO MERGE' ? 'Unchanged parts that were not analyzed' : 'Why this needs review'}</h3>
         <ul>
           {diagnosticGroups.flatMap(([code, diagnostics]) => code === 'UNSUPPORTED_RESOURCE'
             ? unsupportedSummaries(diagnostics).map(([summary, help]) => <li key={`${code}-${summary}`}>
@@ -149,6 +153,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
       {blockingDiagnostics.length > 0 && <details open={report.analysis_complete === false}><summary>Coverage diagnostics ({blockingDiagnostics.length})</summary>{diagnosticList(blockingDiagnostics)}</details>}
       {modelNotes.length > 0 && <details><summary>Model limitations and notes ({modelNotes.length})</summary>{diagnosticList(modelNotes)}</details>}</>)}
       {section('report-score', <Gauge size={20} aria-hidden="true" />, 'Scoring', <>
+        {(report.nothing_to_analyze || report.new_findings?.some(f => f.kind === 'all_resources_removed')) && <p className="notice warning">{report.nothing_to_analyze ? 'Nothing was analyzed' : 'Every resource was removed'}, so the score below says nothing about safety.</p>}
         <p className="score-line"><span>Heuristic score</span><span>{report.score.before}</span><ArrowRight size={16} aria-hidden="true" /><strong>{report.score.after}<small>/100</small></strong><small><span className={report.score.delta < 0 ? 'danger-text' : ''}>{report.score.delta > 0 ? '+' : ''}{report.score.delta} points</span> · Heuristic · not a risk probability</small></p>
         <div className="code-pair">{(['before', 'after'] as const).map(key => <div key={key}><h3>{key === 'before' ? 'Before' : 'After'}: {report[key].score}/100</h3><ul className="findings">{report[key].score_breakdown.map(item => <li key={item.finding}>{item.finding}: {item.points} points ({item.count})</li>)}</ul>{!report[key].score_breakdown.length && <p>No score penalties in this model.</p>}</div>)}</div><p className="muted">Scores start at 100 and subtract capped findings. The score is not a calibrated measure of real-world risk.</p></>)}
       {section('report-export', <Download size={20} aria-hidden="true" />, 'Export', <>

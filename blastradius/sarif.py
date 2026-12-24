@@ -7,7 +7,7 @@ from urllib.parse import quote
 from blastradius import __version__
 from blastradius.parser.models import Relationship, Risk
 from blastradius.parser.coverage import safe_source
-from blastradius.security.decision import Decision, decide, named_findings
+from blastradius.security.decision import Decision, decide, ingress_payloads, named_findings
 
 RULES = [
     {"id": "BR001", "name": "NewCriticalAttackPath",
@@ -28,10 +28,16 @@ RULES = [
      "shortDescription": {"text": "New direct exposure of a single resource"},
      "defaultConfiguration": {"level": "warning"},
      "properties": {"security-severity": "8.0"}},
+    {"id": "BR006", "name": "NewPublicIngress",
+     "shortDescription": {"text": "New public ingress at or above a policy limit"},
+     "defaultConfiguration": {"level": "warning"},
+     "properties": {"security-severity": "6.0"}},
 ]
 
 
 def recommendation(edges):
+    if any(e.relationship == Relationship.PUBLIC_TRUST for e in edges):
+        return "Name the accounts, roles or services that may assume the role instead of a wildcard principal."
     if any(e.relationship == Relationship.PUBLIC_ACCESS for e in edges):
         return "Remove public bucket access and review bucket ACLs and policy."
     if any(e.relationship == Relationship.CAN_ACCESS for e in edges):
@@ -89,6 +95,20 @@ def build_sarif(diff, decision=None):
             "properties": {"kind": finding.kind, "severity": finding.severity.value,
                            "terraformResource": finding.resource, "recommendation": finding.fix},
         })
+    for item in ingress_payloads(diff, decision.policy):
+        if item["outcome"] == "note":
+            continue
+        results.append({
+            "ruleId": "BR006", "ruleIndex": 5,
+            "level": "error" if item["outcome"] == "block" else "warning",
+            "message": {"text": item["summary"]},
+            "partialFingerprints": {"ingress/v1": hashlib.sha256(" ".join(map(str, (
+                item["group"], item["family"], item["protocol"], item["from_port"], item["to_port"],
+                *item["new_ranges"]))).encode()).hexdigest()},
+            "locations": [location(item["group"], diff.after.graph)],
+            "properties": {**item, "terraformResource": item["group"],
+                           "recommendation": "Narrow the range, or list it under network.trusted_cidrs."},
+        })
     if decision.decision is Decision.BLOCK:
         results.append({
             "ruleId": "BR003", "ruleIndex": 2, "level": "error",
@@ -119,6 +139,7 @@ def build_sarif(diff, decision=None):
             "invocations": [{"executionSuccessful": True}],
             "properties": {"decision": decision.decision.value,
                            "analysisComplete": diff.complete,
+                           "changeAnalysisComplete": diff.change_complete,
                            "pathsTruncated": diff.before.paths_truncated or diff.after.paths_truncated,
                            "unsupportedResourceTypes": diff.after.graph.graph.get("unsupported", [])},
         }],

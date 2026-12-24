@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence, TextIO
 
 from blastradius import gitsource
-from blastradius.policy import PolicyError, discover_policy, load_policy_file
+from blastradius.policy import Policy, PolicyError, discover_policy, load_policy_file
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.diff_engine import GraphDiff
 from blastradius.parser.inputs import parse_input
@@ -35,7 +35,7 @@ from blastradius.report import build_report, build_pr_comment, coverage_lines
 from blastradius.actions_output import deliver_error, deliver_success, step_outputs
 from blastradius.github_context import GitHubContextError, PullRequestContext
 from blastradius.sarif import build_sarif
-from blastradius.security.decision import DeploymentDecision, decide
+from blastradius.security.decision import DeploymentDecision, decide, ingress_payloads
 
 EXIT_USAGE = 2
 
@@ -117,10 +117,19 @@ def _summary_lines(diff: GraphDiff, decision: DeploymentDecision) -> List[str]:
     return lines
 
 
+def finding_payloads(diff: GraphDiff) -> list[dict]:
+    """Named findings this change introduces, by stable kind."""
+    return [
+        {"kind": f.kind, "severity": f.severity.value, "resource": f.resource, "title": f.title}
+        for f in diff.new_findings
+    ]
+
+
 def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
     return {
         "decision": decision.decision.value,
         "analysis_complete": diff.complete,
+        "change_analysis_complete": diff.change_complete,
         "analysis": {
             phase: {"complete": result.complete, "paths_truncated": result.paths_truncated,
                     "path_work": result.path_work}
@@ -150,6 +159,10 @@ def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
         ],
         "newly_exposed": diff.newly_exposed,
         "newly_reachable_sensitive": diff.newly_reachable_sensitive,
+        "nothing_to_analyze": diff.nothing_to_analyze,
+        "new_findings": finding_payloads(diff),
+        "new_public_ingress": ingress_payloads(diff, decision.policy),
+        "network_policy": (decision.policy or Policy()).network_limits(),
         "reasons": [
             {"label": r.label, "detail": r.detail, "delta": r.delta, "severity": r.severity.value}
             for r in decision.reasons
@@ -276,7 +289,9 @@ def _run_analysis(args, out):
             print(f"error: invalid analysis input ({reason})", file=out)
             return EXIT_USAGE
 
-        return _report(args, compare(before, after), before_dir, after_dir, out)
+        # In Git mode a changed file beside the Terraform files means no gap counts as untouched.
+        inherit = not (git_mode and comparison.other_files_changed)
+        return _report(args, compare(before, after, inherit=inherit), before_dir, after_dir, out)
 
 
 def _report(

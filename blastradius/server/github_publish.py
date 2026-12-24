@@ -149,7 +149,14 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
             url = f"{settings.public_url.rstrip('/')}/dashboard?project={project.id}&analysis={job.id}"
             if job.status == AnalysisStatus.SUCCEEDED:
                 title = job.decision or Decision.REVIEW.value
-                complete = bool(job.result and job.result.get("analysis_complete") is True)
+                result = job.result or {}
+                gaps = [d for d in result.get("diagnostics") or []
+                        if isinstance(d, dict) and d.get("blocks_analysis") is True]
+                # Complete for the change only: literally marked so, and every gap is an inherited one.
+                partly = bool(result.get("analysis_complete") is False
+                              and result.get("change_analysis_complete") is True
+                              and gaps and all(d.get("inherited") is True for d in gaps))
+                complete = result.get("analysis_complete") is True or partly
                 if title == Decision.SAFE.value and complete:
                     conclusion = "success"
                 details = (
@@ -157,6 +164,8 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
                     f"New critical paths: {job.critical_paths_added}; "
                     f"removed: {job.critical_paths_removed}."
                 )
+                if partly and title == Decision.SAFE.value:
+                    details += " SAFE for this change. Some existing, unchanged parts were not analyzed."
                 if not complete and title == Decision.SAFE.value:
                     title = Decision.REVIEW.value
         text = (

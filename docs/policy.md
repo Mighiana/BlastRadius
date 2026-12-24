@@ -10,12 +10,30 @@ organization default. The API rejects unknown fields and unsupported rules:
   "gate": {
     "block_new_critical_paths": true,
     "block_new_sensitive_exposure": true,
-    "block_public_admin_ports": true
+    "block_public_admin_ports": true,
+    "strict_coverage": false
   },
   "allowed": {"public_https": true},
-  "thresholds": {"minimum_security_score": null}
+  "thresholds": {"minimum_security_score": null},
+  "trust": {"own_accounts": [], "trusted_accounts": [], "trusted_organizations": []},
+  "network": {"block_public_ipv4_prefix": 8, "review_public_ipv4_prefix": 23,
+              "block_public_ipv6_prefix": 16, "review_public_ipv6_prefix": 47, "trusted_cidrs": []}
 }
 ```
+
+`trust` is optional. Accounts are quoted 12-digit strings and organizations are
+`o-` IDs; wildcards and anything else are rejected. `own_accounts` and
+`trusted_accounts` stop an `external_role_trust` or `restricted_role_trust`
+finding that names only listed accounts from requiring review, and
+`trusted_organizations` does the same for a listed organization. The finding is
+still reported, with a "Trusted by policy" note. Public and undecided trust are
+never affected.
+
+`network` is optional and follows the same rules as in a policy file; see
+[repository policy](cli.md#repository-policy). A policy stored before this
+section existed loads unchanged and uses the defaults. The policy editor shows
+the four prefixes and the trusted ranges, and every analysis result records the
+limits in effect as `network_policy`.
 
 Booleans must be actual booleans; minimum score is null or integer 0–100.
 These are the actual engine's `load_policy_data` fields. Resource exclusions,

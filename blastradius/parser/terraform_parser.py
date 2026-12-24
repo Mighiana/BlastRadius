@@ -18,7 +18,8 @@ import hcl2
 from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.coverage import config_diagnostics
+from blastradius.parser.blocks import read_blocks
+from blastradius.parser.coverage import INERT_TYPES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
@@ -61,6 +62,10 @@ EXPOSURE_TYPES = (
     "aws_iam_group_policy",
     "aws_iam_user_policy_attachment",
     "aws_iam_group_policy_attachment",
+    "aws_kms_key",
+    "aws_sns_topic",
+    "aws_kms_key_policy",
+    "aws_sns_topic_policy",
 )
 
 _HEREDOC_RE = re.compile(r"^<<[-~]?(?P<marker>\w+)\r?\n(?P<body>.*?)\r?\n?(?P=marker)\s*$", re.DOTALL)
@@ -165,6 +170,9 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
     diagnostics = []
     assumed: dict[tuple[str, str], dict[str, str]] = {}
     documents: list[tuple[Path, dict]] = []
+    inventory: dict[str, str] = {}
+    moved: dict[str, str] = {}
+    definitions: dict[str, str] = {}
     total_bytes = 0
     resource_count = 0
     for file_count, file_path in enumerate(files, 1):
@@ -185,18 +193,32 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
         documents.append((file_path, document))
     defaults = variable_defaults([document for _, document in documents])
     for file_path, document in documents:
+        _record_definitions(document, definitions)
         if document.get("module"):
             diagnostics.append(Diagnostic("UNEXPANDED_MODULE", "HCL modules are not downloaded or expanded.",
                                           source_file=file_path.name))
+        for block in document.get("module", []):
+            inventory.update({f"module.{_unquote(name)}": "module" for name in block})
+        for block in document.get("moved", []):
+            old, new = _address_literal(block.get("from")), _address_literal(block.get("to"))
+            if old and new:
+                moved[old] = new
         for block in document.get("resource", []):
             for raw_type, bodies in block.items():
                 resource_count += len(bodies)
                 if resource_count > MAX_RESOURCES:
                     raise InputLimitError(f"Input exceeds {MAX_RESOURCES} resources")
                 resource_type = _unquote(raw_type)
+                inventory.update({f"{resource_type}.{_unquote(name)}": resource_type for name in bodies})
                 if resource_type not in SUPPORTED_TYPES:
                     if resource_type not in RULE_TYPES:
                         unsupported.add(resource_type)
+                    if resource_type in INERT_TYPES:
+                        diagnostics.extend(
+                            Diagnostic("UNSUPPORTED_CONTROL", f"A policy on {resource_type} is not evaluated.",
+                                       resource=f"{resource_type}.{_unquote(name)}", attribute="policy",
+                                       source_file=file_path.name)
+                            for name, body in bodies.items() if isinstance(body, dict) and "policy" in body)
                     if resource_type not in EXPOSURE_TYPES:
                         continue
                 target = resources if resource_type in SUPPORTED_TYPES else exposure_resources
@@ -212,14 +234,16 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     assumed.update({(resource.address, name): names for name, names in used.items()})
         for block in document.get("data", []):
             for raw_type, bodies in block.items():
-                if _unquote(raw_type) != "aws_iam_policy_document":
+                if _unquote(raw_type) not in ("aws_iam_policy_document", "aws_caller_identity"):
                     continue
                 for raw_name, body in bodies.items():
-                    filled, _ = apply_defaults(body, defaults)
-                    exposure_resources.append(TerraformResource(
-                        type="data.aws_iam_policy_document", name=_unquote(raw_name),
+                    filled, used = apply_defaults(body, defaults)
+                    policy_document = TerraformResource(
+                        type=f"data.{_unquote(raw_type)}", name=_unquote(raw_name),
                         attributes=_normalize(filled), source_file=file_path.name,
-                    ))
+                    )
+                    exposure_resources.append(policy_document)
+                    assumed.update({(policy_document.address, name): names for name, names in used.items()})
     if variable_files is not None and assumed:
         overrides = variable_file_values(variable_files, defaults)
         # What may override a default is part of the assumption: changing it is a change.
@@ -232,6 +256,37 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=source_dir,
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
-                          exposure_resources=exposure_resources, assumed_defaults=assumed)
+                          exposure_resources=exposure_resources, assumed_defaults=assumed,
+                          inventory=inventory, moved=moved, definitions=definitions,
+                          blocks=read_blocks((path.name, document) for path, document in documents))
     config.diagnostics = config_diagnostics(config)
     return config
+
+
+def _record_definitions(document: dict, definitions: dict[str, str]) -> None:
+    """Raw text of each named block; a name defined twice has no single definition."""
+    def record(name: str, body: object) -> None:
+        text = json.dumps(body, sort_keys=True, default=str)
+        definitions[name] = text if name not in definitions else definitions[name] + "\n" + text
+
+    for block in document.get("variable", []):
+        for name, body in block.items():
+            record(f"var.{_unquote(name)}", body)
+    for block in document.get("locals", []):
+        for name, body in block.items():
+            if not name.startswith("__"):
+                record(f"local.{_unquote(name)}", body)
+    for kind, prefix in (("data", "data."), ("resource", "")):
+        for block in document.get(kind, []):
+            for raw_type, bodies in block.items():
+                for name, body in bodies.items():
+                    record(f"{prefix}{_unquote(raw_type)}.{_unquote(name)}", body)
+
+
+_ADDRESS = re.compile(r"^\$\{([A-Za-z_][\w-]*\.[A-Za-z_][\w-]*)\}$")
+
+
+def _address_literal(value: object) -> str:
+    """A plain `type.name` address from a `moved` block; anything else is ignored."""
+    match = _ADDRESS.match(value) if isinstance(value, str) else None
+    return match.group(1) if match else ""

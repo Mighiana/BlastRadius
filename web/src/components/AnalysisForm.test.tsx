@@ -53,4 +53,19 @@ describe('AnalysisForm public example loader', () => {
     expect(screen.queryByLabelText('Baseline HCL')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Candidate HCL')).not.toBeInTheDocument();
   });
+
+  it('warns before submitting when neither version has a resource or module block', async () => {
+    const empty = { ...example, before_files: { 'main.tf': 'variable "region" {}' }, after_files: { 'main.tf': '# nothing' } };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(empty))));
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    expect(screen.queryByRole('status')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('nothing to analyze');
+    expect(screen.getByRole('button', { name: 'Analyze change' })).toBeEnabled();
+
+    await user.type(screen.getByLabelText('Candidate HCL'), '{enter}module "net" {{}');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 });

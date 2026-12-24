@@ -66,6 +66,19 @@
               "properties": {
                 "security-severity": "8.0"
               }
+            },
+            {
+              "id": "BR006",
+              "name": "NewPublicIngress",
+              "shortDescription": {
+                "text": "New public ingress at or above a policy limit"
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "6.0"
+              }
             }
           ]
         }
@@ -299,11 +312,69 @@
           ]
         },
         {
+          "ruleId": "BR006",
+          "ruleIndex": 5,
+          "level": "error",
+          "message": {
+            "text": "aws_security_group.web opens port 22/tcp (SSH) to 3,702,390,784 new public addresses (1.0.0.0/8, 2.0.0.0/7, 4.0.0.0/6, 8.0.0.0/7 and more)"
+          },
+          "partialFingerprints": {
+            "ingress/v1": "6e1d86f25b7e94f2e68c638aef5b7dfe1c9cabdc22be0599116bae241be50545"
+          },
+          "locations": [
+            {
+              "logicalLocations": [
+                {
+                  "fullyQualifiedName": "aws_security_group.web",
+                  "kind": "resource"
+                }
+              ],
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "main.tf"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "group": "aws_security_group.web",
+            "family": "ipv4",
+            "protocol": "tcp",
+            "from_port": 22,
+            "to_port": 22,
+            "ranges": [
+              "1.0.0.0/8",
+              "2.0.0.0/7",
+              "4.0.0.0/6",
+              "8.0.0.0/7",
+              "more"
+            ],
+            "addresses": 3702390784,
+            "new_ranges": [
+              "1.0.0.0/8",
+              "2.0.0.0/7",
+              "4.0.0.0/6",
+              "8.0.0.0/7",
+              "more"
+            ],
+            "new_addresses": 3702390784,
+            "admin_port": true,
+            "reaches_sensitive": true,
+            "sources": [
+              "aws_security_group.web"
+            ],
+            "outcome": "block",
+            "summary": "aws_security_group.web opens port 22/tcp (SSH) to 3,702,390,784 new public addresses (1.0.0.0/8, 2.0.0.0/7, 4.0.0.0/6, 8.0.0.0/7 and more)",
+            "terraformResource": "aws_security_group.web",
+            "recommendation": "Narrow the range, or list it under network.trusted_cidrs."
+          }
+        },
+        {
           "ruleId": "BR003",
           "ruleIndex": 2,
           "level": "error",
           "message": {
-            "text": "This change opens a new path from the public internet to data marked sensitive. New critical attack paths are prohibited; New sensitive resource exposure is prohibited; New public administrative ingress (SSH/RDP/all ports) is prohibited"
+            "text": "This change opens a new path from the public internet to data marked sensitive. Network limits in effect: IPv4 block /8, review /23; IPv6 block /16, review /47; 0 trusted range(s); New critical attack paths are prohibited; New sensitive resource exposure is prohibited; New public ingress at or above the block limit is prohibited: aws_security_group.web opens port 22/tcp (SSH) to 3,702,390,784 new public addresses (1.0.0.0/8, 2.0.0.0/7, 4.0.0.0/6, 8.0.0.0/7 and more); New public administrative ingress (SSH/RDP/all ports) is prohibited"
           },
           "properties": {
             "attackPath": [],
@@ -320,6 +391,7 @@
       "properties": {
         "decision": "BLOCK CHANGE",
         "analysisComplete": true,
+        "changeAnalysisComplete": true,
         "pathsTruncated": false,
         "unsupportedResourceTypes": []
       }

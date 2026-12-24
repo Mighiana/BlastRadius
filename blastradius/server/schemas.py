@@ -3,9 +3,9 @@ from __future__ import annotations
 import json
 import re
 import string
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, field_validator, model_validator
 
 
 def email_identity(value: str) -> str | None:
@@ -97,6 +97,7 @@ class GateRules(StrictModel):
     block_new_critical_paths: bool = True
     block_new_sensitive_exposure: bool = True
     block_public_admin_ports: bool = True
+    strict_coverage: bool = False
 
 
 class AllowedRules(StrictModel):
@@ -109,11 +110,43 @@ class ThresholdRules(StrictModel):
     minimum_security_score: int | None = Field(default=None, ge=0, le=100)
 
 
+AccountId = Annotated[str, StringConstraints(pattern=r"^\d{12}$")]
+OrganizationId = Annotated[str, StringConstraints(pattern=r"^o-[a-z0-9]{10,32}$")]
+
+
+class TrustRules(StrictModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    own_accounts: list[AccountId] = Field(default_factory=list, max_length=200)
+    trusted_accounts: list[AccountId] = Field(default_factory=list, max_length=200)
+    trusted_organizations: list[OrganizationId] = Field(default_factory=list, max_length=200)
+
+
+class NetworkRules(StrictModel):
+    """Public network limits; the same rules as `network:` in a policy file."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    block_public_ipv4_prefix: int = Field(default=8, ge=8, le=32)
+    review_public_ipv4_prefix: int | None = Field(default=23, ge=8, le=32)
+    block_public_ipv6_prefix: int = Field(default=16, ge=16, le=128)
+    review_public_ipv6_prefix: int | None = Field(default=47, ge=16, le=128)
+    trusted_cidrs: list[Annotated[str, StringConstraints(max_length=64)]] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def _same_rules_as_the_policy_file(self) -> "NetworkRules":
+        from blastradius.policy import PolicyError, load_policy_data
+        try:
+            load_policy_data({"version": 1, "network": self.model_dump()})
+        except PolicyError as error:
+            raise ValueError(str(error)) from None
+        return self
+
+
 class PolicyInput(StrictModel):
     version: Literal[1] = 1
     gate: GateRules = Field(default_factory=GateRules)
     allowed: AllowedRules = Field(default_factory=AllowedRules)
     thresholds: ThresholdRules = Field(default_factory=ThresholdRules)
+    trust: TrustRules = Field(default_factory=TrustRules)
+    network: NetworkRules = Field(default_factory=NetworkRules)
 
 
 class EnterpriseLimits(StrictModel):

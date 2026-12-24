@@ -8,6 +8,7 @@ developer is actively working in.
 
 from __future__ import annotations
 
+import hashlib
 import posixpath
 import subprocess
 from dataclasses import dataclass, field
@@ -163,6 +164,17 @@ def _materialize_variable_files(repo: Path, ref: str, directory: str, target: Pa
         file.write_bytes(_run(repo, ["show", f"{ref}:{path}"], binary=True))
 
 
+def other_files(repo: Path, ref: str, directory: str) -> str:
+    """A digest of everything under `directory` at `ref` except its own `.tf` files."""
+    args = ["ls-tree", "-rz", ref] + ([] if directory == "." else ["--", directory])
+    entries = [
+        entry for entry in _run(repo, args).split("\0")
+        if entry and not (entry.endswith(".tf")
+                          and (posixpath.dirname(entry.split("\t", 1)[-1]) or ".") == directory)
+    ]
+    return hashlib.sha256("\0".join(sorted(entries)).encode()).hexdigest()
+
+
 @dataclass
 class GitComparison:
     """Two materialized Terraform snapshots plus what changed between them."""
@@ -176,6 +188,9 @@ class GitComparison:
     before_dir: Path
     after_dir: Path
     base_files: List[str] = field(default_factory=list)
+    # A file beside the Terraform files differs between the refs. Terraform can read such a
+    # file (a policy document, a variable file, an archive) and the analysis does not.
+    other_files_changed: bool = False
     head_files: List[str] = field(default_factory=list)
 
     @property
@@ -274,4 +289,6 @@ def prepare_comparison(
         after_dir=after_dir,
         base_files=base_files,
         head_files=head_files,
+        other_files_changed=(other_files(repository, base_sha, directory)
+                             != other_files(repository, head_sha, directory)),
     )
