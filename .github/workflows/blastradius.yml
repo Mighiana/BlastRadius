@@ -40,7 +40,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: local-ci-validation-only
         run: |
-          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml docs/github-action.yml
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml docs/github-action.yml docs/github-action-plan.yml
           sh -n scripts/container-entrypoint.sh
           bash -n scripts/verify-demo.sh
           cp .env.example .env

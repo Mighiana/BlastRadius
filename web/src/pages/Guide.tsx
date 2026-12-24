@@ -35,6 +35,7 @@ const START: Guide[] = [
       <li>Open a pull request that changes Terraform. It gets one check and one comment.</li>
       <li>In the branch protection settings, make the check required. Without this step GitHub shows the result but does not stop the merge.</li></ol>
     <p>The workflow reads the proposed Terraform as text. It does not run it.</p>
+    <p>Do you use modules? Then the check often asks for a review, because it cannot see inside them. A second workflow file also makes a Terraform plan, so the check sees what the modules create. It needs a read-only AWS role. <External href={`${doc('github-actions.md')}#checking-a-saved-plan`}>How to add a plan</External></p>
     <External href={doc('github-action.yml')}>Workflow file</External> <External href={doc('github-actions.md')}>Full instructions</External></> },
   { id: 'app', title: 'GitHub App', body: <>
     <p>The App also saves each result in a workspace, so a team can look back. During the beta it needs a manual step: after you install it, the operator of this service confirms that the GitHub account belongs to you.</p>

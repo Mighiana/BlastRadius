@@ -1,0 +1,217 @@
+# BlastRadius pull-request check with a saved Terraform plan.
+#
+# Use this instead of github-action.yml when your Terraform uses modules, count,
+# for_each or variables. Copy it to .github/workflows/blastradius.yml.
+# Read "Checking a saved plan" in docs/github-actions.md first: the plan job runs the
+# code of the pull request with an AWS role, so that role must be read-only.
+#
+# Repository variables:
+#   BLASTRADIUS_PLAN_ROLE          ARN of the read-only AWS role (required)
+#   BLASTRADIUS_AWS_REGION         for example eu-central-1 (required)
+#   BLASTRADIUS_TERRAFORM_VERSION  exact version, for example 1.9.8 (required)
+#   BLASTRADIUS_TERRAFORM_DIR      folder with the .tf files (default: the root)
+#
+# Without a plan, for example in a pull request from a fork, the Terraform files are
+# checked alone and the report says so.
+name: BlastRadius
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blastradius-${{ github.repository }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # Directory holding the .tf files to analyze (repo-relative).
+  TERRAFORM_DIR: ${{ vars.BLASTRADIUS_TERRAFORM_DIR || '.' }}
+  BLASTRADIUS_REVISION: ${{ vars.BLASTRADIUS_REVISION || '76ff0ba05b6c362317d8b727a85404f510d9c020' }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+
+jobs:
+  # Runs code of the pull request. It gets no write access to GitHub, and its plan can
+  # add a finding but never remove one.
+  plan:
+    if: vars.BLASTRADIUS_PLAN_ROLE != '' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # sign in to AWS without a stored key
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      TERRAFORM_VERSION: ${{ vars.BLASTRADIUS_TERRAFORM_VERSION }}
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - name: Checkout pull request head
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          path: terraform-repo
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install reviewed BlastRadius revision
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [[ ! "$BLASTRADIUS_REVISION" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Set BLASTRADIUS_REVISION to a reviewed, published packaging-enabled commit SHA."
+            exit 2
+          fi
+          python -m venv "$RUNNER_TEMP/blastradius-env"
+          "$RUNNER_TEMP/blastradius-env/bin/python" -m pip install "git+https://github.com/Mighiana/BlastRadius.git@$BLASTRADIUS_REVISION"
+      - name: Require an exact Terraform version
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [[ ! "$TERRAFORM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Set BLASTRADIUS_TERRAFORM_VERSION to an exact version, for example 1.9.8."
+            exit 2
+          fi
+
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: ${{ vars.BLASTRADIUS_TERRAFORM_VERSION }}
+          terraform_wrapper: false # the wrapper adds text to the plan
+
+      - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
+        with:
+          role-to-assume: ${{ vars.BLASTRADIUS_PLAN_ROLE }}
+          aws-region: ${{ vars.BLASTRADIUS_AWS_REGION }}
+
+      - name: Plan and remove secrets
+        working-directory: ${{ runner.temp }}
+        run: |
+          root="$GITHUB_WORKSPACE/terraform-repo/$TERRAFORM_DIR"
+          terraform -chdir="$root" init -input=false -lockfile=readonly
+          terraform -chdir="$root" plan -input=false -lock=false -out="$RUNNER_TEMP/tfplan" > /dev/null # keeps values out of the log
+          mkdir -p "$RUNNER_TEMP/blastradius-plan"
+          terraform -chdir="$root" show -json "$RUNNER_TEMP/tfplan" |
+            "$RUNNER_TEMP/blastradius-env/bin/python" -I -m blastradius.plan_export \
+              --output "$RUNNER_TEMP/blastradius-plan/plan.json"
+
+      - name: Upload reduced plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: blastradius-plan
+          path: ${{ runner.temp }}/blastradius-plan/plan.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  blast-radius:
+    needs: plan
+    # Also run when there is no plan: GitHub counts a skipped required check as passed.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write # forks/read-only tokens use artifacts and summary
+    timeout-minutes: 15
+    outputs:
+      decision: ${{ steps.analysis.outputs.decision }}
+      security_score_before: ${{ steps.analysis.outputs.security_score_before }}
+      security_score_after: ${{ steps.analysis.outputs.security_score_after }}
+      critical_paths_added: ${{ steps.analysis.outputs.critical_paths_added }}
+      sensitive_resources_added: ${{ steps.analysis.outputs.sensitive_resources_added }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout trusted Terraform base
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          # BlastRadius reads the base ref straight out of Git, so the history
+          # must be present. A shallow clone would fail with "Ref not found".
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          path: terraform-repo
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install reviewed BlastRadius revision
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [[ ! "$BLASTRADIUS_REVISION" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Set BLASTRADIUS_REVISION to a reviewed, published packaging-enabled commit SHA."
+            exit 2
+          fi
+          python -m venv "$RUNNER_TEMP/blastradius-env"
+          "$RUNNER_TEMP/blastradius-env/bin/python" -m pip install "git+https://github.com/Mighiana/BlastRadius.git@$BLASTRADIUS_REVISION"
+
+      - name: Fetch candidate objects without checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -C "$GITHUB_WORKSPACE/terraform-repo" -c "http.extraHeader=AUTHORIZATION: basic $auth" fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+
+      - name: Download reduced plan
+        if: needs.plan.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: blastradius-plan
+          path: ${{ runner.temp }}/blastradius-plan
+
+      - name: Analyze Terraform change
+        id: analysis
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/blastradius-reports"
+          set +e
+          "$RUNNER_TEMP/blastradius-env/bin/python" -I -m blastradius.cli \
+            --github-action --repo "$GITHUB_WORKSPACE/terraform-repo" \
+            --plan "$RUNNER_TEMP/blastradius-plan/plan.json" \
+            --terraform-dir "$TERRAFORM_DIR" --format summary --fail-on-review \
+            --report-dir "$RUNNER_TEMP/blastradius-reports" \
+            --github-output "$GITHUB_OUTPUT" --github-summary "$GITHUB_STEP_SUMMARY"
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload security reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: blastradius-security-report
+          retention-days: 7
+          path: ${{ runner.temp }}/blastradius-reports/
+          if-no-files-found: warn
+
+      - name: Post or update one PR comment
+        if: always() && (steps.analysis.outputs.exit_code == '0' || steps.analysis.outputs.exit_code == '1')
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_REPOSITORY: ${{ github.repository }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/blastradius-env/bin/python" -I -m blastradius.github_pr \
+            --repository "$PR_REPOSITORY" --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" \
+            --report-file "$RUNNER_TEMP/blastradius-reports/report.md"
+
+      - name: Enforce analysis exit code
+        if: always()
+        env:
+          ANALYSIS_EXIT: ${{ steps.analysis.outputs.exit_code }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          case "$ANALYSIS_EXIT" in
+            0) exit 0 ;;
+            1) echo "::error::BlastRadius blocked this infrastructure change."; exit 1 ;;
+            *) echo "::error::BlastRadius analysis did not complete successfully."; exit 2 ;;
+          esac
