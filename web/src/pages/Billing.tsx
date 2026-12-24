@@ -1,13 +1,16 @@
 import { Link } from 'react-router-dom';
 import { brand } from '../brand';
 import { Check, Minus } from 'lucide-react';
-import { plansSchema, usageSchema } from '../api';
+import { planHistorySchema, plansSchema, usageHistorySchema, usageSchema } from '../api';
 import { useResource } from '../hooks';
 import { useOrganization, useSession } from '../session';
 import { AuthGate } from '../components/AuthGate';
 import { WorkspaceNav } from '../components/WorkspaceNav';
 import { Empty, ErrorNotice, Loading, PageHeading } from '../components/UI';
 import { UsageSummary } from './Workspace';
+import '../usage.css';
+
+const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 const values: Record<string, string> = {
   free: 'Evaluate a first Terraform workflow with stored evidence.',
@@ -47,6 +50,23 @@ export function PlanCards() {
     {catalog.data && <p className="pricing-footnote">Paid plans are operator-granted beta entitlements: self-service checkout is coming later, and a beta request does not guarantee access. Prices are proposed.</p>}
   </>;
 }
+function History({ orgId, manager }: { orgId: string; manager: boolean }) {
+  const base = `/api/organizations/${encodeURIComponent(orgId)}`;
+  const months = useResource(`${base}/usage/history`, usageHistorySchema);
+  const plans = useResource(manager ? `${base}/plan-history` : null, planHistorySchema);
+  return <>
+    <ErrorNotice error={months.error} retry={months.reload} />
+    {months.data && months.data.months.length > 0 && <div className="table-scroll"><table><caption>Usage by month (UTC)</caption>
+      <thead><tr><th scope="col">Month</th><th scope="col">Analyses</th><th scope="col">Report exports</th></tr></thead>
+      <tbody>{months.data.months.map(month => <tr key={month.period}><th scope="row">{month.period}</th><td>{month.analyses.toLocaleString()}</td><td>{month.exports.toLocaleString()}</td></tr>)}</tbody>
+    </table></div>}
+    <ErrorNotice error={plans.error} retry={plans.reload} />
+    {plans.data && plans.data.changes.length > 0 && <div className="table-scroll"><table><caption>Plan changes</caption>
+      <thead><tr><th scope="col">Date (UTC)</th><th scope="col">From</th><th scope="col">To</th></tr></thead>
+      <tbody>{plans.data.changes.map((change, index) => <tr key={`${change.changed_at}-${index}`}><th scope="row">{day(change.changed_at)}</th><td>{change.before ?? 'unknown'}</td><td>{change.after ?? 'unknown'}</td></tr>)}</tbody>
+    </table></div>}
+  </>;
+}
 function Usage() {
   const { organization: org } = useOrganization();
   const usage = useResource(org ? `/api/organizations/${encodeURIComponent(org.id)}/usage` : null, usageSchema);
@@ -56,9 +76,11 @@ function Usage() {
       <ErrorNotice error={usage.error} retry={usage.reload} />
       {usage.loading && <Loading>Loading usage…</Loading>}
       {usage.data && <><UsageSummary organization={{ ...org, usage: usage.data }} />
+        {usage.data.remaining && usage.data.resets_at && <p className="usage-left">{usage.data.remaining.analyses_per_month.toLocaleString()} analyses left this month. The count resets on {day(usage.data.resets_at)} (UTC). {usage.data.remaining.projects.toLocaleString()} more projects and {usage.data.remaining.members.toLocaleString()} more seats can be added; these do not reset.</p>}
         <dl className="facts"><div><dt>Projects</dt><dd>{usage.data.projects} / {usage.data.limits.projects}</dd></div><div><dt>Members</dt><dd>{usage.data.members} / {usage.data.limits.members}</dd></div><div><dt>Pending invitations</dt><dd>{usage.data.pending_invitations}</dd></div><div><dt>Report exports this month</dt><dd>{usage.data.exports}</dd></div><div><dt>Evidence retention</dt><dd>{usage.data.limits.retention_days} days</dd></div><div><dt>SARIF</dt><dd>{usage.data.features.sarif ? 'Available' : 'Requires Pro or above'}</dd></div></dl>
         <p>Expired evidence becomes unavailable at read time. Physical cleanup and backup retention are operator responsibilities. Deleting an analysis does not refund usage.</p>
       </>}
+      <History orgId={org.id} manager={org.role === 'owner' || org.role === 'admin'} />
       <p className="notice">Payments are disabled. Paid plans are operator-granted beta entitlements; no subscription or charge is created here.</p>
     </section>}</>;
 }

@@ -5,7 +5,7 @@ import logging
 import time
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from blastradius.server.auth import current_session, require_user
@@ -26,7 +26,7 @@ from blastradius.server.models import (
 )
 from blastradius.server.persistence import audit
 from blastradius.server.plans import catalog
-from blastradius.server.quotas import usage_payloads
+from blastradius.server.quotas import plan_history, usage_history, usage_payloads
 
 RESOURCES = (
     "users",
@@ -180,8 +180,75 @@ def inspect_resource(
     ]
 
 
+def workspace_diagnostics(
+    session: Session, organization_id: str, *, trusted_cli: bool = False
+) -> dict:
+    """Everything support needs about one workspace's plan and usage, read only.
+
+    Like the lists above it returns opaque IDs, counts and failure categories;
+    the workspace name is added only for the trusted command line.
+    """
+    org = session.get(Organization, organization_id)
+    if org is None:
+        raise ValueError("not_found")
+    statuses = session.execute(
+        select(Analysis.status, func.count())
+        .where(Analysis.organization_id == org.id)
+        .group_by(Analysis.status)
+    ).all()
+    return {
+        "id": org.id,
+        "created_at": org.created_at,
+        **({"name": org.name} if trusted_cli else {}),
+        "usage": usage_payloads(session, [org])[org.id],
+        "usage_history": usage_history(session, org.id, 12),
+        "plan_history": plan_history(session, org.id, 20),
+        "stored_analyses": {str(status): count for status, count in statuses},
+        "recent_failures": [
+            {
+                "id": row.id,
+                "project_id": row.project_id,
+                "error": failure_category(row),
+                "input_type": row.input_type,
+                "created_at": row.created_at,
+            }
+            for row in session.scalars(
+                select(Analysis)
+                .where(
+                    Analysis.organization_id == org.id,
+                    Analysis.status == AnalysisStatus.FAILED,
+                )
+                .order_by(Analysis.created_at.desc(), Analysis.id)
+                .limit(10)
+            )
+        ],
+    }
+
+
 def operator_router(db: Database, settings: Settings) -> APIRouter:
     router = APIRouter()
+
+    @router.get("/api/admin/workspaces/{organization_id}")
+    def workspace(organization_id: str, request: Request):
+        with db.session(write=True) as session:
+            user = require_user(request, session, settings)
+            if not is_platform_admin(user, current_session(request, session), settings):
+                raise HTTPException(403, "platform_admin_required")
+            try:
+                data = workspace_diagnostics(session, organization_id)
+            except ValueError:
+                raise HTTPException(404, "not_found") from None
+            # No tenant organization, like the lists: a workspace's own audit feed
+            # must not show operator review activity.
+            audit(
+                session,
+                None,
+                user.id,
+                "operator.inspect",
+                "workspace",
+                {"organization_id": organization_id},
+            )
+            return data
 
     def review_endpoint(resource: str):
         def review(
