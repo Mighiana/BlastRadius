@@ -14,6 +14,7 @@ WORKFLOW = ROOT / 'examples/github-action/blastradius-pr-check.yml'
 
 @pytest.mark.parametrize("name", [
     "docs/github-action.yml",
+    "docs/github-action-plan.yml",
     "examples/github-action/blastradius-pr-check.yml",
     ".github/workflows/blastradius.yml",
     ".github/workflows/blastradius-hosted-test.yml",
@@ -101,7 +102,7 @@ def test_failed_report_write_is_not_a_pass(tmp_path):
 
 def test_every_workflow_copy_pins_the_same_analyzer():
     pins = {}
-    for name in ("docs/github-action.yml", "examples/github-action/blastradius-pr-check.yml",
+    for name in ("docs/github-action.yml", "docs/github-action-plan.yml", "examples/github-action/blastradius-pr-check.yml",
                  ".github/workflows/blastradius-hosted-test.yml"):
         line = next(x for x in (ROOT / name).read_text(encoding="utf-8").splitlines()
                     if x.strip().startswith("BLASTRADIUS_REVISION:"))
@@ -110,3 +111,27 @@ def test_every_workflow_copy_pins_the_same_analyzer():
     pin = pins["docs/github-action.yml"]
     for name in ("README.md", "docs/github-actions.md", "AGENTS.md"):
         assert pin in (ROOT / name).read_text(encoding="utf-8"), name
+
+
+def test_the_plan_workflow_keeps_the_trusted_job_and_isolates_the_plan():
+    plain, planned = (yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))
+                      for name in ("docs/github-action.yml", "docs/github-action-plan.yml"))
+    assert planned["permissions"] == {"contents": "read"}
+    plan, gate = planned["jobs"]["plan"], planned["jobs"]["blast-radius"]
+    assert plan["permissions"] == {"contents": "read", "id-token": "write"}
+    assert "head.repo.full_name == github.repository" in plan["if"]
+    scripts = "\n".join(step.get("run", "") for step in plan["steps"])
+    assert "github.token" not in str(plan) and "apply" not in scripts
+    assert "-lockfile=readonly" in scripts and "show -json" in scripts and "blastradius.plan_export" in scripts
+    upload = next(s for s in plan["steps"] if s.get("name") == "Upload reduced plan")
+    assert upload["with"]["path"].endswith("/blastradius-plan/plan.json") and upload["with"]["retention-days"] == 1
+
+    # The trusted job is the reviewed one, plus the plan as data.
+    assert gate.pop("needs") == "plan" and gate.pop("if") == "${{ !cancelled() }}"
+    steps = [s for s in gate["steps"] if s.get("name") != "Download reduced plan"]
+    assert len(steps) == len(gate["steps"]) - 1
+    analyze = next(s for s in steps if s.get("id") == "analysis")
+    line = '  --plan "$RUNNER_TEMP/blastradius-plan/plan.json" \\\n'
+    assert line in analyze["run"]
+    analyze["run"] = analyze["run"].replace(line, "")
+    assert {**gate, "steps": steps} == plain["jobs"]["blast-radius"]

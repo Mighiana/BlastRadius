@@ -4,7 +4,7 @@
 
 1. Copy [github-action.yml](github-action.yml) into the Terraform repository as
    `.github/workflows/blastradius.yml` on a reviewed base branch.
-2. Keep default analyzer SHA `2d76be99a420e7fe244a2e9091c1e84eedf9495b`.
+2. Keep default analyzer SHA `76ff0ba05b6c362317d8b727a85404f510d9c020`.
    A `BLASTRADIUS_REVISION` repository-variable override must be a reviewed full
    40-character SHA with working packaging. Do not use `main`, `latest` or `v1`.
    Update copies that pin an older SHA; older revisions can miss public access
@@ -25,6 +25,43 @@ The original compatibility example remains at
 [`examples/github-action/blastradius-pr-check.yml`](../examples/github-action/blastradius-pr-check.yml).
 The onboarding copy adds explicit action SHA pins and seven-day artifact
 retention; both files pin the same analyzer revision.
+
+## Checking a saved plan
+
+The standard check reads the Terraform files. Modules, variables, `count` and
+`for_each` stay open there, so such changes need review. With
+[github-action-plan.yml](github-action-plan.yml) the check also reads a plan and sees what
+they create. A plan can add a finding but never remove one; see
+[Files and a saved plan together](cli.md#files-and-a-saved-plan-together).
+
+The `plan` job runs the code of the pull request: providers, modules and data sources.
+Set it up only if everyone who can push a branch may do that with the role you give it.
+
+1. Create an AWS role for GitHub's OIDC provider. Limit it to this repository and to
+   `pull_request` runs, and give it **read-only** access to what the plan reads. Read
+   access to the Terraform state includes the secrets in that state.
+2. Set the repository variables `BLASTRADIUS_PLAN_ROLE`, `BLASTRADIUS_AWS_REGION` and
+   `BLASTRADIUS_TERRAFORM_VERSION` (an exact version that you trust), and
+   `BLASTRADIUS_TERRAFORM_DIR` if the files are not in the root.
+3. Commit `.terraform.lock.hcl`. The job does not accept providers that are not in it.
+4. Copy the file to `.github/workflows/blastradius.yml`, instead of the standard one.
+
+HashiCorp reported a break-in at its build system in December 2026 (HCSEC-2026-64).
+This is why the job takes no newest version by itself. Read the current bulletin before
+you choose a Terraform version or update providers.
+
+* The plan leaves its job only in [reduced form](cli.md#files-and-a-saved-plan-together),
+  as an artifact that is kept for one day. Anyone who can read the repository's
+  Actions artifacts can read it.
+* Pull requests from forks and from Dependabot get no plan. If the plan fails, the files are
+  checked alone too. The report says so in both cases.
+* The plan compares with the deployed infrastructure, the file check with the base branch.
+  If the base branch is not applied yet, the plan also shows its changes.
+* The job does not support Terraform Cloud, private modules or other clouds without your
+  own changes.
+
+This workflow is checked with actionlint, and its commands with real Terraform against
+a local AWS emulator. It has not run on GitHub yet.
 
 ## Trust boundary
 

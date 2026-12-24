@@ -43,7 +43,7 @@ for existing lint debt rather than blanket ignores.
 Optional local workflow validation:
 
 ```bash
-actionlint .github/workflows/*.yml docs/github-action.yml
+actionlint .github/workflows/*.yml docs/github-action.yml docs/github-action-plan.yml
 sh -n scripts/container-entrypoint.sh
 bash -n scripts/verify-demo.sh
 docker compose config --quiet
