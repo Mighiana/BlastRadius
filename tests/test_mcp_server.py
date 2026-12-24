@@ -176,6 +176,8 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
             tools = (await client.list_tools()).tools
             assert {tool.name for tool in tools} == {
                 "check_directories",
+                "explain_change",
+                "preview_fix",
                 "check_git_change",
                 "check_plan",
                 "get_coverage",
@@ -184,6 +186,8 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
                 assert tool.annotations and tool.annotations.read_only_hint
                 assert tool.description and "REVIEW REQUIRED" in tool.description
                 assert "SAFE TO MERGE" in tool.description
+                if tool.name in ("explain_change", "preview_fix"):
+                    assert "untrusted" in tool.description and "engine's decision" in tool.description
 
             from blastradius.parser.terraform_parser import EXPOSURE_TYPES, SUPPORTED_TYPES
 
@@ -212,6 +216,71 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
             assert result.structured_content == expected(
                 "--before", folders["before"], "--after", folders["after"]
             )
+            async def call(name: str, args: dict[str, str]) -> dict:
+                reply = await client.call_tool(name, args)
+                assert isinstance(reply, types.CallToolResult) and not reply.is_error, reply
+                assert reply.structured_content
+                return reply.structured_content
+
+            source = (root / "safe" / "main.tf").read_text()
+            for name, value in (("review", '["8.8.0.0/16"]'), ("incomplete", "var.sources")):
+                folder = root / name
+                folder.mkdir()
+                (folder / "main.tf").write_text(source.replace('["10.0.0.0/24"]', value))
+
+            for name, decision, complete in (
+                ("vulnerable", "BLOCK CHANGE", True),
+                ("review", "REVIEW REQUIRED", True),
+                ("safe", "SAFE TO MERGE", True),
+                ("incomplete", "REVIEW REQUIRED", False),
+            ):
+                args = folders | {"after": str(root / name)}
+                original = (root / name / "main.tf").read_bytes()
+                check = await call("check_directories", args)
+                explanation = await call("explain_change", args)
+                preview = await call("preview_fix", args)
+                for answer in (check, explanation, preview):
+                    assert answer["decision"] == decision, name
+                    assert answer["analysis_complete"] is complete, name
+                assert [f["evidence"] for f in explanation["findings"]] == check["new_findings"]
+                assert any(decision in sentence for sentence in explanation["overview"])
+                if name == "vulnerable":
+                    assert "An administration port is open to the internet." in explanation["findings"][0]["text"]
+                    technical = await call("explain_change", args | {"style": "technical"})
+                    assert check["new_findings"][0]["title"] in technical["findings"][0]["text"]
+                    assert preview["diff"] == check["fix"]["diff"]
+                    assert preview["diff"].startswith("--- a/main.tf")
+                    assert preview["verification"] == {
+                        "status": "verified", "decision": "SAFE TO MERGE",
+                        "analysis_complete": True, "critical_paths_before": 1, "critical_paths_after": 0,
+                    }
+                    assert "applied" not in json.dumps(preview)
+                if name == "review":
+                    assert any("opens port 22/tcp" in sentence for sentence in explanation["overview"])
+                if name == "safe":
+                    assert preview["reason"] and "diff" not in preview
+                assert (root / name / "main.tf").read_bytes() == original
+
+            # Blocked by a route alone: there is no single finding, but there is an explanation.
+            scenario = Path(__file__).resolve().parents[1] / "examples" / "scenarios" / "broad_iam"
+            for name in ("before", "after"):
+                (root / f"iam-{name}").mkdir()
+                (root / f"iam-{name}" / "main.tf").write_bytes((scenario / name / "main.tf").read_bytes())
+            iam = {name: str(root / f"iam-{name}") for name in ("before", "after")}
+            explanation = await call("explain_change", iam)
+            assert explanation["decision"] == "BLOCK CHANGE" and explanation["findings"] == []
+            assert "The analysis found a new critical route." in explanation["overview"]
+            assert [route["nodes"][-1] for route in explanation["critical_routes"]] == ["sensitive_data.customer_data"]
+            assert "diff" not in await call("preview_fix", iam)
+
+            for name in ("explain_change", "preview_fix"):
+                result = await client.call_tool(name, folders | {"after": str(tmp_path)})
+                assert isinstance(result, types.CallToolResult) and result.is_error
+                assert "outside the allowed roots" in str(result)
+            result = await client.call_tool("explain_change", folders | {"style": "unknown"})
+            assert isinstance(result, types.CallToolResult) and result.is_error
+            assert "schema" in str(result)
+
             result = await client.call_tool("check_git_change", refs)
             assert isinstance(result, types.CallToolResult) and not result.is_error, result
             assert result.structured_content == expected(

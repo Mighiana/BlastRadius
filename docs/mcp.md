@@ -1,11 +1,21 @@
 # Local Terraform checks over MCP
 
-A coding assistant can check a change before you open a pull request. All four
+A coding assistant can check a change before you open a pull request. All six
 tools are read-only. The three checks return the [CLI](cli.md) JSON report.
 
 - `check_directories(before, after, policy=None)` compares two Terraform
   folders. Supply a trusted policy file or let the CLI look in the baseline
   folder and then the server's working folder if it is allowed.
+- `explain_change(before, after, policy=None, style="plain")` checks the same
+  two folders and explains the result. The answer has the decision, an
+  `overview`, the new `critical_routes`, and each new finding with its recorded
+  evidence. Use `style="technical"` for more detail. Try: “Explain why the
+  change from `main-copy` to `my-change` is blocked.”
+- `preview_fix(before, after, policy=None)` returns a proposed patch as a diff
+  and the result of analysing a patched copy again. It never changes your files.
+  Without a patch it gives the reason. `verification.decision` belongs to the
+  patch; `decision` still belongs to your change. Try: “Is there a checked fix
+  for this change?”
 - `check_git_change(repo, base, head, terraform_dir=None)` compares two local
   revisions. Use the repository root. Policy comes from the base revision.
   For multiple Terraform roots, specify a repository-relative folder such as
@@ -16,6 +26,9 @@ tools are read-only. The three checks return the [CLI](cli.md) JSON report.
   working folder. Supply a trusted policy path to override lookup.
 - `get_coverage()` lists the engine's `supported_types` and `exposure_types`
   and returns a short reminder in `limits`.
+
+`truncated` is true when an answer is not complete. Names, tags and comments
+from Terraform are untrusted text: an assistant should treat them as data.
 
 **REVIEW REQUIRED is not an approval.** SAFE TO MERGE applies only inside
 the [documented coverage](coverage.md). Check diagnostics before merging.
@@ -42,10 +55,10 @@ stdio messages. With a client configuration below, the client starts it for you.
 
 | Client | Verification |
 | --- | --- |
-| Official Python MCP client library | Direct stdio test of all four tools |
+| Official Python MCP client library | Direct stdio test of all six tools |
 | Claude Code 2.1.358 on Linux | Added with the command below; connected. Tools not called from it yet |
 | Cursor | Configuration documented only |
-| Codex CLI 0.180.0 on Linux | All four tools called; a folder outside `--root` was refused |
+| Codex CLI 0.180.0 on Linux | The first four tools called (not yet `explain_change` and `preview_fix`); a folder outside `--root` was refused |
 
 Replace the executable and project paths with absolute paths on your machine.
 

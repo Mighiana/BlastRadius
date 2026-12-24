@@ -148,3 +148,21 @@ def test_a_short_explanation_never_leaves_out_findings_silently() -> None:
         named = {row["finding"] for row in rows if "finding" in row}
         total = f"The report lists {count} new findings in all."
         assert len(rows) <= 8 and (len(named) == count or total in [row["sentence"] for row in rows])
+
+
+def test_a_short_explanation_names_a_public_opening_that_has_no_finding() -> None:
+    def opening(outcome: str, port: int) -> dict[str, object]:
+        return {"group": "aws_security_group.web", "outcome": outcome,
+                "summary": f"aws_security_group.web opens port {port}/tcp to 65,536 new public addresses"}
+
+    report = {"decision": "REVIEW REQUIRED", "analysis_complete": True, "new_findings": [],
+              "new_public_ingress": [opening("note", 80), opening("review", 22), opening("review", 443)]}
+    rows = [row for row in explain(report, "summary") if row["kind"] == "network"]
+    assert [(row["sentence"], row["pointers"]) for row in rows] == [(
+        "aws_security_group.web opens port 22/tcp to 65,536 new public addresses. "
+        "The report lists 2 such openings.", ["/new_public_ingress/1"])]
+    # Already explained by its own finding, or not relevant for the decision.
+    report["new_findings"] = [{"kind": "public_admin_port", "resource": "aws_security_group.web", "severity": "CRITICAL"}]
+    assert not [row for row in explain(report, "summary") if row["kind"] == "network"]
+    report |= {"new_findings": [], "new_public_ingress": [opening("note", 80)]}
+    assert not [row for row in explain(report, "summary") if row["kind"] == "network"]
