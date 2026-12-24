@@ -4,13 +4,14 @@ import { ChevronRight, CircleHelp, FileCode2, Info, MousePointerClick, Network, 
 import type { Report } from '../api';
 import { describePath, pathChoices, type Path, type PathOrigin } from './pathModel';
 import { PathInspector } from './PathInspector';
-import { PathMap, type Selection } from './PathMap';
+import { PathLegend, PathMap, PathText, type Selection } from './PathMap';
 import { changePairs, decisionKind, matchedRecommendation, namedExposures, splitChange, type ChangePair, type DecisionKind, type Exposure } from './reportModel';
 import { blockingDiagnosticGroups, coverageGapChips } from './diagnostics';
 import { Decision } from './UI';
 
 const MAX_EXPOSURES = 3;
 const MAX_STEPS_IN_A_ROW = 6;
+const MIN_PATHS_TO_FILTER = 2;
 const DOCK_QUERY = '(min-width: 1280px)';
 const CAVEAT: Record<DecisionKind, string> = {
   block: 'Modeled attack path: evidence to review, not proof of exploitability.',
@@ -85,7 +86,10 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
   const incomplete = report.analysis_complete === false;
   const choices = useMemo(() => pathChoices(report, reference?.path), [report, reference?.path]);
   const [choiceKey, setChoiceKey] = useState('');
-  const choice = choices.find(item => item.key === choiceKey) ?? choices[0];
+  const origins = (['new', 'removed', 'existing'] as const).filter(origin => choices.some(item => item.origin === origin));
+  const [filter, setFilter] = useState<PathOrigin | 'all'>('all');
+  const shownChoices = filter === 'all' ? choices : choices.filter(item => item.origin === filter);
+  const choice = shownChoices.find(item => item.key === choiceKey) ?? shownChoices[0] ?? choices[0];
   const described = useMemo(() => choice && describePath(report, choice.path), [report, choice]);
   const [selection, setSelection] = useState<Selection | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -93,7 +97,7 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
 
   const [seen, setSeen] = useState(report);
   const [changing, setChanging] = useState(false);
-  if (seen !== report) { setSeen(report); setSelection(null); setChoiceKey(''); setChanging(true); }
+  if (seen !== report) { setSeen(report); setSelection(null); setChoiceKey(''); setFilter('all'); setChanging(true); }
   useEffect(() => {
     if (!changing) return;
     const timer = setTimeout(() => setChanging(false), 400);
@@ -154,8 +158,12 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
     : <div className="wb-map" data-testid="attack-graph">
       <div className="wb-map-heading">
         <h3><Route size={20} aria-hidden="true" />Attack path</h3>
+        {choices.length > MIN_PATHS_TO_FILTER && origins.length > 1 && <div className="segmented wb-filter" role="group" aria-label="Show paths">
+          {(['all', ...origins] as const).map(item => <button type="button" key={item} aria-pressed={filter === item} onClick={() => { setFilter(item); setChoiceKey(''); setSelection(null); }}>
+            {item === 'all' ? 'All' : ORIGIN[item]} {item === 'all' ? choices.length : choices.filter(entry => entry.origin === item).length}</button>)}
+        </div>}
         {choices.length > 1 ? <label><span className="sr-only">Choose an attack path</span><select value={choice?.key} onChange={event => { setChoiceKey(event.target.value); setSelection(null); }}>
-          {choices.map((item, index) => <option key={item.key} value={item.key}>{`Path ${index + 1} of ${choices.length} · ${ORIGIN[item.origin]} · to ${item.path.labels.at(-1) ?? 'resource'}`}</option>)}
+          {shownChoices.map((item, index) => <option key={item.key} value={item.key}>{`Path ${index + 1} of ${shownChoices.length} · ${ORIGIN[item.origin]} · to ${item.path.labels.at(-1) ?? 'resource'}`}</option>)}
         </select></label>
           : described && <span><MousePointerClick size={17} aria-hidden="true" />Select a step or link for details</span>}
       </div>
@@ -165,6 +173,8 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
       {described && choice ? <div className={`${changing ? 'changing' : ''}${described.steps.length > MAX_STEPS_IN_A_ROW ? ' wb-long' : ''}`}>
         {choice.origin === 'existing' && <p className="wb-map-note">This path already existed. This change did not add it.</p>}
         <PathMap key={choice.key} steps={described.steps} links={described.links} selected={selection} unreachable={unreachable} onSelect={select} />
+        <PathLegend links={described.links} />
+        <PathText key={`text-${choice.key}`} steps={described.steps} links={described.links} />
       </div>
         : <div className="wb-clear">{incomplete || kind !== 'safe' ? <CircleHelp size={30} aria-hidden="true" /> : <ShieldCheck size={30} aria-hidden="true" />}<strong>No modeled attack path from the internet</strong><p>{incomplete ? 'The analysis is incomplete, so paths may be missing.' : 'Resources may have relationships without being internet-reachable.'}</p></div>}
       {kind === 'safe' && !baseline && existing > 0 && <p className="wb-map-note">{existing} existing modeled {existing === 1 ? 'path remains' : 'paths remain'} in the candidate.{choices.length > 1 && ' Choose one above to inspect it.'}</p>}

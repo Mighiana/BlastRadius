@@ -181,3 +181,42 @@ describe('PathWorkbench', () => {
     });
   });
 });
+
+describe('how sure each link is', () => {
+  it('draws only links read from the code as solid and says so in words', async () => {
+    render(<PathWorkbench report={risky} />);
+    expect([...path().querySelectorAll('.wb-link')].map(link => link.classList.contains('assumed'))).toEqual([false, false, true, true, false]);
+    expect(links()[2]).toContain('Depends on a condition');
+    expect(within(screen.getByRole('list', { name: 'What the lines mean' })).getAllByRole('listitem').map(item => item.textContent))
+      .toEqual(['Read from the code', 'Possible, not fully checked', 'Added by this change']);
+    await userEvent.click(screen.getByRole('button', { name: /^App Role to Customer Data/ }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Other rules in the AWS account could still block it.');
+  });
+
+  it('never shows an unknown or missing level as certain', () => {
+    const full = risky.new_attack_paths[0]!;
+    const odd = { ...full, edges: full.edges.map((edge, index) => ({ ...edge, confidence: index ? undefined : 'constructor' })) };
+    render(<PathWorkbench report={{ ...risky, new_critical_paths: [], new_attack_paths: [odd], after: { ...risky.after, attack_paths: [odd] } }} />);
+    expect(path().querySelectorAll('.wb-link:not(.assumed)')).toHaveLength(0);
+  });
+
+  it('gives the whole path as text', async () => {
+    render(<PathWorkbench report={risky} />);
+    await userEvent.click(screen.getByText('Read this path as text'));
+    const text = screen.getByText('Read this path as text').closest('details')!;
+    expect(within(text).getAllByRole('listitem')).toHaveLength(5);
+    expect(text).toHaveTextContent('Internet to Web SG: SSH · Port 22Added by this change. Read from the code. File: main.tf');
+  });
+
+  it('filters many paths by what the change did to them', async () => {
+    const full = risky.new_attack_paths[0]!;
+    const cut = (length: number) => ({ ...full, nodes: full.nodes.slice(0, length), labels: full.labels.slice(0, length), edges: full.edges.slice(0, length - 1), reaches_sensitive: false });
+    render(<PathWorkbench report={{ ...risky, after: { ...risky.after, attack_paths: [full, cut(3), cut(4)] } }} />);
+    const filter = screen.getByRole('group', { name: 'Show paths' });
+    await userEvent.click(within(filter).getByRole('button', { name: 'Existing 2' }));
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([expect.stringContaining('Path 1 of 2 · Existing'), expect.stringContaining('Path 2 of 2 · Existing')]);
+    expect(steps()).toHaveLength(3);
+    await userEvent.click(within(filter).getByRole('button', { name: 'New 1' }));
+    expect(steps()).toHaveLength(6);
+  });
+});

@@ -119,6 +119,19 @@ button.wb-code:hover,.wb-code.selected{background:var(--tint)}
 .wb-link-note{display:none}
 .wb-step:focus-visible,.wb-link:focus-visible{outline:none}
 .wb-step:focus-visible .wb-art,.wb-link:focus-visible .wb-badge{outline:3px solid var(--text);outline-offset:6px}
+.wb-link.assumed::before,.wb-link.assumed::after{background:repeating-linear-gradient(var(--dash,90deg),var(--edge) 0 6px,transparent 6px 11px)}
+/* Short lines on small screens hide the dashes, so the circle is dashed as well. */
+.wb-link.assumed .wb-badge{border-style:dashed;border-width:1.5px}
+.wb-legend{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0;padding:0 var(--pad) 14px;list-style:none;color:var(--muted);font-size:.875rem}
+.wb-legend li{display:flex;align-items:center;gap:9px}
+.wb-legend i{--edge:color-mix(in srgb,var(--brand) 78%,var(--line));width:30px;height:2px;background:var(--edge)}
+.wb-legend .assumed{background:repeating-linear-gradient(90deg,var(--edge) 0 6px,transparent 6px 11px)}
+.wb-legend .new{height:4px;background:var(--danger)}
+.wb-legend .gone{background:linear-gradient(90deg,var(--quiet) 0 10px,transparent 10px 20px,var(--quiet) 20px)}
+.wb-words{padding:0 var(--pad) 14px;font-size:.9375rem}
+.wb-words summary{display:inline-flex;align-items:center;min-height:44px;color:var(--brand);font-weight:600;cursor:pointer}
+.wb-words ol{display:grid;gap:10px;margin:4px 0 0;padding-left:22px;max-width:72ch}.wb-words p{margin:0;overflow-wrap:anywhere}
+.wb-filter{margin-left:auto}
 /* Too many steps for one row: a narrow nested container picks the vertical layout below. */
 .wb-long{--node:54px;--track:66px;container:wb/inline-size;max-width:640px;margin-inline:auto}
 .wb-clear,.wb-blank{display:grid;justify-items:center;align-content:center;gap:8px;padding:44px 24px;text-align:center}
@@ -219,7 +232,9 @@ body.wb-modal{overflow:hidden}
   .wb-name{font-size:1.0625rem}.wb-hint,.wb-step.muted .wb-hint{font-size:.875rem;max-width:none}
   .wb-link{flex:none;align-self:flex-start;justify-content:flex-start;gap:35px;height:64px;max-width:100%;margin:0;padding-left:calc(var(--node)/2 - 14px)!important}
   .wb-link::before,.wb-link::after,.wb-link.broken::before,.wb-link.broken::after{left:calc(var(--node)/2 - 1px);right:auto;width:2px;height:calc(50% - 6px)}
+  .wb-link{--dash:180deg}
   .wb-link::before{bottom:50%}.wb-link::after{top:50%}
+  .wb-legend,.wb-words{padding-inline:16px}.wb-filter{margin-left:0;flex:1 1 100%}
   .wb-link.broken::before{bottom:calc(50% + 20px);height:calc(50% - 26px)}.wb-link.broken::after{top:calc(50% + 20px);height:calc(50% - 26px)}
   .wb-badge,.wb-link.new .wb-badge{flex:none;width:28px;min-width:28px;height:28px;padding:0}
   .wb-link:not(.broken) .wb-badge svg,.wb-link.new .wb-badge svg{display:block;transform:rotate(90deg)}
