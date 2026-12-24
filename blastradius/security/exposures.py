@@ -259,7 +259,15 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     groups.setdefault(s.detail, []).append(s)
             return [groups[detail] for detail in sorted(groups)]
 
-        listed = by_detail(policy.statements)
+        # Actions that everyone may already use without any condition: another grant of them adds nothing.
+        anyone = [a.lower() for s in policy.any_action
+                  if s.audience is Audience.PUBLIC and s.detail == resource_policy.ANYONE for a in s.actions]
+
+        def adds(group: list) -> bool:
+            return group[0].detail == resource_policy.ANYONE or not all(
+                any(_covers(have, a.lower()) for have in anyone) for s in group for a in s.actions)
+
+        listed = [group for group in by_detail(policy.statements) if adds(group)]
         for group in listed:
             findings.append(finding(
                 "public", f"{thing} {subject} can be used by anyone with AWS credentials",
@@ -269,6 +277,8 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                 statements=group))
         shown = {s.detail for group in listed for s in group}
         for group in by_detail(s for s in policy.any_action if s.detail not in shown):
+            if not adds(group):
+                continue
             findings.append(finding(
                 "open", f"{thing} {subject} allows some actions to anyone with AWS credentials",
                 "The policy is open to everyone for actions that do not read or change data by themselves. "

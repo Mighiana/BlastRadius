@@ -75,9 +75,12 @@ def _count_findings(result: "AnalysisResult") -> Dict[str, int]:
     )
     counts["sensitive_exposed"] = len(result.reachable_sensitive)
     counts["full_path"] = 1 if result.critical_paths or result.reachable_sensitive else 0
+    counted = set()   # a key or topic counts once, however many public grants its policy holds
     for finding in result.exposures:
-        if finding.in_graph:
+        if finding.in_graph or (finding.kind, finding.subject) in counted:
             continue
+        if finding.kind.endswith("_policy"):
+            counted.add((finding.kind, finding.subject))
         if finding.kind == exposures.PUBLIC_ADMIN_PORT:
             counts["admin_port"] += 1
         elif finding.kind == exposures.PUBLIC_DATABASE and finding.severity is Risk.CRITICAL:
