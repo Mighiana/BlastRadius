@@ -148,6 +148,15 @@
       "severity": "MEDIUM"
     }
   ],
+  "fix": {
+    "status": "verified",
+    "decision": "SAFE TO MERGE",
+    "analysis_complete": true,
+    "critical_paths_before": 1,
+    "critical_paths_after": 0,
+    "summary": "BlastRadius applied this patch to a copy and checked it again: SAFE TO MERGE.",
+    "diff": "--- a/main.tf\n+++ b/main.tf\n@@ -9,7 +9,7 @@\n     from_port   = 22\n     to_port     = 22\n     protocol    = \"tcp\"\n-    cidr_blocks = [\"0.0.0.0/0\"]\n+    cidr_blocks = [\"10.0.0.0/24\"]\n   }\n \n   ingress {\n"
+  },
   "security_score_before": 100,
   "security_score_after": 20,
   "critical_paths_added": 1,

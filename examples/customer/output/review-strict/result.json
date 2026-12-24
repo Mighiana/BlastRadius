@@ -82,6 +82,7 @@
       "severity": "NONE"
     }
   ],
+  "fix": null,
   "security_score_before": 100,
   "security_score_after": 100,
   "critical_paths_added": 0,

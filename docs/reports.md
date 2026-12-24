@@ -47,5 +47,14 @@ document. SARIF uses logical resource addresses and known relative filenames,
 not guessed source lines. See [CLI](cli.md), [sample report](sample-report.md)
 and [Actions delivery](github-actions.md).
 
+CLI JSON and `result.json` include `fix`. It is null when no check is available.
+Otherwise it contains the status, patched decision, analysis completeness,
+critical path counts before and after the patch, a summary and the full unified
+diff. A verified patch passed complete analysis with no critical paths left.
+A partial patch helps, but the change still needs
+review or is blocked, or an older problem or unchecked part remains. An unresolved
+patch does not help. Text reports hide
+unresolved diffs. Summaries omit all diffs. SARIF stays unchanged.
+
 No PDF export, public sharing link or hosted signed-object-store URL is
 implemented. Artifact access is through the authenticated API.

@@ -8,12 +8,13 @@ offline and repeatable.
 from __future__ import annotations
 
 import difflib
-import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 from blastradius.parser.models import INTERNET_ID, NodeType, ParsedConfig, Relationship, Risk
+from blastradius.parser.variable_files import variable_file_paths
 from blastradius.security import exposures, hcl_edit, rules
 
 # The CIDR we recommend instead of 0.0.0.0/0 for administrative access.
@@ -170,7 +171,7 @@ def patch_public_admin_cidrs(
 PATCHERS = (patch_public_admin_cidrs, hcl_edit.make_bucket_acls_private)
 
 
-def generate_safer_config(source_dir: str | Path) -> RemediationPlan:
+def generate_safer_config(source_dir: str | Path, prefix: Path = Path(".")) -> RemediationPlan:
     """Build a remediation plan (recommendations + patched Terraform) for a dir."""
     from blastradius.parser.terraform_parser import parse_directory
 
@@ -188,12 +189,13 @@ def generate_safer_config(source_dir: str | Path) -> RemediationPlan:
         if not count:
             continue
         plan.patched_files[tf_file.name] = patched
+        path = (prefix / tf_file.name).as_posix()
         diff_chunks.extend(
             difflib.unified_diff(
                 original.splitlines(keepends=True),
                 patched.splitlines(keepends=True),
-                fromfile=f"a/{tf_file.name}",
-                tofile=f"b/{tf_file.name}",
+                fromfile=f"a/{path}",
+                tofile=f"b/{path}",
             )
         )
 
@@ -212,4 +214,9 @@ def write_plan(plan: RemediationPlan, target_dir: str | Path, source_dir: str | 
     for tf_file in sorted(Path(source_dir).glob("*.tf")):
         content = plan.patched_files.get(tf_file.name, tf_file.read_text(encoding="utf-8"))
         (target / tf_file.name).write_text(content, encoding="utf-8")
+    source = Path(source_dir)
+    for path in variable_file_paths(source):
+        destination = target / path.relative_to(source)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, destination)
     return target

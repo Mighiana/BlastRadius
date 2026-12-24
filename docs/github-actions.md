@@ -59,6 +59,11 @@ Outputs are `decision`, `security_score_before`, `security_score_after`,
 Unknown counts are blank on errors. Publication is best effort; the final
 always-running gate preserves exit 0/1/2. SARIF is an artifact.
 
+The PR comment shows the patch check and a collapsible preview of up to
+60 lines and 6,000 characters for verified or partial patches. The owner must
+review the full diff in `result.json` before use. Diff context can include
+source code. The check does not change the gate or Action outputs.
+
 Reports can expose topology, ARNs and source evidence. Seven-day retention
 applies to onboarding artifacts; logs, summaries and PR comments have separate
 GitHub access/retention rules. Do not use real secrets in demo PRs.

@@ -26,15 +26,15 @@ def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def _files(directory: Path) -> list[Path]:
-    """Variable files in the folder and below it, such as `env/prod.tfvars`."""
+def variable_file_paths(directory: Path) -> list[Path]:
+    """Regular variable files in the folder and below it, such as `env/prod.tfvars`."""
     found: list[Path] = []
     for folder, names, files in os.walk(directory):
         names[:] = sorted(n for n in names if not n.startswith(".") and n not in _SKIPPED_FOLDERS)
         found.extend(Path(folder, name) for name in sorted(files) if name.endswith(SUFFIXES))
         if len(found) > MAX_FILES:
             raise InputLimitError(f"Input exceeds {MAX_FILES} variable files")
-    return found
+    return [path for path in found if not path.is_symlink() and path.is_file()]   # a link can lead outside
 
 
 def _values(path: Path, raw: bytes) -> dict[str, Any]:
@@ -69,9 +69,7 @@ def variable_file_values(directory: Path, defaults: dict[str, Any]) -> dict[str,
     """`{variable: {file: hash of its value}}`, without values that repeat the default."""
     result: dict[str, dict[str, str]] = {}
     total = 0
-    for path in _files(directory):
-        if path.is_symlink() or not path.is_file():
-            continue   # its target can be outside the folder
+    for path in variable_file_paths(directory):
         with path.open("rb") as handle:
             raw = handle.read(MAX_INPUT_BYTES + 1)
         total += len(raw)

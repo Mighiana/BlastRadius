@@ -27,3 +27,24 @@ Restrict the public ingress CIDR before merging.
 Analysis coverage: complete within documented model
 
 _Simplified static AWS model, not proof of infrastructure safety. Unsupported relationships and unknown values can hide paths. No AWS access or deployment._
+
+Checked fix (verified). The patched copy passed. The owner must review the patch before using it.
+
+<details>
+<summary>Proposed patch</summary>
+
+```diff
+--- a/main.tf
++++ b/main.tf
+@@ -9,7 +9,7 @@
+     from_port   = 22
+     to_port     = 22
+     protocol    = "tcp"
+-    cidr_blocks = ["0.0.0.0/0"]
++    cidr_blocks = ["10.0.0.0/24"]
+   }
+
+   ingress {
+```
+
+</details>
