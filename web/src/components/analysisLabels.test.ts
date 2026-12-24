@@ -33,5 +33,9 @@ describe('automatic check names', () => {
 it('says which file and line is broken', () => {
   expect(jobError('invalid_analysis_input', { snapshot: 'candidate', line: 12, file: 'main.tf' }))
     .toContain('Candidate file main.tf has a syntax error near line 12.');
+  expect(jobError('invalid_analysis_input', { snapshot: 'baseline', line: 50, file: 'main.tf', reason: 'open' }))
+    .toContain('Baseline file main.tf has a syntax error at line 50: the block has no opening {.');
+  expect(jobError('invalid_analysis_input', { snapshot: 'candidate', line: 9, file: 'main.tf', reason: 'end' }))
+    .toContain('ends too early, at line 9: a closing } or quote is missing.');
   expect(jobError('invalid_analysis_input', null)).toContain('could not analyze this input');
 });

@@ -106,8 +106,10 @@ class ParsedConfig:
     unsupported: List[str] = field(default_factory=list)
     diagnostics: list[Diagnostic] = field(default_factory=list)
     # Resources outside the attack graph that are still checked, one at a time,
-    # for direct exposure. They stay listed in `unsupported`.
+    # for direct exposure. Most stay listed in `unsupported`.
     exposure_resources: List[TerraformResource] = field(default_factory=list)
+    # {(address, attribute): {variable: fingerprint}} for defaults that were assumed.
+    assumed_defaults: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
 
     @property
     def complete(self) -> bool:

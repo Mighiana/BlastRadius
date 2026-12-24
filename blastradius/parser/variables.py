@@ -1,0 +1,98 @@
+"""Literal defaults of `variable` blocks, substituted into raw parsed HCL.
+
+Only `var.name` on its own or inside a plain quoted string or heredoc is replaced.
+Nothing is evaluated: a variable inside a function or operator stays unresolved.
+A default is an assumption, since a .tfvars file or -var flag can override it, so
+every use in a security-relevant setting is recorded.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+_WHOLE = re.compile(r"\$\{\s*var\.([A-Za-z_][\w-]*)\s*\}")
+_EMBEDDED = re.compile(r"(?<!\$)\$\{\s*var\.([A-Za-z_][\w-]*)\s*\}")
+# Text that would change the structure of the string it is placed in.
+_UNSAFE_TEXT = re.compile(r'[\\"\r\n]|\$\{|%\{')
+# These decide whether a block exists at all, so a default must not hide one.
+_META_ARGUMENTS = ("count", "for_each", "dynamic")
+
+
+def variable_defaults(documents: list[dict]) -> dict[str, Any]:
+    """Raw literal defaults by variable name; ambiguous or non-literal ones are left out."""
+    defaults: dict[str, Any] = {}
+    seen: set[str] = set()
+    for document in documents:
+        for block in document.get("variable", []):
+            for raw_name, body in block.items():
+                name = raw_name.strip('"')
+                if name in seen:
+                    defaults.pop(name, None)
+                elif isinstance(body, dict) and body.get("default") is not None and _is_literal(body["default"]):
+                    defaults[name] = body["default"]
+                seen.add(name)
+    return defaults
+
+
+def _is_literal(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.startswith(('"', "<<")) and "${" not in value and "%{" not in value
+    if isinstance(value, list):
+        return all(map(_is_literal, value))
+    if isinstance(value, dict):
+        return all(_is_literal(v) for k, v in value.items() if not k.startswith("__"))
+    return isinstance(value, (bool, int, float))
+
+
+def apply_defaults(body: dict, defaults: dict[str, Any]) -> tuple[dict, dict[str, dict[str, str]]]:
+    """`body` with defaults filled in, and per attribute what each used variable assumed."""
+    if not defaults:
+        return body, {}
+    result: dict = {}
+    used: dict[str, dict[str, str]] = {}
+    for key, value in body.items():
+        names: dict[str, str] = {}
+        result[key] = value if key.strip('"') in _META_ARGUMENTS else _fill(value, defaults, names)
+        if names:
+            used[key.strip('"')] = names
+    if used:
+        # Fingerprint the whole block: the same variable moved to another port is a change.
+        source = json.dumps(body, sort_keys=True, default=str)
+        used = {key: {name: f"{default} in {source}" for name, default in names.items()} for key, names in used.items()}
+    return result, used
+
+
+def _fill(value: Any, defaults: dict[str, Any], used: dict[str, str]) -> Any:
+    if isinstance(value, dict):
+        return {k: _fill(v, defaults, used) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_fill(v, defaults, used) for v in value]
+    if not isinstance(value, str) or "var." not in value:
+        return value
+    whole = _WHOLE.fullmatch(value)
+    if whole:
+        if whole[1] not in defaults:
+            return value
+        used[whole[1]] = json.dumps(defaults[whole[1]], sort_keys=True)
+        return defaults[whole[1]]
+    if not value.startswith(('"', "<<")):
+        return value
+
+    def embed(match: re.Match) -> str:
+        default = defaults.get(match[1])
+        if isinstance(default, bool):
+            text = str(default).lower()
+        elif isinstance(default, (int, float)):
+            text = str(default)
+        elif isinstance(default, str) and default.startswith('"'):
+            text = default[1:-1]
+        else:
+            return match[0]
+        if _UNSAFE_TEXT.search(text):
+            return match[0]
+        used[match[1]] = json.dumps(default)
+        return text
+
+    return _EMBEDDED.sub(embed, value)

@@ -151,6 +151,7 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     graph.graph["source_files"] = {r.address: safe_source(r.source_file) for r in [*config.resources, *config.exposure_resources] if r.source_file}
     graph.graph["unsupported"] = list(config.unsupported)
     graph.graph["diagnostics"] = config_diagnostics(config)
+    graph.graph["assumed_defaults"] = dict(config.assumed_defaults)
     graph.graph["exposures"] = exposures.exposure_findings(config)
     counts = Counter(r.address for r in config.resources)
     unique = [r for r in config.resources if counts[r.address] == 1]

@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 from ipaddress import ip_network
 import re
 
+from blastradius.parser.ingress_rules import RULE_TYPES, linked_groups, standalone_ingress
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.values import as_list, broad_public_ranges, evaluate_policy_document, parse_policy_document, references
 
@@ -72,6 +73,14 @@ DATABASE_TYPES = ("aws_db_instance", "aws_rds_cluster_instance", "aws_redshift_c
 DATABASE_ENGINE_PORTS = (
     ("postgres", 5432), ("mysql", 3306), ("mariadb", 3306), ("oracle", 1521), ("sqlserver", 1433),
 )
+# Settings of standalone security group rules that decide what they open. Their group
+# and source group are left out: plans always show those as unknown for new rules.
+RULE_ATTRIBUTES = {
+    "aws_security_group_rule": ("type", "protocol", "from_port", "to_port", "cidr_blocks", "ipv6_cidr_blocks"),
+    "aws_vpc_security_group_ingress_rule": ("ip_protocol", "from_port", "to_port", "cidr_ipv4", "cidr_ipv6"),
+}
+_DATABASE_ATTRIBUTES = ("publicly_accessible", "vpc_security_group_ids", "port", "engine")
+VARIABLE_DEFAULT = "VARIABLE_DEFAULT_ASSUMED"
 _LINK_ATTRIBUTES = {
     "aws_instance": ("vpc_security_group_ids", "security_groups", "iam_instance_profile"),
     "aws_iam_instance_profile": ("role",),
@@ -81,7 +90,7 @@ _LINK_ATTRIBUTES = {
     "aws_s3_bucket_policy": ("bucket",),
     "aws_s3_bucket_public_access_block": ("bucket",),
 }
-_MODELED_TYPES = frozenset(SECURITY_ATTRIBUTES) | frozenset(_LINK_ATTRIBUTES)
+_MODELED_TYPES = frozenset(SECURITY_ATTRIBUTES) | frozenset(_LINK_ATTRIBUTES) | frozenset(RULE_TYPES)
 
 
 def safe_source(source: str | None) -> str:
@@ -204,6 +213,69 @@ def _checked_database_types(config: ParsedConfig) -> set[str]:
     }
 
 
+def _ingress_diagnostics(resource: TerraformResource, ingress: object) -> list[Diagnostic]:
+    if not isinstance(ingress, dict):
+        return [diagnostic(resource, "INVALID_INGRESS", "Ingress must be a rule object.", "ingress")]
+    findings = []
+    protocol = ingress.get("protocol")
+    if protocol not in ("tcp", "udp", "icmp", "icmpv6", "-1", "all", "6", "17", "1", "58", -1, 6, 17, 1, 58):
+        findings.append(diagnostic(resource, "INVALID_INGRESS", "Ingress protocol is missing or unsupported.", "ingress"))
+    if str(protocol) not in ("-1", "all") and any(
+        not isinstance(ingress.get(port), int) or isinstance(ingress.get(port), bool)
+        for port in ("from_port", "to_port")
+    ):
+        findings.append(diagnostic(resource, "INVALID_INGRESS", "Ingress ports must be known integers.", "ingress"))
+    for name in ("cidr_blocks", "ipv6_cidr_blocks"):
+        for cidr in as_list(ingress.get(name)):
+            try:
+                if not isinstance(cidr, str):
+                    raise ValueError
+                ip_network(cidr)
+            except ValueError:
+                findings.append(diagnostic(resource, "INVALID_INGRESS", "Ingress CIDR is invalid or unresolved.", name))
+    if ingress.get("security_groups") or ingress.get("self"):
+        findings.append(diagnostic(resource, "UNMODELED_SG_HOP", "Security-group-to-security-group traffic is not modeled.", "ingress"))
+    return findings
+
+
+def _rule_diagnostics(rule: TerraformResource, groups: list[TerraformResource]) -> list[Diagnostic]:
+    """What is unknown about a standalone rule that is merged into its group."""
+    if rule.get("count") in (0, "0"):
+        return []
+    findings = [diagnostic(rule, "UNEXPANDED_RESOURCE", f"{name} is not expanded.", name)
+                for name in ("count", "for_each", "dynamic") if name in rule.attributes]
+    if rule.type == "aws_security_group_rule" and rule.get("type") == "egress":
+        return findings
+    ingress = standalone_ingress(rule)
+    if ingress is None:
+        return [*findings, diagnostic(rule, "INVALID_INGRESS", "Rule type must be ingress or egress.", "type")]
+    source_group = rule.get("source_security_group_id") or rule.get("referenced_security_group_id")
+    prefix_lists = rule.get("prefix_list_ids") or rule.get("prefix_list_id")
+    findings.extend(_ingress_diagnostics(rule, {
+        **ingress, "security_groups": source_group, "self": str(rule.get("self")).lower() not in ("none", "false")}))
+    if prefix_lists:
+        findings.append(diagnostic(rule, "UNSUPPORTED_CONTROL", "Prefix lists are not resolved.", "prefix_list_ids"))
+    elif not (source_group or rule.get("self") or ingress["cidr_blocks"] or ingress["ipv6_cidr_blocks"]):
+        findings.append(diagnostic(rule, "INVALID_INGRESS", "Rule source is missing or unknown.", "cidr_blocks"))
+    if len(linked_groups(rule.get("security_group_id"), groups)) != 1:
+        findings.append(diagnostic(rule, "UNRESOLVED_RELATIONSHIP",
+            "The security group this rule belongs to is not in the model.", "security_group_id"))
+    return findings
+
+
+def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
+    """Settings that rely on a variable default, which uploaded files cannot confirm."""
+    findings = []
+    for resource in [*config.resources, *config.exposure_resources]:
+        relevant = SECURITY_ATTRIBUTES.get(resource.type) or RULE_ATTRIBUTES.get(resource.type) or (
+            _DATABASE_ATTRIBUTES if resource.type in DATABASE_TYPES else ())
+        for name in relevant:
+            for variable in config.assumed_defaults.get((resource.address, name), ()):
+                findings.append(diagnostic(resource, VARIABLE_DEFAULT,
+                    f"Assumed the default of var.{variable}; a .tfvars file or -var flag can override it.", name))
+    return findings
+
+
 def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = list(config.diagnostics)
     addresses = Counter(r.address for r in config.resources)
@@ -220,6 +292,11 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
             message,
             blocks_analysis=unsupported not in INERT_TYPES and unsupported not in checked_databases,
         ))
+    groups = config.of_type("aws_security_group")
+    for rule in config.exposure_resources:
+        if rule.type in RULE_TYPES and not rule.module_address:
+            findings.extend(_rule_diagnostics(rule, groups))
+    findings.extend(_default_diagnostics(config))
     for resource in config.resources:
         if addresses[resource.address] > 1:
             findings.append(diagnostic(resource, "DUPLICATE_ADDRESS", "Duplicate resource address; relationships are ambiguous."))
@@ -298,25 +375,5 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
                     findings.append(diagnostic(resource, "INVALID_CONTROL", "Public access block flag must be a known boolean.", name))
         if resource.type == "aws_security_group":
             for ingress in as_list(resource.get("ingress")):
-                if not isinstance(ingress, dict):
-                    findings.append(diagnostic(resource, "INVALID_INGRESS", "Ingress must be a rule object.", "ingress"))
-                    continue
-                protocol = ingress.get("protocol")
-                if protocol not in ("tcp", "udp", "icmp", "icmpv6", "-1", "all", "6", "17", "1", "58", -1, 6, 17, 1, 58):
-                    findings.append(diagnostic(resource, "INVALID_INGRESS", "Ingress protocol is missing or unsupported.", "ingress"))
-                if str(protocol) not in ("-1", "all") and any(
-                    not isinstance(ingress.get(port), int) or isinstance(ingress.get(port), bool)
-                    for port in ("from_port", "to_port")
-                ):
-                    findings.append(diagnostic(resource, "INVALID_INGRESS", "Ingress ports must be known integers.", "ingress"))
-                for name in ("cidr_blocks", "ipv6_cidr_blocks"):
-                    for cidr in as_list(ingress.get(name)):
-                        try:
-                            if not isinstance(cidr, str):
-                                raise ValueError
-                            ip_network(cidr)
-                        except ValueError:
-                            findings.append(diagnostic(resource, "INVALID_INGRESS", "Ingress CIDR is invalid or unresolved.", name))
-                if ingress.get("security_groups") or ingress.get("self"):
-                    findings.append(diagnostic(resource, "UNMODELED_SG_HOP", "Security-group-to-security-group traffic is not modeled.", "ingress"))
+                findings.extend(_ingress_diagnostics(resource, ingress))
     return sorted(set(findings), key=lambda d: (d.code, d.resource, d.attribute, d.source_file, d.message))

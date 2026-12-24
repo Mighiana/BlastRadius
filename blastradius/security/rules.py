@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from typing import Any, Dict, List, Optional, Tuple
 
+from blastradius.parser.ingress_rules import RULE_SOURCE, rule_source_lines
 from blastradius.parser.models import Risk, TerraformResource
 from blastradius.parser.terraform_parser import (
     as_list,
@@ -28,9 +29,6 @@ PUBLIC_CIDRS = {"0.0.0.0/0", "::/0"}
 
 # Ports whose public exposure we treat as administrative access to the host.
 ADMIN_PORTS: Dict[int, str] = {22: "SSH", 3389: "RDP"}
-
-# Key naming the standalone rule resource an ingress entry was merged from.
-RULE_SOURCE = "_blastradius_rule"
 
 # Tag keys/values that mark a resource as holding sensitive data.
 SENSITIVE_TAG_KEYS = ("sensitive", "blastradius_sensitive")
@@ -54,6 +52,8 @@ class IngressFinding:
     reason: str
     # Address of the standalone rule resource, when it is not an inline block.
     source: str = ""
+    # That standalone rule, so it can be shown as it is declared.
+    rule: Dict[str, Any] = field(default_factory=dict)
 
     @property
     def covers_everyone(self) -> bool:
@@ -68,12 +68,23 @@ class IngressFinding:
     @property
     def evidence(self) -> str:
         """The Terraform that proves this exposure, for display in the UI."""
+        declared = rule_source_lines(self.rule)
+        if declared:
+            return f"{declared[0]} {{ {', '.join(declared[1])} }}"
         ports = (
             "all ports"
             if self.protocol in ("-1", "all")
             else f"from_port = {self.from_port}, to_port = {self.to_port}"
         )
-        return f'ingress {{ protocol = "{self.protocol}", {ports}, cidr_blocks = {self.cidr_list} }}'
+        return f'ingress {{ protocol = "{self.protocol}", {ports}, {"ipv6_cidr_blocks" if ":" in self.cidr else "cidr_blocks"} = {self.cidr_list} }}'
+
+    @property
+    def source_block(self) -> str:
+        """The current Terraform to change, in the structure it is written in."""
+        declared = rule_source_lines(self.rule)
+        if declared:
+            return "\n".join([f"{declared[0]} {{", *(f"  {line}" for line in declared[1]), "}"])
+        return self.evidence
 
 
 @dataclass
@@ -141,7 +152,7 @@ def public_ingress_findings(security_group: TerraformResource) -> List[IngressFi
     or spans an unreasonably wide port range.
     """
     findings: List[IngressFinding] = []
-    narrow: Dict[Tuple[str, int, int], List[Tuple[List[Any], str]]] = {}
+    narrow: Dict[Tuple[str, int, int], List[Tuple[List[Any], Dict[str, Any]]]] = {}
     for rule in as_list(security_group.get("ingress")):
         if not isinstance(rule, dict):
             continue
@@ -152,11 +163,10 @@ def public_ingress_findings(security_group: TerraformResource) -> List[IngressFi
         except (ValueError, TypeError, OverflowError):
             continue
         cidrs = as_list(rule.get("cidr_blocks")) + as_list(rule.get("ipv6_cidr_blocks"))
-        source = str(rule.get(RULE_SOURCE) or "")
         opened = _open_ranges(cidrs)
-        findings.extend(_ingress_finding(cidr, from_port, to_port, protocol, source) for cidr in opened)
+        findings.extend(_ingress_finding(cidr, from_port, to_port, protocol, rule) for cidr in opened)
         if not opened:
-            narrow.setdefault((protocol, from_port, to_port), []).append((cidrs, source))
+            narrow.setdefault((protocol, from_port, to_port), []).append((cidrs, rule))
     # Rules that are narrow on their own can still open the internet together.
     for (protocol, from_port, to_port), rules in narrow.items():
         if len(rules) > 1:
@@ -167,7 +177,7 @@ def public_ingress_findings(security_group: TerraformResource) -> List[IngressFi
     return findings
 
 
-def _ingress_finding(cidr: str, from_port: int, to_port: int, protocol: str, source: str) -> IngressFinding:
+def _ingress_finding(cidr: str, from_port: int, to_port: int, protocol: str, rule: Dict[str, Any]) -> IngressFinding:
     admin_port = _covers_admin_port(from_port, to_port, protocol)
     is_broad_range = protocol in ("-1", "all") or (to_port - from_port) >= 100
     label = _port_label(from_port, to_port, protocol)
@@ -189,7 +199,8 @@ def _ingress_finding(cidr: str, from_port: int, to_port: int, protocol: str, sou
         is_broad_range=is_broad_range,
         risk=risk,
         reason=f"Security group allows {cidr} on {label}",
-        source=source,
+        source=str(rule.get(RULE_SOURCE) or ""),
+        rule=rule if rule.get(RULE_SOURCE) else {},
     )
 
 

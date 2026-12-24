@@ -114,11 +114,11 @@ def analyze_input(
         try:
             before_config = parse_directory(before_dir)
         except TerraformSyntaxError as error:
-            raise BrokenFileError(syntax_failure("baseline", error.filename, error.line)) from error
+            raise BrokenFileError(syntax_failure("baseline", error.filename, error.line, error.reason)) from error
         try:
             after_config = parse_directory(after_dir)
         except TerraformSyntaxError as error:
-            raise BrokenFileError(syntax_failure("candidate", error.filename, error.line)) from error
+            raise BrokenFileError(syntax_failure("candidate", error.filename, error.line, error.reason)) from error
     for config in (before_config, after_config):
         if len(config.resources) > max_resources:
             raise ResourceLimitError(FailureCode.RESOURCE_LIMIT_EXCEEDED)
@@ -131,6 +131,7 @@ def analyze_input(
     before = analyze(build_graph(before_config), payload.base_label)
     after = analyze(build_graph(after_config), payload.candidate_label)
     diff = compare(before, after)
+    before, after = diff.before, diff.after
     policy = Policy()
     if policy_snapshot and policy_snapshot["rules"] is not None:
         policy = load_policy_data(

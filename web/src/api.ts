@@ -100,7 +100,7 @@ export const jobSchema = z.object({
   base_label: z.string(), candidate_label: z.string(), created_at: z.number(),
   started_at: z.number().nullable(), completed_at: z.number().nullable(),
   status: z.enum(['queued', 'running', 'succeeded', 'failed']), error: z.string().nullable(),
-  error_location: z.object({ snapshot: z.string(), line: z.number(), file: z.string() }).nullable().optional(),
+  error_location: z.object({ snapshot: z.string(), line: z.number(), file: z.string(), reason: z.string().optional() }).nullable().optional(),
   input_type: z.enum(['hcl', 'plan', 'github']).nullable(),
   base_ref: z.string().nullable(), candidate_ref: z.string().nullable(),
   base_sha: z.string().nullable(), candidate_sha: z.string().nullable(),
@@ -221,7 +221,10 @@ export const jobStatus: Record<Job['status'], string> = {
 export function jobError(code: string | null, location?: Job['error_location']) {
   if (location) {
     const side = location.snapshot.replace(/^\w/, letter => letter.toUpperCase());
-    return `${side} file ${location.file} has a syntax error near line ${location.line}. Check for a missing bracket, quote or value there or just above, then run a new check.`;
+    const problem = location.reason === 'open' ? `has a syntax error at line ${location.line}: the block has no opening {.`
+      : location.reason === 'end' ? `ends too early, at line ${location.line}: a closing } or quote is missing.`
+        : `has a syntax error near line ${location.line}. Look for a missing bracket, quote or value there or just above.`;
+    return `${side} file ${location.file} ${problem} Fix it, then run a new check.`;
   }
   return (code && errorMessages[code]) || 'The analysis could not be completed. Please try again.';
 }

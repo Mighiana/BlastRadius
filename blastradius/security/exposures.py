@@ -13,8 +13,9 @@ from dataclasses import dataclass, replace
 from typing import Iterable, List, Optional
 
 from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
+from blastradius.parser.ingress_rules import linked_groups, standalone_ingress
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
-from blastradius.parser.values import as_list, parse_policy_document, policy_statements, references
+from blastradius.parser.values import as_list, parse_policy_document, policy_statements
 from blastradius.security import rules
 
 PUBLIC_DATABASE = "public_database"
@@ -107,24 +108,6 @@ def _is_true(value: object) -> bool:
 
 # --- security groups -------------------------------------------------------
 
-def standalone_ingress(resource: TerraformResource) -> Optional[dict]:
-    """A standalone rule resource in the shape of an inline `ingress` block."""
-    if resource.type == "aws_security_group_rule" and resource.get("type") == "ingress":
-        rule = {name: resource.get(name) for name in
-                ("protocol", "from_port", "to_port", "cidr_blocks", "ipv6_cidr_blocks")}
-    elif resource.type == "aws_vpc_security_group_ingress_rule":
-        rule = {
-            "protocol": resource.get("ip_protocol"),
-            "from_port": resource.get("from_port"),
-            "to_port": resource.get("to_port"),
-            "cidr_blocks": as_list(resource.get("cidr_ipv4")),
-            "ipv6_cidr_blocks": as_list(resource.get("cidr_ipv6")),
-        }
-    else:
-        return None
-    return {**rule, rules.RULE_SOURCE: resource.address}
-
-
 def with_standalone_ingress(
     groups: List[TerraformResource], resources: List[TerraformResource]
 ) -> List[TerraformResource]:
@@ -145,14 +128,8 @@ def with_standalone_ingress(
 
 
 def _linked_group(rule: TerraformResource, groups: List[TerraformResource]) -> Optional[TerraformResource]:
-    linked = _linked_groups(rule.get("security_group_id"), groups)
+    linked = linked_groups(rule.get("security_group_id"), groups)
     return linked[0] if len(linked) == 1 else None
-
-
-def _linked_groups(value: object, groups: List[TerraformResource]) -> List[TerraformResource]:
-    addresses = references(value)
-    identifiers = [v for v in as_list(value) if isinstance(v, str) and v]
-    return [g for g in groups if g.address in addresses or g.get("id") in identifiers]
 
 
 def _audience(ingress: rules.IngressFinding) -> str:
@@ -173,7 +150,7 @@ def _admin_port_findings(group: TerraformResource, in_graph: bool) -> List[Expos
             title=f"{opened} is open to {_audience(ingress)} on {source}",
             detail=(f"Anyone on the internet can try to log in ({ingress.cidr})." if ingress.covers_everyone
                     else f"Millions of unknown computers can try to log in ({ingress.cidr})."),
-            current=ingress.evidence,
+            current=ingress.source_block,
             fix="Allow only your office or VPN address range, or use SSM Session Manager.",
             severity=Risk.HIGH,
             resource=source,
@@ -191,7 +168,7 @@ def _database_findings(database: TerraformResource, groups: List[TerraformResour
         return []
     ports = _database_ports(database)
     opened_by = next((
-        ingress for group in _linked_groups(database.get("vpc_security_group_ids"), groups)
+        ingress for group in linked_groups(database.get("vpc_security_group_ids"), groups)
         for ingress in rules.public_ingress_findings(group)
         if ingress.protocol in ("-1", "all") or ingress.protocol in ("tcp", "6")
         and any(ingress.from_port <= port <= ingress.to_port for port in ports)

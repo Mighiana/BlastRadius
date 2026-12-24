@@ -18,6 +18,7 @@ from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.coverage import config_diagnostics
+from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
     check_structure, check_text_depth, read_bounded,
@@ -26,6 +27,7 @@ from blastradius.parser.values import (
     as_list as as_list, parse_policy_document as parse_policy_document,
     policy_statements as policy_statements, references as references,
 )
+from blastradius.parser.variables import apply_defaults, variable_defaults
 
 # Resource types the MVP understands. Anything else is ignored rather than
 # guessed at, so the graph never contains resources we cannot reason about.
@@ -44,7 +46,8 @@ SUPPORTED_TYPES = (
 )
 
 # Types checked on their own for direct exposure (see security/exposures.py). They
-# are not graph nodes, so paths through them still count as outside coverage.
+# are not graph nodes, so paths through them still count as outside coverage, except
+# standalone security group rules, which are merged into the group they belong to.
 EXPOSURE_TYPES = (
     "aws_db_instance",
     "aws_rds_cluster_instance",
@@ -96,13 +99,41 @@ def _normalize(value: Any) -> Any:
     return value
 
 
+MISSING_OPENING_BRACE = "open"
+UNFINISHED = "end"
+SYNTAX_REASONS = {
+    MISSING_OPENING_BRACE: "the block has no opening {",
+    UNFINISHED: "the file ends before a closing } or quote",
+}
+_HEADER_WITHOUT_BRACE = re.compile(
+    r'^\s*(?:(?:resource|data)\s+"[^"]*"\s+"[^"]*"|(?:variable|output|module|provider)\s+"[^"]*"|locals|terraform)\s*(?:(?:#|//).*)?$')
+
+
 class TerraformSyntaxError(ValueError):
     """A file is not valid HCL; says where, without quoting its content."""
 
-    def __init__(self, filename: str, line: int):
-        super().__init__(f"{filename} has a syntax error near line {line}")
+    def __init__(self, filename: str, line: int, reason: str = ""):
+        where = "at" if reason == MISSING_OPENING_BRACE else "near"
+        hint = f": {SYNTAX_REASONS[reason]}" if reason else ""
+        super().__init__(f"{filename} has a syntax error {where} line {line}{hint}")
         self.filename = filename
         self.line = line
+        self.reason = reason
+
+
+def _syntax_error(filename: str, text: str, error: UnexpectedInput) -> TerraformSyntaxError:
+    lines = text.splitlines() or [""]
+    line = getattr(error, "line", 0)
+    line = line if 0 < line <= len(lines) else len(lines)
+    # The parser stops at the next word, so the unfinished header is this line or
+    # the last one above it that has any content.
+    above = next((n for n in range(line - 1, 0, -1) if lines[n - 1].strip()), line)
+    for number in (line, above):
+        if _HEADER_WITHOUT_BRACE.match(lines[number - 1]):
+            return TerraformSyntaxError(filename, number, MISSING_OPENING_BRACE)
+    if getattr(getattr(error, "token", None), "type", "") == "$END":
+        return TerraformSyntaxError(filename, line, UNFINISHED)
+    return TerraformSyntaxError(filename, line)
 
 
 def parse_file(path: PathLike) -> ParsedConfig:
@@ -130,6 +161,8 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
     exposure_resources: List[TerraformResource] = []
     unsupported = set()
     diagnostics = []
+    assumed: dict[tuple[str, str], dict[str, str]] = {}
+    documents: list[tuple[Path, dict]] = []
     total_bytes = 0
     resource_count = 0
     for file_count, file_path in enumerate(files, 1):
@@ -145,10 +178,11 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
         except RecursionError as error:
             raise InputLimitError("HCL parser nesting budget exceeded") from error
         except UnexpectedInput as error:
-            line = getattr(error, "line", 0)
-            last = text.count("\n") + 1
-            raise TerraformSyntaxError(file_path.name, line if 0 < line <= last else last) from error
+            raise _syntax_error(file_path.name, text, error) from error
         check_structure(document)
+        documents.append((file_path, document))
+    defaults = variable_defaults([document for _, document in documents])
+    for file_path, document in documents:
         if document.get("module"):
             diagnostics.append(Diagnostic("UNEXPANDED_MODULE", "HCL modules are not downloaded or expanded.",
                                           source_file=file_path.name))
@@ -159,32 +193,35 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
                     raise InputLimitError(f"Input exceeds {MAX_RESOURCES} resources")
                 resource_type = _unquote(raw_type)
                 if resource_type not in SUPPORTED_TYPES:
-                    unsupported.add(resource_type)
+                    if resource_type not in RULE_TYPES:
+                        unsupported.add(resource_type)
                     if resource_type not in EXPOSURE_TYPES:
                         continue
                 target = resources if resource_type in SUPPORTED_TYPES else exposure_resources
                 for raw_name, body in bodies.items():
-                    target.append(
-                        TerraformResource(
-                            type=resource_type,
-                            name=_unquote(raw_name),
-                            attributes=_normalize(body),
-                            source_file=file_path.name,
-                        )
+                    filled, used = apply_defaults(body, defaults)
+                    resource = TerraformResource(
+                        type=resource_type,
+                        name=_unquote(raw_name),
+                        attributes=_normalize(filled),
+                        source_file=file_path.name,
                     )
+                    target.append(resource)
+                    assumed.update({(resource.address, name): names for name, names in used.items()})
         for block in document.get("data", []):
             for raw_type, bodies in block.items():
                 if _unquote(raw_type) != "aws_iam_policy_document":
                     continue
                 for raw_name, body in bodies.items():
+                    filled, _ = apply_defaults(body, defaults)
                     exposure_resources.append(TerraformResource(
                         type="data.aws_iam_policy_document", name=_unquote(raw_name),
-                        attributes=_normalize(body), source_file=file_path.name,
+                        attributes=_normalize(filled), source_file=file_path.name,
                     ))
     # Deterministic ordering keeps graphs and screenshots stable across runs.
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=source_dir,
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
-                          exposure_resources=exposure_resources)
+                          exposure_resources=exposure_resources, assumed_defaults=assumed)
     config.diagnostics = config_diagnostics(config)
     return config
