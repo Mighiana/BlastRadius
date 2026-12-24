@@ -354,6 +354,11 @@ def _two(first: str, second: str) -> str:
      ["external_kms_policy"]),
     (('"kms:Decrypt"', '"kms:CreateGrant"'), ('"kms:Decrypt"', '["kms:CreateGrant", "kms:PutKeyPolicy"]'),
      ["external_kms_policy"]),
+    (('"kms:GenerateDataKey?*"', '"kms:Decrypt"'), ('"kms:GenerateDataKey?*"', '["kms:Decrypt", "kms:GenerateDataKey*"]'),
+     ["external_kms_policy"]),
+    (('"kms:GenerateDataKey*"', '"kms:Decrypt"'), ('"kms:GenerateDataKey*"', '["kms:Decrypt", "kms:GenerateDataKey?*"]'), []),
+    (('"kms:*"', '"kms:Decrypt"'), ('"kms:*"', '"kms:Re*"'), []),
+    (('"kms:Re?ncrypt*"', '"kms:Decrypt"'), ('"kms:ReEncrypt*"', '"kms:Decrypt"'), ["external_kms_policy"]),
 ])
 def test_statements_for_the_same_audience_are_compared_together(tmp_path, before, after, new):
     assert _new(tmp_path, _two(*before), _two(*after)) == new
