@@ -22,7 +22,7 @@ from blastradius.parser.terraform_parser import (
     policy_statements,
     references,
 )
-from blastradius.parser.values import broad_public_ranges, policy_references
+from blastradius.parser.values import broad_public_ranges, named_resource, policy_references
 
 # CIDRs that mean "anyone on the internet".
 PUBLIC_CIDRS = {"0.0.0.0/0", "::/0"}
@@ -361,7 +361,6 @@ class ResourceIndex:
         by_bucket = {
             "aws_s3_bucket_acl": index.bucket_acls,
             "aws_s3_bucket_policy": index.bucket_policies,
-            "aws_s3_bucket_public_access_block": index.bucket_access_blocks,
         }
         for resource in config_resources:
             if resource.type == "aws_iam_policy":
@@ -369,6 +368,11 @@ class ResourceIndex:
             elif resource.type in ("aws_iam_role_policy", "aws_iam_role_policy_attachment"):
                 for role_address in references(resource.get("role")):
                     index.role_policies.setdefault(role_address, []).append(resource)
+            elif resource.type == "aws_s3_bucket_public_access_block":
+                # Only a block that certainly belongs to a bucket may protect it.
+                named = named_resource(resource.get("bucket"))
+                if named:
+                    index.bucket_access_blocks.setdefault(named, []).append(resource)
             elif resource.type in by_bucket:
                 for bucket_address in references(resource.get("bucket")):
                     by_bucket[resource.type].setdefault(bucket_address, []).append(resource)

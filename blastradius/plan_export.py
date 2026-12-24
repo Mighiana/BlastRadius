@@ -18,7 +18,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from blastradius.parser.coverage import INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
 from blastradius.parser.limits import MAX_INPUT_BYTES
-from blastradius.parser.plan_parser import HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan, validate_shape
+from blastradius.parser.plan_parser import ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan, validate_shape
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
 from blastradius.parser.values import DuplicateKeyError, unique_object
 
@@ -108,6 +108,15 @@ def _fields(name: str, value: Any) -> Any:
     return {field: _fields(field, value[field]) for field in fields if field in value} if isinstance(value, dict) else value
 
 
+def _unknown_fields(name: str, mask: Any) -> Any:
+    """Which of the kept fields are unknown. Holds nothing but true and false."""
+    if isinstance(mask, list):
+        return [_unknown_fields(name, item) for item in mask]
+    if isinstance(mask, dict) and name in _KEPT_FIELDS:
+        return {field: _unknown_fields(field, mask[field]) for field in _KEPT_FIELDS[name] if field in mask}
+    return _marked(mask)
+
+
 def _values(values: object, hidden: set[str]) -> dict[str, Any]:
     root = values.get("root_module") if isinstance(values, dict) else None
     return {"root_module": _module(root, hidden)} if root else {}
@@ -133,6 +142,8 @@ def _change(entry: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
     elif isinstance(unknown, dict):
         kept["after_unknown"] = {name: True for name in sorted(KEPT_ATTRIBUTES & unknown.keys())
                                  if _marked(unknown[name])}
+        if entry.get("type") == ENCRYPTION and "rule" in kept["after_unknown"]:
+            kept["after_unknown"]["rule"] = _unknown_fields("rule", unknown["rule"])
     return {**_identity(entry), "change": kept}
 
 

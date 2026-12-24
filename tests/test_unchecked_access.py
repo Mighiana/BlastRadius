@@ -5,6 +5,7 @@ harmless twins that must stay SAFE. Reported by outside testers in December 2026
 """
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -456,6 +457,57 @@ SETTINGS += [
 ]
 
 
+ALIAS = 'resource "aws_kms_alias" "a" {\n  name = "alias/a"\n  target_key_id = aws_kms_key.k.key_id\n}\n'
+OTHER_BUCKET = 'resource "aws_s3_bucket" "o" {\n  bucket = "o-bucket"\n}\n'
+DYNAMIC = """resource "aws_s3_bucket_server_side_encryption_configuration" "e" {
+  bucket = aws_s3_bucket.d.id
+  dynamic "rule" {
+    for_each = ["alias/other"]
+    content {
+      apply_server_side_encryption_by_default {
+        sse_algorithm = "aws:kms"
+        kms_master_key_id = rule.value
+      }
+    }
+  }
+}
+"""
+TWO_KEYS = B + KEY % "k" + KEY % "j"
+BY_LOCAL = ENC % ("aws:kms", "kms_master_key_id = local.key")
+SHUT = """resource "aws_s3_bucket_public_access_block" "g" {
+  bucket = %s
+  block_public_acls = true
+  ignore_public_acls = true
+  block_public_policy = true
+  restrict_public_buckets = true
+}
+"""
+ELSEWHERE = 'true ? "other-e" : aws_s3_bucket.d.id'
+OUTSIDE = KMS.replace("aws_s3_bucket.d.id", '"outside-bucket"')
+SETTINGS += [
+    ("guard of another bucket", "BLOCK", B + SHUT % ELSEWHERE, B + SHUT % ELSEWHERE + OPEN_WRITE % "aws_s3_bucket.d.id"),
+    ("guard through a local", "REVIEW", B + "locals {\n b = aws_s3_bucket.d.id\n}\n" + SHUT % "local.b",
+     B + "locals {\n b = aws_s3_bucket.d.id\n}\n" + SHUT % "local.b" + OPEN_WRITE % "aws_s3_bucket.d.id"),
+    ("guard of an outside bucket removed", "REVIEW", B + SHUT % '"outside-bucket"', B),
+    ("guard removed with its bucket", "SAFE", B + OTHER_BUCKET + SHUT % "aws_s3_bucket.o.id", B),
+    ("key behind a local changes", "REVIEW", TWO_KEYS + "locals {\n key = aws_kms_key.k.arn\n}\n" + BY_LOCAL,
+     TWO_KEYS + "locals {\n key = aws_kms_key.j.arn\n}\n" + BY_LOCAL),
+    ("own key behind a local", "SAFE", TWO_KEYS, TWO_KEYS + "locals {\n key = aws_kms_key.k.arn\n}\n" + BY_LOCAL),
+    ("own key moved into a local", "SAFE", TWO_KEYS + KMS, TWO_KEYS + "locals {\n key = aws_kms_key.k.arn\n}\n" + BY_LOCAL),
+    ("own key only mentioned", "REVIEW", TWO_KEYS,
+     TWO_KEYS + KMS.replace("aws_kms_key.k.arn", 'true ? "alias/other" : aws_kms_key.k.arn')),
+    ("own key through its alias", "SAFE", TWO_KEYS, TWO_KEYS + ALIAS + KMS.replace("aws_kms_key.k.arn", "aws_kms_alias.a.arn")),
+    ("own key with an index", "SAFE", TWO_KEYS, TWO_KEYS + KMS.replace("key.k.arn", "key.k[0].arn")),
+    ("algorithm behind a variable changes", "REVIEW", B + 'variable "a" {\n default = "aws:kms"\n}\n' + ENC % ("${var.a}", ""),
+     B + 'variable "a" {\n default = "AES256"\n}\n' + ENC % ("${var.a}", "")),
+    ("algorithm behind a variable stays", "SAFE", B + 'variable "a" {\n default = "aws:kms"\n}\n' + ENC % ("${var.a}", ""),
+     B + 'variable "a" {\n default = "aws:kms"\n}\n' + ENC % ("${var.a}", "") + OTHER),
+    ("encryption of an outside bucket removed", "REVIEW", B + KEY % "k" + OUTSIDE, B + KEY % "k"),
+    ("encryption removed with its bucket", "SAFE", B + KEY % "k" + OTHER_BUCKET + KMS.replace("bucket.d.", "bucket.o."), B + KEY % "k"),
+    ("encryption in a dynamic block", "REVIEW", B, B + DYNAMIC),
+]
+
+
 @pytest.mark.parametrize("expected, before, after", [case[1:] for case in SETTINGS], ids=[case[0] for case in SETTINGS])
 def test_provider_and_server_settings(tmp_path, expected, before, after):
     _, decision = result(tmp_path, before, after)
@@ -561,3 +613,44 @@ def test_bucket_encryption_in_a_plan(algorithm, key, expected, reduced):
     decision = plan_decision(reduce_plan(data) if reduced else data)
     assert decision.decision.value.startswith(expected), decision.headline
     assert "999988887777" not in decision.headline
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+@pytest.mark.parametrize("named, mask, expected", [
+    (["aws_kms_key.k.arn", "aws_kms_key.k"], {"kms_master_key_id": True}, "SAFE"),
+    (["aws_kms_key.k.arn", "aws_kms_key.k", "var.other"], {"kms_master_key_id": True}, "REVIEW"),
+    (["data.external.k.result"], {"kms_master_key_id": True}, "REVIEW"), ([], {"kms_master_key_id": True}, "REVIEW"),
+    ([], {"sse_algorithm": True}, "REVIEW"), ([], True, "REVIEW"), ([], {}, "SAFE"),
+])
+def test_unknown_encryption_in_a_plan(named, mask, expected, reduced):
+    kind = "aws_s3_bucket_server_side_encryption_configuration"
+    default = "apply_server_side_encryption_by_default"
+    bucket = {"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"}}
+    data = plan({**bucket, "aws_kms_key.k": {"enable_key_rotation": True},
+                 f"{kind}.e": {"bucket": "d", "rule": [{default: [{"sse_algorithm": "aws:kms"}]}]}}, bucket)
+    data["resource_changes"] = [
+        {"address": f"{kind}.e", "type": kind, "name": "e", "change": {
+            "actions": ["create"], "before": None, "after": {"bucket": "d"},
+            "after_unknown": {"id": True, "rule": [{"bucket_key_enabled": True, default: [mask]}]}}}]
+    data["configuration"] = {"root_module": {"resources": [
+        {"address": f"{kind}.e", "mode": "managed", "type": kind, "name": "e", "expressions": {
+            "rule": [{default: [{"kms_master_key_id": {"references": named}}]}]}}]}}
+    decision = plan_decision(reduce_plan(data) if reduced else data)
+    assert decision.decision.value.startswith(expected), decision.headline
+
+
+def _made(folder):
+    folder.mkdir()
+    return folder
+
+
+def test_a_renamed_part_of_an_old_attack_path(tmp_path):
+    text = (Path(__file__).parents[1] / "examples/vulnerable/main.tf").read_text("utf-8")
+    for kind, old in (("aws_iam_role", "app"), ("aws_s3_bucket", "customer_data"), ("aws_instance", "web_server")):
+        new = text.replace(f"{kind}.{old}.", f"{kind}.now.").replace(f'"{kind}" "{old}"', f'"{kind}" "now"')
+        assert new != text
+        moved = f"moved {{\n  from = {kind}.{old}\n  to = {kind}.now\n}}\n"
+        diff, decision = result(_made(tmp_path / kind), text, new + moved)
+        assert not diff.new_critical_paths and not diff.newly_reachable_sensitive, kind
+        assert not diff.removed_attack_paths and decision.decision.value == "SAFE TO MERGE", decision.headline
+        assert result(_made(tmp_path / f"{kind}-again"), text, new)[1].decision.value == "BLOCK CHANGE"

@@ -13,7 +13,7 @@ from typing import Dict, List, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
-from blastradius.graph.graph_builder import node_of
+from blastradius.graph.graph_builder import node_of, sensitive_node_id
 from blastradius.graph.inherited import mark_inherited
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
@@ -203,10 +203,6 @@ def _sensitive_buckets(result: AnalysisResult) -> set[str]:
     }
 
 
-def _contains_path(result: AnalysisResult, path: AttackPath) -> bool:
-    return all(result.graph.has_edge(a, b) for a, b in zip(path.nodes, path.nodes[1:]))
-
-
 def _determine_verdict(diff: GraphDiff) -> Verdict:
     """Prioritise sensitive-data reachability, then paths, then score."""
     if diff.newly_reachable_sensitive or diff.new_critical_paths:
@@ -280,19 +276,25 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     """Protections that this change takes away from something that stays."""
     renamed, present = _renames(before, after), _managed(after) or {}
     sensitive = _sensitive_buckets(before) | _sensitive_buckets(after)
+    managed = _managed(before) or {}
+
+    def stays(bucket: str) -> bool:
+        """Only a bucket of this configuration can be known to be gone."""
+        return renamed.get(bucket, bucket) in present or managed.get(bucket) != "aws_s3_bucket"
+
     findings = []
     new_guards = after.graph.graph.get("bucket_guards", {})
     for bucket, flags in sorted(before.graph.graph.get("bucket_guards", {}).items()):
         now = renamed.get(bucket, bucket)
         lost = set(flags) - set(new_guards.get(now, ()))
-        if lost and now in present:
+        if lost and stays(bucket):
             findings.append(guard_removed_finding(now, lost, bucket in sensitive or now in sensitive))
     new_encryption = after.graph.graph.get("bucket_encryption", {})
     old_encryption = {renamed.get(b, b): (algorithm, renamed.get(key, key)) for b, (algorithm, key)
                       in before.graph.graph.get("bucket_encryption", {}).items()}
     for bucket in sorted(set(old_encryption) | set(new_encryption)):
         found = encryption_finding(bucket, old_encryption.get(bucket), new_encryption.get(bucket))
-        if found and (bucket in present or bucket in new_encryption):
+        if found and (stays(bucket) or bucket in new_encryption):
             findings.append(found)
     new_denies = after.graph.graph.get("denies", {})
     for target, denies in sorted(before.graph.graph.get("denies", {}).items()):
@@ -355,7 +357,14 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
     diff.newly_exposed = sorted(after_exposed - before_exposed)
     diff.no_longer_exposed = sorted(before_exposed - after_exposed)
 
-    before_sensitive = set(before.reachable_sensitive)
+    # So was everything behind it: compare paths under the new names.
+    names = {**renamed, **{sensitive_node_id(old): sensitive_node_id(new) for old, new in renamed.items()
+                           if old.startswith("aws_s3_bucket.")}}
+
+    def now_named(node: str) -> str:
+        return names.get(node, node)
+
+    before_sensitive = set(map(now_named, before.reachable_sensitive))
     after_sensitive = set(after.reachable_sensitive)
     diff.newly_reachable_sensitive = sorted(after_sensitive - before_sensitive)
     diff.no_longer_reachable_sensitive = sorted(before_sensitive - after_sensitive)
@@ -368,15 +377,16 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
          *(b for b in unmarked if b in diff.newly_exposed)}
     )
 
-    before_paths = {p.key: p for p in before.attack_paths}
+    before_paths = {" -> ".join(map(now_named, p.nodes)): p for p in before.attack_paths}
+    known_steps = {(now_named(a), now_named(b)) for a, b in before_edges}
     after_paths = {p.key: p for p in after.attack_paths}
     diff.new_attack_paths = [
         p for k, p in after_paths.items()
-        if k not in before_paths and not _contains_path(before, p)
+        if k not in before_paths and not known_steps.issuperset(zip(p.nodes, p.nodes[1:]))
     ]
     diff.removed_attack_paths = [
         p for k, p in before_paths.items()
-        if k not in after_paths and not _contains_path(after, p)
+        if k not in after_paths and not after_edges.keys() >= set(zip(k.split(" -> "), k.split(" -> ")[1:]))
     ]
     diff.new_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
     diff.removed_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))

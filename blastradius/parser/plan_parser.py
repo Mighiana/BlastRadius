@@ -50,6 +50,9 @@ from blastradius.parser.values import unique_object, DuplicateKeyError
 
 PathLike = str | Path
 
+ENCRYPTION = "aws_s3_bucket_server_side_encryption_configuration"
+DEFAULT_ENCRYPTION = "apply_server_side_encryption_by_default"
+
 # Attributes that hold a reference to another resource, and the attribute of
 # the target that the HCL parser would have produced (`aws_x.y.<suffix>`).
 _REFERENCE_ATTRS: Dict[Tuple[str, str], Tuple[Tuple[str, ...], str]] = {
@@ -63,6 +66,7 @@ _REFERENCE_ATTRS: Dict[Tuple[str, str], Tuple[Tuple[str, ...], str]] = {
     ("aws_s3_bucket_acl", "bucket"): (("aws_s3_bucket",), "id"),
     ("aws_s3_bucket_policy", "bucket"): (("aws_s3_bucket",), "id"),
     ("aws_s3_bucket_public_access_block", "bucket"): (("aws_s3_bucket",), "id"),
+    (ENCRYPTION, "bucket"): (("aws_s3_bucket",), "id"),
     ("aws_security_group_rule", "security_group_id"): (("aws_security_group",), "id"),
     ("aws_vpc_security_group_ingress_rule", "security_group_id"): (("aws_security_group",), "id"),
     ("aws_db_instance", "vpc_security_group_ids"): (("aws_security_group",), "id"),
@@ -434,6 +438,53 @@ def _link_policy_documents(
     resource.attributes["policy"] = policy
 
 
+def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource],
+                        configuration: Optional[PlanReferences]) -> None:
+    """Fill in encryption settings that a plan leaves out because they are not known yet.
+
+    A key that the same change creates is unknown too; the configuration says which one it is.
+    """
+    masks = {str(c.get("address")): (c.get("change") or {}).get("after_unknown")
+             for c in data.get("resource_changes") or [] if c.get("type") == ENCRYPTION}
+    for resource in resources:
+        address = resource.module_address or resource.address
+        mask = masks.get(address)
+        unknown = True if mask is True else mask.get("rule") if isinstance(mask, dict) else None
+        if resource.type != ENCRYPTION or not unknown:
+            continue
+        references = _expression_references(_nested(
+            configuration.expressions(address).get("rule") if configuration else None,
+            DEFAULT_ENCRYPTION, "kms_master_key_id"))
+        keys = configuration.targets(address, references, ("aws_kms_key",)) if configuration and references else None
+        key = keys[0] if keys and len(keys) == 1 else _UNKNOWN_LINK
+        if True in _flat(unknown) or True in _flat(_nested(unknown, DEFAULT_ENCRYPTION)):
+            resource.attributes["rule"] = [{DEFAULT_ENCRYPTION: [
+                {"sse_algorithm": _UNKNOWN_LINK, "kms_master_key_id": key}]}]
+            continue
+        rules = resource.attributes.get("rule")
+        for rule, rule_mask in zip(rules if isinstance(rules, list) else [], unknown if isinstance(unknown, list) else []):
+            defaults = rule.get(DEFAULT_ENCRYPTION) if isinstance(rule, dict) else None
+            for default in defaults if isinstance(defaults, list) else []:
+                if not isinstance(default, dict):
+                    continue
+                if _has_unknown(_nested([rule_mask], DEFAULT_ENCRYPTION, "sse_algorithm")):
+                    default["sse_algorithm"] = _UNKNOWN_LINK
+                if _has_unknown(_nested([rule_mask], DEFAULT_ENCRYPTION, "kms_master_key_id")):
+                    default["kms_master_key_id"] = key
+
+
+def _nested(value: Any, *names: str) -> List[Any]:
+    """Everything under these names in blocks inside blocks."""
+    found = [value]
+    for name in names:
+        found = [item[name] for item in _flat(found) if isinstance(item, dict) and name in item]
+    return found
+
+
+def _flat(value: Any) -> List[Any]:
+    return [inner for item in value for inner in _flat(item)] if isinstance(value, list) else [value]
+
+
 def _relink(
     resources: List[TerraformResource], configuration: Optional[PlanReferences], aliases: Dict[str, str]
 ) -> None:
@@ -551,6 +602,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     configuration = PlanReferences(
         (data.get("configuration") or {}).get("root_module") or {}, inventory) if phase == "after" else None
     _relink([*resources, *exposure_resources], configuration, aliases)
+    if phase == "after":
+        _unknown_encryption(data, exposure_resources, configuration)
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
