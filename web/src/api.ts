@@ -45,6 +45,12 @@ export const reportSchema = z.object({
       severity: z.string(), resource: z.string(),
     })),
     patched_files: z.record(z.string(), z.string()), diff: z.string(), can_autofix: z.boolean(),
+    // Absent from results saved before patches were checked.
+    verification: z.object({
+      status: z.enum(['verified', 'partial', 'unresolved']), decision: z.string().nullable(),
+      analysis_complete: z.boolean(), critical_paths_before: z.number(), critical_paths_after: z.number(),
+      summary: z.string(),
+    }).nullish(),
   }),
   reports: z.object({ markdown: z.string(), sarif: z.record(z.string(), z.unknown()).optional() }),
   demo: z.object({
