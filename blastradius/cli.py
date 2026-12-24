@@ -33,6 +33,7 @@ from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.report import build_report, build_pr_comment, coverage_lines, fix_summary
 from blastradius.actions_output import deliver_error, deliver_success, step_outputs
 from blastradius.github_context import GitHubContextError, PullRequestContext
+from blastradius.report_compare import finding_id, path_id
 from blastradius.sarif import build_sarif
 from blastradius.security.decision import Decision, DeploymentDecision, decide, ingress_payloads
 from blastradius.security.remediation import generate_safer_config
@@ -120,10 +121,13 @@ def _summary_lines(diff: GraphDiff, decision: DeploymentDecision) -> List[str]:
 
 def finding_payloads(diff: GraphDiff) -> list[dict]:
     """Named findings this change introduces, by stable kind."""
-    return [
-        {"kind": f.kind, "severity": f.severity.value, "resource": f.resource, "title": f.title}
-        for f in diff.new_findings
-    ]
+    items = []
+    for f in diff.new_findings:
+        item = {"kind": f.kind, "severity": f.severity.value, "resource": f.resource, "title": f.title,
+                "subject": f.subject or None, "scope": f.scope or None,
+                "parties": list(f.parties), "grants": list(f.grants)}
+        items.append({**item, "id": finding_id(item)})
+    return items
 
 
 def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
@@ -154,6 +158,12 @@ def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
             "before": diff.before.risk_level.value,
             "after": diff.after.risk_level.value,
         },
+        "new_critical_path_details": [
+            {"nodes": p.nodes, "id": path_id(p.nodes)} for p in diff.new_critical_paths
+        ],
+        "removed_critical_path_details": [
+            {"nodes": p.nodes, "id": path_id(p.nodes)} for p in diff.removed_critical_paths
+        ],
         "new_critical_paths": [diff.display_path(p) for p in diff.new_critical_paths],
         "removed_critical_paths": [
             diff.display_path(p, "before") for p in diff.removed_critical_paths
