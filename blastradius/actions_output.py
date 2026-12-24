@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from blastradius.brand import NAME
 from blastradius.github_pr import MARKER
 from blastradius.report import build_pr_comment, fix_summary
 from blastradius.sarif import build_sarif
@@ -23,7 +24,7 @@ def job_summary(diff, decision, exit_code, fix=None):
     status = 'BLOCKED' if exit_code else 'REVIEW REQUIRED' if decision.decision.value == 'REVIEW REQUIRED' else 'PASSED'
     count = len(diff.new_critical_paths)
     detail = f'{count} critical attack path' + ('s' if count != 1 else '') + ' introduced' if count else 'No new modeled critical attack paths detected.'
-    summary = f'## BlastRadius — {status}\n\n{detail}\n\nSecurity score: {diff.before.score} → {diff.after.score}\n'
+    summary = f'## {NAME} — {status}\n\n{detail}\n\nSecurity score: {diff.before.score} → {diff.after.score}\n'
     return summary + ('\n' + fix_summary(fix) + '\n' if fix else '')
 
 
@@ -55,7 +56,7 @@ def deliver_success(args, diff, decision, payload, before_dir, after_dir, exit_c
 
 
 def deliver_error(args):
-    summary = '## BlastRadius — ERROR\n\nAnalysis did not complete. No merge safety conclusion is available; inspect the CLI logs.\n'
+    summary = f'## {NAME} — ERROR\n\nAnalysis did not complete. No merge safety conclusion is available; inspect the CLI logs.\n'
     outputs = {
         'decision': 'ERROR', 'security_score_before': '', 'security_score_after': '',
         'critical_paths_added': '', 'sensitive_resources_added': '', 'exit_code': 2,

@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from blastradius.brand import NAME
 from blastradius.server.auth import (
     COOKIE,
     create_session,
@@ -327,7 +328,7 @@ def create_app(
             db.engine.dispose()
 
     app = FastAPI(
-        title="BlastRadius API",
+        title=f"{NAME} API",
         version="1",
         lifespan=lifespan,
         docs_url=None if settings.production else "/api/docs",

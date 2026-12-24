@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.security.remediation import guidance
+from blastradius.brand import NAME
 from blastradius.security.decision import Decision, DeploymentDecision, decide, named_findings
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, read_bounded, InputLimitError
 from blastradius.parser.variable_files import variable_file_paths
@@ -22,7 +23,7 @@ from blastradius.github_pr import MARKER
 if TYPE_CHECKING:  # pragma: no cover
     from blastradius.graph.diff_engine import GraphDiff
 
-TITLE = "BlastRadius Security Check"
+TITLE = f"{NAME} Security Check"
 
 
 def responsible_change(before_dir: Optional[Path], after_dir: Optional[Path]) -> str:
@@ -260,7 +261,7 @@ def build_report(
         lines.extend(["", _patch_section(fix)])
     lines.append("")
     lines.append(
-        "-- BlastRadius static attack-path analysis. Simplified AWS model; "
+        f"-- {NAME} static attack-path analysis. Simplified AWS model; "
         "no infrastructure was deployed or accessed."
     )
     return "\n".join(lines)
@@ -277,7 +278,7 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None, fix=N
     decision = decision or decide(diff)
     paths = diff.new_critical_paths or diff.new_attack_paths
     unsupported = _unsupported_coverage(diff)
-    lines = [MARKER, '## BlastRadius Security Check', '',
+    lines = [MARKER, f'## {TITLE}', '',
              f'**Decision: {decision.icon} {decision.decision.value}**', '',
              f'**Security score:** {diff.before.score} → {diff.after.score}' + _score_caveat(diff),
              f'**New critical attack paths:** {len(diff.new_critical_paths)}',

@@ -1,3 +1,4 @@
+import { brand } from '../brand';
 import { useState, type FormEvent } from 'react';
 import { z } from 'zod';
 import { request } from '../api';
@@ -49,7 +50,7 @@ export function AnalysisFeedback({ analysisId }: { analysisId: string }) {
   const { session } = useSession();
   const [open, setOpen] = useState(false);
   if (!session?.authenticated) return null;
-  return <section className="panel feedback-panel" aria-label="Analysis feedback"><h2>Help improve BlastRadius Beta</h2>
+  return <section className="panel feedback-panel" aria-label="Analysis feedback"><h2>Help improve {brand.name} {brand.stage}</h2>
     <p>Was this analysis useful? Share a Yes/No response and an optional note for private operator review.</p>
     <button className="button secondary" aria-expanded={open} aria-controls={`feedback-${analysisId}`} onClick={() => setOpen(!open)}>{open ? 'Close feedback' : 'Give feedback'}</button>
     <div id={`feedback-${analysisId}`}>{open && <FeedbackReader analysisId={analysisId} />}</div>

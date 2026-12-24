@@ -8,15 +8,17 @@ from dataclasses import dataclass
 from typing import Mapping
 from urllib.parse import urlparse
 
-HERO_TITLE = "Your Terraform diff shows what changed. BlastRadius shows what became reachable."
+from blastradius.brand import NAME
+
+HERO_TITLE = f"Your Terraform diff shows what changed. {NAME} shows what became reachable."
 HERO_SUBTITLE = "Attack-path change analysis for Terraform pull requests."
 HERO_BODY = (
     "A small Terraform change can connect existing network exposure, identity permissions "
-    "and sensitive data. BlastRadius compares BEFORE vs AFTER and identifies newly "
+    f"and sensitive data. {NAME} compares BEFORE vs AFTER and identifies newly "
     "introduced modeled attack paths before merge."
 )
 DEMO_NOTICE = (
-    "You're using the public BlastRadius demo. The multi-user workspace platform is currently "
+    f"You're using the public {NAME} demo. The multi-user workspace platform is currently "
     "in private beta."
 )
 
@@ -73,19 +75,19 @@ PRICING = (
 PRICING_DISCLAIMER = "Beta pricing. Payments are not yet enabled."
 
 TRUST_FAQ = (
-    ("Does BlastRadius need AWS credentials?", "No, not for static Terraform analysis."),
-    ("Does BlastRadius deploy Terraform?", "No."),
+    (f"Does {NAME} need AWS credentials?", "No, not for static Terraform analysis."),
+    (f"Does {NAME} deploy Terraform?", "No."),
     ("Does it execute Terraform providers?", "No."),
     ("Does it execute repository candidate code?", "No."),
     (
         "Does SAFE mean my cloud environment is completely secure?",
         "No. SAFE TO MERGE means no new modeled blocking findings were detected within "
-        "BlastRadius's supported security model and selected policy.",
+        f"{NAME}'s supported security model and selected policy.",
     ),
 )
 
 LIMITATIONS = (
-    "BlastRadius models only documented AWS/Terraform relationships.",
+    f"{NAME} models only documented AWS/Terraform relationships.",
     "It does not currently provide:",
     "complete AWS security assurance",
     "live account discovery",
@@ -111,7 +113,7 @@ BETA_LOOKING_FOR = (
     "cloud security engineers",
     "small SaaS engineering teams",
 )
-VALIDATION_QUESTION = "Would you want BlastRadius to check your Terraform PRs?"
+VALIDATION_QUESTION = f"Would you want {NAME} to check your Terraform PRs?"
 
 REPO_URL = "https://github.com/Mighiana/BlastRadius"
 DOC_LINKS = (
