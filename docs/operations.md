@@ -64,6 +64,7 @@ with the default worker timeout. Measure the intended backlog/input mix and
 increase the grace before relying on graceful draining. A forced stop or host
 loss still loses queued work. Restart marks queued/running records failed
 with `server_restarted` and cleans `BR_DATA_DIR/jobs/job-*`; it does not requeue.
+Interrupted uploads get their monthly check back; interrupted GitHub checks rerun.
 
 Terminal writes retry three times. If all attempts fail, readiness and new analysis
 admission return 503. Reads of unfinished analyses, including history pages that

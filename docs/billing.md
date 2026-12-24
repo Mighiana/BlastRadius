@@ -35,7 +35,10 @@ access can run [beta administration](operations.md#beta-administration).
 Submitted analyses reserve monthly quota before enqueue, under an organization
 row lock on PostgreSQL or `BEGIN IMMEDIATE` on SQLite. A full queue or rejected
 request consumes no quota. Accepted jobs count even when they later fail, time
-out, or are deleted. UTC calendar months reset naturally with a new usage row.
+out, or are deleted. One exception: when the service itself stops an uploaded
+check (`server_restarted`, `service_lease_lost`) or cannot start it
+(`dispatch_failed`), the check is returned to the month it was charged in.
+Interrupted GitHub checks rerun without a second charge instead. UTC calendar months reset naturally with a new usage row.
 There is no overage billing.
 
 Active projects consume slots; archived projects release a slot and cannot run

@@ -3,10 +3,18 @@ from collections.abc import Collection, Iterable
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from blastradius.server.models import Invitation, Membership, Organization, Project, Usage
+from blastradius.server.failures import FailureCode
+from blastradius.server.models import (
+    Analysis,
+    Invitation,
+    Membership,
+    Organization,
+    Project,
+    Usage,
+)
 from blastradius.server.plans import entitlements
 
 
@@ -74,6 +82,39 @@ def quota(db: Session, org: Organization, kind: str) -> None:
             count += current["pending_invitations"]
         if count >= limits[kind]:
             raise HTTPException(402, f"{kind}_quota_exceeded")
+
+
+# The service failed, not the submitted input. Timeouts and worker crashes stay
+# counted because an input can cause them on purpose.
+REFUNDED = (
+    FailureCode.SERVER_RESTARTED,
+    FailureCode.SERVICE_LEASE_LOST,
+    FailureCode.DISPATCH_FAILED,
+)
+
+
+def refund_interrupted(db: Session, job: Analysis) -> None:
+    """Return the monthly check of an upload that the service itself interrupted.
+
+    Call once, in the transaction that makes the job terminal and after
+    `terminal_events`: its insert holds a key-share lock on the workspace, which
+    keeps `quota` out. Locking the workspace here instead can deadlock with other
+    jobs that finish. GitHub checks are excluded: they rerun by themselves
+    without being charged again.
+    """
+    if job.error not in REFUNDED or job.input_type == "github":
+        return
+    charged = datetime.fromtimestamp(job.created_at, timezone.utc).strftime("%Y-%m")
+    db.execute(
+        update(Usage)
+        .where(
+            Usage.organization_id == job.organization_id,
+            Usage.period == charged,
+            Usage.analyses > 0,
+        )
+        .values(analyses=Usage.analyses - 1)
+        .execution_options(synchronize_session=False)
+    )
 
 
 def usage_row(db: Session, org: Organization) -> Usage:
