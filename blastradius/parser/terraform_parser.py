@@ -226,12 +226,12 @@ def _parse_files(files: Iterable[Path], source_dir: str) -> ParsedConfig:
                     continue
                 for raw_name, body in bodies.items():
                     filled, used = apply_defaults(body, defaults)
-                    document = TerraformResource(
+                    policy_document = TerraformResource(
                         type=f"data.{_unquote(raw_type)}", name=_unquote(raw_name),
                         attributes=_normalize(filled), source_file=file_path.name,
                     )
-                    exposure_resources.append(document)
-                    assumed.update({(document.address, name): names for name, names in used.items()})
+                    exposure_resources.append(policy_document)
+                    assumed.update({(policy_document.address, name): names for name, names in used.items()})
     # Deterministic ordering keeps graphs and screenshots stable across runs.
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=source_dir,
