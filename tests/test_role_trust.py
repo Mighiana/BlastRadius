@@ -652,7 +652,10 @@ def test_a_computed_action_or_effect_does_not_hide_public_trust(tmp_path, line):
     (allow({"Service": "ec2.amazonaws.com.cn"}), Audience.OWN),
     (allow("*", condition={'lower("StringEquals")': {"aws:PrincipalOrgID": ORG}}), Audience.UNKNOWN),
     (allow("*", condition={"StringEquals": {'lower("aws:PrincipalOrgID")': ORG}}), Audience.UNKNOWN),
-], ids=["call", "space", "action", "star", "other", "service-call", "service-cn", "operator", "key"])
+    (allow({"AWS": OTHER}, condition={"StringEquals": {"aws:PrincipalTag/Cost Center": "x"}}), Audience.EXTERNAL),
+    (allow("*", condition={"StringEquals": {"aws:Principal Tag": "x"}}), Audience.UNKNOWN),
+], ids=["call", "space", "action", "star", "other", "service-call", "service-cn", "operator", "key", "tag-key",
+        "key-space"])
 def test_values_are_used_only_when_they_look_right(statement, expected):
     assert one(statement) is expected
 
@@ -706,3 +709,20 @@ def test_removing_a_limit_from_trust_that_already_counts_as_public_is_new(tmp_pa
     same = _diff(tmp_path, before, before.replace("10.0.0.0/16", "10.1.0.0/16"))
     assert not same.new_findings and decide(same).decision is Decision.SAFE
     assert _kinds(same.after) == ["public_role_trust"]
+
+
+def test_a_literal_question_mark_in_a_document_is_a_wildcard_not_an_expression(tmp_path):
+    body = ('  statement {\n    actions = ["sts:Assume?ole"]\n    principals {\n      type = "AWS"\n'
+            '      identifiers = ["*"]\n    }\n  }')
+    diff = _diff(tmp_path, VPC, VPC + role_block(DATA) + document(body))
+    assert decide(diff).decision is Decision.BLOCK
+    conditional = body.replace('["sts:Assume?ole"]', '[true ? "sts:AssumeRole" : "sts:TagSession"]')
+    assert decide(_diff(tmp_path, VPC, VPC + role_block(DATA) + document(conditional))).decision is Decision.REVIEW
+
+
+def test_the_order_of_condition_values_does_not_make_a_finding_new(tmp_path):
+    def text(first: str, second: str) -> str:
+        return VPC + role_block(encoded('"*"', ', Condition = { ArnLike = { "aws:PrincipalArn" = '
+                                        f'["arn:aws:iam::*:role/{first}", "arn:aws:iam::*:role/{second}"] }} }}'))
+    diff = _diff(tmp_path, text("A", "B"), text("B", "A"))
+    assert not diff.new_findings and decide(diff).decision is Decision.SAFE
