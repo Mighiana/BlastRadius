@@ -423,6 +423,13 @@ def test_a_changed_definition_behind_a_chain_needs_review(tmp_path):
     assert decide(_diff(tmp_path, text("a"), text("b"))).decision is Decision.REVIEW
 
 
+@pytest.mark.parametrize("expression", ['file("trust.json")', 'templatefile("trust.json", {})',
+                                        "local.trust"], ids=["file", "templatefile", "local-file"])
+def test_a_trust_read_from_a_file_always_needs_review(tmp_path, expression):
+    text = VPC + role_block(expression) + 'locals {\n  trust = file("trust.json")\n}\n'
+    assert decide(_diff(tmp_path, text, text)).decision is Decision.REVIEW
+
+
 def test_a_trust_built_from_a_module_output_always_needs_review(tmp_path):
     text = VPC + role_block("module.trust.json")
     assert decide(_diff(tmp_path, text, text)).decision is Decision.REVIEW

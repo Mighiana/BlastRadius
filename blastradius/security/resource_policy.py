@@ -428,6 +428,9 @@ _NAMES = re.compile(r"(?<![\w.])(var\.[A-Za-z_][\w-]*|local\.[A-Za-z_][\w-]*|dat
                     r"|module\.[A-Za-z_][\w-]*|aws_[a-z0-9_]+\.[A-Za-z_][\w-]*)")
 
 
+_CALLS = re.compile(r"(?<![\w.])([a-z][a-z0-9_]*)\s*\(")
+
+
 def trust_sources(config: ParsedConfig) -> dict[str, Optional[str]]:
     """A fingerprint of each role's trust expression and everything it refers to.
 
@@ -448,7 +451,11 @@ def trust_sources(config: ParsedConfig) -> dict[str, Optional[str]]:
         pending = [text]
         known = True
         while pending and known:
-            for name in _NAMES.findall(pending.pop()):
+            current = pending.pop()
+            if any(name != "jsonencode" for name in _CALLS.findall(current)):
+                known = False  # file(), templatefile() and the like read something this input does not show
+                break
+            for name in _NAMES.findall(current):
                 if name in seen:
                     continue
                 if name not in definitions:
