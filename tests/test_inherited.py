@@ -198,6 +198,7 @@ STILL_REVIEW = {
     "lb-edited": (SAFE + LB, SAFE + LB.replace("true", "false")),
     "lb-retagged-by-reference": (SAFE + LB, SAFE.replace(NAME, "Name = aws_lb.front.name") + LB),
     "tag-from-function": (SAFE + LB, SAFE.replace(NAME, 'Name = upper("web")') + LB),
+    "tag-from-directive": (SAFE + LB, SAFE.replace(NAME, 'Name = "%{ if true }a%{ else }b%{ endif }"') + LB),
     "controller-tag": (SAFE + LB, SAFE.replace(NAME, NAME + '\n    "kubernetes.io/cluster/main" = "owned"') + LB),
     "tag-read-elsewhere": (SAFE + LB.replace("internal = true", READS_TAG),
                            _retag(SAFE) + LB.replace("internal = true", READS_TAG)),

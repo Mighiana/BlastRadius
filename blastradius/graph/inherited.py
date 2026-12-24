@@ -37,7 +37,8 @@ def _literal(value: Any) -> bool:
         return value is not None
     if isinstance(value, (int, float)):
         return True
-    return isinstance(value, str) and "${" not in value and value.startswith('"') and value.endswith('"')
+    return (isinstance(value, str) and "${" not in value and "%{" not in value
+            and value.startswith('"') and value.endswith('"'))
 
 
 def _key(key: str) -> str:
