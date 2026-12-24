@@ -188,11 +188,11 @@ account is listed.
 
 Recognized narrowing conditions are `StringEquals`, `StringLike`, `ArnEquals`
 and `ArnLike` on `aws:PrincipalOrgID`, `aws:PrincipalAccount`,
-`aws:PrincipalArn`, `aws:SourceAccount`, `aws:SourceArn` and `kms:CallerAccount`
+`aws:PrincipalArn`, `aws:SourceAccount`, `aws:SourceArn`, `aws:SourceOwner` and `kms:CallerAccount`
 with literal values. A `*` value or a wildcard account cancels the narrowing.
 Everything else gives unknown: `...IfExists`, negated operators, `Null`,
 `ForAllValues`/`ForAnyValue`, `aws:SourceIp`, MFA keys, `kms:ViaService`,
-`aws:SourceOwner`, and `sts:ExternalId` on its own. `NotPrincipal`, `NotAction`,
+and `sts:ExternalId` on its own. `NotPrincipal`, `NotAction`,
 partial wildcards in a principal, SAML and other OIDC providers are unknown too.
 Deny statements do not lower an Allow; `IAM_DENY_NOT_EVALUATED` is reported.
 
