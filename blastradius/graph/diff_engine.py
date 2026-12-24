@@ -261,8 +261,10 @@ def compare(before: AnalysisResult, after: AnalysisResult) -> GraphDiff:
     renamed = _renames(before, after)
     unmarked = sorted(
         {renamed.get(b, b) for b in _sensitive_buckets(before)} & after_nodes - _sensitive_buckets(after))
+    was = {new: old for old, new in renamed.items()}
     diff.newly_reachable_sensitive = sorted(
-        {*diff.newly_reachable_sensitive, *(b for b in unmarked if b in diff.newly_exposed)}
+        {*diff.newly_reachable_sensitive,
+         *(b for b in unmarked if b in diff.newly_exposed and was.get(b, b) not in before_exposed)}
     )
 
     before_paths = {p.key: p for p in before.attack_paths}

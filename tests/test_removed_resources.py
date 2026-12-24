@@ -241,9 +241,17 @@ def test_plan_module_bucket_marked_sensitive_is_protected():
         "module.data.aws_s3_bucket.b"]
 
 
-def test_plan_module_call_without_instances_counts():
-    data = _plan([], [])
-    data["configuration"]["root_module"]["module_calls"] = {"empty": {"source": "./empty"}}
-    after = analyze(build_graph(parse_plan(data, "after")))
-    diff = compare(analyze(build_graph(parse_plan(data, "before"))), after)
-    assert not diff.nothing_to_analyze
+def test_destroy_plan_that_keeps_module_declarations_is_not_safe():
+    vpc = _entry("aws_vpc", "main")
+    data = _plan([vpc], [])
+    data["configuration"]["root_module"]["module_calls"] = {"net": {"source": "./net"}}
+    diff = compare(analyze(build_graph(parse_plan(data, "before"))), analyze(build_graph(parse_plan(data, "after"))))
+    assert diff.all_removed and decide(diff).decision is Decision.REVIEW
+
+
+def test_renamed_bucket_that_was_already_public_is_review_not_block(tmp_path):
+    public = '  acl = "public-read"\n'
+    diff = _diff(tmp_path, SAFE + _bucket("a", extra=public),
+                 SAFE + _bucket("c", sensitive=False, extra=public) + _moved("a", "c"))
+    assert "sensitive_marker_removed" in [f.kind for f in diff.new_findings]
+    assert decide(diff).decision is Decision.REVIEW

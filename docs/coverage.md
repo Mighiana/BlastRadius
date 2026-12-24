@@ -157,8 +157,9 @@ the change (it must not exist in the baseline) and is the target of that one
 sensitive-tag check, so dropping the tag during a rename is still reported.
 Nothing is reported as removed when the change contains a `.tf.json` file,
 because its resources are not read; that input already needs review. In plan
-mode, module calls in the candidate configuration count even with no instances,
-and buckets in modules are checked for the sensitive tag. A `removed` block, including one with `destroy = false`, gives no
+mode only resource instances count (a destroy plan keeps its module
+declarations, so a declaration is not a resource), and buckets in modules are
+checked for the sensitive tag. A `removed` block, including one with `destroy = false`, gives no
 exemption. `moved` blocks are read from HCL only; in plan mode a renamed
 protected resource is reported and needs review.
 
