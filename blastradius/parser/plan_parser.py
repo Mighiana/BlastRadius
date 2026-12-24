@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
+from blastradius.parser.plan_unchanged import unchanged_parts
 from blastradius.parser.plan_defaults import left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
@@ -82,6 +83,15 @@ KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYP
 
 # Addresses with settings that `plan_export` left out because Terraform marks them as sensitive.
 HIDDEN_VALUES = "blastradius_hidden_values"
+
+
+# What `parser.plan_unchanged` found in the full plan; the reduced one no longer holds the settings to see it.
+UNCHANGED_PARTS = "blastradius_unchanged_parts"
+
+
+# Parts of a plan whose field names are the setting names of a resource, such as `configuration`.
+_FREE_FIELDS = ("after_unknown", "before_sensitive", "after_sensitive", "sensitive_values",
+                "before_identity", "after_identity", "identity", "identity_values")
 
 
 class PlanParseError(ValueError):
@@ -152,7 +162,7 @@ def validate_shape(data: Mapping[str, Any], *, bounded: bool = True) -> None:
             if key == "values" and isinstance(value, dict) and "root_module" in value:
                 pending.append(value)
                 continue
-            if key in ("values", "before", "after", "after_unknown"):
+            if key in ("values", "before", "after", *_FREE_FIELDS):
                 continue
             if key == "constant_value":
                 continue
@@ -622,9 +632,22 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
-                          commands=_commands(data) if phase == "after" else {})
+                          commands=_commands(data) if phase == "after" else {}, unchanged_parts=_left_alone(data))
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
+
+
+def _left_alone(data: Mapping[str, Any]) -> frozenset[str]:
+    changes = [c for c in data.get("resource_changes") or [] if c.get("mode", "managed") == "managed"]
+    # A reduced plan has no settings of the types that are not read. With settings, look again.
+    full = any((c.get("change") or {}).get(side) for c in changes if c.get("type") not in KNOWN_TYPES
+               for side in ("before", "after"))
+    if UNCHANGED_PARTS not in data or full:
+        return unchanged_parts(data)
+    found = data[UNCHANGED_PARTS]
+    changed = {c.get(name) for c in changes for name in ("type", "address")
+               if (c.get("change") or {}).get("actions") != ["no-op"]}
+    return frozenset(t for t in (found if isinstance(found, list) else []) if isinstance(t, str)) - changed
 
 
 def _commands(data: Dict[str, Any]) -> Dict[str, str]:

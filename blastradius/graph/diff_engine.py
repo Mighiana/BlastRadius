@@ -336,7 +336,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
                 "Neither side contains a managed resource or module call, so nothing was analyzed.", True)
     if inherit:
         old_notes, new_notes = mark_inherited(
-            before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics)
+            before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics,
+            before.graph.graph.get("unchanged_parts", frozenset()) & after.graph.graph.get("unchanged_parts", frozenset()))
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
     diff = GraphDiff(before=before, after=after)

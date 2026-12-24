@@ -18,7 +18,9 @@ from typing import Any, Mapping, Optional, Sequence
 
 from blastradius.parser.coverage import INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
 from blastradius.parser.limits import MAX_INPUT_BYTES
-from blastradius.parser.plan_parser import ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan, validate_shape
+from blastradius.parser.plan_parser import (
+    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNCHANGED_PARTS, PlanParseError, _left_alone, check_plan, validate_shape,
+)
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
 from blastradius.parser.values import DuplicateKeyError, unique_object
 
@@ -65,6 +67,7 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     root = (data.get("configuration") or {}).get("root_module")
     if root:
         plan["configuration"] = {"root_module": _configured_module(root)}
+    plan[UNCHANGED_PARTS] = sorted(_left_alone(data))
     earlier = data.get(HIDDEN_VALUES)
     hidden.update(a for a in (earlier if isinstance(earlier, list) else []) if isinstance(a, str))
     if hidden:

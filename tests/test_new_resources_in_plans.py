@@ -152,8 +152,8 @@ def test_a_missing_prior_state(tmp_path):
 
 
 def test_reducing_twice_changes_nothing():
-    plan = load()
-    assert reduce_plan(copy.deepcopy(plan)) == plan
+    once = reduce_plan(load())
+    assert reduce_plan(copy.deepcopy(once)) == once
 
 
 def test_a_removed_table_needs_review(tmp_path):

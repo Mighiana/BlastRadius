@@ -416,6 +416,36 @@ them reliably, and a script loaded with `file()` can change without a visible
 difference. A policy that contains only deny statements does not need review by itself.
 Pure plan input shows provisioners only for resources that the plan creates.
 
+### Unchanged parts in a plan
+
+A plan holds the resolved settings of every resource, so more can be proven there. A
+resource type outside coverage, for example a load balancer, does not ask for review when
+
+* the plan leaves every resource of that type as it is, and
+* nothing that the plan changes is linked to one of them, over any number of steps.
+
+The same holds for three notes about one resource: traffic from another security group, an
+attached policy of AWS, and a link to something outside the project. All other notes, such as
+a policy that could not be read, always ask for review.
+
+| Counts as a link | Detail |
+|---|---|
+| An id, ARN, name, URL or address of one stands in the settings of the other | also inside JSON text |
+| Both mention the same thing outside the project | an ARN, a security group id, a role or bucket name |
+| A permission with a wildcard can cover the other | the services of the actions and the pattern of the resource count; an attached policy of AWS covers everything, except three narrow ones |
+| A value not known until apply refers to the other | followed through variables, outputs and policy documents; a `local` or a lookup cannot be followed and counts as a link to everything |
+| Being in the same VPC or subnet | only when the plan changes the network itself |
+
+Everything keeps asking for review when the plan adds an incoming rule for an address range or
+a prefix list, when nothing changes, when tags change and a resource selects by tag, and when
+the plan is partial, does not say that it is complete (Terraform before 1.8), or has no
+configuration or prior state. A name shorter than four letters counts only as a whole setting. The link through a private address
+range that was already open is not looked at.
+
+`python -m blastradius.plan_export` finds this out in the full plan and passes on only the
+type names and addresses, in `blastradius_unchanged_parts`. A reduced plan made by an earlier
+version does not have them and asks for review as before.
+
 ### Unchanged parts outside coverage (inherited)
 
 In HCL input (two folders or two Git revisions), a coverage gap that exists on both
@@ -425,7 +455,8 @@ gap is inherited, a change with no finding gives
 > SAFE for this change. Some existing, unchanged parts were not analyzed.
 
 and the inherited gaps are listed. `analysis_complete` stays `false`;
-`change_analysis_complete` is `true`. Plan JSON input never inherits a gap.
+`change_analysis_complete` is `true`. Plan JSON has its own rule, see
+[Unchanged parts in a plan](#unchanged-parts-in-a-plan).
 
 This applies only when the whole change is neutral:
 
