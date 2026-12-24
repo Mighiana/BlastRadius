@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+from dataclasses import replace
 
 import pytest
 
@@ -182,6 +183,24 @@ def test_error_webhook_is_off_by_default_and_requires_https_in_production(tmp_pa
     try:
         configure_logging(Settings(data_dir=tmp_path))
         assert not any(isinstance(handler, ErrorWebhookHandler) for handler in logger.handlers)
+
+        def receivers():
+            return [item.url for item in logger.handlers if isinstance(item, ErrorWebhookHandler)]
+
+        first = Settings(
+            data_dir=tmp_path, error_webhook_url="https://hooks.example/one", log_level="ERROR"
+        )
+        configure_logging(first)
+        configure_logging(first)
+        assert receivers() == ["https://hooks.example/one"]
+        # unhandled_exception is logged as a warning and must still reach the receiver.
+        assert logger.isEnabledFor(logging.WARNING)
+        written = next(item for item in logger.handlers if item.name == "blastradius-json")
+        assert written.level == logging.ERROR
+        configure_logging(replace(first, error_webhook_url="https://hooks.example/two"))
+        assert receivers() == ["https://hooks.example/two"]
+        configure_logging(Settings(data_dir=tmp_path, log_level="ERROR"))
+        assert receivers() == [] and not logger.isEnabledFor(logging.WARNING)
     finally:
         logger.handlers[:] = before
     assert "hooks.example" not in repr(Settings(error_webhook_url="https://hooks.example/abc"))

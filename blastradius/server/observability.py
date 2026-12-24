@@ -87,6 +87,7 @@ class ErrorWebhookHandler(logging.Handler):
         self.url = url
         self.pending: queue.Queue[dict] = queue.Queue(capacity)
         self.dropped = 0
+        self.closed = False
         threading.Thread(target=self._send, name="error-webhook", daemon=True).start()
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -120,9 +121,19 @@ class ErrorWebhookHandler(logging.Handler):
         except queue.Full:
             self.dropped += 1
 
+    def close(self) -> None:
+        self.closed = True
+        try:
+            self.pending.put_nowait({})
+        except queue.Full:
+            pass
+        super().close()
+
     def _send(self) -> None:
         while True:
             report = self.pending.get()
+            if self.closed:
+                return
             try:
                 request = urllib.request.Request(  # noqa: S310
                     self.url,
@@ -140,14 +151,21 @@ class ErrorWebhookHandler(logging.Handler):
 
 def configure_logging(settings: Settings) -> None:
     logger = logging.getLogger("blastradius")
-    logger.setLevel(settings.log_level)
     logger.propagate = False
-    if not any(handler.name == "blastradius-json" for handler in logger.handlers):
-        handler = logging.StreamHandler(sys.stderr)
-        handler.name = "blastradius-json"
-        handler.setFormatter(JsonFormatter())
-        logger.addHandler(handler)
-    if settings.error_webhook_url and not any(
-        isinstance(handler, ErrorWebhookHandler) for handler in logger.handlers
-    ):
+    written = next((item for item in logger.handlers if item.name == "blastradius-json"), None)
+    if written is None:
+        written = logging.StreamHandler(sys.stderr)
+        written.name = "blastradius-json"
+        written.setFormatter(JsonFormatter())
+        logger.addHandler(written)
+    level = logging.getLevelName(settings.log_level)
+    written.setLevel(level)
+    # unhandled_exception is a WARNING and must reach the webhook at BR_LOG_LEVEL=ERROR.
+    logger.setLevel(min(level, logging.WARNING) if settings.error_webhook_url else level)
+    for handler in [item for item in logger.handlers if isinstance(item, ErrorWebhookHandler)]:
+        if handler.url == settings.error_webhook_url:
+            return
+        logger.removeHandler(handler)
+        handler.close()
+    if settings.error_webhook_url:
         logger.addHandler(ErrorWebhookHandler(settings.error_webhook_url))
