@@ -168,11 +168,11 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                         fix=("Confirm the account is intended. If it is yours or a trusted partner, list it under "
                              "trust.own_accounts or trust.trusted_accounts in blastradius.yml."),
                         severity=Risk.HIGH, resource=address, subject=address, scope=f"{account}:{statement.detail}",
-                        parties=(account,),
+                        parties=(account, *statement.others),
                     ))
             elif statement.audience is Audience.RESTRICTED:
                 parties = statement.parties
-                limit = (", ".join(parties) if parties else "a GitHub owner or repository")
+                limit = ", ".join(parties)
                 findings.append(ExposureFinding(
                     kind=RESTRICTED_ROLE_TRUST,
                     title=f"{address} can be assumed by any identity that meets a condition ({limit})",
@@ -182,7 +182,7 @@ def _role_trust_findings(config: ParsedConfig) -> List[ExposureFinding]:
                     fix=("Confirm the condition is as narrow as intended. Trusted accounts and organizations can "
                          "be listed under trust in blastradius.yml."),
                     severity=Risk.MEDIUM, resource=address, subject=address,
-                    scope=",".join([*parties, statement.detail]), parties=parties,
+                    scope=",".join([*parties, statement.detail]), parties=(*parties, *statement.others),
                 ))
     return findings
 

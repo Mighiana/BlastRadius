@@ -328,6 +328,7 @@ def test_a_role_on_another_provider_has_no_known_own_account(tmp_path):
     assert _codes(_result(tmp_path, other, "role")) == ["TRUST_POLICY_UNRESOLVED"]
     same = other.replace('name = "other"', 'name = "other"\n  provider = aws.other')
     assert _codes(_result(tmp_path, same, "same")) == []
+    assert _codes(_result(tmp_path, other.replace("aws.other", "aws"), "default")) == []
 
 
 # --- findings, gate and graph -----------------------------------------------
@@ -386,6 +387,50 @@ def test_a_wider_grant_to_the_same_party_is_a_new_finding(tmp_path, before, afte
     assert len(wider.new_findings) == 1 and decide(wider).decision is Decision.REVIEW
 
 
+def _github(*subjects: str) -> str:
+    values = ", ".join(f'"{s}"' for s in subjects)
+    return encoded('{ Federated = "%s" }' % GITHUB, ', Condition = { StringLike = { "%s" = [%s] } }' % (SUB, values))
+
+
+def _arn(value: str) -> str:
+    return encoded('{ AWS = "*" }', ', Condition = { ArnLike = { "aws:PrincipalArn" = "%s" } }' % value)
+
+
+@pytest.mark.parametrize("before, after", [
+    (_github("repo:mine/app:*"), _github("repo:attacker/app:*")),
+    (_github("repo:mine/app:*"), _github("repo:mine/app:*", "repo:attacker/x:*")),
+    (_github("repo:mine/app:ref:refs/heads/main"), _github("repo:mine/*")),
+    (_arn(f"arn:aws:iam::{OTHER}:role/ci"), _arn(f"arn:aws:iam::{OTHER}:*")),
+    (encoded('{ AWS = "arn:aws:iam::%s:role/ci" }' % OTHER), encoded('{ AWS = "arn:aws:iam::%s:root" }' % OTHER)),
+], ids=["3-other-owner", "4-added-repo", "5-branch-to-owner", "6-arn-widened", "7-role-to-root"])
+def test_review_cases_3_to_7_a_changed_party_is_a_new_finding(tmp_path, before, after):
+    diff = _diff(tmp_path, VPC + role_block(before), VPC + role_block(after))
+    assert diff.new_findings and decide(diff).decision is Decision.REVIEW
+
+
+def test_the_github_owner_and_repository_are_in_the_title(tmp_path):
+    result = _result(tmp_path, role_block(_github("repo:attacker/x:*")))
+    assert "repo:attacker/x:*" in result.graph.graph["exposures"][0].title
+
+
+def test_review_case_8_trusting_one_principal_does_not_accept_the_others(tmp_path):
+    mixed = encoded('{ AWS = "%s", Federated = "%s" }' % (OTHER, GITHUB),
+                    ', Condition = { StringLike = { "%s" = "repo:attacker/x:*" } }' % SUB)
+    diff = _diff(tmp_path, VPC + role_block(EC2), VPC + role_block(mixed))
+    assert decide(diff, load_policy_data({"trust": {"trusted_accounts": [OTHER]}})).decision is Decision.REVIEW
+
+
+def test_review_case_9_condition_blocks_for_the_same_key_add_up(tmp_path):
+    def block(value):
+        return 'condition {\n      test = "StringEquals"\n      variable = "aws:PrincipalOrgID"\n' \
+               f'      values = ["{value}"]\n    }}\n    '
+    text = role_block(DATA) + document(statement(ANY_AWS, block("o-bbbbbbbbbb") + block("o-aaaaaaaaaa")))
+    diff = _diff(tmp_path, VPC + role_block(EC2), VPC + text)
+    assert set(diff.new_findings[0].parties) == {"o-aaaaaaaaaa", "o-bbbbbbbbbb"}
+    only_second = load_policy_data({"trust": {"trusted_organizations": ["o-aaaaaaaaaa"]}})
+    assert decide(diff, only_second).decision is Decision.REVIEW
+
+
 def test_own_accounts_in_the_policy_also_stop_the_review(tmp_path):
     diff = _diff(tmp_path, VPC + role_block(EC2),
                  VPC + role_block(encoded('{ AWS = "arn:aws:iam::%s:root" }' % OWN)))
@@ -421,7 +466,8 @@ def test_existing_public_trust_is_shown_but_does_not_block_another_edit(tmp_path
 
 # --- avoiding new noise (1.5) -----------------------------------------------
 
-UNREADABLE = role_block("var.trust") + 'variable "trust" {\n  type = string\n}\n'
+UNREADABLE = role_block("local.trust") + 'locals {\n  trust = local.flag ? "a" : "b"\n  flag = true\n}\n'
+FROM_VARIABLE = role_block("var.trust") + 'variable "trust" {\n  type = string\n}\n'
 
 
 def test_an_untouched_unreadable_trust_does_not_block_another_edit(tmp_path):
@@ -431,11 +477,11 @@ def test_an_untouched_unreadable_trust_does_not_block_another_edit(tmp_path):
 
 
 @pytest.mark.parametrize("after", [
-    VPC + UNREADABLE.replace("type = string", 'type = string\n  default = "x"'),
+    VPC + UNREADABLE.replace("flag = true", "flag = false"),
     VPC + role_block("local.trust") + 'locals {\n  trust = "a"\n}\n',
     VPC + UNREADABLE + role_block(EC2, "new"),
-    VPC + UNREADABLE + role_block("var.trust", "second"),
-], ids=["variable-changed", "expression-changed", "new-node", "new-unreadable-role"])
+    VPC + UNREADABLE + role_block("local.trust", "second"),
+], ids=["definition-changed", "expression-changed", "new-node", "new-unreadable-role"])
 def test_a_touched_unreadable_trust_needs_review(tmp_path, after):
     diff = _diff(tmp_path, VPC + UNREADABLE, after)
     assert decide(diff).decision is Decision.REVIEW
@@ -448,11 +494,43 @@ def test_a_changed_definition_behind_a_chain_needs_review(tmp_path):
     assert decide(_diff(tmp_path, text("a"), text("b"))).decision is Decision.REVIEW
 
 
-@pytest.mark.parametrize("expression", ['file("trust.json")', 'templatefile("trust.json", {})',
-                                        "local.trust"], ids=["file", "templatefile", "local-file"])
-def test_a_trust_read_from_a_file_always_needs_review(tmp_path, expression):
-    text = VPC + role_block(expression) + 'locals {\n  trust = file("trust.json")\n}\n'
+@pytest.mark.parametrize("expression", [
+    'file("${path.module}/trust.json")', 'templatefile("trust.json", {})', "local.trust",
+    "data.local_file.trust.content", "var.trust",
+], ids=["file", "templatefile", "local-file", "data-local-file", "variable-from-tfvars"])
+def test_a_trust_read_from_outside_the_compared_files_always_needs_review(tmp_path, expression):
+    """Review cases 1 and 2: the text is identical, but what it reads may not be."""
+    text = (VPC + role_block(expression) + 'locals {\n  trust = file("trust.json")\n}\n'
+            'data "local_file" "trust" {\n  filename = "trust.json"\n}\nvariable "trust" {\n  type = string\n}\n')
     assert decide(_diff(tmp_path, text, text)).decision is Decision.REVIEW
+
+
+def test_git_mode_reviews_a_change_to_a_trust_file(tmp_path, capsys):
+    """Review case 1 end to end: only trust.json and an unrelated .tf file change."""
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                       cwd=str(tmp_path), check=True, capture_output=True)
+
+    def trust(principal):
+        return json.dumps({"Version": "2012-10-17", "Statement": [
+            {"Effect": "Allow", "Principal": principal, "Action": "sts:AssumeRole"}]})
+
+    git("init", "-q", "-b", "main", ".")
+    (tmp_path / "main.tf").write_text(VPC + role_block('file("${path.module}/trust.json")'), encoding="utf-8")
+    (tmp_path / "trust.json").write_text(trust({"Service": "ec2.amazonaws.com"}), encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "baseline")
+    git("checkout", "-q", "-b", "feature")
+    (tmp_path / "trust.json").write_text(trust("*"), encoding="utf-8")
+    (tmp_path / "main.tf").write_text(
+        VPC.replace("10.0.0.0/16", "10.1.0.0/16") + role_block('file("${path.module}/trust.json")'), encoding="utf-8")
+    git("commit", "-qam", "open the trust")
+    code = cli.run(["--repo", str(tmp_path), "--base", "main", "--head", "feature", "--format", "json"])
+    report = json.loads(capsys.readouterr().out)
+    assert code == 0 and report["decision"] == "REVIEW REQUIRED", report["decision"]
+    assert "TRUST_POLICY_UNRESOLVED" in json.dumps(report)
 
 
 def test_a_trust_built_from_a_module_output_always_needs_review(tmp_path):
