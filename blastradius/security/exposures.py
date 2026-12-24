@@ -251,21 +251,30 @@ def _access_policy_findings(config: ParsedConfig) -> List[ExposureFinding]:
                                    subject=subject, scope=f"{policy.target} {scope}".strip(), parties=parties,
                                    grants=grants)
 
-        relevant = {s.audience for s in policy.statements}
-        if Audience.PUBLIC in relevant:
+        # One finding per distinct set of principals and conditions: removing one grant leaves the others as they were.
+        def by_detail(statements: Iterable) -> list[list]:
+            groups: dict[str, list] = {}
+            for s in statements:
+                if s.audience is Audience.PUBLIC:
+                    groups.setdefault(s.detail, []).append(s)
+            return [groups[detail] for detail in sorted(groups)]
+
+        listed = by_detail(policy.statements)
+        for group in listed:
             findings.append(finding(
                 "public", f"{thing} {subject} can be used by anyone with AWS credentials",
                 f"The policy lets anyone with AWS credentials {can}.",
                 '"Principal": "*" without a recognized narrowing condition',
                 Risk.CRITICAL if policy.service == "kms" else Risk.HIGH,
-                statements=[s for s in policy.statements if s.audience is Audience.PUBLIC]))
-        elif any(s.audience is Audience.PUBLIC for s in policy.any_action):
+                statements=group))
+        shown = {s.detail for group in listed for s in group}
+        for group in by_detail(s for s in policy.any_action if s.detail not in shown):
             findings.append(finding(
                 "open", f"{thing} {subject} allows some actions to anyone with AWS credentials",
                 "The policy is open to everyone for actions that do not read or change data by themselves. "
                 "Confirm that this is intended.",
                 '"Principal": "*" on low-impact actions', Risk.MEDIUM,
-                statements=[s for s in policy.any_action if s.audience is Audience.PUBLIC]))
+                statements=group))
         # Another account or a conditioned audience is reported for any action, listed or not.
         for statement in policy.any_action:
             allows = can if resource_policy.has_relevant_action(policy.service, statement.actions) else \

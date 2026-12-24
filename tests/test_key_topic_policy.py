@@ -421,3 +421,14 @@ def test_removing_a_limit_from_a_policy_that_already_counts_as_public_is_new(tmp
     assert len(diff.new_findings) == 1 and decide(diff).decision is not Decision.SAFE
     same = _diff(tmp_path, before, before.replace("10.0.0.0/16", "10.1.0.0/16"))
     assert not same.new_findings and decide(same).decision is Decision.SAFE and len(_kinds(same.after)) == 1
+
+
+def test_removing_one_of_two_public_grants_is_not_new(tmp_path):
+    def text(*statements: str) -> str:
+        return VPC + key('jsonencode({ Version = "2012-10-17", Statement = [' + ", ".join(statements) + "] })")
+    plain = '{ Effect = "Allow", Principal = "*", Action = "kms:Decrypt", Resource = "*" }'
+    limited = '{ Effect = "Allow", Principal = "*", Action = "kms:Encrypt", Resource = "*"' + LIMIT + " }"
+    removed = _diff(tmp_path, text(plain, limited), text(limited))
+    assert not removed.new_findings and decide(removed).decision is Decision.SAFE
+    added = _diff(tmp_path, text(limited), text(plain, limited))
+    assert len(added.new_findings) == 1 and decide(added).decision is Decision.BLOCK
