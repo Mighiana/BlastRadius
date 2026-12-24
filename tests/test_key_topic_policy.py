@@ -396,3 +396,28 @@ def test_trusted_parties_still_settle_any_action(tmp_path):
     trusted = load_policy_data({"version": 1, "trust": {"trusted_accounts": ["111111111111"]}})
     assert decide(diff, trusted).decision is Decision.SAFE
     assert decide(diff).decision is Decision.REVIEW
+
+
+# --- second review of step 3, on key and topic policies ---------------------
+
+@pytest.mark.parametrize("actions", [
+    'toset(["kms:Decrypt"])', 'concat(["kms:Decrypt"], [])', '[format("kms:%s", "Decrypt")]', '[lower("kms:Decrypt")]',
+], ids=["toset", "concat", "format", "lower"])
+def test_a_computed_action_list_on_a_key_needs_review(tmp_path, actions):
+    document = ('data "aws_iam_policy_document" "p" {\n  statement {\n'
+                f'    actions = {actions}\n    resources = ["*"]\n'
+                '    principals {\n      type = "AWS"\n      identifiers = ["*"]\n    }\n  }\n}\n')
+    diff = _diff(tmp_path, VPC, VPC + key("data.aws_iam_policy_document.p.json") + document)
+    assert decide(diff).decision is not Decision.SAFE and not diff.complete
+
+
+LIMIT = ', Condition = { ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/Deploy" } }'
+
+
+@pytest.mark.parametrize("make, action", [(key, '"kms:*"'), (topic, '"sns:Publish"')], ids=["kms", "sns"])
+def test_removing_a_limit_from_a_policy_that_already_counts_as_public_is_new(tmp_path, make, action):
+    before = VPC + make(policy(ANYONE, action, LIMIT))
+    diff = _diff(tmp_path, before, VPC + make(policy(ANYONE, action)))
+    assert len(diff.new_findings) == 1 and decide(diff).decision is not Decision.SAFE
+    same = _diff(tmp_path, before, before.replace("10.0.0.0/16", "10.1.0.0/16"))
+    assert not same.new_findings and decide(same).decision is Decision.SAFE and len(_kinds(same.after)) == 1

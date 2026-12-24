@@ -43,6 +43,8 @@ class PublicIngressFact:
     def ports(self) -> str:
         if self.protocol == "all":
             return "all protocols and ports"
+        if self.protocol not in ("tcp", "udp"):
+            return f"protocol {self.protocol}"
         if self.from_port == self.to_port:
             named = ADMIN_PORTS.get(self.from_port)
             return f"port {self.from_port}/{self.protocol}" + (f" ({named})" if named else "")
@@ -85,8 +87,8 @@ def _rules(group: str, ingress: object) -> list[_Rule]:
             high = int(rule.get("to_port", low) or low)
         except (ValueError, TypeError, OverflowError):
             continue
-        if protocol == "all":
-            low, high = _ALL_PORTS
+        if protocol not in ("tcp", "udp"):
+            low, high = _ALL_PORTS  # ICMP carries a type and code here, not ports; other protocols have none
         if low > high:
             continue
         cidrs = as_list(rule.get("cidr_blocks")) + as_list(rule.get("ipv6_cidr_blocks"))
@@ -97,8 +99,8 @@ def _rules(group: str, ingress: object) -> list[_Rule]:
 
 
 def _covering(rules: Iterable[_Rule], protocol: str) -> list[_Rule]:
-    """Rules that apply to `protocol`: its own, and for TCP and UDP also the all-protocol rules."""
-    return [r for r in rules if r.protocol == protocol or (r.protocol == "all" and protocol in ("tcp", "udp"))]
+    """Rules that apply to `protocol`: its own and the all-protocol rules."""
+    return [r for r in rules if r.protocol in (protocol, "all")]
 
 
 def _is_admin(protocol: str, low: int, high: int) -> bool:
@@ -162,7 +164,7 @@ def new_public_ingress(before: Mapping[str, object], after: Iterable[PublicIngre
     for fact in after:
         old = was.get(fact.group, fact.group)
         if old not in parsed:
-            parsed[old] = _rules(old, before.get(old))[:MAX_GROUP_RULES]
+            parsed[old] = _rules(old, before.get(old))  # all of them: a rule left out would look new
         rules = _covering(parsed[old], fact.protocol)
         # The earlier side can split this port interval differently: compare each part on its own.
         starts = sorted({fact.from_port, *(edge for r in rules for edge in (r.low, r.high + 1)
