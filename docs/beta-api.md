@@ -207,7 +207,7 @@ writes.
 | Resource | Whitelisted row fields |
 | --- | --- |
 | `users` | `id`, `email_verified`, `created_at` |
-| `organizations`, `usage` | `id`, `created_at`, `period`, `analyses`, `exports`, `projects`, `members`, `pending_invitations`, `limits`, `features`, `plan` |
+| `organizations`, `usage` | `id`, `created_at`, `period`, `analyses`, `exports`, `projects`, `members`, `pending_invitations`, `limits`, `remaining`, `resets_at`, `features`, `plan` |
 | `projects` | `id`, `organization_id`, `archived_at`, `created_at` |
 | `failures` | `id`, `organization_id`, `project_id`, `status` (always `failed`), `error` (allowlisted category), `created_at`, `completed_at` |
 | `beta-requests` | `id`, all submitted fields except the consent boolean, `created_at` |
@@ -247,6 +247,25 @@ Each successful inspection writes existing `AuditEvent` action
 `operator.inspect`, the operator UUID (or `operator` for CLI), resource name,
 and `{limit,offset}`. It does not copy the inspected content. Operator events
 have no tenant organization, so tenant audit feeds do not expose review activity.
+
+### One workspace
+
+`GET /api/admin/workspaces/{organization_id}` and `blastradius-admin
+inspect-workspace <organization_id>` answer a support question about one
+workspace without a database console. Both are read only and return:
+
+| Field | Content |
+| --- | --- |
+| `id`, `created_at` | the workspace; the command line also returns `name` |
+| `usage` | the same object as `GET /api/organizations/{id}/usage`, with `remaining` and `resets_at` |
+| `usage_history` | up to 12 stored months: `period`, `analyses`, `exports` |
+| `plan_history` | up to 20 plan changes: `changed_at`, `before`, `after`, `limits` |
+| `stored_analyses` | number of stored checks per status |
+| `recent_failures` | the last 10 failed checks: `id`, `project_id`, `error` (allowlisted category), `input_type`, `created_at` |
+
+An unknown identifier gives `404`. Each read writes `operator.inspect` with
+resource `workspace` and `{organization_id}`, again without a tenant
+organization.
 
 ## Product events and bounded storage
 
@@ -316,6 +335,7 @@ blastradius-admin inspect failures --limit 100 --offset 0
 blastradius-admin inspect beta-requests --limit 100 --offset 0
 blastradius-admin inspect feedback --limit 100 --offset 0
 blastradius-admin inspect events
+blastradius-admin inspect-workspace <organization_id>
 blastradius-admin cleanup-commercial --limit 100
 ```
 

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from blastradius.server.failures import FailureCode
 from blastradius.server.models import (
     Analysis,
+    AuditEvent,
     Invitation,
     Membership,
     Organization,
@@ -20,6 +21,13 @@ from blastradius.server.plans import entitlements
 
 def period() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def resets_at(current_period: str) -> float:
+    """Start of the month after `current_period` in UTC, when its counters stop applying."""
+    year, month = (int(part) for part in current_period.split("-"))
+    following = (year + 1, 1) if month == 12 else (year, month + 1)
+    return datetime(*following, 1, tzinfo=timezone.utc).timestamp()
 
 
 def lock_org(db: Session, organization_id: str) -> Organization:
@@ -158,12 +166,56 @@ def _payload(
     org: Organization, current_period: str, used: Usage | None, current: dict[str, int]
 ) -> dict:
     plan = entitlements(org)
+    limits = plan.limits
+    analyses = used.analyses if used else 0
+    seats = current["members"] + current["pending_invitations"]
     return {
         "period": current_period,
-        "analyses": used.analyses if used else 0,
+        "analyses": analyses,
         "exports": used.exports if used else 0,
         **current,
-        "limits": plan.limits,
+        "limits": limits,
+        # Never negative: after a downgrade a workspace can hold more than its limit.
+        "remaining": {
+            "analyses_per_month": max(0, limits["analyses_per_month"] - analyses),
+            "projects": max(0, limits["projects"] - current["projects"]),
+            "members": max(0, limits["members"] - seats),
+        },
+        "resets_at": resets_at(current_period),
         "features": plan.features,
         "plan": org.plan,
     }
+
+
+def usage_history(db: Session, organization_id: str, months: int) -> list[dict]:
+    """Stored months, newest first. A month without activity has no row."""
+    return [
+        {"period": row.period, "analyses": row.analyses, "exports": row.exports}
+        for row in db.scalars(
+            select(Usage)
+            .where(Usage.organization_id == organization_id)
+            .order_by(Usage.period.desc())
+            .limit(months)
+        )
+    ]
+
+
+def plan_history(db: Session, organization_id: str, limit: int) -> list[dict]:
+    """Plan changes, newest first. The actor is not returned: it is the operator."""
+    return [
+        {
+            "changed_at": row.created_at,
+            "before": row.details.get("before"),
+            "after": row.details.get("after"),
+            "limits": row.details.get("limits"),
+        }
+        for row in db.scalars(
+            select(AuditEvent)
+            .where(
+                AuditEvent.organization_id == organization_id,
+                AuditEvent.action == "plan.assigned",
+            )
+            .order_by(AuditEvent.created_at.desc(), AuditEvent.id)
+            .limit(limit)
+        )
+    ]

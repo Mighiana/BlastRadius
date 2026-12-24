@@ -59,7 +59,14 @@ from blastradius.server.models import (
 from blastradius.server.observability import JsonFormatter
 from blastradius.server.persistence import cleanup
 from blastradius.server.plans import PLANS
-from blastradius.server.quotas import lock_org, period, quota, usage_payload, usage_payloads
+from blastradius.server.quotas import (
+    lock_org,
+    period,
+    quota,
+    resets_at,
+    usage_payload,
+    usage_payloads,
+)
 from blastradius.server.retention import run_retention_sweep
 from blastradius.server.schemas import AnalysisInput, EnterpriseLimits
 
@@ -1052,6 +1059,8 @@ def test_batched_usage_matches_per_org_usage_with_constant_queries(client, app):
         "members": 2,
         "pending_invitations": 1,
         "limits": None,
+        "remaining": {"analyses_per_month": 22, "projects": 0, "members": 0},
+        "resets_at": resets_at(period()),
         "features": None,
         "plan": "free",
     }

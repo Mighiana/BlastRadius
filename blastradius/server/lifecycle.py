@@ -33,7 +33,15 @@ from blastradius.server.models import (
 )
 from blastradius.server.persistence import audit, effective_policy, public_result, visible_analysis
 from blastradius.server.plans import entitlements, require_feature
-from blastradius.server.quotas import counts, lock_org, quota, usage_payload, usage_row
+from blastradius.server.quotas import (
+    counts,
+    lock_org,
+    plan_history,
+    quota,
+    usage_history,
+    usage_payload,
+    usage_row,
+)
 from blastradius.server.schemas import (
     AcceptInvitation,
     InvitationInput,
@@ -171,6 +179,21 @@ def lifecycle_router(db: Database, settings: Settings) -> APIRouter:
             org = session.get(Organization, organization_id)
             assert org is not None
             return usage_payload(session, org)
+
+    @router.get("/api/organizations/{organization_id}/usage/history")
+    def past_usage(organization_id: str, request: Request, months: int = Query(12, ge=1, le=36)):
+        with db.session() as session:
+            user = require_user(request, session, settings)
+            membership(session, user, organization_id)
+            return {"months": usage_history(session, organization_id, months)}
+
+    @router.get("/api/organizations/{organization_id}/plan-history")
+    def plan_changes(organization_id: str, request: Request, limit: int = Query(20, ge=1, le=100)):
+        # Not behind the Team audit feature: every workspace may see its own plan changes.
+        with db.session() as session:
+            user = require_user(request, session, settings)
+            membership(session, user, organization_id, MANAGERS)
+            return {"changes": plan_history(session, organization_id, limit)}
 
     @router.get("/api/organizations/{organization_id}/members")
     def members(organization_id: str, request: Request):

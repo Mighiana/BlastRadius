@@ -74,7 +74,11 @@ export const usageSchema = z.object({
   period: z.string(), analyses: z.number(), plan: z.string(), exports: z.number(),
   projects: z.number(), members: z.number(), pending_invitations: z.number(),
   limits: limitsSchema, features: featuresSchema,
+  remaining: z.object({ analyses_per_month: z.number(), projects: z.number(), members: z.number() }).optional(),
+  resets_at: z.number().optional(),
 });
+export const usageHistorySchema = z.object({ months: z.array(z.object({ period: z.string(), analyses: z.number(), exports: z.number() })) });
+export const planHistorySchema = z.object({ changes: z.array(z.object({ changed_at: z.number(), before: z.string().nullable(), after: z.string().nullable() })) });
 export const roleSchema = z.enum(['owner', 'admin', 'developer', 'viewer']);
 const organization = z.object({
   id: z.string(), name: z.string(), role: roleSchema, plan: z.string(), usage: usageSchema,
@@ -212,6 +216,9 @@ export type AnalysisInput = {
 } & ({ before_files: Record<string, string>; after_files: Record<string, string> } | { plan: Record<string, unknown> });
 
 const errorMessages: Record<string, string> = {
+  analysis_quota_exceeded: 'This workspace has used all checks of its plan for this month. The count resets on the first day of next month (UTC); see Usage and plans.',
+  projects_quota_exceeded: 'This workspace has reached the project limit of its plan. Archive or delete a project, or see Usage and plans.',
+  members_quota_exceeded: 'This workspace has no free seat. Members and pending invitations share the seat limit: revoke an unused invitation, remove a member, or see Usage and plans.',
   platform_admin_required: 'Platform operator access is required. Workspace roles do not grant this access.',
   submission_storage_full: 'Submissions are temporarily unavailable. Contact your deployment operator through your established channel.',
   analysis_not_terminal: 'Wait for this analysis to finish before sending feedback.',
@@ -271,7 +278,7 @@ export class ApiError extends Error {
       401: 'Your session has expired. Sign in again.',
       403: 'This action is not permitted for your role or session.',
       404: 'This item is unavailable or you no longer have access.',
-      402: 'Your workspace quota has been reached. Check usage and plans.',
+      402: 'This is not available on the workspace\'s current plan or its limit is reached. Check usage and plans.',
       409: 'This action is not available in the current state.',
       413: 'The upload is too large. Keep the full request below 1 MiB and each snapshot at 30 files or fewer.',
       422: 'Check the input format and required fields.',

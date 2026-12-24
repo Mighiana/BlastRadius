@@ -75,6 +75,8 @@ ROUTES = [
     Route("PATCH", "/api/organizations/{org}", MANAGERS, "name"),
     Route("DELETE", "/api/organizations/{org}", ("owner",), success=204),
     Route("GET", "/api/organizations/{org}/usage"),
+    Route("GET", "/api/organizations/{org}/usage/history"),
+    Route("GET", "/api/organizations/{org}/plan-history", MANAGERS),
     Route("GET", "/api/organizations/{org}/billing", ("owner",)),
     Route("GET", "/api/organizations/{org}/members", MANAGERS),
     Route("PATCH", "/api/organizations/{org}/members/{target}", MANAGERS, "role"),

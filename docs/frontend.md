@@ -97,7 +97,9 @@ There is no web plan assignment or cleanup action. See the
 [operator setup procedure](owner-setup.md#web-operator-and-commercial-data-setup).
 
 `GET /api/organizations/{id}/usage` supplies current usage, active project count,
-members, pending invitations, exports, limits and entitlements. Read-time
+members, pending invitations, exports, limits, what is left, the reset time and
+entitlements. The Usage and plans page also lists earlier months and, for owners
+and admins, plan changes (see [metering](billing.md#metering)). Read-time
 evidence retention defaults to 7/90/365 days for Free/Pro/Team and is configurable
 for Enterprise. Physical cleanup and backups remain operator responsibilities.
 Accepted jobs count toward UTC monthly usage even if they fail, except uploads
