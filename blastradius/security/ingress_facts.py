@@ -7,7 +7,7 @@ policy file. They never change the graph or the score.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Iterable, Literal, Mapping
 
 from blastradius.parser.ingress_rules import RULE_SOURCE
@@ -164,14 +164,19 @@ def new_public_ingress(before: Mapping[str, object], after: Iterable[PublicIngre
         if old not in parsed:
             parsed[old] = _rules(old, before.get(old))[:MAX_GROUP_RULES]
         rules = _covering(parsed[old], fact.protocol)
-        # The earlier side can split this port interval differently: take the worst part.
-        starts = {fact.from_port, *(edge for r in rules for edge in (r.low, r.high + 1)
-                                    if fact.from_port < edge <= fact.to_port)}
-        worst: Intervals = ()
-        for port in sorted(starts):
-            new = subtract_intervals(fact.intervals, _opened(parsed[old], fact.family, fact.protocol, port))
-            if interval_size(new) > interval_size(worst):
-                worst = new
-        if worst:
-            found.append(NewPublicIngress(fact, worst))
+        # The earlier side can split this port interval differently: compare each part on its own.
+        starts = sorted({fact.from_port, *(edge for r in rules for edge in (r.low, r.high + 1)
+                                           if fact.from_port < edge <= fact.to_port)})
+        parts: list[tuple[int, int, Intervals]] = []
+        for low, high in zip(starts, [edge - 1 for edge in starts[1:]] + [fact.to_port]):
+            new = subtract_intervals(fact.intervals, _opened(parsed[old], fact.family, fact.protocol, low))
+            if parts and parts[-1][2] == new and parts[-1][1] == low - 1:
+                parts[-1] = (parts[-1][0], high, new)
+            else:
+                parts.append((low, high, new))
+        for low, high, new in parts:
+            if new:
+                part = fact if (low, high) == (fact.from_port, fact.to_port) else replace(
+                    fact, from_port=low, to_port=high, admin_port=_is_admin(fact.protocol, low, high))
+                found.append(NewPublicIngress(part, new))
     return found

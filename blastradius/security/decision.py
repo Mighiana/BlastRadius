@@ -261,7 +261,7 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         if any(f.kind not in (PUBLIC_DATABASE, PUBLIC_ROLE_TRUST, PUBLIC_KMS_POLICY) for f in critical):
             violations.append("New critical exposure is prohibited")
 
-    blocked_ranges, review_ranges = [], []
+    blocked_ranges, review_ranges, small_ranges = [], [], []
     for item in diff.new_ingress_facts:
         outcome = ingress_outcome(item, policy)
         text = describe_ingress(item)
@@ -270,12 +270,20 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         elif outcome is Decision.REVIEW:
             review_ranges.append(text)
         else:
-            notes.append(f"New public ingress below the review limit, not gated: {text}")
-    del notes[len(policy.warnings) + len(accepted) + 5:]
+            small_ranges.append(text)
     if blocked_ranges:
         violations.append("New public ingress at or above the block limit is prohibited: " + _some(blocked_ranges))
     if review_ranges:
         notes.append("New public ingress at or above the review limit: " + _some(review_ranges))
+    if small_ranges:
+        notes.append("New public ingress below the limits, shown for information: " + _some(small_ranges))
+    if diff.new_ingress_facts:
+        limits = policy.network_limits()
+        notes.append("Network limits in effect: " + "; ".join(
+            f"{name} block /{limits[f'block_public_{family}_prefix']}, review "
+            + ("off" if limits[f"review_public_{family}_prefix"] is None else f"/{limits[f'review_public_{family}_prefix']}")
+            for family, name in (("ipv4", "IPv4"), ("ipv6", "IPv6")))
+            + f"; {len(policy.trusted_cidrs)} trusted range(s)")
 
     def ingress_facts(result):
         facts = set()
