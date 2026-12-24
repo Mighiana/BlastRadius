@@ -70,7 +70,7 @@ def test_evidence(before: str, after: str) -> None:
         assert fields
         evidence = json.dumps(fields)
         sentence = statement["sentence"]
-        for token in re.findall(r"aws_\w+\.\w+|[0-9.]+/\d+|-?\d+", sentence):
+        for token in re.findall(r"aws_\w+\.\w+|[0-9.]+/\d+|(?<!\w)-?\d+", sentence):
             assert re.search(r"(?<!\w)" + re.escape(token) + r"(?!\w)", evidence)
         if statement["kind"] in ("new path", "removed path"):
             for name in sentence.split(" through ")[1].removesuffix(".").split(" → "):
