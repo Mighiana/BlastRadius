@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
+from blastradius.parser.plan_defaults import settle
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore
 from blastradius.parser.coverage import (
     ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
@@ -453,8 +454,9 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             source_file=source))
 
     entries = _values_resources(data, phase)
-    if phase == "before":
-        entries = _after_moves(data, entries)
+    prior = _after_moves(data, _values_resources(data, "before"))
+    entries = settle(entries, prior, data, phase) if phase == "after" else settle(
+        prior, _values_resources(data, "after"), data, phase)
     if len(entries) > MAX_RESOURCES:
         raise PlanParseError(f"Plan side exceeds {MAX_RESOURCES} resources")
     inventory = {

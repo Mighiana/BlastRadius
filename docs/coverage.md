@@ -71,6 +71,25 @@ with itself, so moving code into a module does not look like a new path.
 
 In source files, modules, `count` and `for_each` are still not expanded.
 
+### Defaults in plans of applied infrastructure
+
+After an apply, a plan also contains settings that the code never wrote. These are
+ignored, because they add nothing:
+
+| Value | Ignored when |
+| --- | --- |
+| Bucket `acl` | it is null and the plan shows the bucket's grants |
+| Bucket `grant` | it is a single full-control grant to an account and the change leaves it as it is |
+| Bucket `policy` | it is empty, or repeats an `aws_s3_bucket_policy` that is read separately |
+| Role `inline_policy`, `managed_policy_arns` | a separate role policy or attachment for that role has the same name or ARN |
+| Role `permissions_boundary` | it is empty |
+| Security group `ingress` range | it belongs to a separate rule that this plan changes or deletes, and the group itself does not change |
+
+Everything else still needs review, for example a public grant, a policy added by hand
+or a value that is unknown until apply. A single unchanged grant is taken to be the
+bucket owner's; the plan does not name the owner. The first plan of new infrastructure
+usually needs review, because many values are not known yet.
+
 ## Supported resources
 
 | Resource | Modeled input |
