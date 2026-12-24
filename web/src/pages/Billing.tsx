@@ -76,7 +76,7 @@ function Usage() {
       <ErrorNotice error={usage.error} retry={usage.reload} />
       {usage.loading && <Loading>Loading usage…</Loading>}
       {usage.data && <><UsageSummary organization={{ ...org, usage: usage.data }} />
-        {usage.data.remaining && usage.data.resets_at && <p>{usage.data.remaining.analyses_per_month.toLocaleString()} analyses left this month. The count resets on {day(usage.data.resets_at)} (UTC). {usage.data.remaining.projects.toLocaleString()} more projects and {usage.data.remaining.members.toLocaleString()} more seats can be added; these do not reset.</p>}
+        {usage.data.remaining && usage.data.resets_at && <p className="usage-left">{usage.data.remaining.analyses_per_month.toLocaleString()} analyses left this month. The count resets on {day(usage.data.resets_at)} (UTC). {usage.data.remaining.projects.toLocaleString()} more projects and {usage.data.remaining.members.toLocaleString()} more seats can be added; these do not reset.</p>}
         <dl className="facts"><div><dt>Projects</dt><dd>{usage.data.projects} / {usage.data.limits.projects}</dd></div><div><dt>Members</dt><dd>{usage.data.members} / {usage.data.limits.members}</dd></div><div><dt>Pending invitations</dt><dd>{usage.data.pending_invitations}</dd></div><div><dt>Report exports this month</dt><dd>{usage.data.exports}</dd></div><div><dt>Evidence retention</dt><dd>{usage.data.limits.retention_days} days</dd></div><div><dt>SARIF</dt><dd>{usage.data.features.sarif ? 'Available' : 'Requires Pro or above'}</dd></div></dl>
         <p>Expired evidence becomes unavailable at read time. Physical cleanup and backup retention are operator responsibilities. Deleting an analysis does not refund usage.</p>
       </>}
