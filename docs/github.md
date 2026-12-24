@@ -231,10 +231,10 @@ and then counts the request in one of two places:
 
 Known limit of this choice: while an address is blocked for failed requests, a
 signed delivery from the same address is refused too. A stranger cannot cause
-that for GitHub's addresses, because the address is taken from the connection
-(or from the trusted proxy, see `BR_TRUST_PROXY_HEADERS` in
-[deployment](deployment.md)). If all requests appear to come from one proxy
-address, proxy trust is configured wrongly and must be corrected.
+that for GitHub's addresses, because the address is taken from the connection or from the one header the
+host's proxy sets (`BR_CLIENT_ADDRESS_HEADER`, see
+[deployment-render.md](deployment-render.md)). If that header is not available,
+all senders share one address and one allowance of failed requests.
 
 ### Recovering a missed delivery
 

@@ -39,8 +39,9 @@ BR_TRUST_PROXY_HEADERS=false
 zero-downtime deployment; it accepts values from 0 through 600 seconds. Keep it
 at `0` for the default fail-fast startup behavior. Set
 `BR_TRUST_PROXY_HEADERS=true` only when a trusted reverse proxy is the sole
-network peer, such as the Render deployment described in
-[deployment-render.md](deployment-render.md).
+network peer and ends HTTPS, such as the Render deployment described in
+[deployment-render.md](deployment-render.md). The same page explains
+`BR_CLIENT_ADDRESS_HEADER`, which chooses the client address for request limits.
 
 Inject `BR_DATABASE_URL` and other credentials through your secret manager; use
 PostgreSQL certificate verification (`sslmode=verify-full` and the trusted CA).

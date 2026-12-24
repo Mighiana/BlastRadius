@@ -24,7 +24,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from authlib.jose import JsonWebKey, jwt
-from fastapi import HTTPException, Response
+from fastapi import HTTPException, Request, Response
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.engine import make_url
@@ -1239,6 +1239,91 @@ def test_limits_and_caching_use_the_path_inside_the_application(
         codes = [client.get(f"{root_path}/health/live").status_code for _ in range(3)]
         assert codes == [200, 200, 429]
         assert client.get(f"{root_path}/assets/index-DqeiBatm.js").status_code == 200
+
+
+def _codes(client, headers, count=3):
+    return [client.get("/health/live", headers=headers).status_code for _ in range(count)]
+
+
+def test_forwarded_headers_from_the_visitor_do_not_choose_the_limit(settings):
+    trusted = replace(settings, rate_limit=2, client_address_header="cf-connecting-ip")
+    with TestClient(create_app(trusted)) as client:
+        # A new made-up value on every request changes nothing: one visitor, one limit.
+        codes = [
+            client.get(
+                "/health/live",
+                headers={
+                    "CF-Connecting-IP": "203.0.113.7",
+                    "X-Forwarded-For": f"198.51.100.{index}",
+                    "Forwarded": f"for=198.51.100.{index}",
+                    "X-Real-IP": f"198.51.100.{index}",
+                },
+            ).status_code
+            for index in range(3)
+        ]
+        assert codes == [200, 200, 429]
+        # The header set by the host's proxy does separate visitors.
+        assert _codes(client, {"CF-Connecting-IP": "203.0.113.8"}) == [200, 200, 429]
+        assert _codes(client, {"CF-Connecting-IP": "2001:db8::1"}) == [200, 200, 429]
+        # One IPv6 network of the usual size is one visitor, however it is written.
+        assert _codes(client, {"CF-Connecting-IP": "2001:DB8:0:0::1"}, 1) == [429]
+        assert _codes(client, {"CF-Connecting-IP": "2001:db8::ffff:2"}, 1) == [429]
+        assert _codes(client, {"CF-Connecting-IP": "2001:db8:0:1::1"}, 1) == [200]
+
+
+def test_client_address_header_is_ignored_unless_configured(settings):
+    with TestClient(create_app(replace(settings, rate_limit=2))) as client:
+        codes = [
+            client.get(
+                "/health/live",
+                headers={"CF-Connecting-IP": f"203.0.113.{i}", "X-Forwarded-For": f"203.0.113.{i}"},
+            ).status_code
+            for i in range(3)
+        ]
+        assert codes == [200, 200, 429]
+
+
+@pytest.mark.parametrize(
+    "value", ["", "not-an-address", "203.0.113.7, 198.51.100.1", "203.0.113.7:443", "x" * 5000]
+)
+def test_bad_client_address_values_share_the_limit_of_the_network_peer(settings, value):
+    trusted = replace(settings, rate_limit=2, client_address_header="cf-connecting-ip")
+    with TestClient(create_app(trusted)) as client:
+        assert _codes(client, {"CF-Connecting-IP": value}, 2) == [200, 200]
+        # A missing header and a bad one are counted together, so neither avoids the limit.
+        assert _codes(client, {}, 1) == [429]
+        assert _codes(client, {"CF-Connecting-IP": "also bad"}, 1) == [429]
+
+
+def test_client_address_header_comes_from_render_or_an_explicit_setting(monkeypatch):
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.delenv("BR_CLIENT_ADDRESS_HEADER", raising=False)
+    assert Settings.from_env().client_address_header == ""
+    monkeypatch.setenv("RENDER", "true")
+    assert Settings.from_env().client_address_header == "cf-connecting-ip"
+    monkeypatch.setenv("BR_CLIENT_ADDRESS_HEADER", "X-Real-IP")
+    assert Settings.from_env().client_address_header == "x-real-ip"
+    monkeypatch.setenv("BR_CLIENT_ADDRESS_HEADER", "")
+    assert Settings.from_env().client_address_header == ""
+    monkeypatch.setenv("BR_CLIENT_ADDRESS_HEADER", "bad header")
+    with pytest.raises(ValueError, match="BR_CLIENT_ADDRESS_HEADER"):
+        Settings.from_env().validate()
+
+
+@pytest.mark.parametrize("trust", [True, False])
+def test_scheme_comes_from_the_public_address_behind_a_trusted_proxy(settings, trust):
+    secure = replace(settings, public_url="https://testserver", trust_proxy_headers=trust)
+    app = create_app(secure)
+
+    @app.get("/api/scheme-probe")
+    def probe(request: Request):
+        return {"scheme": request.url.scheme}
+
+    with TestClient(app) as client:
+        # The visitor's own header never decides.
+        for forwarded in ("http", "https"):
+            response = client.get("/api/scheme-probe", headers={"X-Forwarded-Proto": forwarded})
+            assert response.json() == {"scheme": "https" if trust else "http"}
 
 
 def test_quota_capacity_and_deleted_running_jobs(client, app, monkeypatch):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import re
@@ -57,6 +58,28 @@ def _route_path(scope: Scope) -> str:
     return path
 
 
+def _client_address(scope: Scope, headers: Headers, header: str) -> str:
+    """The address that request limits are counted for.
+
+    `header` names a header that the host's proxy sets itself. Without it, or when
+    its value is not one address, the network peer is used: behind a proxy that is
+    the proxy, so all visitors share one limit instead of having none.
+    """
+    if header:
+        values = headers.getlist(header)
+        if len(values) == 1:
+            try:
+                ip = ipaddress.ip_address(values[0].strip())
+                if ip.version == 6:
+                    # One customer network usually holds a whole /64.
+                    return str(ipaddress.ip_network((ip, 64), strict=False).network_address)
+                return str(ip)
+            except ValueError:
+                pass
+    client = scope.get("client")
+    return client[0] if client else "unknown"
+
+
 def _error_detail(body: bytearray, too_large: bool) -> str | None:
     if too_large:
         return None
@@ -83,6 +106,9 @@ class GuardMiddleware:
             return
         start = time.monotonic()
         path = _route_path(scope)
+        if self.settings.trust_proxy_headers and self.settings.public_url.startswith("https://"):
+            # The proxy in front ends HTTPS; the scheme comes from configuration, not a header.
+            scope["scheme"] = "https"
         request_id = str(uuid.uuid4())
         scope.setdefault("state", {})["request_id"] = request_id
         status = 500
@@ -146,8 +172,7 @@ class GuardMiddleware:
                 or scope["method"] not in ("GET", "HEAD")
                 else "static"
             )
-            client = scope.get("client")
-            address = client[0] if client else "unknown"
+            address = _client_address(scope, headers, self.settings.client_address_header)
             key = (address, category)
             now = time.monotonic()
             webhook = path.rstrip("/") == "/api/github/webhook" and scope["method"] == "POST"

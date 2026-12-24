@@ -70,10 +70,10 @@ FAILURE_DETAILS: dict[str, str] = {
         "BlastRadius no longer has access to this repository. Reinstall or re-authorize the GitHub App."
     ),
     FailureCode.SERVER_RESTARTED: (
-        "The analysis was interrupted by a service restart. Push a new commit or re-run to analyze again."
+        "The analysis was interrupted by a service restart. Push a new commit to start a new check."
     ),
     "service_stopping": (
-        "The analysis was interrupted by a service restart. Push a new commit or re-run to analyze again."
+        "The analysis was interrupted by a service restart. Push a new commit to start a new check."
     ),
 }
 

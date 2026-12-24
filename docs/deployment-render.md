@@ -87,13 +87,31 @@ releases the lease, the replacement completes startup and becomes ready. A
 replacement that cannot acquire the lease before the deadline invokes the
 startup fatal hook.
 
-`BR_TRUST_PROXY_HEADERS=true` is enabled in the Blueprint because Render's
-proxy is the sole network peer for this service. This lets Uvicorn recover the
-forwarded client address and scheme for per-client rate limits. Uvicorn's proxy
-middleware rewrites client and scheme information, not `Host`; the application
-continues to derive cookies and Origin checks from `BR_PUBLIC_URL`. Do not set
-this flag when untrusted clients can connect directly, and do not weaken the
-application's Origin, CSRF or host validation.
+The server process never reads `Forwarded` or `X-Forwarded-*` headers. Two
+things replace them:
+
+- **Scheme.** `BR_TRUST_PROXY_HEADERS=true` is set in the Blueprint because
+  Render's proxy is the sole network peer and ends HTTPS. With it, the
+  application treats every request as HTTPS when `BR_PUBLIC_URL` is an `https`
+  address. Cookies and Origin checks are derived from `BR_PUBLIC_URL` as before.
+- **Client address for request limits.** Render puts every web service behind
+  Cloudflare, and Cloudflare sets `CF-Connecting-IP` to the address that
+  connected to it
+  ([Cloudflare HTTP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-connecting-ip),
+  read 2026-12-24). The application uses that header when it runs on Render,
+  which it detects from `RENDER=true`
+  ([Render default environment variables](https://render.com/docs/environment-variables),
+  read 2026-12-24). Nothing has to be set in the dashboard. An IPv6 address is
+  counted by its /64 network.
+
+If the header is missing, repeated, or not one IP address, the request is
+counted for the network peer. Behind the proxy that is one shared limit for all
+such requests, never no limit.
+
+`BR_CLIENT_ADDRESS_HEADER` overrides the header name; an empty value turns the
+header off. Outside Render the default is off. Name a header there only when
+your own proxy is the sole network peer and always replaces that header. Do not
+weaken the application's Origin, CSRF or host validation.
 
 The Blueprint sets `BR_RETENTION_SWEEP_SECONDS=3600`. The optional sweep runs
 only on the lease-holding instance, immediately at startup and hourly
