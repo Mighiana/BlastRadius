@@ -5,8 +5,8 @@ A plan lists every instance with its full address, such as
 `aws_type.name` references, and those also stand inside JSON policy text, where a
 quoted key would break the document. So the plan parser gives such an instance a
 short alias of the form `aws_type.m_<hash>`, and `restore` puts the real address
-back when the graph is finished. The alias depends on the address only, so both
-sides of a plan use the same one.
+back when the graph is finished. The alias never equals the address of another
+resource in the plan.
 
 `PlanReferences` answers which instances an expression names. It returns an answer
 only when the configuration proves it; otherwise the caller keeps the unknown value
@@ -19,7 +19,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, fields, is_dataclass, replace
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Container, Iterable, Mapping, Optional
 
 _NAME = re.compile(r"[A-Za-z_][\w-]*")
 _INDEX = re.compile(r'\[(?:(\d+)|("(?:[^"\\]|\\.)*"))\]')
@@ -77,8 +77,14 @@ def parse_address(text: str) -> Optional[Address]:
     return Address(tuple(modules), segments[0][0], segments[1][0], segments[1][1])
 
 
-def alias(address: str, resource_type: str) -> str:
-    return f"{resource_type}.m_{hashlib.sha256(address.encode()).hexdigest()[:32]}"
+def alias(address: str, resource_type: str, taken: Container[str] = ()) -> str:
+    """A short name for this instance that no address in `taken` uses."""
+    text = address
+    while True:
+        short = f"{resource_type}.m_{hashlib.sha256(text.encode()).hexdigest()[:32]}"
+        if short not in taken:
+            return short
+        text += "#"
 
 
 def restore(value: Any, aliases: Mapping[str, str]) -> Any:

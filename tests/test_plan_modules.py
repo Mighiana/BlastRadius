@@ -188,3 +188,51 @@ def test_references_that_point_at_each_other_stop():
             "module": {"outputs": {"x": {"expression": {"references": ["var.x"]}}}}}
     found = PlanReferences({"module_calls": {"loop": call}}, ["module.loop.aws_security_group.g"])
     assert found.targets("aws_instance.a", ["module.loop.x"], GROUPS) is None
+
+
+def small_plan(groups, extra=(), **group_ids):
+    """One instance that uses root group `web` and `module.net` group `g`."""
+    ingress = [{"protocol": "tcp", "from_port": 22, "to_port": 22, "cidr_blocks": ["0.0.0.0/0"]}]
+
+    def group(address, name, values):
+        return {"address": address, "mode": "managed", "type": "aws_security_group", "name": name,
+                "values": {"name": address, **values}}
+    return {
+        "planned_values": {"root_module": {
+            "resources": [
+                group("aws_security_group.web", "web", {"id": "sg-1", "ingress": []}), *extra,
+                {"address": "aws_instance.app", "mode": "managed", "type": "aws_instance", "name": "app",
+                 "values": groups}],
+            "child_modules": [{"address": "module.net", "resources": [
+                group("module.net.aws_security_group.g", "g", {"ingress": ingress, **group_ids})]}]}},
+        "configuration": {"root_module": {
+            "resources": [{"address": "aws_instance.app", "expressions": {"vpc_security_group_ids": {"references": [
+                "aws_security_group.web.id", "aws_security_group.web", "module.net.id", "module.net"]}}}],
+            "module_calls": {"net": {"module": {"outputs": {"id": {"expression": {
+                "references": ["aws_security_group.g.id", "aws_security_group.g"]}}}}}}}}}
+
+
+def test_a_partly_known_list_keeps_both_links(tmp_path):
+    _, diff, _ = run(small_plan({"vpc_security_group_ids": ["sg-1", None]}), tmp_path)
+    assert links(diff) == {("aws_security_group.web", "aws_instance.app"),
+                           ("module.net.aws_security_group.g", "aws_instance.app")}
+    assert [p.nodes for p in diff.after.attack_paths] == [
+        ["INTERNET", "module.net.aws_security_group.g", "aws_instance.app"]]
+
+
+@pytest.mark.parametrize("ids, expected", [([], set()), (["sg-1"], {("aws_security_group.web", "aws_instance.app")})])
+def test_known_values_win_over_everything_the_expression_mentions(ids, expected, tmp_path):
+    """`var.open ? [web, module.net.id] : []` mentions both groups whatever it gives."""
+    _, diff, _ = run(small_plan({"vpc_security_group_ids": ids}, id="sg-2"), tmp_path)
+    assert links(diff) == expected
+
+
+def test_a_root_resource_named_like_an_alias_stays_separate(tmp_path):
+    real = "module.net.aws_security_group.g"
+    name = alias(real, "aws_security_group").split(".")[1]
+    twin = {"address": f"aws_security_group.{name}", "mode": "managed", "type": "aws_security_group", "name": name,
+            "values": {"id": "sg-9", "name": "twin", "ingress": []}}
+    _, diff, _ = run(small_plan({"vpc_security_group_ids": ["sg-2"]}, [twin], id="sg-2"), tmp_path)
+    assert {real, f"aws_security_group.{name}", "aws_security_group.web"} <= set(diff.after.graph)
+    assert links(diff) == {(real, "aws_instance.app")}
+    assert not any(d.code == "DUPLICATE_ADDRESS" for d in diff.after.diagnostics)

@@ -14,14 +14,10 @@ so the graph builder, rules, scoring and diff engine are reused unchanged.
 The hard part is that plan JSON stores *resolved values* (`sg-0a1b2c`), not
 Terraform addresses. Relationships are recovered in two passes:
 
-  1. `configuration.root_module.resources[].expressions[].references` - exact,
-     and available even when a value is still unknown (new resources).
-  2. value matching against an index of ids/names/ARNs - covers plans where the
-     configuration block is absent (some `-json` producers omit it).
-
-For resources inside modules or with `count`/`for_each` the resolved value comes
-first, because one configuration block stands for many instances. References are
-used only for values that are still unknown (see `plan_addresses`).
+  1. value matching against an index of ids/names/ARNs - what Terraform resolved
+     is certain, whatever else the expression mentions.
+  2. `configuration` references - only for values that are unknown until apply or
+     match nothing (see `plan_addresses` for modules, `count` and `for_each`).
 
 Recovered relationships are written back into the attributes in the same
 `aws_type.name.attr` form the HCL parser emits, so nothing downstream has to
@@ -322,11 +318,6 @@ def _build_identity_index(
 _UNKNOWN_LINK = "(known after apply)"
 
 
-def _type_of(address: str) -> str:
-    parsed = parse_address(address)
-    return parsed.type if parsed else ""
-
-
 @dataclass(frozen=True)
 class _Links:
     """What one side of the plan offers for recovering relationships."""
@@ -334,6 +325,7 @@ class _Links:
     index: Dict[str, Dict[str, str]]
     configuration: Optional[PlanReferences]
     aliases: Dict[str, str]          # {alias: real address}
+    short: Dict[str, str]            # {real address: alias}
     addresses: frozenset[str]        # real addresses
 
     def references(self, address: str, attribute: str) -> List[str]:
@@ -368,35 +360,40 @@ def _link_attribute(
     links: _Links,
 ) -> None:
     """Rewrite one attribute from resolved values to Terraform addresses."""
+    known = attribute in resource.attributes
     original = resource.attributes.get(attribute)
+    if known and original in (None, []):
+        return  # Terraform leaves unknown values out, so this one is known to be empty.
     listed = isinstance(original, list) or attribute in ("vpc_security_group_ids", "security_groups")
-    address = links.aliases.get(resource.address, resource.address)
-    referenced = links.references(address, attribute)
+    values = original if isinstance(original, list) else [original]
+    real = links.aliases.get(resource.address, resource.address)
 
-    # Pass 1: exact references from the configuration block, between resources that exist once.
-    addresses = links.direct(address, referenced, target_types)
+    # Pass 1: match resolved values against known ids/names/ARNs.
+    addresses: List[str] = []
     unresolved: list[str] = []
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        matched = [m for m in ((links.index.get(t) or {}).get(value) for t in target_types) if m]
+        addresses.extend(m for m in matched if m not in addresses)
+        if not matched:
+            unresolved.append(value)
 
-    # Pass 2: match resolved values against known ids/names/ARNs.
-    if not addresses:
-        for value in original if isinstance(original, list) else [original]:
-            if not isinstance(value, str):
-                continue
-            matched = [m for m in ((links.index.get(t) or {}).get(value) for t in target_types) if m]
-            addresses.extend(m for m in matched if m not in addresses)
-            if not matched:
-                unresolved.append(value)
-
-    # Pass 3: the value is not known until apply, so ask the configuration which instances it names.
-    if not addresses and not unresolved and referenced and links.configuration:
-        targets = links.configuration.targets(address, referenced, target_types)
-        if targets and (listed or len(targets) == 1):
-            addresses = [alias(t, t_type) if (t_type := _type_of(t)) and alias(t, t_type) in links.aliases else t
-                         for t in targets]
-        else:
+    # Pass 2: some of it is unknown or matches nothing, so ask the configuration what it names.
+    unknown = any(value is None for value in values)
+    referenced = links.references(real, attribute) if unknown or unresolved else []
+    direct = links.direct(real, referenced, target_types)
+    if direct:
+        addresses, unresolved = list(dict.fromkeys([*addresses, *direct])), []
+    elif unknown and referenced and links.configuration:
+        targets = links.configuration.targets(real, referenced, target_types)
+        if not targets or not (listed or len(targets) == 1):
             # Keep what is certain, and leave a value that no resource matches so the result needs review.
-            addresses = links.named(referenced, target_types) if listed else []
-            unresolved = [_UNKNOWN_LINK] if addresses else []
+            targets = links.named(referenced, target_types) if listed else []
+            unresolved.append(_UNKNOWN_LINK)
+        addresses = list(dict.fromkeys([*addresses, *(links.short.get(t, t) for t in targets)]))
+    elif unknown and addresses:
+        unresolved.append(_UNKNOWN_LINK)
 
     if not addresses:
         return
@@ -423,7 +420,7 @@ def _relink(
     resources: List[TerraformResource], configuration: Optional[PlanReferences], aliases: Dict[str, str]
 ) -> None:
     links = _Links(_build_identity_index(resources), configuration, aliases,
-                   frozenset(aliases.get(r.address, r.address) for r in resources))
+                   {real: short for short, real in aliases.items()}, frozenset(aliases.get(r.address, r.address) for r in resources))
     buckets = [r for r in resources if r.type == "aws_s3_bucket"]
     for resource in resources:
         for (resource_type, attribute), (targets, suffix) in _REFERENCE_ATTRS.items():
@@ -499,8 +496,9 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             unsupported.append(f"{address} (address not understood)")
             _keep_for_exposure_checks(entry, source, exposure_resources)
             continue
+        short = alias(address, resource_type, inventory) if repeated else ""
         if repeated:
-            aliases[alias(address, resource_type)] = address
+            aliases[short] = address
         values = entry.get("values") or {}
         if not isinstance(values, dict):
             raise PlanParseError("Resource values must be an object")
@@ -513,7 +511,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
                 name=entry.get("name") or "",
                 attributes=copy.deepcopy(values),
                 source_file=source,
-                module_address=alias(address, resource_type) if repeated else "",
+                module_address=short,
             )
         )
 
