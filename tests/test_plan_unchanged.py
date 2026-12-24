@@ -264,7 +264,8 @@ KEY_ARN = "arn:aws:kms:eu-central-1:123456789012:key/" + KEY
 
 @pytest.mark.parametrize("changed, unread", [
     (KEY, KEY_ARN), (KEY_ARN, KEY), (KEY, KEY), (KEY_ARN, KEY_ARN),
-    ("alias/shop", "arn:aws:kms:eu-central-1:123456789012:alias/shop"), ("mrk-" + KEY.replace("-", ""), KEY_ARN)])
+    ("alias/shop", "arn:aws:kms:eu-central-1:123456789012:alias/shop"), ("alias/shop", KEY_ARN), (KEY_ARN, "alias/shop"),
+    ("arn:aws:kms:eu-central-1:123456789012:alias/shop", KEY_ARN), ("mrk-" + KEY.replace("-", ""), KEY_ARN)])
 def test_a_key_outside_the_project(changed, unread):
     plan = copy.deepcopy(PLAN)
     edited(plan, "aws_sqs_queue.q", kms_master_key_id=changed)
@@ -272,7 +273,7 @@ def test_a_key_outside_the_project(changed, unread):
     assert decision(plan) is (Decision.SAFE if changed.startswith("mrk") else Decision.REVIEW)
 
 
-@pytest.mark.parametrize("used", [KEY, KEY_ARN, "alias/shop", "some-key"])
+@pytest.mark.parametrize("used", [KEY, KEY_ARN, "alias/shop", KEY_ARN.replace("key/" + KEY, "alias/shop"), "some-key"])
 @pytest.mark.parametrize("actions, resource, expected", [
     ("kms:Decrypt", "*", Decision.REVIEW), ("*", "*", Decision.REVIEW),
     ("kms:Decrypt", KEY_ARN[:-4] + "*", Decision.REVIEW), ("kms:Decrypt", KEY_ARN.replace(KEY, "*"), Decision.REVIEW),

@@ -66,6 +66,7 @@ _BALANCER = re.compile(r"(?:^|/)(?:app|net|gwy)/[^/]+/[0-9a-f]{16}")
 _ABOUT_THE_REQUEST = frozenset({"aws:securetransport", "s3:tlsversion", "aws:sourceip", "s3:x-amz-server-side-encryption",
                                 "s3:x-amz-server-side-encryption-aws-kms-key-id", "s3:x-amz-acl"})
 _EC2_ID = re.compile(r"(sg|i|eni|eipalloc|vpce|fs|lt|key)-")
+_SOME_KEY = " some key outside the project"
 _IDENTITY = re.compile(r"(?:^|[:*?])(?:role|user|group|assumed-role)/")
 _VARIABLE = re.compile(r"\$\{[^}]*\}")   # such as ${aws:username} in a policy
 _TAG_SETTING = re.compile(r"(?:^|_)tags?(?:_|$)|Tag")   # not `staging` or `etag`
@@ -118,7 +119,7 @@ class _Node:
                 if key in _OUTSIDE_SETTINGS:
                     self.outside.update(t for t in _texts(item) if t)
                     if "kms" in key:
-                        self.foreign.update((t, "kms", t if t.startswith("arn:") else "arn:*:kms:*:*:*") for t in _texts(item) if t)
+                        self.foreign.update((t, "kms", t if t.startswith("arn:") and ":alias/" not in t else "arn:*:kms:*:*:*") for t in _texts(item) if t)
                 self._read(item)
         elif isinstance(value, list):
             for item in value:
@@ -139,7 +140,7 @@ class _Node:
         if _OUTSIDE.fullmatch(whole):
             self.outside.add(whole)
             service = "ec2" if _EC2_ID.match(whole) else "kms"
-            self.foreign.add((whole, whole.split(":")[2], whole) if whole.startswith("arn:") else
+            self.foreign.add((whole, whole.split(":")[2], whole) if whole.startswith("arn:") and ":alias/" not in whole else
                              (whole, service, f"arn:*:{service}:*:*:*"))
             last = re.split(r"[:/]", whole)[-1]
             if whole.startswith("arn:") and not last.isdigit():
@@ -419,6 +420,11 @@ def _reach(nodes: list[_Node], start: list[_Node], configuration: _Configuration
     for node in nodes:   # what the project holds itself is compared as such
         node.foreign = {item for item in node.foreign if not any(
             item[0][:i] in named for i in (*(m.start() for m in re.finditer("[:/]", item[0])), len(item[0])))}
+    keys = [(node, text) for node in nodes for text, service, _ in node.foreign if service == "kms"]
+    if any("alias/" in text for _, text in keys):   # an alias does not say which key it stands for
+        mentioned[_SOME_KEY] = {node.address for node, _ in keys}
+        for node, _ in keys:
+            node.pieces.add(_SOME_KEY)
     granting = [node for node in nodes if node.grants]
     matching = [node for node in nodes if node.patterns]
     links: dict[str, set[str]] = {}
