@@ -47,6 +47,44 @@ def test_prune_keeps_recent_backups_and_always_the_newest(tmp_path: Path) -> Non
         pg_backup.prune(tmp_path, 0, now)
 
 
+def test_check_fails_when_the_newest_backup_is_missing_old_or_changed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime(2027, 1, 10, 12, tzinfo=UTC)
+    with pytest.raises(pg_backup.BackupError, match="no backup found"):
+        pg_backup.check(tmp_path, 26, now)
+    old = tmp_path / "blastradius-20270101T000000Z.dump.age"
+    old.write_bytes(b"old")
+    newest = tmp_path / "blastradius-20270110T000000Z.dump.age"
+    newest.write_bytes(b"encrypted")
+    with pytest.raises(pg_backup.BackupError, match="manifest is missing"):
+        pg_backup.check(tmp_path, 26, now)
+    pg_backup.manifest_path(newest).write_text(
+        json.dumps(
+            {
+                "file": newest.name,
+                "bytes": 9,
+                "sha256": pg_backup.sha256(newest),
+                "migration_head": "0009",
+                "rows": {},
+            }
+        )
+    )
+    assert pg_backup.check(tmp_path, 26, now)["age_hours"] == 12
+    with pytest.raises(pg_backup.BackupError, match="newest backup is 12 hours old"):
+        pg_backup.check(tmp_path, 12, now)
+    with pytest.raises(pg_backup.BackupError):
+        pg_backup.check(tmp_path, 0, now)
+    newest.write_bytes(b"encryptex")
+    with pytest.raises(pg_backup.BackupError, match="checksum differs"):
+        pg_backup.check(tmp_path, 26, now)
+    newest.write_bytes(b"")
+    with pytest.raises(pg_backup.BackupError, match="size differs"):
+        pg_backup.check(tmp_path, 26, now)
+    assert pg_backup.main(["check", str(tmp_path / "absent"), "--max-age-hours", "26"]) == 1
+    assert capsys.readouterr().err == "check failed: backup directory does not exist\n"
+
+
 def test_connection_is_passed_by_environment_and_never_inherited(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

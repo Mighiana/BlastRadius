@@ -4,6 +4,7 @@
     scripts/pg_backup.py verify  FILE  # BR_BACKUP_IDENTITY_FILE; needs no database
     scripts/pg_backup.py restore FILE  # BR_TARGET_DATABASE_URL (empty), BR_BACKUP_IDENTITY_FILE
     scripts/pg_backup.py prune   DIR --keep-days N
+    scripts/pg_backup.py check   DIR --max-age-hours N  # for a scheduler; needs no key
 
 Database addresses and keys are read from the environment only and are never
 printed. Every backup is `blastradius-<UTC time>.dump.age` beside a
@@ -277,14 +278,38 @@ def prune(directory: Path, keep_days: int, now: datetime | None = None) -> list[
     return removed
 
 
+def check(directory: Path, max_age_hours: int, now: datetime | None = None) -> dict[str, Any]:
+    """Fail unless the newest backup is recent and still matches its manifest."""
+    if max_age_hours < 1:
+        raise BackupError("--max-age-hours must be at least 1")
+    if not directory.is_dir():
+        raise BackupError("backup directory does not exist")
+    found = sorted(path.name for path in directory.iterdir() if NAME.match(path.name))
+    if not found:
+        raise BackupError("no backup found")
+    newest = directory / found[-1]
+    taken = datetime.strptime(newest.name[12:28], STAMP).replace(tzinfo=UTC)
+    hours = int(((now or datetime.now(UTC)) - taken).total_seconds() // 3600)
+    if hours >= max_age_hours:
+        raise BackupError(f"newest backup is {hours} hours old")
+    manifest = load_manifest(newest)
+    if newest.stat().st_size != manifest.get("bytes"):
+        raise BackupError("size differs from the manifest")
+    if sha256(newest) != manifest.get("sha256"):
+        raise BackupError("checksum differs from the manifest")
+    return {**manifest, "age_hours": hours}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("backup", "verify", "restore", "prune"):
+    for name in ("backup", "verify", "restore", "prune", "check"):
         command = commands.add_parser(name)
         command.add_argument("path", type=Path)
         if name == "prune":
             command.add_argument("--keep-days", type=int, required=True)
+        if name == "check":
+            command.add_argument("--max-age-hours", type=int, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "backup":
@@ -306,6 +331,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"restore OK: {len(manifest['rows'])} tables match, "
                 f"head {manifest['migration_head']}"
             )
+        elif args.command == "check":
+            manifest = check(args.path, args.max_age_hours)
+            print(f"check OK: {manifest['file']}, {manifest['age_hours']} hours old")
         else:
             removed = prune(args.path, args.keep_days)
             print(f"pruned {len(removed)} backup(s)")

@@ -65,6 +65,7 @@ from blastradius.server.schemas import (
     ProjectInput,
 )
 from blastradius.server.static import FrontendFiles, FrontendMount
+from blastradius.server.status import status_router
 
 
 LOGGER = logging.getLogger(__name__)
@@ -362,6 +363,7 @@ def create_app(
     app.include_router(github_router(db, settings, github))
     app.include_router(beta_router(db, settings))
     app.include_router(operator_router(db, settings))
+    app.include_router(status_router(db, settings))
     app.include_router(overview_router(db, settings))
 
     @app.get("/api/plans")
