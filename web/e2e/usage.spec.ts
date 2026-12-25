@@ -24,7 +24,7 @@ test('usage page shows what is left, the reset date and the plan history on a ph
   await assignPlan(org.id, 'pro');
   await assignPlan(org.id, 'free');
   await page.goto('/billing');
-  await expect(page.getByText(/25 analyses left this month\. The count resets on 1 \w+ \d{4} \(UTC\)\. 0 more projects and 0 more seats/)).toBeVisible();
+  await expect(page.getByText(/25 checks left this month\. The count resets on 1 \w+ \d{4} \(UTC\)\. You can still add 0 projects and 0 members/)).toBeVisible();
   const plans = page.getByRole('table', { name: 'Plan changes' });
   await expect(plans.getByRole('row')).toHaveCount(3);
   await expect(plans.getByRole('row').nth(1)).toContainText('pro');

@@ -28,7 +28,7 @@ function PolicyForm({ url, initial, editable, reload }: { url: string; initial: 
     void action.run(async () => { await mutate(url, 'PUT', body); reload(); }, 'Policy saved.');
   }
   return <form className="settings-form" onSubmit={save}>
-    <fieldset disabled={!editable || action.busy}><legend>Trusted policy rules</legend>
+    <fieldset disabled={!editable || action.busy}><legend>{editable ? 'Rules' : 'Rules (read only)'}</legend>
       {([
         ['block_new_critical_paths', 'Block new critical paths'],
         ['block_new_sensitive_exposure', 'Block new sensitive exposure'],
@@ -51,12 +51,12 @@ export function PolicyEditor({ organization, projectId, onChange }: { organizati
   const entitled = projectId ? organization.usage.features.advanced_policy : organization.usage.features.organization_policy;
   const editable = canManage(organization.role) && entitled;
   return <section className="panel"><h2>{projectId ? 'Project' : 'Workspace'} policy</h2>
-    <p>Only owners and admins can update trusted policy. Project overrides take precedence over workspace policy. Each accepted analysis retains its own policy snapshot.</p>
-    {!entitled && <p className="notice">{projectId ? 'Project policies require Pro, Team or Enterprise.' : 'Workspace policies require Team or Enterprise.'} Paid plans require an operator grant.</p>}
-    {!canManage(organization.role) && <p className="notice">Your role can inspect policy, but cannot edit it.</p>}
+    <p>These rules decide what is blocked. Only owners and admins can change them. Rules of a project replace the rules of the workspace. Older results keep the rules they were made with.</p>
+    {!entitled && <p className="notice">{projectId ? 'Your own rules for a project need the Pro, Team or Enterprise plan.' : 'Your own rules for a workspace need the Team or Enterprise plan.'} You can read the rules here, but not change them.</p>}
+    {!canManage(organization.role) && <p className="notice">Your role can read these rules, but not change them.</p>}
     <ErrorNotice error={policy.error} retry={policy.reload} />{policy.loading && <Loading>Loading policy…</Loading>}
     {policy.data && <><p className="tag">Stored version {policy.data.version}{policy.data.effective ? ` · Effective: ${policy.data.effective.source} v${policy.data.effective.version}` : ''}</p>
-      {!policy.data.policy && <p className="muted">No saved override. {policy.data.effective?.rules ? 'Showing inherited rules.' : 'The form is an explicit policy draft, not a claim about implicit engine defaults. Save to apply it.'}</p>}
+      {!policy.data.policy && <p className="muted">{policy.data.effective?.rules ? 'No own rules are saved here. These are the rules of the workspace.' : editable ? 'No own rules are saved, so the built-in rules are used. The form shows a suggestion. Save it to use it.' : 'No own rules are saved, so the built-in rules are used. The form is an example of what can be set.'}</p>}
       <PolicyForm key={`${url}-${policy.data.version}`} url={url} initial={policy.data.policy ?? policy.data.effective?.rules ?? explicitPolicy} editable={editable} reload={() => { policy.reload(); onChange?.(); }} />
     </>}
   </section>;

@@ -143,7 +143,7 @@ describe('project lifecycle', () => {
     expect(screen.getByRole('link', { name: 'GitHub integration' })).toHaveAttribute('href', '/integrations?organization=second-org&project=third-project');
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), firstProject.id);
     expect(await screen.findByLabelText('Project name')).toHaveValue(firstProject.name);
-    const location = screen.getByRole('link', { name: 'Settings & policy' }).getAttribute('href')!;
+    const location = screen.getByRole('link', { name: 'Settings' }).getAttribute('href')!;
     view.unmount();
     mount(<Settings />, location);
     expect(await screen.findByLabelText('Project name')).toHaveValue(firstProject.name);

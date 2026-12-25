@@ -12,8 +12,8 @@ function AccountContent() {
   const action = useAction();
   const [confirmAll, setConfirmAll] = useState(false);
   return <><WorkspaceNav /><section className="panel">
-    <h2>Your account</h2><dl className="facts"><div><dt>Name</dt><dd>{session?.user?.name}</dd></div><div><dt>Email</dt><dd>{session?.user?.email}</dd></div><div><dt>Email verification</dt><dd>{session?.user?.email_verified ? 'Verified' : 'Not verified — invitations require a verified matching email'}</dd></div><div><dt>Authentication</dt><dd>{session?.auth.mode}</dd></div></dl>
-    <p>Identity details are managed by your identity provider. Demo accounts are temporary and cannot accept invitations.</p>
+    <h2>Your account</h2><dl className="facts"><div><dt>Name</dt><dd>{session?.user?.name}</dd></div><div><dt>Email</dt><dd>{session?.user?.email}</dd></div><div><dt>Email verification</dt><dd>{session?.user?.email_verified ? 'Verified' : 'Not verified — invitations require a verified matching email'}</dd></div><div><dt>Sign-in</dt><dd>{session?.auth.mode === 'oidc' ? session.auth.provider_name ?? 'Your identity provider' : 'Temporary demo account'}</dd></div></dl>
+    <p>Your name and email come from the account you sign in with. Demo accounts are temporary and cannot accept invitations.</p>
   </section><section className="panel">
     <div className="panel-heading"><h2>Active sessions</h2><button className="button secondary" onClick={sessions.reload}>Refresh sessions</button></div>
     <ErrorNotice error={sessions.error} retry={sessions.reload} /><ErrorNotice error={action.error} />

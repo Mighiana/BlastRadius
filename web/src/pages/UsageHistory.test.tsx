@@ -24,7 +24,7 @@ function serve(role: string, calls: string[] = []) {
 describe('usage and plan history', () => {
   it('shows what is left, the reset date, earlier months and plan changes to an owner', async () => {
     serve('owner');
-    expect(await screen.findByText(/5 analyses left this month\. The count resets on 1 January 2027 \(UTC\)\. 0 more projects and 1 more seats/)).toBeInTheDocument();
+    expect(await screen.findByText(/5 checks left this month\. The count resets on 1 January 2027 \(UTC\)\. You can still add 0 projects and 1 member\./)).toBeInTheDocument();
     const months = within(await screen.findByRole('table', { name: 'Usage by month (UTC)' }));
     expect(months.getByRole('row', { name: '2026-11 1,200 0' })).toBeInTheDocument();
     const plans = within(await screen.findByRole('table', { name: 'Plan changes' }));

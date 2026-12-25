@@ -151,7 +151,7 @@ describe('report evidence and graph', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Export' }));
     expect(screen.getByRole('button', { name: 'SARIF' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'JSON' })).toBeEnabled();
-    expect(screen.getByText(/Saved SARIF exports require/)).toBeInTheDocument();
+    expect(screen.getByText(/SARIF export of a saved report needs/)).toBeInTheDocument();
   });
   it('enables real SARIF for an entitled persisted report and public demo', async () => {
     const { rerender } = render(<ReportView report={risky} />);

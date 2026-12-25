@@ -35,10 +35,10 @@ function useDocked(enabled: boolean) {
 function Score({ score, kind }: { score: Report['score']; kind: DecisionKind }) {
   const value = Math.max(0, Math.min(100, score.after));
   const delta = score.delta > 0 ? `+${score.delta}` : String(score.delta);
-  // SAFE is about this change. A lower score still means older exposure, so it never gets the green ring.
-  return <div className={`wb-score ${kind === 'safe' && value < 100 ? 'neutral' : ''}`} role="group" aria-label={`Heuristic score ${score.before} to ${score.after}, change ${delta}`}>
+  // SAFE is about this change. A lower score still means older exposure, so it never gets the green ring. REVIEW is open.
+  return <div className={`wb-score ${kind === 'review' || (kind === 'safe' && value < 100) ? 'neutral' : ''}`} role="group" aria-label={`Heuristic score ${score.before} to ${score.after}, change ${delta}`}>
     <div className="wb-ring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="35" /><circle className="wb-ring-value" cx="40" cy="40" r="35" pathLength="100" strokeDasharray="100" style={{ strokeDashoffset: 100 - value, opacity: value ? 1 : 0 }} /></svg><strong>{score.after}</strong></div>
-    <p><strong>Heuristic score</strong><span>not a risk probability</span>{score.delta !== 0 && <span>Was {score.before} ({delta})</span>}</p>
+    <p><strong>Heuristic score</strong><span>{kind === 'review' ? 'only for what could be checked' : 'not a risk probability'}</span>{score.delta !== 0 && <span>Was {score.before} ({delta})</span>}</p>
   </div>;
 }
 
@@ -138,11 +138,11 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, b
       <div>
         {baseline ? <span className="decision baseline"><ShieldCheck size={16} aria-hidden="true" />BASELINE</span> : <Decision decision={report.decision} />}
         <h2>{title}</h2>
-        {!brief && <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? `Analysis coverage incomplete. ${brand.name} could not completely evaluate this change. Zero paths here does not mean safe.` : <span>{caveat}</span>}</span></p>}
+        {!brief && <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? `${brand.name} could not check this change completely. “No path found” does not mean safe here.` : <span>{caveat}</span>}</span></p>}
       </div>
       {!brief && <Score score={report.score} kind={kind} />}
     </div>
-    {incomplete && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>{kind === 'safe' && report.change_analysis_complete === true ? 'SAFE for this change. Some existing, unchanged parts were not analyzed. They are listed under coverage diagnostics.' : 'Analysis incomplete. Counts are lower bounds within the modeled coverage. Resolve the coverage diagnostics before treating this change as safe.'}</span></p>}
+    {incomplete && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>{kind === 'safe' && report.change_analysis_complete === true ? 'SAFE for this change. Some existing, unchanged parts were not analyzed. They are listed under coverage diagnostics.' : 'Analysis incomplete: there may be more paths than shown here. First look at the parts listed under coverage diagnostics.'}</span></p>}
     <div className="wb-change" role="group" aria-label="Responsible change">
       {code && cause >= 0 ? <button type="button" className={`wb-code${selection?.kind === 'link' && selection.index === cause ? ' selected' : ''}`} aria-expanded={selection?.kind === 'link' && selection.index === cause}
         onClick={event => select({ kind: 'link', index: cause }, event.currentTarget)}>{code}

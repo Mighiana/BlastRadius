@@ -38,7 +38,7 @@ describe('API-backed plans and retention', () => {
     mount(<Billing />);
     expect(await screen.findByText('17 days')).toBeInTheDocument();
     expect(screen.getByRole('progressbar', { name: 'Monthly analysis usage' })).toHaveAttribute('value', '12');
-    expect(screen.getByText(/Payments are disabled/)).toBeInTheDocument();
+    expect(screen.getByText(/Payments are switched off/)).toBeInTheDocument();
   });
 });
 

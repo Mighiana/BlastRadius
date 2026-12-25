@@ -23,9 +23,9 @@ export function WorkspaceNav() {
     }}>{session?.organizations.map(org => <option value={org.id} key={org.id}>{org.name} · {org.role}</option>)}</select></label>
     <nav aria-label="Workspace navigation">
       <NavLink to={`/overview${search}`}>Overview</NavLink><NavLink to={`/dashboard${search}`}>Analyze</NavLink><NavLink to={`/history${search}`}>History</NavLink>
-      <NavLink to={`/settings${search}`}>Settings & policy</NavLink><NavLink to={`/integrations${search}`}>GitHub</NavLink>
+      <NavLink to={`/settings${search}`}>Settings</NavLink><NavLink to={`/integrations${search}`}>GitHub</NavLink>
       {canManage(organization?.role) && <NavLink to={`/team${search}`}>Team</NavLink>}
-      <NavLink to={`/billing${search}`}>Usage & plans</NavLink><NavLink to={`/account${search}`}>Account</NavLink>
+      <NavLink to={`/billing${search}`}>Usage</NavLink><NavLink to={`/account${search}`}>Account</NavLink>
     </nav>
   </div>;
 }

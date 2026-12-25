@@ -71,6 +71,7 @@ function History({ orgId, manager }: { orgId: string; manager: boolean }) {
     </table></div>}
   </>;
 }
+const amount = (count: number, word: string) => `${count.toLocaleString()} ${count === 1 ? word : `${word}s`}`;
 function Usage() {
   const { organization: org } = useOrganization();
   const usage = useResource(org ? `/api/organizations/${encodeURIComponent(org.id)}/usage` : null, usageSchema);
@@ -80,12 +81,12 @@ function Usage() {
       <ErrorNotice error={usage.error} retry={usage.reload} />
       {usage.loading && <Loading>Loading usage…</Loading>}
       {usage.data && <><UsageSummary organization={{ ...org, usage: usage.data }} />
-        {usage.data.remaining && usage.data.resets_at && <p className="usage-left">{usage.data.remaining.analyses_per_month.toLocaleString()} analyses left this month. The count resets on {day(usage.data.resets_at)} (UTC). {usage.data.remaining.projects.toLocaleString()} more projects and {usage.data.remaining.members.toLocaleString()} more seats can be added; these do not reset.</p>}
-        <dl className="facts"><div><dt>Projects</dt><dd>{usage.data.projects} / {usage.data.limits.projects}</dd></div><div><dt>Members</dt><dd>{usage.data.members} / {usage.data.limits.members}</dd></div><div><dt>Pending invitations</dt><dd>{usage.data.pending_invitations}</dd></div><div><dt>Report exports this month</dt><dd>{usage.data.exports}</dd></div><div><dt>Evidence retention</dt><dd>{usage.data.limits.retention_days} days</dd></div><div><dt>SARIF</dt><dd>{usage.data.features.sarif ? 'Available' : 'Requires Pro or above'}</dd></div></dl>
-        <p>Expired evidence becomes unavailable at read time. Physical cleanup and backup retention are operator responsibilities. Deleting an analysis does not refund usage.</p>
+        {usage.data.remaining && usage.data.resets_at && <p className="usage-left">{amount(usage.data.remaining.analyses_per_month, 'check')} left this month. The count resets on {day(usage.data.resets_at)} (UTC). You can still add {amount(usage.data.remaining.projects, 'project')} and {amount(usage.data.remaining.members, 'member')}.</p>}
+        <dl className="facts"><div><dt>Projects</dt><dd>{usage.data.projects} / {usage.data.limits.projects}</dd></div><div><dt>Members</dt><dd>{usage.data.members} / {usage.data.limits.members}</dd></div><div><dt>Pending invitations</dt><dd>{usage.data.pending_invitations}</dd></div><div><dt>Report exports this month</dt><dd>{usage.data.exports}</dd></div><div><dt>Results are kept for</dt><dd>{usage.data.limits.retention_days} days</dd></div><div><dt>SARIF</dt><dd>{usage.data.features.sarif ? 'Available' : 'Requires Pro or above'}</dd></div></dl>
+        <p>After that time you can no longer open a result. Deleting a result does not give the check back.</p>
       </>}
       <History orgId={org.id} manager={org.role === 'owner' || org.role === 'admin'} />
-      <p className="notice">Payments are disabled. Paid plans are operator-granted beta entitlements; no subscription or charge is created here.</p>
+      <p className="notice">Payments are switched off, so nothing can be charged. During the beta, the operator can give a workspace a paid plan.</p>
     </section>}</>;
 }
 export function Pricing() {
