@@ -45,6 +45,7 @@ from blastradius.security.exposures import (
 NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
 EMPTY_BASELINE = "EMPTY_BASELINE"
 CHANGED_SETTING = "UNREAD_SETTING_CHANGED"
+_ABOUT_A_NEW_RESOURCE = ("UNKNOWN_PLAN_VALUE", "UNRESOLVED_RELATIONSHIP", CHANGED_SETTING)
 
 
 class Verdict(str, Enum):
@@ -352,6 +353,10 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         resource=address) for address in changed)])
 
 
+def _harmless_plan(before: AnalysisResult, after: AnalysisResult) -> bool:
+    return bool(before.graph.graph.get("harmless_change") and after.graph.graph.get("harmless_change"))
+
+
 def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
@@ -370,10 +375,15 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
     if inherit:
         old_notes, new_notes = mark_inherited(
             before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics,
-            bool(before.graph.graph.get("harmless_change") and after.graph.graph.get("harmless_change")))
+            _harmless_plan(before, after))
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
     after = _with_changed_settings(before, after)
+    if inherit and _harmless_plan(before, after):
+        # Every new resource was found to be empty and to give nobody access, so what it is part of does not matter.
+        created = set(new or {}) - set(old or {})
+        after = replace(after, diagnostics=[
+            d for d in after.diagnostics if d.resource not in created or d.code not in _ABOUT_A_NEW_RESOURCE])
     diff = GraphDiff(before=before, after=after)
 
     before_nodes, after_nodes = set(before.graph.nodes), set(after.graph.nodes)

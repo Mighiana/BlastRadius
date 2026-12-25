@@ -3,8 +3,9 @@
 A project often has parts that this tool does not read, such as a load balancer. They ask
 for review, because the change could have made them reachable. That is impossible when every
 single change is on the list below: a longer timeout opens no door. The question is never
-what an unread part is connected to, only what the change does. Everything that is not
-listed, such as a new or removed resource, needs review as before.
+what an unread part is connected to, only what the change does. The same holds for a new
+resource that is empty and gives nobody access, such as a private bucket: whoever may reach
+it finds nothing. Everything that is not listed needs review as before.
 """
 
 from __future__ import annotations
@@ -12,8 +13,9 @@ from __future__ import annotations
 import base64
 import binascii
 import re
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
+from blastradius.parser.plan_addresses import parse_address
 from blastradius.security.rules import SENSITIVE_TAG_KEYS
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
@@ -47,6 +49,31 @@ COUNTS: Mapping[str, frozenset[str]] = {
     "aws_autoscaling_group": frozenset({"min_size", "max_size", "desired_capacity"}),
     "aws_appautoscaling_target": frozenset({"min_capacity", "max_capacity"}),
 }
+# Settings that a new resource may have. One that gives access or takes over existing data is
+# not listed, so a new resource that uses it needs review.
+_ALARM = frozenset({
+    "alarm_name", "alarm_description", "comparison_operator", "evaluation_periods", "datapoints_to_alarm", "metric_name",
+    "namespace", "period", "statistic", "extended_statistic", "threshold", "unit", "dimensions", "treat_missing_data",
+    "alarm_actions", "ok_actions", "insufficient_data_actions", "actions_enabled", "tags"})
+NEW_RESOURCES: Mapping[str, frozenset[str]] = {
+    "aws_s3_bucket": frozenset({"bucket", "bucket_prefix", "force_destroy", "tags"}),
+    "aws_s3_bucket_public_access_block": frozenset({
+        "bucket", "block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"}),
+    "aws_s3_bucket_versioning": frozenset({"bucket", "versioning_configuration"}),
+    "aws_s3_bucket_server_side_encryption_configuration": frozenset({"bucket", "rule"}),
+    "aws_sqs_queue": HARMLESS_SETTINGS["aws_sqs_queue"] | {
+        "name", "name_prefix", "fifo_queue", "content_based_deduplication", "sqs_managed_sse_enabled", "kms_master_key_id", "tags"},
+    "aws_sns_topic": frozenset({"name", "name_prefix", "display_name", "fifo_topic", "content_based_deduplication",
+                                "kms_master_key_id", "tags"}),
+    "aws_dynamodb_table": frozenset({"name", "billing_mode", "hash_key", "range_key", "attribute", "read_capacity",
+                                     "write_capacity", "point_in_time_recovery", "server_side_encryption", "ttl", "tags"}),
+    "aws_cloudwatch_log_group": frozenset({"name", "name_prefix", "retention_in_days", "kms_key_id", "tags"}),
+    "aws_cloudwatch_metric_alarm": _ALARM,
+    **dict.fromkeys(("random_id", "random_string", "random_pet", "random_integer"), frozenset({
+        "byte_length", "prefix", "length", "special", "upper", "lower", "numeric", "separator", "min", "max"})),
+}
+_BLOCK = "aws_s3_bucket_public_access_block"
+_TOPIC = re.compile(r"arn:[\w-]+:sns:|\$\{aws_sns_topic\.[\w-]+\.arn\}\Z")
 # `description` is free text on these types. A security group is not listed: Terraform
 # replaces the group when its description changes.
 DESCRIPTION_TYPES = frozenset({"aws_iam_role", "aws_kms_key", "aws_lambda_function"})
@@ -70,6 +97,32 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     if name in COUNTS.get(kind, ()):
         return all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in (old, new))
     return name in HARMLESS_SETTINGS.get(kind, ()) or name == "description" and kind in DESCRIPTION_TYPES
+
+
+def harmless_new(kind: str, settings: Iterable[str], values: Mapping[str, Any], own_bucket: bool) -> bool:
+    """Whether a new resource with these settings is empty and gives nobody access.
+
+    `values` holds plain values. `own_bucket` says that the bucket it belongs to is new as well.
+    """
+    if kind not in NEW_RESOURCES or not set(settings) <= NEW_RESOURCES[kind]:
+        return False
+    if kind == "aws_s3_bucket_server_side_encryption_configuration" and not own_bucket:
+        return False   # it can replace the key of a bucket that exists
+    if kind == "aws_s3_bucket_versioning":
+        # Switched on it only protects data, whichever bucket it is for.
+        blocks = values.get("versioning_configuration")
+        blocks = blocks if isinstance(blocks, list) else [blocks]
+        return len(blocks) == 1 and isinstance(blocks[0], dict) and all(
+            value == "Enabled" if name == "status" else not value for name, value in blocks[0].items()) and "status" in blocks[0]
+    if kind == "aws_cloudwatch_metric_alarm":
+        # An alarm can stop a server or start a function. A message to a topic is fine.
+        for name in ("alarm_actions", "ok_actions", "insufficient_data_actions"):
+            actions = values.get(name)
+            if actions is not None and not (isinstance(actions, list) and all(
+                    isinstance(action, str) and _TOPIC.match(action) for action in actions)):
+                return False
+    # Switching all four on can only take access away, also from a bucket that exists.
+    return kind != _BLOCK or all(values.get(name) is True for name in NEW_RESOURCES[_BLOCK] - {"bucket"})
 
 
 def _sensitive_key(key: str) -> bool:
@@ -117,6 +170,12 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
             if before != after or _marked(change.get("after_unknown")):
                 return False
             continue
+        if change.get("actions") == ["create"]:
+            if before is not None or not isinstance(after, dict) or not _harmless_creation(data, entry, change, reduced):
+                return False
+            changed = True
+            retagged |= bool(after.get("tags") or after.get("tags_all"))
+            continue
         if change.get("actions") != ["update"] or not isinstance(before, dict) or not isinstance(after, dict):
             return False
         names = _harmless_update(str(entry.get("type")), change, before, after)
@@ -131,6 +190,50 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
             str(entry.get("address")) for entry in entries}:
         return False   # a resource whose plan is not shown
     return not retagged or not _selects_by_tag(data, entries)
+
+
+def _harmless_creation(data: Mapping[str, Any], entry: Mapping[str, Any], change: Mapping[str, Any], reduced: bool) -> bool:
+    after, unknown = change.get("after"), change.get("after_unknown")
+    if not isinstance(after, dict) or not isinstance(unknown, dict) or entry.get("action_reason"):
+        return False
+    providers = (data.get("configuration") or {}).get("provider_config") or {}
+    defaults = any("default_tags" in (provider.get("expressions") or {}) for provider in providers.values())
+    for name in TAG_ATTRIBUTES:
+        tags = after.get(name) or {}
+        # Without any tag Terraform calls the combined tags unknown.
+        none = name == "tags_all" and unknown.get(name) is True and not after.get("tags") and not defaults
+        if _marked(unknown.get(name)) and not none or not isinstance(tags, dict) or not neutral_tags({}, tags):
+            return False
+    # The plan lists every setting. Only the configuration says which ones the project chose.
+    written = _written(data, str(entry.get("address")))
+    if written is None or any(_marked(unknown.get(name)) for name in written if name.endswith("_actions")):
+        return False
+    status = "versioning_configuration"
+    if reduced and status not in after:
+        after = {**after, status: [{"status": "Enabled"}]}   # left out; the full plan was looked at when it was made
+    return harmless_new(str(entry.get("type")), written, after, _own_bucket(data, after.get("bucket")))
+
+
+def _own_bucket(data: Mapping[str, Any], name: Any) -> bool:
+    """Whether the plan creates the bucket with this name. A name that is not known yet can be any bucket."""
+    return isinstance(name, str) and bool(name) and any(
+        entry.get("type") == "aws_s3_bucket" and change.get("actions") == ["create"] and (change.get("after") or {}).get("bucket") == name
+        for entry in data.get("resource_changes") or [] for change in [entry.get("change") or {}])
+
+
+def _written(data: Mapping[str, Any], address: str) -> dict[str, Any] | None:
+    """The settings that the Terraform files give to a resource. None when that is not known."""
+    owner = parse_address(address)
+    module: Any = (data.get("configuration") or {}).get("root_module")
+    if owner is None:
+        return None
+    for name, _ in owner.modules:
+        call = ((module or {}).get("module_calls") or {}).get(name) or {}
+        module = call.get("module")
+    found = [r for r in (module or {}).get("resources") or [] if r.get("address") == f"{owner.type}.{owner.name}"]
+    if len(found) != 1 or found[0].get("provisioners") or not isinstance(found[0].get("expressions") or {}, dict):
+        return None
+    return dict(found[0].get("expressions") or {})
 
 
 def _harmless_update(kind: str, change: Mapping[str, Any], before: Mapping[str, Any],

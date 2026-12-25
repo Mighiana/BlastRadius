@@ -449,8 +449,19 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 
 \* only when the number is above zero before and after. From or to zero starts or stops something.
 
-One change outside the list and every gap asks for review again: a new, removed, replaced,
-moved or imported resource, another setting, a value not known until apply, or a changed
+A **new** resource is also fine when it is empty and gives nobody access:
+
+| New resource | Not covered, so it asks for review |
+|---|---|
+| `aws_s3_bucket`, `aws_sqs_queue`, `aws_sns_topic`, `aws_dynamodb_table`, `aws_cloudwatch_log_group` | a policy, an ACL, a website, copied data, a stream, a tag that marks sensitive data |
+| `aws_s3_bucket_public_access_block` | any of the four settings that is not `true` |
+| `aws_s3_bucket_versioning` | a status that is not `Enabled` |
+| `aws_s3_bucket_server_side_encryption_configuration` | a bucket that is not new in the same change. In a plan its name must be known: write `aws_s3_bucket.x.bucket`, not `.id` |
+| `aws_cloudwatch_metric_alarm` | an action that is not an SNS topic, or in a plan is not known yet |
+| `random_id`, `random_string`, `random_pet`, `random_integer` | `keepers` |
+
+One change outside these lists and every gap asks for review again: another new resource, a
+removed, replaced, moved or imported one, another setting, a value not known until apply, or a changed
 output. New program code, environment values, backups and protection against deletion are not
 on the list on purpose. The list is `blastradius/parser/harmless.py`.
 

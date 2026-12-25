@@ -63,10 +63,11 @@ FILE_CASES = {
 
 @pytest.mark.parametrize("kind", FILE_CASES)
 def test_files_do_not_say_what_happens_to_a_resource(tmp_path, kind):
-    """So only a change of tags is quiet there, as for every type that is not read."""
+    """So only tags and a new resource that is empty are quiet there, as for every type that is not read."""
     text = BUCKET + block(kind, FILE_CASES[kind]) + 'resource "aws_sns_topic" "t" {\n  name = "t"\n}\n'
     queue = 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n'
-    cases = [(BUCKET, text, Decision.REVIEW), (text, text + queue, Decision.REVIEW), (text, BUCKET, Decision.REVIEW),
+    open_queue = queue.replace('"q"\n}', '"q"\n  policy = "{}"\n}')
+    cases = [(BUCKET, text, Decision.REVIEW), (text, text + queue, Decision.SAFE), (text, text + open_queue, Decision.REVIEW), (text, BUCKET, Decision.REVIEW),
              (text, text.replace('name = "t"\n}', 'name = "t"\n  tags = {\n    A = "a"\n  }\n}'), Decision.SAFE)]
     for number, (before, after, expected) in enumerate(cases):
         (tmp_path / str(number)).mkdir()
