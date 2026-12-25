@@ -445,6 +445,9 @@ def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource]
     masks: Dict[str, List[Any]] = {}
     for change in data.get("resource_changes") or []:
         masks.setdefault(str(change.get("address")), []).append((change.get("change") or {}).get("after_unknown"))
+    # A replaced key keeps its address, but it is another key.
+    new_keys = {str(change.get("address")) for change in data.get("resource_changes") or []
+                if (change.get("change") or {}).get("actions") == ["create"]}
     for entry in _iter_module_resources((data.get("proposed_unknown") or {}).get("root_module") or {}):
         masks.setdefault(str(entry.get("address")), []).append(entry.get("values"))
     for resource in resources:
@@ -457,7 +460,7 @@ def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource]
             configuration.expressions(address).get("rule") if configuration else None,
             DEFAULT_ENCRYPTION, "kms_master_key_id"))
         keys = configuration.targets(address, references, ("aws_kms_key",)) if configuration and references else None
-        key = keys[0] if keys and len(keys) == 1 else _UNKNOWN_LINK
+        key = keys[0] if keys and len(keys) == 1 and keys[0] in new_keys else _UNKNOWN_LINK
         if True in _flat(unknown) or True in _flat(_nested(unknown, DEFAULT_ENCRYPTION)):
             resource.attributes["rule"] = [{DEFAULT_ENCRYPTION: [
                 {"sse_algorithm": _UNKNOWN_LINK, "kms_master_key_id": key}]}]

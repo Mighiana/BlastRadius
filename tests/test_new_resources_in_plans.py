@@ -54,7 +54,9 @@ def test_a_normal_new_project(tmp_path):
 
 @pytest.mark.parametrize("groups, expected", [
     ("[aws_security_group.app.id]", "SAFE TO MERGE"), ('[aws_security_group.app.id, "sg-0123456789abcdef0"]', "REVIEW REQUIRED"),
-    ("concat([aws_security_group.app.id], var.more)", "REVIEW REQUIRED"), ("[aws_security_group.app.id, var.more]", "REVIEW REQUIRED")])
+    ("concat([aws_security_group.app.id], var.more)", "REVIEW REQUIRED"),
+    ("[aws_security_group.other.id]", "REVIEW REQUIRED"), ("[aws_security_group.app[0].id]", "REVIEW REQUIRED"),
+    ("[aws_security_group.app.id, aws_security_group.other.id]", "REVIEW REQUIRED"), ("[aws_security_group.app.id, var.more]", "REVIEW REQUIRED")])
 def test_a_group_from_outside_beside_a_new_one(tmp_path, groups, expected):
     """The plan is the same in all cases: it lists only the references of an unknown list."""
     text = FILES.replace("[aws_security_group.app.id]", groups)

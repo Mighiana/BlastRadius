@@ -535,7 +535,7 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 
 One setting of a bucket's encryption is checked: a bucket that loses its KMS key, gets
 another key, or gets a key that is not in the analyzed configuration needs review.
-A key may be named directly, through a local or through its alias. An algorithm that is
+A key that a plan replaces is another key. A key may be named directly, through a local or through its alias. An algorithm that is
 not a literal needs review when it, or anything behind it, changes.
 Adding encryption, or removing the default `AES256` setting, does not.
 

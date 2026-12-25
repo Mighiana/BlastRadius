@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from typing import Any, Callable, Iterable, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 from blastradius.parser.coverage import POLICY_CHECKED_TYPES
 from blastradius.parser.models import Diagnostic, ParsedConfig
@@ -142,6 +142,10 @@ def starts_empty(data: Mapping[str, Any]) -> bool:
                     and set((c.get("change") or {}).get("actions") or ["?"]) <= {"create", "read"} for c in changes))
 
 
+_PLAIN_ADDRESS = re.compile(r"\$\{(aws_\w+\.[\w-]+)(\[[^\]]*\])?\.(?:id|name|arn|bucket)\}")
+_WRITTEN_INDEX = re.compile(r"\[(?:\d+|\"[^\"]*\")\]")
+
+
 def settled_by_files(plan: ParsedConfig, files: ParsedConfig) -> ParsedConfig:
     """The plan without notes that the Terraform files answer.
 
@@ -151,9 +155,10 @@ def settled_by_files(plan: ParsedConfig, files: ParsedConfig) -> ParsedConfig:
     Only for the root module: the files of other modules are not read.
     """
     blocks = files.blocks or {}
-    resolved = {(plan.aliases.get(r.address, r.address), attribute): kinds
-                for r in [*plan.resources, *plan.exposure_resources] for (kind, attribute), (kinds, _) in REFERENCE_ATTRS.items()
-                if kind == r.type and _all(r.get(attribute), named_resource)}
+    # {(resource, attribute): the targets that the plan proves, by their full address}
+    resolved = {(plan.aliases.get(r.address, r.address), attribute): sorted(
+                    plan.aliases.get(target, target) for target in map(named_resource, as_list(r.get(attribute))))
+                for r in [*plan.resources, *plan.exposure_resources] for kind, attribute in REFERENCE_ATTRS if kind == r.type}
 
     def settled(note: Diagnostic) -> bool:
         block = blocks.get(without_keys(note.resource))
@@ -161,18 +166,16 @@ def settled_by_files(plan: ParsedConfig, files: ParsedConfig) -> ParsedConfig:
             return False
         if note.attribute == "inline_policy":
             return block.type == "aws_iam_role" and not {"dynamic", "inline_policy"} & block.body.keys()
-        kinds = resolved.get((note.resource, note.attribute))
-        plain = re.compile(rf"\$\{{(?:{'|'.join(kinds or ())})\.[\w-]+(?:\[[^\]]*\])?\.(?:id|name|arn|bucket)\}}")
-        return bool(kinds) and "dynamic" not in block.body and _all(
-            block.body.get(note.attribute), lambda value: isinstance(value, str) and plain.fullmatch(value))
+        targets = resolved.get((note.resource, note.attribute)) or [""]
+        written = [_PLAIN_ADDRESS.fullmatch(str(value)) for value in as_list(block.body.get(note.attribute))]
+        if "" in targets or "dynamic" in block.body or len(written) != len(targets):
+            return False
+        # An index such as `count.index` is not known here, a written one is.
+        return sorted(without_keys(target) for target in targets) == sorted(m[1] if m else "" for m in written) and all(
+            m is not None and (m[2] is None or not _WRITTEN_INDEX.fullmatch(m[2]) or m[1] + m[2] in targets) for m in written)
 
     return replace(plan, diagnostics=[d for d in plan.diagnostics if not settled(d)],
                    tracked=own_by_files(plan.tracked, blocks))
-
-
-def _all(value: object, test: Callable[[Any], object]) -> bool:
-    parts = value if isinstance(value, list) else [value]
-    return bool(parts) and all(test(part) for part in parts)
 
 
 def _values(entry: Mapping[str, Any]) -> Mapping[str, Any]:

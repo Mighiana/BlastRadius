@@ -620,13 +620,16 @@ def test_bucket_encryption_in_a_plan(algorithm, key, expected, reduced):
 
 
 @pytest.mark.parametrize("reduced", [False, True])
-@pytest.mark.parametrize("named, mask, expected", [
-    (["aws_kms_key.k.arn", "aws_kms_key.k"], {"kms_master_key_id": True}, "SAFE"),
-    (["aws_kms_key.k.arn", "aws_kms_key.k", "var.other"], {"kms_master_key_id": True}, "REVIEW"),
-    (["data.external.k.result"], {"kms_master_key_id": True}, "REVIEW"), ([], {"kms_master_key_id": True}, "REVIEW"),
-    ([], {"sse_algorithm": True}, "REVIEW"), ([], True, "REVIEW"), ([], {}, "SAFE"),
+@pytest.mark.parametrize("named, mask, expected, key", [
+    (["aws_kms_key.k.arn", "aws_kms_key.k"], {"kms_master_key_id": True}, "SAFE", ["create"]),
+    (["aws_kms_key.k.arn", "aws_kms_key.k"], {"kms_master_key_id": True}, "REVIEW", ["delete", "create"]),
+    (["aws_kms_key.k.arn", "aws_kms_key.k"], {"kms_master_key_id": True}, "REVIEW", ["create", "delete"]),
+    (["aws_kms_key.k.arn", "aws_kms_key.k", "var.other"], {"kms_master_key_id": True}, "REVIEW", ["create"]),
+    (["data.external.k.result"], {"kms_master_key_id": True}, "REVIEW", ["create"]),
+    ([], {"kms_master_key_id": True}, "REVIEW", ["create"]), ([], {"sse_algorithm": True}, "REVIEW", ["create"]),
+    ([], True, "REVIEW", ["create"]), ([], {}, "SAFE", ["create"]),
 ])
-def test_unknown_encryption_in_a_plan(named, mask, expected, reduced):
+def test_unknown_encryption_in_a_plan(named, mask, expected, key, reduced):
     kind = "aws_s3_bucket_server_side_encryption_configuration"
     default = "apply_server_side_encryption_by_default"
     bucket = {"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"}}
@@ -635,7 +638,9 @@ def test_unknown_encryption_in_a_plan(named, mask, expected, reduced):
     data["resource_changes"] = [
         {"address": f"{kind}.e", "type": kind, "name": "e", "change": {
             "actions": ["create"], "before": None, "after": {"bucket": "d"},
-            "after_unknown": {"id": True, "rule": [{"bucket_key_enabled": True, default: [mask]}]}}}]
+            "after_unknown": {"id": True, "rule": [{"bucket_key_enabled": True, default: [mask]}]}}},
+        {"address": "aws_kms_key.k", "type": "aws_kms_key", "name": "k", "change": {
+            "actions": key, "before": None, "after": {"enable_key_rotation": True}, "after_unknown": {}}}]
     data["configuration"] = {"root_module": {"resources": [
         {"address": f"{kind}.e", "mode": "managed", "type": kind, "name": "e", "expressions": {
             "rule": [{default: [{"kms_master_key_id": {"references": named}}]}]}}]}}
