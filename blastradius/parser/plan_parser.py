@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 import json
+import os
 import copy
 from collections import Counter
 from dataclasses import dataclass
@@ -87,6 +88,8 @@ HIDDEN_VALUES = "blastradius_hidden_values"
 
 # What `parser.plan_unchanged` found in the full plan; the reduced one no longer holds the settings to see it.
 UNCHANGED_PARTS = "blastradius_unchanged_parts"
+# Off until it also follows links inside encoded text, such as the start script of a server.
+UNCHANGED_PARTS_SETTING = "BR_UNCHANGED_PARTS"
 
 
 # Parts of a plan whose field names are the setting names of a resource, such as `configuration`.
@@ -638,6 +641,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
 
 
 def _left_alone(data: Mapping[str, Any]) -> frozenset[str]:
+    if os.environ.get(UNCHANGED_PARTS_SETTING) != "1":
+        return frozenset()
     changes = [c for c in data.get("resource_changes") or [] if c.get("mode", "managed") == "managed"]
     # A reduced plan has no settings of the types that are not read. With settings, look again.
     full = any((c.get("change") or {}).get(side) for c in changes if c.get("type") not in KNOWN_TYPES

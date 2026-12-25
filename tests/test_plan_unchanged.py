@@ -17,7 +17,7 @@ from blastradius.cli import json_payload
 from blastradius.graph.attack_paths import analyze
 from blastradius.graph.diff_engine import compare
 from blastradius.graph.graph_builder import build_graph
-from blastradius.parser.plan_parser import UNCHANGED_PARTS, parse_plan
+from blastradius.parser.plan_parser import UNCHANGED_PARTS, UNCHANGED_PARTS_SETTING, parse_plan
 from blastradius.parser.plan_unchanged import unchanged_parts
 from blastradius.plan_export import reduce_plan
 from blastradius.security.decision import INHERITED_HEADLINE, Decision, decide
@@ -25,6 +25,11 @@ from blastradius.security.decision import INHERITED_HEADLINE, Decision, decide
 PLAN = json.loads((Path(__file__).parent / "data" / "plans" / "untouched_balancer.json").read_text(encoding="utf-8"))
 UNREAD = {"aws_lb", "aws_lb_listener", "aws_lb_target_group", "aws_ecs_task_definition"}
 Plan = dict[str, Any]
+
+
+@pytest.fixture(autouse=True)
+def switched_on(monkeypatch):
+    monkeypatch.setenv(UNCHANGED_PARTS_SETTING, "1")
 
 
 def entry(plan: Plan, address: str) -> dict[str, Any]:
@@ -348,6 +353,17 @@ def test_a_rule_that_changes_direction(before, after, safe):
 
 def test_the_arn_of_a_balancer_does_not_name_something_called_app():
     assert decision(json.loads(json.dumps(PLAN).replace("work-queue", "app"))) is Decision.SAFE
+
+
+@pytest.mark.parametrize("setting", [None, "", "0", "true"])
+def test_it_is_off_without_the_setting(monkeypatch, setting):
+    ready = reduce_plan(copy.deepcopy(PLAN))
+    assert decision(PLAN) is Decision.SAFE and ready[UNCHANGED_PARTS]
+    monkeypatch.delenv(UNCHANGED_PARTS_SETTING)
+    if setting is not None:
+        monkeypatch.setenv(UNCHANGED_PARTS_SETTING, setting)
+    assert decision(PLAN) is Decision.REVIEW
+    assert decide(diff_of(ready)).decision is Decision.REVIEW   # also for a plan reduced elsewhere
 
 
 def _rule(**values: Any) -> dict[str, Any]:

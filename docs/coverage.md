@@ -418,6 +418,10 @@ Pure plan input shows provisioners only for resources that the plan creates.
 
 ### Unchanged parts in a plan
 
+**Experimental and off.** `BR_UNCHANGED_PARTS=1` turns it on, for tests only: a link inside
+encoded text, such as the start script of a server, is not followed yet, so a change can be
+called safe although an unread resource uses it. Without the setting these parts ask for review.
+
 A plan holds the resolved settings of every resource, so more can be proven there. A
 resource type outside coverage, for example a load balancer, does not ask for review when
 
@@ -444,7 +448,7 @@ configuration or prior state. The same holds when a changed resource uses an enc
 outside the project. The link through a private address
 range that was already open is not looked at.
 
-`python -m blastradius.plan_export` finds this out in the full plan and passes on only the
+With the setting, `python -m blastradius.plan_export` finds this out in the full plan and passes on only the
 type names and addresses, in `blastradius_unchanged_parts`. A reduced plan made by an earlier
 version does not have them and asks for review as before.
 
