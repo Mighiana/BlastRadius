@@ -198,8 +198,12 @@ The analysis API and existing history expose `input_type: "github"`, refs, commi
 SHAs, scores, paths, decision and snapshotted trusted policy. Analysis links are
 `/dashboard?project=UUID&analysis=UUID`; quota failures link to the project.
 Normal workspace authorization and current retention apply to reports and
-evidence. The GitHub comment only includes summary data, not source, full paths,
-findings or policy secrets; it is visible to anyone who can view that PR.
+evidence. The GitHub comment is visible to anyone who can view that PR. It shows the
+decision and its reason, up to 3 new paths, 3 new findings and 3 parts that could not be
+checked, and the changed lines when at most 6 lines in one file changed. Lines that look
+like they hold a password, token or key are counted, not repeated. It can name the kind of
+rule that blocked the change, but not the policy settings. Problems that existed before the
+change are not listed. Names and lines from the PR are shown as plain text.
 
 The repository list is read with an installation token limited to
 `metadata: read`, which is never sent to the browser or logged. Only the fields
@@ -342,8 +346,8 @@ a merge. Checks/comments cannot atomically prevent a head change on GitHub.
 Exactly one marked comment is updated when its author is a bot and
 `performed_via_github_app.id` matches this App. Human look-alikes and other Apps'
 comments are never changed. The marker is `<!-- blastradius-app-result -->`.
-The comment contains the commit, decision, score/path summary, private analysis
-link and model/retention limitations. New heads update the same comment.
+The comment contains the decision, the new path, the changed lines, the score, the commit,
+the private analysis link and model/retention limitations. New heads update the same comment.
 
 | Limit | Value |
 | --- | --- |
