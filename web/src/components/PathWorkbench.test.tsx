@@ -110,8 +110,8 @@ describe('PathWorkbench', () => {
       ],
     });
     render(<PathWorkbench report={report} />);
-    expect(screen.getByRole('alert')).toHaveTextContent(/Analysis incomplete.*lower bounds/);
-    expect(screen.getByText(/Zero paths here does not mean safe/)).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Analysis incomplete: there may be more paths/);
+    expect(screen.getByText(/“No path found” does not mean safe here/)).toBeVisible();
     const coverage = screen.getByRole('list', { name: 'Analysis coverage' });
     expect(within(coverage).getByText('2× Modules not expanded')).toBeVisible();
     expect(within(coverage).getByText('1× IAM policy not evaluable')).toBeVisible();

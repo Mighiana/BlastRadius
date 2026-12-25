@@ -10,8 +10,9 @@ async function contained(page: Page) {
       .map(element => ({ name: element.getAttribute('aria-label') ?? element.textContent, width: element.getBoundingClientRect().width, height: element.getBoundingClientRect().height })),
   );
   for (const control of controls) {
-    expect(control.width, control.name ?? '').toBeGreaterThanOrEqual(44);
-    expect(control.height, control.name ?? '').toBeGreaterThanOrEqual(44);
+    // A control at a fractional position can measure 43.99997 pixels.
+    expect(Math.round(control.width * 100) / 100, control.name ?? '').toBeGreaterThanOrEqual(44);
+    expect(Math.round(control.height * 100) / 100, control.name ?? '').toBeGreaterThanOrEqual(44);
   }
 }
 for (const width of widths) {

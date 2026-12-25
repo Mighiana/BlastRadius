@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { projectSchema, projectsSchema, type Organization } from '../api';
+import { Link, useSearchParams } from 'react-router-dom';
+import { canManage, projectSchema, projectsSchema, type Organization } from '../api';
 import { useResource } from '../hooks';
 import { ErrorNotice, Loading } from './UI';
 
@@ -26,7 +26,7 @@ export function useProjectSelection(organization: Organization | undefined) {
     }
     setPagination({ organizationId: organization?.id, page: next });
   }
-  return { projects, linkedProject, project, choices, page, changePage,
+  return { organization, projects, linkedProject, project, choices, page, changePage,
     hasNext: projects.data?.projects.length === pageSize,
     select: (id: string) => setParams({ organization: organization?.id ?? '', project: id }) };
 }
@@ -42,7 +42,9 @@ export function ProjectPicker({ selection }: { selection: ReturnType<typeof useP
   return <><ErrorNotice error={selection.projects.error} retry={selection.projects.reload} />
     <ErrorNotice error={selection.linkedProject.error} retry={selection.linkedProject.reload} />
     {selection.projects.loading && <Loading>Loading projects…</Loading>}
-    {selection.projects.data?.projects.length === 0 && <p className="notice">{selection.page ? 'No projects on this page. Go back to the previous page.' : 'No projects yet. Create one in the Analyze workspace.'}</p>}
+    {selection.projects.data?.projects.length === 0 && (selection.page ? <p className="notice">No projects on this page. Go back to the previous page.</p>
+      : <section className="panel" aria-labelledby="first-project"><h2 id="first-project">Next step: create a project</h2><p>A project holds the results of one Terraform folder. {canManage(selection.organization?.role) ? 'Create one, then come back to this page.' : 'Ask an owner or admin of this workspace to create one.'}</p>
+        {canManage(selection.organization?.role) && <Link className="button primary" to={`/dashboard?organization=${encodeURIComponent(selection.organization?.id ?? '')}`}>Create a project</Link>}</section>)}
     {!!selection.choices.length && <label className="project-picker">Project<select value={selection.project?.id ?? ''} onChange={e => selection.select(e.target.value)}>{!selection.project && <option value="" disabled>Select an available project</option>}{selection.choices.map(project => <option value={project.id} key={project.id}>{project.name}{project.archived_at ? ' · archived' : ''}</option>)}</select></label>}
     <ProjectPagination selection={selection} />
   </>;

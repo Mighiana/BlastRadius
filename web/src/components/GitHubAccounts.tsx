@@ -34,9 +34,13 @@ export function GitHubAccounts({ org, installUrl, installations, reload, go = ur
   const choose = (installationId: number, login: string) => void action.run(async () => {
     await mutate(base, 'POST', { installation_id: installationId }); found.reload(); reload();
   }, `${login} is connected. Now choose a repository below.`);
-  const signIn = <button className="button primary" disabled={action.busy} onClick={start}>Connect GitHub</button>;
-  const install = installUrl && <a className="button secondary" href={installUrl} target="_blank" rel="noreferrer">Install the App on GitHub</a>;
   const active = installations.filter(item => item.status === 'active');
+  // With an account connected, the next step is a repository, so this button steps back.
+  const signIn = <button className={active.length ? 'button secondary' : 'button primary'} disabled={action.busy} onClick={start}>Connect GitHub</button>;
+  const install = installUrl && <a className="button secondary" href={installUrl} target="_blank" rel="noreferrer">Install the App on GitHub</a>;
+  const steps = <><ol className="guide-steps"><li>Install the App on GitHub and choose the repositories to check.</li><li>Come back here and connect GitHub. GitHub confirms that you administer the account.</li></ol>
+    <p className="muted">{brand.name} uses your GitHub sign-in once and does not store it.</p>
+    <div className="button-row">{install}{signIn}</div></>;
   return <section className="panel" aria-labelledby="github-accounts"><h2 id="github-accounts">GitHub account</h2>
     {active.length > 0 && <ul className="account-list">{active.map(item => <li key={item.id}><strong>{item.account_login}</strong> <span className="tag">Connected</span></li>)}</ul>}
     {result && results[result] && <p className="notice warning" role="status">{results[result]}</p>}
@@ -53,8 +57,6 @@ export function GitHubAccounts({ org, installUrl, installations, reload, go = ur
           {found.data.refused.length > 0 && <p className="muted">You are not an admin of {found.data.refused.join(', ')}. Ask an admin of that account to connect it.</p>}
           <div className="button-row">{found.data.accounts.length === 0 && signIn}{install}{found.data.accounts.length > 0 && <button className="button secondary" disabled={action.busy} onClick={start}>Check again</button>}<button className="button secondary" onClick={() => setParams(old => { const next = new URLSearchParams(old); next.delete('github'); return next; }, { replace: true })}>Done</button></div></>}
       </>
-      : <><ol className="guide-steps"><li>Install the App on GitHub and choose the repositories to check.</li><li>Come back here and connect GitHub. GitHub confirms that you administer the account.</li></ol>
-        <p className="muted">{brand.name} uses your GitHub sign-in once and does not store it.</p>
-        <div className="button-row">{install}{signIn}</div></>}
+      : active.length > 0 ? <details open={!!result}><summary>Connect another account or add repositories</summary>{steps}</details> : steps}
   </section>;
 }

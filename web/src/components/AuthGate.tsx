@@ -33,5 +33,6 @@ export function AuthGate({ children }: { children: ReactNode }) {
     {session?.auth.mode === 'disabled' && <div className="notice">Workspace sign-in is not configured on this server. Public demos remain available. The operator can configure OIDC or enable local demo mode.</div>}
     <ErrorNotice error={loginError} />
     <Link to="/demo" className="text-link">Try the demo without signing in<ArrowRight size={16} aria-hidden="true" /></Link>
+    <Link to="/guide#first" className="text-link">Use the command line without an account<ArrowRight size={16} aria-hidden="true" /></Link>
   </section>;
 }

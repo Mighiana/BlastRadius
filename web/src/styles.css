@@ -682,3 +682,5 @@ fieldset .check-field+.check-field{margin-top:-8px}
   .plan-sheet article+article{border-left:0;border-top:1px solid var(--line)}
   .plan-sheet dl{align-self:stretch}
 }
+.settings-form fieldset:disabled :is(input,textarea,select){background:var(--raised);color:var(--muted);cursor:not-allowed}
+.account-list+details{border-top:0;padding-top:0}

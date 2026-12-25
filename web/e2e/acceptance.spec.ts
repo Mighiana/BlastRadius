@@ -187,7 +187,7 @@ for (const width of widths) {
       await expect(page.getByLabel('Analysis decision').getByText('SAFE TO MERGE', { exact: true })).toBeVisible();
       await contained(page);
       await exports(page, 'blastradius', false);
-      await expect(page.getByText(/Saved SARIF exports require/)).toBeVisible();
+      await expect(page.getByText(/SARIF export of a saved report needs/)).toBeVisible();
       await page.getByRole('button', { name: 'Plan JSON', exact: true }).click();
       const plan = await readFile(new URL('../../examples/plans/ssh_open_plan.json', import.meta.url), 'utf8');
       await page.getByLabel('Plan JSON', { exact: true }).fill(plan);
@@ -203,7 +203,7 @@ for (const width of widths) {
       await page.getByRole('button', { name: /baseline-with-a-long-resource-name.*aws_security_group\.web changed/ }).first().click();
       await expect(page.getByLabel('Analysis decision')).toBeVisible();
       const workspaceNav = page.getByRole('navigation', { name: 'Workspace navigation' });
-      await workspaceNav.getByRole('link', { name: 'Settings & policy' }).click();
+      await workspaceNav.getByRole('link', { name: 'Settings' }).click();
       await expect(page.getByLabel('Project name')).toBeVisible();
       await page.getByRole('textbox', { name: 'Description', exact: true }).fill(`Saved project metadata at ${width}px`);
       const savedProject = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname.startsWith('/api/projects/'));
@@ -221,7 +221,7 @@ for (const width of widths) {
       await workspaceNav.getByRole('link', { name: 'Analyze', exact: true }).click();
       await expect(page.getByText(/This project is archived/)).toBeVisible();
       await expect(page.getByRole('button', { name: 'Analyze change' })).toHaveCount(0);
-      await workspaceNav.getByRole('link', { name: 'Settings & policy' }).click();
+      await workspaceNav.getByRole('link', { name: 'Settings' }).click();
       await page.getByRole('button', { name: 'Restore project', exact: true }).click();
       await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Archive project', exact: true })).toBeVisible();
@@ -243,8 +243,8 @@ for (const width of widths) {
       await workspaceNav.getByRole('link', { name: 'Account', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Sign out this session' })).toBeVisible();
       await contained(page);
-      await workspaceNav.getByRole('link', { name: 'Usage & plans' }).click();
-      await expect(page.getByText('Payments are disabled.', { exact: false })).toBeVisible();
+      await workspaceNav.getByRole('link', { name: 'Usage' }).click();
+      await expect(page.getByText('Payments are switched off', { exact: false })).toBeVisible();
       await expect(page.getByRole('progressbar', { name: 'Monthly analysis usage' })).toHaveAttribute('value', '3');
       await contained(page);
       if (width < 768) await page.getByRole('button', { name: 'Open navigation' }).click();
@@ -282,7 +282,7 @@ test('operator-granted Pro exports and Team policies/invitations use real worksp
   await assignPlan(org.id, 'team');
   await page.reload();
   const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
-  await navigation.getByRole('link', { name: 'Settings & policy' }).click();
+  await navigation.getByRole('link', { name: 'Settings' }).click();
   const projectPolicy = page.locator('section.panel').filter({ has: page.getByRole('heading', { name: 'Project policy', exact: true }) });
   await projectPolicy.getByLabel('Minimum security score (blank for no threshold)').fill('80');
   await projectPolicy.getByRole('button', { name: 'Save policy', exact: true }).click();
@@ -297,7 +297,7 @@ test('operator-granted Pro exports and Team policies/invitations use real worksp
   await page.getByRole('button', { name: 'Dismiss link' }).click();
   await page.getByRole('button', { name: 'Revoke invitation', exact: true }).click();
   await expect(page.getByText(/viewer · Revoked/)).toBeVisible();
-  await expect(page.getByText(/Ownership protection/)).toBeVisible();
+  await expect(page.getByText(/This owner cannot be removed/)).toBeVisible();
   await contained(page);
   await page.goto(link);
   await expect(page.getByText('Demo identities cannot accept invitations.')).toBeVisible();

@@ -160,7 +160,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
         <p className="muted">Save the decision, path and evidence from this analysis.</p>
         <div className="button-row">{(['json', 'markdown', 'sarif'] as const).map(format =>
         <button className="button secondary" key={format} disabled={exporting || (format === 'sarif' && !sarifAvailable)} aria-describedby={format === 'sarif' && !sarifAvailable ? 'sarif-restriction' : undefined} onClick={() => { void exportAs(format); }}><Download size={16} aria-hidden="true" />{format.toUpperCase()}</button>)}</div>
-      {!sarifAvailable && <p className="notice" id="sarif-restriction">Saved SARIF exports require an operator-granted Pro, Team or Enterprise plan. JSON and Markdown are available on Free. Public demo SARIF remains available.</p>}
+      {!sarifAvailable && <p className="notice" id="sarif-restriction">SARIF export of a saved report needs the Pro, Team or Enterprise plan. JSON and Markdown are available on Free. Public demo SARIF remains available.</p>}
       <ErrorNotice error={error} /></>)}
     </div>
     <div className="wb-next"><h2>Recommended next step</h2><p>{report.decision === 'BLOCK CHANGE' ? 'Review the responsible change and supporting paths, validate suggested edits, then upload the updated candidate for another comparison.' : 'Review existing exposure and coverage gaps with your team before deciding to merge. If you change the candidate, run a new comparison.'} Export evidence when you need a record for the review.</p></div>
