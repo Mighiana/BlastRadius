@@ -476,7 +476,8 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_rds_cluster`, `aws_rds_cluster_instance` | `preferred_backup_window` (cluster), `preferred_maintenance_window`, `instance_class` (instance) |
 | `aws_dynamodb_table` | `read_capacity`, `write_capacity` |
 | `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, `maintenance_window`, `snapshot_window` |
-| `aws_lb`, `aws_lb_target_group` | `idle_timeout`; `deregistration_delay`, `slow_start` |
+| `aws_lb`, `aws_lb_target_group` | `idle_timeout`; `deregistration_delay`, `slow_start`, `health_check` |
+| `aws_ecs_task_definition` | `cpu`, `memory` |
 | `aws_ecs_service` | `deployment_maximum_percent`, `health_check_grace_period_seconds`, `desired_count` * |
 | `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
 | `aws_appautoscaling_target` | `min_capacity` *, `max_capacity` * |
@@ -557,9 +558,14 @@ both sides apart from the listed settings. It is **not** inherited when that cha
   `filename`, `source_dir`, `output_path`) that holds anything other than a reference to a
   managed resource, an ARN or an IAM-style path, or a literal that ends in a file extension
   such as `.json` or `.zip`, or any string that starts with `./`, `../` or `~/`, under any
-  attribute name and also in a local. A file name held in a local, a variable or a module output counts;
+  attribute name and also in a local. A file name held in a local, a variable or a module output counts.
+  Settings of AWS resources that never name a file, such as the `path` of a health check or a `source_arn`, do not;
 * contains a reference the reader cannot follow (it is treated as referring to everything);
 * contains a module call that is not pinned.
+
+The program of a function (`filename` and `source_code_hash` of `aws_lambda_function` and
+`aws_lambda_layer_version`) is not part of this chain, because it does not decide who may reach
+what. BlastRadius never reads program code.
 
 | Module source | Inherited? |
 |---|---|

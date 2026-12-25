@@ -22,7 +22,7 @@ import re
 from dataclasses import replace
 from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
-from blastradius.parser.blocks import Block
+from blastradius.parser.blocks import Block, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
     COUNTS, HARMLESS_SETTINGS, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
@@ -181,7 +181,14 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, before: Mapping[st
         address = f"var.{_WHOLE.fullmatch(now)[2]}" if was == now and None not in numbers else ""   # type: ignore[index]
         return bool(address) and before[address].overrides == after[address].overrides
     return name in HARMLESS_SETTINGS.get(kind, ()) and all(
-        v is None or not isinstance(v, (dict, list)) and from_inputs(v, side) for v, side in ((was, before), (now, after)))
+        v is None or from_inputs(v, side) for part, side in ((was, before), (now, after)) for v in _parts(part))
+
+
+def _parts(value: Any) -> list[Any]:
+    """The settings inside a block such as `health_check`, or the value itself."""
+    if isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict):
+        return list(value[0].values())
+    return [value]
 
 
 def _default_tags(block: Block) -> tuple[Any, Any]:
@@ -280,6 +287,7 @@ def _closure(blocks: Mapping[str, Block], start: Iterable[str]) -> Optional[set[
         block = blocks.get(address)
         if block is None:
             continue   # a name with no block: nothing here to compare
+        block = without_program(block)
         if block.everything or block.outside or block.duplicate:
             return None
         seen.add(address)
@@ -299,13 +307,19 @@ def _owners(diagnostic: Diagnostic, blocks: Mapping[str, Block], short: Mapping[
     return []
 
 
-def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str]) -> bool:
-    """Whether the gap hides a policy, which could give access to everything with a certain tag."""
+def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str], conditions: Container[str]) -> bool:
+    """Whether the gap hides a policy, which could give access to everything with a certain tag.
+
+    `conditions` holds the resources with a policy that has a condition.
+    """
     if diagnostic.code in _HIDDEN_POLICY:
         return diagnostic.resource not in no_tags
     names = re.sub(r"\[[^\]]*\]", "", diagnostic.resource).split(".")
     kind = names[-2] if len(names) > 1 else ""
     return (diagnostic.code in _MAY_HIDE_A_POLICY and diagnostic.resource not in no_tags
+            # A name in a policy that was read. One that was not read has a code of its own.
+            and not (diagnostic.code == "UNRESOLVED_REFERENCE" and diagnostic.attribute == "policy"
+                     and diagnostic.resource not in conditions)
             and (kind.startswith("aws_iam_") or any(word in name for word in ("policy", "profile", "boundary")
                                                     for name in (kind, diagnostic.attribute))))
 
@@ -330,9 +344,10 @@ def mark_inherited(
         return before_diagnostics, after_diagnostics
 
     behind: set[str] = set()
+    conditions = {d.resource for d in after_diagnostics if d.code == "UNSUPPORTED_IAM_SEMANTICS"}
 
     def unchanged(diagnostic: Diagnostic) -> bool:
-        if tags and _may_choose_by_tag(diagnostic, no_tags):
+        if tags and _may_choose_by_tag(diagnostic, no_tags, conditions):
             return False
         if plan:
             return diagnostic.code in INHERITABLE | _READ_IN_PLAN

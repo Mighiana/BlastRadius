@@ -15,4 +15,4 @@ Reasons:
 Policy: Analysis incomplete: resolve coverage diagnostics before treating this change as safe.
 
 Analysis coverage: INCOMPLETE
-- after [UNEXPANDED_MODULE] main.tf: The content of module.outside\_model was not read: its folder is not part of this input.
+- after [UNEXPANDED_MODULE] main.tf: HCL modules are not downloaded or expanded.

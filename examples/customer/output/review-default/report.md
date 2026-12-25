@@ -20,6 +20,6 @@ No new modeled critical attack paths detected.
 Resolve coverage diagnostics and re-analyze; missing paths do not establish safety.
 
 Analysis coverage: INCOMPLETE
-- after [UNEXPANDED_MODULE] main.tf: The content of module.outside\_model was not read: its folder is not part of this input.
+- after [UNEXPANDED_MODULE] main.tf: HCL modules are not downloaded or expanded.
 
 _Simplified static AWS model, not proof of infrastructure safety. Unsupported relationships and unknown values can hide paths. No AWS access or deployment._
