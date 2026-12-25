@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import json
 import os
+import posixpath
 import re
 import stat
 import time
@@ -18,7 +19,13 @@ import httpx
 from authlib.jose import jwt
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
-from blastradius.parser.variable_files import MENTIONS_VALUES, may_set_values
+from blastradius.parser.variable_files import (
+    MENTIONS_VALUES,
+    TERRAFORM,
+    calls_folder,
+    may_set_values,
+    read_by_terragrunt,
+)
 from blastradius.server.config import Settings
 from blastradius.server.github_types import (
     Blob,
@@ -31,6 +38,7 @@ from blastradius.server.github_types import (
     RepositoryPage,
     Token,
     Tree,
+    TreeEntry,
 )
 
 Model = TypeVar("Model", bound=BaseModel)
@@ -342,14 +350,21 @@ class GitHubAPI:
         return tree
 
     def values_can_differ(
-        self, token: str, repository: Repository, base_sha: str, head_sha: str
+        self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str
     ) -> bool:
-        """Whether a changed file that is not analyzed can give Terraform's variables other values."""
+        """Whether a changed file that is not analyzed can give Terraform's variables other values.
+
+        `gitsource.values_can_differ` is the same rule for a local repository.
+        """
         before, after = (
             {entry.path: entry for entry in self._tree(token, repository, sha).tree if entry.type != "tree"}
             for sha in (base_sha, head_sha)
         )
-        unsure = []
+        unsure: list[TreeEntry] = []
+        directory = posixpath.normpath(root)
+        elsewhere = [entry for side in (before, after) for path, entry in side.items()
+                     if path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") != directory]
+        terraform = False
         for path in sorted(before.keys() | after.keys()):
             entries = [entry for entry in (before.get(path), after.get(path)) if entry]
             if len(entries) == 2 and (entries[0].sha, entries[0].mode) == (entries[1].sha, entries[1].mode):
@@ -357,12 +372,18 @@ class GitHubAPI:
             by_name = may_set_values(path)
             if by_name or any(entry.mode not in {"100644", "100755"} for entry in entries):
                 return True
-            if by_name is None:
+            if path.endswith(TERRAFORM):
+                terraform = terraform or entries[0] in elsewhere
+            elif by_name is None:
                 unsure.extend(entries)
-        if len(unsure) > MAX_CHECKED_FILES or any((entry.size or 0) > MAX_CHECKED_BYTES for entry in unsure):
+        if read_by_terragrunt((entry.path for entry in unsure), before.keys() | after.keys()):
+            return True
+        callers = elsewhere if terraform else []
+        to_read = {entry.sha: entry.size for entry in [*unsure, *callers]}
+        if len(to_read) > MAX_CHECKED_FILES or any(size > MAX_CHECKED_BYTES for size in to_read.values()):
             return True   # too much to read: not known
         blobs = f"/repos/{repository.full_name}/git/blobs"
-        for sha in sorted({entry.sha for entry in unsure}):
+        for sha in sorted(to_read):
             blob = self.model(Blob, "GET", f"{blobs}/{sha}", token)
             try:
                 content = base64.b64decode("".join(blob.content.split()), validate=True)
@@ -370,7 +391,10 @@ class GitHubAPI:
                 raise GitHubError("github_blob_invalid") from None
             if blob.sha != sha:
                 raise GitHubError("github_blob_mismatch")
-            if re.search(MENTIONS_VALUES.encode(), content, re.IGNORECASE):
+            if any(entry.sha == sha for entry in unsure) and re.search(MENTIONS_VALUES.encode(), content, re.IGNORECASE):
+                return True
+            text = content.decode("utf-8", "replace")
+            if any(entry.sha == sha and calls_folder(entry.path, text, directory) for entry in callers):
                 return True
         return False
 

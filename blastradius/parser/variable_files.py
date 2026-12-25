@@ -10,8 +10,10 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
+import re
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import hcl2
 
@@ -24,6 +26,10 @@ ANY_VARIABLE = "*"   # a file that cannot be read as variables may set any of th
 _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")   # nobody keeps their own values there
 # What a file mentions that runs Terraform or gives it values, such as a workflow or a script.
 # Written so that Python and `git grep -E` read it in the same way.
+TERRAFORM = (".tf", ".tf.json")
+LOCAL_SOURCE = r'"\.\.?(/|")'   # a relative path in quotes, for `git grep -E`
+_LOCAL_SOURCE = re.compile(r'\bsource"?\s*[=:]\s*"(\.{1,2}(?:/[^"]*)?)"')
+_DATA = (".yaml", ".yml", ".json", ".toml")
 MENTIONS_VALUES = "TF_VAR_|TF_CLI_ARGS|TF_WORKSPACE|tfvars|terraform|terragrunt|tofu|-var"
 
 
@@ -38,9 +44,21 @@ def skipped_folder(name: str) -> bool:
 def may_set_values(path: str) -> Optional[bool]:
     """Whether a file anywhere in the repository can give variables their values; None when its content decides."""
     name = path.rsplit("/", 1)[-1].lower()
-    if name.endswith((*SUFFIXES, ".env")) or name.startswith(".env") or name.endswith(".hcl") and name != ".terraform.lock.hcl":
+    if name.endswith((*SUFFIXES, ".env", ".vars")) or name.startswith(".env") or name.endswith(".hcl") and name != ".terraform.lock.hcl":
         return True
-    return False if name.endswith((".tf", ".md", ".terraform.lock.hcl")) else None
+    return False if name.endswith((".md", ".terraform.lock.hcl")) else None
+
+
+def read_by_terragrunt(changed: Iterable[str], everything: Iterable[str]) -> bool:
+    """Whether a changed data file can be the inputs of a Terragrunt configuration, which often reads them from YAML."""
+    return (any(path.lower().endswith(_DATA) for path in changed)
+            and any(path.rsplit("/", 1)[-1] in ("terragrunt.hcl", "root.hcl") for path in everything))
+
+
+def calls_folder(path: str, text: str, directory: str) -> bool:
+    """Whether the Terraform file at `path` calls `directory` as a module, so that it chooses its variables."""
+    folder = posixpath.dirname(path)
+    return any(posixpath.normpath(posixpath.join(folder, source)) == directory for source in _LOCAL_SOURCE.findall(text))
 
 
 def variable_file_paths(directory: Path) -> list[Path]:

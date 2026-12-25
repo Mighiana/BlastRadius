@@ -543,11 +543,16 @@ JSON, or `gate.strict_coverage: true`, when they can differ.
 
 **Files elsewhere in the repository.** With `--repo` and in the GitHub App, a project with
 variables keeps REVIEW, and no default counts as unchanged, when the same change also touches a
-file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`): a `.tfvars`, `.hcl`
-or `.env` file, a link or a submodule, or any other file that mentions `TF_VAR_`, `-var`,
-`tfvars`, `terraform`, `tofu` or `terragrunt` before or after the change, such as a workflow or a
-script. `.tf` and `.md` files do not count. A file that such a script reads without naming
-Terraform (`config/prod.json`) is not noticed. With `--before`/`--after` folders and uploads,
+file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
+
+* a `.tfvars`, `.vars`, `.hcl` or `.env` file, a link or a submodule;
+* any file that mentions `TF_VAR_`, `-var`, `tfvars`, `terraform`, `tofu` or `terragrunt` before
+  or after the change, such as a workflow or a script;
+* a YAML, JSON or TOML file in a repository that uses Terragrunt;
+* any other `.tf` file, when the analyzed folder is called as a local module (`source = "../app"`).
+
+`.md` files do not count. A file that a script reads without naming Terraform
+(`config/prod.json`), and commands behind a name (`$(TF) apply $(ARGS)`), are not noticed. With `--before`/`--after` folders and uploads,
 only the given files are seen.
 
 With `--repo`, nothing is inherited when any file under the Terraform folder other than its

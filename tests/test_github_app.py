@@ -1807,7 +1807,7 @@ def test_a_changed_file_that_can_set_variables_is_noticed(settings, path, old, n
     provider.files = {BASE: old, HEAD: new}
     repository = Repository.model_validate(provider.repository)
     with GitHubAPI(settings, httpx.MockTransport(provider)) as api:
-        assert api.values_can_differ(TOKEN, repository, BASE, HEAD) is expected
+        assert api.values_can_differ(TOKEN, repository, BASE, HEAD, "infra") is expected
 
 
 def test_a_changed_link_or_submodule_can_set_variables(settings):
@@ -1816,4 +1816,54 @@ def test_a_changed_link_or_submodule_can_set_variables(settings):
     provider.files = {BASE: b"a", HEAD: b"b"}
     repository = Repository.model_validate(provider.repository)
     with GitHubAPI(settings, httpx.MockTransport(provider)) as api:
-        assert api.values_can_differ(TOKEN, repository, BASE, HEAD) is True
+        assert api.values_can_differ(TOKEN, repository, BASE, HEAD, "infra") is True
+
+
+def _several_files(provider, sides):
+    """Answers for trees with more than one file."""
+    blobs = {git_blob(data): data for files in sides.values() for data in files.values()}
+
+    def answer(request):
+        kind, sha = request.url.path.split("/")[-2:]
+        if kind == "trees":
+            return httpx.Response(200, json={"sha": sha, "truncated": False, "tree": [
+                {"path": path, "mode": "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
+                for path, data in sides[sha].items()]})
+        if kind == "blobs":
+            data = blobs[sha]
+            return httpx.Response(200, json={"sha": sha, "size": len(data), "encoding": "base64",
+                                             "content": base64.b64encode(data).decode()})
+        return provider(request)
+    return answer
+
+
+_APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n'
+
+
+@pytest.mark.parametrize("root, unchanged, path, old, new, expected", [
+    ("modules/app", {}, "live/prod/main.tf", _APP, _APP.replace(b"var.x", b"false"), True),
+    ("modules/app", {"live/prod/main.tf": _APP}, "live/prod/variables.tf", b"a", b"b", True),
+    ("modules/other", {"live/prod/main.tf": _APP}, "live/prod/variables.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": _APP}, "modules/app/main.tf", b"a", b"b", False),
+    (".", {"live/main.tf": b'module "a" {\n  source = "../"\n}'}, "live/variables.tf", b"a", b"b", True),
+    ("infra", {f"m{n}/main.tf": b"%d" % n for n in range(41)}, "m0/x.tf", b"a", b"b", True),
+    ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
+    ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "too-many", "terragrunt", "yaml"])
+def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
+    provider = Provider()
+    sides = {BASE: {**unchanged, path: old}, HEAD: {**unchanged, path: new}}
+    repository = Repository.model_validate(provider.repository)
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        assert api.values_can_differ(TOKEN, repository, BASE, HEAD, root) is expected
+
+
+def test_a_comment_before_a_variable_does_not_switch_the_rule_off(harness, monkeypatch):
+    app, _, provider, _, _ = harness
+    text = b'/* owner */ variable "team" {\n  default = "%s"\n}\n'
+    provider.files = {BASE: text % b"a", HEAD: text % b"b"}
+    asked = []
+    monkeypatch.setattr(GitHubAPI, "values_can_differ", lambda self, *args: asked.append(args[-1]) or True)
+    send(harness)
+    drain(app)
+    assert len(asked) == 1

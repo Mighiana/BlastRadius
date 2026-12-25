@@ -371,6 +371,8 @@ OUTSIDE = {
     "environment-file": (".env.production", "A=1", "A=2"),
     "workspace": ("Makefile", "a:\n\tterraform workspace select prod", "a:\n\tterraform workspace select dev"),
     "terragrunt": ("live/terragrunt.hcl", "inputs = {}", "inputs = { internal = false }"),
+    "terragrunt-reads-yaml": ("live/env.yaml", "internal: true", "internal: false"),
+    "other-suffix": ("env/prod.vars", "internal = true", "internal = false"),
     "name-with-a-newline": ("env/a\nb.tfvars", "internal = true\n", "internal = false\n"),
 }
 
@@ -382,16 +384,44 @@ def _outside(path, old, new, terraform=_VALUES):
 
 @pytest.mark.parametrize("name", sorted(OUTSIDE))
 def test_a_changed_file_elsewhere_that_can_set_variables_keeps_the_review(tmp_path, name):
-    result = _repo_result(tmp_path, *_outside(*OUTSIDE[name]))
+    before, after = _outside(*OUTSIDE[name])
+    if name == "terragrunt-reads-yaml":
+        for side in (before, after):
+            side["live/terragrunt.hcl"] = 'inputs = yamldecode(file("env.yaml"))'
+    result = _repo_result(tmp_path, before, after)
     assert result["decision"] == "REVIEW REQUIRED" and not result["change_analysis_complete"]
     assert "VARIABLE_VALUES_CAN_DIFFER" in json.dumps(result)
 
 
+_CALL = 'module "app" {\n  source   = "%s"\n  internal = %s\n}\n'
+
+
+@pytest.mark.parametrize("caller, extra", [
+    ({"live/main.tf": _CALL % ("../infra", "true")}, ("live/main.tf", _CALL % ("../infra", "false"))),
+    ({"live/main.tf": _CALL % ("..//infra/", "var.x"), "live/variables.tf": 'variable "x" {\n  default = true\n}\n'},
+     ("live/variables.tf", 'variable "x" {\n  default = false\n}\n')),
+    ({"stack/main.tf": _CALL % ("../infra", "var.x"), "live/main.tf": 'module "s" {\n  source = "../stack"\n  x = true\n}\n'},
+     ("live/main.tf", 'module "s" {\n  source = "../stack"\n  x = false\n}\n')),
+    ({"live/main.tf.json": '{"module": {"app": {"source":\n "../infra", "internal": true}}}'},
+     ("live/main.tf.json", '{"module": {"app": {"source":\n "../infra", "internal": false}}}')),
+    ({"live/main.tf": _CALL % ("../infra", "true")}, ("live/main.tf", None)),
+], ids=["caller", "variables-of-the-caller", "caller-of-the-caller", "json", "caller-is-gone"])
+def test_a_folder_that_is_called_as_a_module_gets_its_values_from_the_caller(tmp_path, caller, extra):
+    before, after = _outside(extra[0], caller[extra[0]], extra[1])
+    result = _repo_result(tmp_path, {**caller, **before}, {**{k: v for k, v in caller.items() if k != extra[0]}, **after})
+    assert result["decision"] == "REVIEW REQUIRED" and "VARIABLE_VALUES_CAN_DIFFER" in json.dumps(result)
+
+
+def test_other_terraform_that_calls_another_module_does_not_matter(tmp_path):
+    call = _CALL % ("../modules/app", "%s")
+    assert _repo_result(tmp_path, *_outside("live/main.tf", call % "true", call % "false"))["decision"] == "SAFE TO MERGE"
+
+
 @pytest.mark.parametrize("path, old, new", [
     ("src/app.py", "print(1)", "print(2)"), ("README.md", "a", "terraform apply -var x=1"),
-    ("package.json", "{}", '{"name": "x"}'), ("other/main.tf", "", 'variable "internal" {}'),
+    ("package.json", "{}", '{"name": "x"}'), ("config/a.yaml", "a: 1", "a: 2"), ("other/main.tf", "", 'variable "internal" {}'),
     ("env/prod.tfvars", "internal = true\n", "internal = true\n"),
-], ids=["code", "readme", "json", "other-terraform", "same-variable-file"])
+], ids=["code", "readme", "json", "yaml", "other-terraform", "same-variable-file"])
 def test_other_changed_files_do_not_matter(tmp_path, path, old, new):
     result = _repo_result(tmp_path, *_outside(path, old, new))
     assert result["decision"] == "SAFE TO MERGE"
