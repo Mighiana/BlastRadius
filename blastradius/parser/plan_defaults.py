@@ -23,7 +23,7 @@ from blastradius.parser.coverage import POLICY_CHECKED_TYPES
 from blastradius.parser.models import Diagnostic, ParsedConfig
 from blastradius.parser.plan_addresses import without_keys
 from blastradius.parser.tracked import own_by_files
-from blastradius.parser.values import as_list, named_resource
+from blastradius.parser.values import as_list, flat, named_resource, nested
 
 Entry = dict[str, Any]
 
@@ -160,15 +160,25 @@ def settled_by_files(plan: ParsedConfig, files: ParsedConfig) -> ParsedConfig:
                     plan.aliases.get(target, target) for target in map(named_resource, as_list(r.get(attribute))))
                 for r in [*plan.resources, *plan.exposure_resources] for kind, attribute in REFERENCE_ATTRS if kind == r.type}
 
+    def key_of(rule: object) -> list[Any]:
+        return flat(nested(rule, "apply_server_side_encryption_by_default", "kms_master_key_id"))
+
+    keys = {plan.aliases.get(r.address, r.address): [
+        plan.aliases.get(key, key) for key in map(named_resource, key_of(r.get("rule")))] or [""]
+            for r in plan.exposure_resources if r.get("rule")}
+
     def settled(note: Diagnostic) -> bool:
         block = blocks.get(without_keys(note.resource))
         if note.code != "UNKNOWN_PLAN_VALUE" or block is None or block.duplicate or not isinstance(block.body, dict):
             return False
         if note.attribute == "inline_policy":
             return block.type == "aws_iam_role" and not {"dynamic", "inline_policy"} & block.body.keys()
-        targets = resolved.get((note.resource, note.attribute)) or [""]
-        written = [_PLAIN_ADDRESS.fullmatch(str(value)) for value in as_list(block.body.get(note.attribute))]
-        if "" in targets or "dynamic" in block.body or len(written) != len(targets):
+        if note.attribute == "kms_master_key_id":
+            targets, values = keys.get(note.resource, []), key_of(block.body.get("rule"))
+        else:
+            targets, values = resolved.get((note.resource, note.attribute), []), as_list(block.body.get(note.attribute))
+        written = [_PLAIN_ADDRESS.fullmatch(str(value)) for value in values]
+        if not targets or "" in targets or "dynamic" in block.body or len(written) != len(targets):
             return False
         # An index such as `count.index` is not known here, a written one is.
         return sorted(without_keys(target) for target in targets) == sorted(m[1] if m else "" for m in written) and all(

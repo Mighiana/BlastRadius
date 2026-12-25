@@ -95,10 +95,11 @@ def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidde
         return {}
     if entry.get("type") in INERT_TYPES | PLAN_INERT_TYPES and entry.get("type") not in EXPOSURE_TYPES:
         read: dict[str, Any] = {"policy": None} if "policy" in values else {}  # Only its presence is read.
-        if entry.get("type") in PLAN_INERT_TYPES and sensitive is not True and not _marked(sensitive):
+        marks = sensitive if isinstance(sensitive, dict) else {}
+        if entry.get("type") in SECRET_TYPES and sensitive is not True:   # holds only which secret it is
+            read.update(exported_settings(str(entry["type"]), {k: v for k, v in values.items() if not _marked(marks.get(k))}))
+        elif entry.get("type") in PLAN_INERT_TYPES and sensitive is not True and not _marked(sensitive):
             read.update(exported_settings(str(entry["type"]), values))
-        elif entry.get("type") in SECRET_TYPES:
-            read.update(exported_settings(str(entry["type"]), values))   # holds only which secret it is
         return read
     kept = {}
     for name in KEPT_ATTRIBUTES & values.keys():

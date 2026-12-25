@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from blastradius.graph import analyze, build_graph, compare
+from blastradius.parser.plan_defaults import settled_by_files
 from blastradius.parser.plan_parser import parse_plan
 from blastradius.parser.terraform_parser import parse_directory
 from blastradius.plan_export import reduce_plan
@@ -543,9 +544,11 @@ def plan(after, provisioner=False):
     }
 
 
-def plan_decision(data):
-    before, after = (analyze(build_graph(parse_plan(data, side)), side) for side in ("before", "after"))
-    return decide(compare(before, after))
+def plan_decision(data, folder=None):
+    before, after = (parse_plan(data, side) for side in ("before", "after"))
+    if folder is not None:
+        after = settled_by_files(after, parse_directory(folder))
+    return decide(compare(analyze(build_graph(before), "before"), analyze(build_graph(after), "after")))
 
 
 @pytest.mark.parametrize("reduced", [False, True])
@@ -629,7 +632,7 @@ def test_bucket_encryption_in_a_plan(algorithm, key, expected, reduced):
     ([], {"kms_master_key_id": True}, "REVIEW", ["create"]), ([], {"sse_algorithm": True}, "REVIEW", ["create"]),
     ([], True, "REVIEW", ["create"]), ([], {}, "SAFE", ["create"]),
 ])
-def test_unknown_encryption_in_a_plan(named, mask, expected, key, reduced):
+def test_unknown_encryption_in_a_plan(tmp_path, named, mask, expected, key, reduced):
     kind = "aws_s3_bucket_server_side_encryption_configuration"
     default = "apply_server_side_encryption_by_default"
     bucket = {"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"}}
@@ -644,8 +647,16 @@ def test_unknown_encryption_in_a_plan(named, mask, expected, key, reduced):
     data["configuration"] = {"root_module": {"resources": [
         {"address": f"{kind}.e", "mode": "managed", "type": kind, "name": "e", "expressions": {
             "rule": [{default: [{"kms_master_key_id": {"references": named}}]}]}}]}}
-    decision = plan_decision(reduce_plan(data) if reduced else data)
+    data = reduce_plan(data) if reduced else data
+    text = B + KEY % "k" + ENC % ("aws:kms", "kms_master_key_id = %s")
+    (tmp_path / "main.tf").write_text(text % "aws_kms_key.k.arn", "utf-8")
+    decision = plan_decision(data, tmp_path)
     assert decision.decision.value.startswith(expected), decision.headline
+    if mask:   # the plan looks the same when the code picks another key
+        assert plan_decision(data).decision.value == "REVIEW REQUIRED"
+        for other in ('sort([aws_kms_key.k.arn, "arn:aws:kms:eu-west-1:999988887777:key/1"])[0]', "aws_kms_key.other.arn"):
+            (tmp_path / "main.tf").write_text(text % other, "utf-8")
+            assert plan_decision(data, tmp_path).decision.value == "REVIEW REQUIRED"
 
 
 def _made(folder):

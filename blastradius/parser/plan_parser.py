@@ -49,7 +49,7 @@ from blastradius.parser.limits import (
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES, SUPPORTED_TYPES
 from blastradius.parser.tracked import plan_digests
-from blastradius.parser.values import DuplicateKeyError, named_resource, unique_object
+from blastradius.parser.values import DuplicateKeyError, flat, nested, unique_object
 
 PathLike = str | Path
 
@@ -173,8 +173,10 @@ def _has_unknown(value: object) -> bool:
 
 
 def _unknown_attributes(resource_type: str) -> tuple[str, ...]:
-    return (SECURITY_ATTRIBUTES.get(resource_type) or POLICY_CHECKED_ATTRIBUTES.get(resource_type)
+    links = tuple(name for kind, name in REFERENCE_ATTRS if kind == resource_type)
+    read = (SECURITY_ATTRIBUTES.get(resource_type) or POLICY_CHECKED_ATTRIBUTES.get(resource_type)
             or RULE_ATTRIBUTES.get(resource_type, ()))
+    return tuple(dict.fromkeys((*read, *links)))
 
 
 def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
@@ -437,11 +439,13 @@ def _link_policy_documents(
 
 
 def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource],
-                        configuration: Optional[PlanReferences]) -> None:
+                        configuration: Optional[PlanReferences]) -> List[Diagnostic]:
     """Fill in encryption settings that a plan leaves out because they are not known yet.
 
-    A key that the same change creates is unknown too; the configuration says which one it is.
+    A key that the same change creates is unknown too; the configuration says which one it is, and
+    the Terraform files whether it is exactly that one (`settled_by_files`).
     """
+    notes: List[Diagnostic] = []
     masks: Dict[str, List[Any]] = {}
     for change in data.get("resource_changes") or []:
         masks.setdefault(str(change.get("address")), []).append((change.get("change") or {}).get("after_unknown"))
@@ -456,33 +460,25 @@ def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource]
                    for mask in masks.get(address, ())]
         if resource.type != ENCRYPTION or not _has_unknown(unknown):
             continue
-        references = _expression_references(_nested(
+        references = _expression_references(nested(
             configuration.expressions(address).get("rule") if configuration else None,
             DEFAULT_ENCRYPTION, "kms_master_key_id"))
         keys = configuration.targets(address, references, ("aws_kms_key",)) if configuration and references else None
         key = keys[0] if keys and len(keys) == 1 and keys[0] in new_keys else _UNKNOWN_LINK
-        if True in _flat(unknown) or True in _flat(_nested(unknown, DEFAULT_ENCRYPTION)):
+        if key != _UNKNOWN_LINK and _has_unknown(nested(unknown, DEFAULT_ENCRYPTION, "kms_master_key_id")):
+            notes.append(Diagnostic("UNKNOWN_PLAN_VALUE", "Plan contains an unknown security-relevant value.",
+                                    resource=address, attribute="kms_master_key_id", source_file=resource.source_file or ""))
+        if True in flat(unknown) or True in flat(nested(unknown, DEFAULT_ENCRYPTION)):
             resource.attributes["rule"] = [{DEFAULT_ENCRYPTION: [
                 {"sse_algorithm": _UNKNOWN_LINK, "kms_master_key_id": key}]}]
             continue
         # A bucket has one rule, so it does not matter which one a mask belongs to.
-        for default in _flat(_nested(resource.attributes.get("rule"), DEFAULT_ENCRYPTION)):
-            if isinstance(default, dict) and _has_unknown(_nested(unknown, DEFAULT_ENCRYPTION, "sse_algorithm")):
+        for default in flat(nested(resource.attributes.get("rule"), DEFAULT_ENCRYPTION)):
+            if isinstance(default, dict) and _has_unknown(nested(unknown, DEFAULT_ENCRYPTION, "sse_algorithm")):
                 default["sse_algorithm"] = _UNKNOWN_LINK
-            if isinstance(default, dict) and _has_unknown(_nested(unknown, DEFAULT_ENCRYPTION, "kms_master_key_id")):
+            if isinstance(default, dict) and _has_unknown(nested(unknown, DEFAULT_ENCRYPTION, "kms_master_key_id")):
                 default["kms_master_key_id"] = key
-
-
-def _nested(value: Any, *names: str) -> List[Any]:
-    """Everything under these names in blocks inside blocks."""
-    found = [value]
-    for name in names:
-        found = [item[name] for item in _flat(found) if isinstance(item, dict) and name in item]
-    return found
-
-
-def _flat(value: Any) -> List[Any]:
-    return [inner for item in value for inner in _flat(item)] if isinstance(value, list) else [value]
+    return notes
 
 
 def _relink(
@@ -604,7 +600,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         (data.get("configuration") or {}).get("root_module") or {}, inventory) if phase == "after" else None
     _relink([*resources, *exposure_resources], configuration, aliases)
     if phase == "after":
-        _unknown_encryption(data, exposure_resources, configuration)
+        diagnostics += _unknown_encryption(data, exposure_resources, configuration)
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,

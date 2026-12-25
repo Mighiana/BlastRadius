@@ -49,6 +49,11 @@ def test_a_reduced_plan_holds_nothing_of_a_secret():
     once = reduce_plan({"format_version": "1.2", "planned_values": side, "prior_state": {"values": side}, "resource_changes": changes})
     kept = once["planned_values"]["root_module"]["resources"][0]["values"]
     assert kept == {"secret_id": values["secret_id"]} and "hunter2" not in str(once) and TRACKED_SETTINGS not in str(once)
+    marked = {"secret_id": True, "secret_string": True}
+    side["root_module"]["resources"][0]["sensitive_values"] = marked
+    changes[0]["change"].update(before_sensitive=marked, after_sensitive=marked)
+    again = reduce_plan({"format_version": "1.2", "planned_values": side, "prior_state": {"values": side}, "resource_changes": changes})
+    assert "arn:aws" not in str(again) and "hunter2" not in str(again)
 
 
 FILE_CASES = {
@@ -225,3 +230,25 @@ def test_a_link_that_the_plan_does_not_show_in_full(tmp_path, written, expected)
     diff = compare(analyze(build_graph(parse_plan(plan, "before"))), analyze(build_graph(after)))
     assert [d.attribute for d in diff.after.diagnostics if d.blocks_analysis] == expected
     assert decide(diff).decision is Decision.REVIEW   # the new permission itself
+
+
+@pytest.mark.parametrize("written, expected", [
+    ("aws_security_group.app.id", []), ('sort([aws_security_group.app.id, "sg-0123456789abcdef0"])[0]', ["security_group_id"])])
+@pytest.mark.parametrize("kind", ["aws_vpc_security_group_ingress_rule", "aws_security_group_rule"])
+def test_a_rule_for_a_group_that_the_plan_does_not_show_in_full(tmp_path, kind, written, expected):
+    group = {"address": "aws_security_group.app", "mode": "managed", "type": "aws_security_group", "name": "app"}
+    rule = {"address": f"{kind}.app", "mode": "managed", "type": kind, "name": "app"}
+    ports = {"from_port": 5432, "to_port": 5432}
+    values = {**ports, "ip_protocol": "tcp", "cidr_ipv4": "10.0.0.0/8"} if "vpc" in kind else {
+        **ports, "type": "ingress", "protocol": "tcp", "cidr_blocks": ["10.0.0.0/8"]}
+    plan = {"format_version": "1.2", "terraform_version": "1.9.0", "complete": True, "planned_values": {"root_module": {"resources": [
+                {**group, "values": {"name": "app"}}, {**rule, "values": values}]}},
+            "configuration": {"root_module": {"resources": [{**group, "expressions": {}}, {**rule, "expressions": {
+                "security_group_id": {"references": ["aws_security_group.app.id", "aws_security_group.app"]}}}]}},
+            "resource_changes": [
+                {**group, "change": {"actions": ["create"], "before": None, "after": {"name": "app"}, "after_unknown": {"id": True, "ingress": True}}},
+                {**rule, "change": {"actions": ["create"], "before": None, "after": values, "after_unknown": {"security_group_id": True}}}]}
+    (tmp_path / "main.tf").write_text(f'resource "{kind}" "app" {{\n  security_group_id = {written}\n}}\n', "utf-8")
+    for data in (plan, reduce_plan(plan)):
+        after = analyze(build_graph(settled_by_files(parse_plan(copy.deepcopy(data), "after"), parse_directory(tmp_path))))
+        assert [d.attribute for d in after.diagnostics if d.blocks_analysis] == expected
