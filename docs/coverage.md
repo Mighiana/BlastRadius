@@ -511,7 +511,7 @@ with a condition. A policy that could not be read always asks for review. A plan
 it is complete (Terraform 1.8 or later). For Terraform files the rules of the next section apply.
 
 `python -m blastradius.plan_export` looks at the full plan and passes on only yes or no, in
-`blastradius_harmless_change`. A reduced plan made by an earlier version asks for review as before.
+`blastradius_harmless_change`, and whether tags change, in `blastradius_tags_change`. A reduced plan made by an earlier version asks for review as before.
 
 A start script counts as a reader of tags when it mentions them, also in base64, and when it
 cannot be read: it comes from a file, is compressed, or the plan holds only its hash. Program

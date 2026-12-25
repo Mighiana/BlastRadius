@@ -181,7 +181,7 @@ def test_the_same_in_a_module(tmp_path):
     assert answer(tmp_path, call % "t3.small", call % "t3.large", ("", "")) is not Decision.SAFE
 
 
-REVIEW_BESIDE_TAGS = {"policy with region", "role policy document", "user data file", "user data template"}
+REVIEW_BESIDE_TAGS = {"policy with region", "user data file", "user data template"}
 TAGGED = 'resource "aws_dynamodb_table" "t" {\n  name     = "t"\n  hash_key = "id"\n  tags     = { project = "%s" }\n}\n'
 ROLE = ('resource "aws_iam_role" "app" {\n  assume_role_policy = jsonencode({ Statement = [{ Effect = "Allow", '
         'Principal = { Service = "ec2.amazonaws.com" }, Action = "sts:AssumeRole" }] })\n}\n')
