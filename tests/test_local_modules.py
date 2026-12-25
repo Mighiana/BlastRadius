@@ -151,7 +151,9 @@ def test_inputs_defaults_and_text_are_put_in_place(tmp_path):
     ('"0.0.0.0/0"', "[var.x]", ["0.0.0.0/0"]),
     ('"0.0.0.0"', '["${var.x}/0"]', ["0.0.0.0/0"]),
     ("0", '["0.0.0.0/${var.x}"]', ["0.0.0.0/0"]),
-    ('"$${var.x}"', '["$${var.x}/${var.x}"]', ["$${var.x}/${\"$${var.x}\"}"]),
+    ('"$${var.x}"', '["$${var.x}/${var.x}"]', ["$${var.x}/$${var.x}"]),
+    ('"a-${aws_vpc.v.id}"', '["${var.x}-b"]', ["a-${aws_vpc.v.id}-b"]),
+    ('"{y}"', '["$${var.x}", "a$${"$"}${var.x}"]', ["$${var.x}", "a$${\"$\"}{y}"]),
 ])
 def test_how_an_input_is_used(tmp_path, given, used, result):
     files = {"main.tf": f'module "a" {{\n  source = "./m"\n  x = {given}\n}}\n',
@@ -437,3 +439,18 @@ def test_many_resources_or_many_unclear_calls_do_not_stop_the_analysis(tmp_path,
     calls = "".join(f'module "a{i}" {{ source = "./m" }}\n' for i in range(41))
     config = parse_directory(write(tmp_path / "unclear", {"main.tf": calls + whole, "m/main.tf": GROUP}))
     assert not config.complete and set(config.inventory) == {f"module.a{i}" for i in range(41)}
+
+
+def test_a_name_made_of_other_names_is_one_text(tmp_path):
+    files = {"main.tf": 'variable "env" { default = "prod" }\nmodule "a" {\n  source = "./m"\n  name = "shop-${var.env}"\n}\n',
+             "m/main.tf": 'variable "name" {}\nresource "aws_s3_bucket" "b" {\n  bucket = "${var.name}-orders"\n}\n'}
+    found, config = attributes(tmp_path, files, "module.a.aws_s3_bucket.b")
+    assert found["bucket"] == "shop-prod-orders"
+    assert {d.code for d in config.diagnostics} == {"VARIABLE_DEFAULT_ASSUMED"}
+
+
+def test_an_escape_is_not_moved_from_quotes_into_a_heredoc(tmp_path):
+    files = {"main.tf": 'module "a" {\n  source = "./m"\n  x = "a\\"b"\n}\n',
+             "m/main.tf": 'variable "x" {}\nresource "aws_iam_role" "r" {\n  description = <<EOT\n${var.x}\nEOT\n  path = "${var.x}/"\n}\n'}
+    found, _ = attributes(tmp_path, files, "module.a.aws_iam_role.r")
+    assert '${"a\\"b"}' in found["description"] and found["path"] == 'a\\"b/'

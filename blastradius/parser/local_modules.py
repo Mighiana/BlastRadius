@@ -41,7 +41,7 @@ _CALL = re.compile(r"\s*\(")
 _HEREDOC = re.compile(r"<<[-~]?(\w+)\r?\n")
 _PLAIN_PATH = re.compile(r'[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\]|\["[^"\\$%]*"\])*')
 _CHANGES_VALUE = re.compile(r"\b(?:object|optional|tuple)\s*\(")   # a type that can add or drop parts
-_UNSAFE_TEXT = re.compile(r'[\\"\r\n]|\$\{|%\{')
+_UNSAFE_TEXT = re.compile(r"\\")   # an escape in quotes, but not in a heredoc
 _OVERRIDE = re.compile(r"(?:^|_)override\.tf$")
 _MISSING = object()
 
@@ -536,12 +536,12 @@ class _Writer:
 
     def _text(self, module: _Module, text: str, depth: int) -> str:
         if text.startswith('"') and text.endswith('"') and len(text) > 1:
-            return f'"{self._template(module, text[1:-1], depth)}"'
+            return f'"{self._template(module, text[1:-1], depth, quoted=not text.startswith('"<<'))}"'
         if text.startswith("${") and text.endswith("}"):
             return "${" + self._code(module, text[2:-1], depth) + "}"
-        return self._template(module, text, depth)
+        return self._template(module, text, depth, quoted=False)
 
-    def _template(self, module: _Module, text: str, depth: int) -> str:
+    def _template(self, module: _Module, text: str, depth: int, quoted: bool = True) -> str:
         """Text in quotes or a heredoc: only what stands in `${}` and `%{}` is an expression."""
         parts, position = [], 0
         while (start := _next(text, position)) >= 0:
@@ -557,8 +557,11 @@ class _Writer:
                 words = str(plain)
             elif isinstance(plain, str) and plain.startswith('"') and not plain.startswith('"<<'):
                 words = plain[1:-1]
-            if words is not None and not _UNSAFE_TEXT.search(words):
-                parts.append(words)
+            if words is not None and not quoted and _UNSAFE_TEXT.search(words):
+                words = None
+            if words is not None and "\n" not in words and "%{" not in words and not (
+                    words.startswith("{") and "".join(parts[-3:]).endswith(("$", "%"))):
+                parts.append(words)   # text in a text is one text, also when it holds `${}` itself
             else:
                 parts.append(text[start:start + 2] + self._code(module, inner, depth + 1) + "}")
         return "".join(parts) + text[position:]
@@ -579,7 +582,7 @@ class _Writer:
             elif heredoc:
                 close = re.compile(rf"^[ \t]*{re.escape(heredoc[1])}\b", re.MULTILINE).search(text, heredoc.end())
                 end = close.end() if close else len(text)
-                parts.append(heredoc[0] + self._template(module, text[heredoc.end():end], depth + 1))
+                parts.append(heredoc[0] + self._template(module, text[heredoc.end():end], depth + 1, quoted=False))
                 position = end
             elif name := _NAME.match(text, position):
                 new, position = self._reference(module, text, name, "".join(parts[-1:]), depth)
