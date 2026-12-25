@@ -9,6 +9,10 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 
+# The issuer of accounts that sign in with GitHub. No OIDC provider may use it.
+GITHUB_ISSUER = "https://github.com"
+
+
 @dataclass(frozen=True)
 class Settings:
     environment: str = "development"
@@ -32,6 +36,8 @@ class Settings:
     github_self_service: bool = False
     github_client_id: str = ""
     github_client_secret: str = field(default="", repr=False)
+    # Lets a person sign in with GitHub beside the OIDC provider. Off unless set.
+    github_sign_in: bool = False
     max_body_bytes: int = 1_048_576
     max_files: int = 60
     max_resources: int = 300
@@ -112,6 +118,16 @@ class Settings:
                 "BR_GITHUB_SELF_SERVICE requires the GitHub App, BR_GITHUB_CLIENT_ID "
                 "and BR_GITHUB_CLIENT_SECRET"
             )
+        if self.github_sign_in and not (
+            self.auth_mode == "oidc" and self.github_client_id and self.github_client_secret
+        ):
+            raise ValueError(
+                "BR_GITHUB_SIGN_IN requires BR_AUTH_MODE=oidc, BR_GITHUB_CLIENT_ID "
+                "and BR_GITHUB_CLIENT_SECRET"
+            )
+        if self.oidc_issuer.strip().rstrip("/").lower() == GITHUB_ISSUER:
+            # Accounts of the GitHub sign-in are stored under this issuer.
+            raise ValueError(f"BR_OIDC_ISSUER must not be {GITHUB_ISSUER}")
         if self.github_app_slug and (
             len(self.github_app_slug) > 100
             or not all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in self.github_app_slug)
@@ -285,6 +301,7 @@ class Settings:
             github_self_service=env.get("BR_GITHUB_SELF_SERVICE") == "true",
             github_client_id=env.get("BR_GITHUB_CLIENT_ID", "").strip(),
             github_client_secret=env.get("BR_GITHUB_CLIENT_SECRET", "").strip(),
+            github_sign_in=env.get("BR_GITHUB_SIGN_IN") == "true",
             max_body_bytes=int(env.get("BR_MAX_BODY_BYTES", "1048576")),
             max_files=int(env.get("BR_MAX_FILES", "60")),
             max_resources=int(env.get("BR_MAX_RESOURCES", "300")),

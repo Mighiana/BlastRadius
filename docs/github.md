@@ -122,6 +122,14 @@ Only those can be chosen. The reasons and rules are in
 | `BR_GITHUB_CLIENT_ID` | Client ID of the GitHub App (not the numeric App ID) |
 | `BR_GITHUB_CLIENT_SECRET` | A client secret of the GitHub App; keep it in the secret store |
 
+### Sign-in with GitHub
+
+Off by default. `BR_GITHUB_SIGN_IN=true` adds the button "Sign in with GitHub" beside the OIDC
+provider. It needs `BR_AUTH_MODE=oidc`, `BR_GITHUB_CLIENT_ID` and `BR_GITHUB_CLIENT_SECRET`, and uses
+the same callback URL, so nothing changes in the GitHub App settings. It does not need
+`BR_GITHUB_SELF_SERVICE`. What is read and stored, and what such an account cannot do, is in
+[auth.md](auth.md#sign-in-with-github).
+
 In the GitHub App settings, add the callback URL `<BR_PUBLIC_URL>/api/github/callback`. Leave
 "Request user authorization (OAuth) during installation" off. The App must be installable on any
 account when customers of other accounts use it, and it needs the organization permission
