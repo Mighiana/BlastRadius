@@ -287,7 +287,8 @@ and that pull request gets no check until one of these happens:
 
 When it starts and then every 5 minutes, the service asks GitHub for the deliveries of the last
 3 hours and has those sent again that failed and were never stored (at most 10 a round and 3 times
-each), so the two steps above are needed only for what this misses. The "Re-run"
+each), so the two steps above are needed only for what this misses. A message about the
+installation is not sent again when GitHub lists a newer one for the same installation. The "Re-run"
 button of a GitHub check sends a `check_run` event, which this service ignores.
 
 Delivery IDs are limited to 100

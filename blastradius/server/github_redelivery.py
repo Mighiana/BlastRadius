@@ -90,6 +90,13 @@ class MissedDeliveries:
                 counts["listed"] += len(recent)
                 if cursor is None or len(recent) < len(page):
                     break
+            # An old message about the installation would undo what a newer one has set.
+            newest: dict[int | None, float] = {}
+            for tries in attempts.values():
+                if tries[0].event in EVENTS:
+                    first = _delivered(tries[-1]) or now
+                    for owner in {tries[0].installation_id, None}:
+                        newest[owner] = max(newest.get(owner, 0.0), first)
             failed = {
                 guid: tries
                 for guid, tries in attempts.items()
@@ -97,6 +104,11 @@ class MissedDeliveries:
                 and _handled(tries[0])
                 # The first attempt must be in view, or older attempts would go uncounted.
                 and not tries[-1].redelivery
+                and (
+                    tries[0].event not in EVENTS
+                    or (_delivered(tries[-1]) or 0)
+                    >= newest[tries[0].installation_id]
+                )
             }
             if failed:
                 with self.db.session() as session:

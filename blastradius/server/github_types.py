@@ -149,6 +149,7 @@ class HookDelivery(ProviderModel):
     status_code: int
     event: str
     action: str | None = None
+    installation_id: int | None = None
 
 
 class Token(ProviderModel):

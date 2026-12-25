@@ -2017,6 +2017,27 @@ def test_a_missed_delivery_is_asked_for_again_and_runs_once(harness, redelivery_
     assert missed.run()["requested"] == 0 and redelivered(provider) == []
 
 
+def test_an_old_installation_message_is_not_asked_for_again(harness, redelivery_round):
+    """Removed while the service slept, then added again: "removed" must not arrive last."""
+    app, _, provider, _, _ = harness
+    life = {"event": "installation_repositories"}
+    removed = provider.attempt("removed-1", minutes=9, action="removed", **life)
+    other = provider.attempt("other-1", minutes=8, action="removed", **life, installation_id=11)
+    pull = provider.attempt("pull-1", minutes=7)
+    provider.delivery_pages = [[
+        provider.attempt("suspend-1", 202, 3, event="installation", action="suspend"),
+        provider.attempt("unknown-1", minutes=6, action="added", **life, installation_id=None),
+        pull, other, removed,
+    ]]
+    provider.requests.clear()
+    assert app.state.github.missed.run()["requested"] == 2
+    assert redelivered(provider) == [str(other["id"]), str(pull["id"])]
+
+    provider.delivery_pages = [[removed]]
+    provider.requests.clear()
+    assert app.state.github.missed.run()["requested"] == 1
+
+
 def test_redelivery_keeps_its_limits(harness, redelivery_round):
     app, _, provider, _, _ = harness
     missed = app.state.github.missed
