@@ -31,6 +31,7 @@ from blastradius.server.github_types import (
     Account,
     Blob,
     GitCommit,
+    HookDelivery,
     Installation,
     InstallationList,
     ListedRepository,
@@ -123,8 +124,14 @@ class GitHubAPI:
         self.client.close()
 
     def request(
-        self, method: str, path: str, token: str, body: dict[str, JsonValue] | None = None
+        self,
+        method: str,
+        path: str,
+        token: str,
+        body: dict[str, JsonValue] | None = None,
+        links: list[str] | None = None,
     ) -> JsonValue:
+        """`links` receives the `Link` header of the answer, for cursor pagination."""
         if not path.startswith("/") or path.startswith("//") or "://" in path:
             raise GitHubError("invalid_api_path")
         for attempt in range(3 if method == "GET" else 1):
@@ -182,6 +189,8 @@ class GitHubAPI:
                             if stopping:
                                 raise GitHubError("service_stopping", retryable=True)
                             raise GitHubError("github_response_limit", uncertain=method != "GET")
+                    if links is not None:
+                        links.append(response.headers.get("link", ""))
                     return TypeAdapter(JsonValue).validate_json(bytes(chunks))
             except httpx.HTTPError:
                 error = GitHubError("github_unavailable", True, method != "GET")
@@ -229,6 +238,27 @@ class GitHubAPI:
             return encoded.decode("ascii")
         except (OSError, ValueError, TypeError):
             raise GitHubError("github_key_unavailable") from None
+
+    def hook_deliveries(
+        self, token: str, cursor: str | None = None
+    ) -> tuple[list[HookDelivery], str | None]:
+        """One page of the App's webhook deliveries, newest first, and the cursor of the next."""
+        links: list[str] = []
+        path = "/app/hook/deliveries?per_page=100" + (f"&cursor={cursor}" if cursor else "")
+        try:
+            page: list[HookDelivery] = TypeAdapter(list[HookDelivery]).validate_python(
+                self.request("GET", path, token, links=links)
+            )
+        except ValidationError:
+            raise GitHubError("github_response_invalid") from None
+        following = re.search(
+            r'<[^<>]*[?&]cursor=([A-Za-z0-9_.~-]{1,200})(?:&[^<>]*)?>\s*;\s*rel="next"',
+            links[0] if links else "",
+        )
+        return page, following.group(1) if following else None
+
+    def redeliver(self, token: str, delivery_id: int) -> None:
+        self.request("POST", f"/app/hook/deliveries/{delivery_id}/attempts", token)
 
     def installation(self, installation_id: int, account_id: int) -> Installation:
         record = self.model(

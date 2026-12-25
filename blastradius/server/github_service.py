@@ -22,6 +22,7 @@ from blastradius.server.events import analysis_event
 from blastradius.server.db import Database
 from blastradius.server.failures import FailureCode
 from blastradius.server.github_api import GitHubAPI, GitHubError
+from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
 from blastradius.server.github_repos import RepositoryLists
 from blastradius.server.github_publish import active, publish
 from blastradius.server.github_types import LifecycleEvent, PullEvent
@@ -118,6 +119,7 @@ class GitHubService:
         self.wake = threading.Event()
         self.ready = threading.Event()
         self.dispatcher: threading.Thread | None = None
+        self.missed = MissedDeliveries(db, lambda: self.api_factory())
 
     def recover(self) -> None:
         with self.db.session(write=True) as session:
@@ -205,8 +207,16 @@ class GitHubService:
                 except Exception as error:
                     _log("github.webhook_failed", stage="dispatch", error=type(error).__name__)
 
+        def redeliver() -> None:
+            # Its own thread: a slow answer from GitHub must not hold up a delivery.
+            while not stop.is_set():
+                if self.db.lease_healthy():
+                    self.missed.run()
+                stop.wait(INTERVAL_SECONDS)
+
         self.dispatcher = threading.Thread(target=loop, name="github-dispatch", daemon=True)
         self.dispatcher.start()
+        threading.Thread(target=redeliver, name="github-redelivery", daemon=True).start()
         self.ready.set()
         self.wake.set()
 
