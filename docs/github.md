@@ -285,7 +285,10 @@ and that pull request gets no check until one of these happens:
    A redelivery is signed like the original and is accepted as a normal
    delivery, because the refused one was never stored.
 
-The service does not ask GitHub for missed deliveries by itself. The "Re-run"
+When it starts and then every 5 minutes, the service asks GitHub for the deliveries of the last
+3 hours and has those sent again that failed and were never stored (at most 10 a round and 3 times
+each), so the two steps above are needed only for what this misses. A message about the
+installation is not sent again when GitHub lists a newer one for the same installation. The "Re-run"
 button of a GitHub check sends a `check_run` event, which this service ignores.
 
 Delivery IDs are limited to 100
@@ -436,7 +439,7 @@ The integration currently supports GitHub.com, one explicit Terraform root,
 one repository per project and installations that the operator registers or, when switched
 on, that customers connect themselves.
 GitHub Enterprise, distributed
-queues, automatic redelivery and production provider acceptance remain future
+queues and production provider acceptance remain future
 work. A new engine release must advance the package/model version before
 re-analyzing identical inputs. Source-provider and publication budgets are
 separate so analysis runtime cannot spend the publisher's deadline.
