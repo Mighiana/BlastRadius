@@ -7,6 +7,7 @@ from blastradius.server.config import Settings
 from blastradius.server.db import Database, LeaseLost
 from blastradius.server.failures import FailureCode
 from blastradius.server.github_api import GitHubAPI, GitHubError
+from blastradius.server.github_comment import evidence
 from blastradius.server.github_types import Check, Checks, Comment, Repository
 from blastradius.server.models import (
     Analysis,
@@ -168,10 +169,11 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
                     details += " SAFE for this change. Some existing, unchanged parts were not analyzed."
                 if not complete and title == Decision.SAFE.value:
                     title = Decision.REVIEW.value
+                if found := evidence(result, title, project.terraform_root or "."):
+                    details = f"{found}\n\n{details}"
         text = (
-            f"{MARKER}\n## {title}\n\n"
-            f"Commit: `{run.head_sha}`\n\n{details}\n\n"
-            f"[View analysis]({url})\n\n{LIMITATIONS}"
+            f"{MARKER}\n## {title}\n\n{details}\n\n"
+            f"[View analysis]({url}) of commit `{run.head_sha}`\n\n_{LIMITATIONS}_"
         )
         return title, conclusion, text, url
 

@@ -92,6 +92,13 @@ def snapshot(result: AnalysisResult) -> dict:
     }
 
 
+def file_diff(name: str, old: str, new: str) -> str:
+    """A unified diff in which every line ends, also when the file has no final line end."""
+    before, after = (text.removesuffix("\n").split("\n") if text else [] for text in (old, new))
+    lines = difflib.unified_diff(before, after, fromfile=f"a/{name}", tofile=f"b/{name}", lineterm="")
+    return "".join(f"{line}\n" for line in lines)
+
+
 def analyze_input(
     payload: AnalysisInput,
     workdir: Path,
@@ -168,20 +175,8 @@ def analyze_input(
             (payload.before_files or {}).get(name, ""),
             (payload.after_files or {}).get(name, ""),
         )
-        if old != new:
-            changes.append(
-                {
-                    "file": name,
-                    "diff": "".join(
-                        difflib.unified_diff(
-                            old.splitlines(keepends=True),
-                            new.splitlines(keepends=True),
-                            fromfile=f"a/{name}",
-                            tofile=f"b/{name}",
-                        )
-                    ),
-                }
-            )
+        if text := file_diff(name, old, new):
+            changes.append({"file": name, "diff": text})
     return {
         "schema_version": 1,
         "analysis_complete": diff.complete,

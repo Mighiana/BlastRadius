@@ -403,7 +403,10 @@ def test_pr_to_real_isolated_analysis_check_comment_and_replay(harness, caplog):
     assert len(provider.checks) == len(provider.comments) == 1
     assert provider.checks[0]["status"] == "completed"
     assert provider.checks[0]["conclusion"] == "failure"
-    assert "New critical paths: 1" in provider.comments[0]["body"]
+    body = provider.comments[0]["body"]
+    assert "New critical paths: 1" in body and "**New path to sensitive data**" in body
+    assert "- Internet → " in body and "→ **data marked sensitive**" in body
+    assert "**Changed:** `" in body and "```diff\n- " in body
     assert (
         f"/dashboard?project={project['id']}&analysis={run.analysis_id}"
         in provider.comments[0]["body"]
