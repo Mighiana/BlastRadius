@@ -552,7 +552,10 @@ file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
 * any other `.tf` file, when the analyzed folder is called as a local module (`source = "../app"`).
 
 `.md` files do not count. A file that a script reads without naming Terraform
-(`config/prod.json`), and commands behind a name (`$(TF) apply $(ARGS)`), are not noticed. With `--before`/`--after` folders and uploads,
+(`config/prod.json`), and commands behind a name (`$(TF) apply $(ARGS)`), are not noticed.
+The same is true for a data file that only a calling module reads
+(`yamldecode(file("env.yaml"))`). The GitHub App reads at most 40 such files. Above that it
+keeps REVIEW. With `--before`/`--after` folders and uploads,
 only the given files are seen.
 
 With `--repo`, nothing is inherited when any file under the Terraform folder other than its
