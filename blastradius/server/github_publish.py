@@ -124,6 +124,13 @@ def owned_comment(comment: Comment, settings: Settings) -> bool:
     )
 
 
+def _review_passes(job: Analysis) -> bool:
+    """Whether the rules that this analysis was made with let a finished REVIEW pass the check."""
+    rules = (job.policy_snapshot or {}).get("rules")
+    gate = rules.get("gate") if isinstance(rules, dict) else None
+    return isinstance(gate, dict) and gate.get("review_passes_check") is True
+
+
 def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str, str, str]:
     with db.session() as session:
         connection = session.get(RepositoryConnection, run.connection_id)
@@ -168,6 +175,11 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
                     details += " SAFE for this change. Some existing, unchanged parts were not analyzed."
                 if not complete and title == Decision.SAFE.value:
                     title = Decision.REVIEW.value
+                if (job.decision == Decision.REVIEW.value and result.get("nothing_to_analyze") is not True
+                        and _review_passes(job)):
+                    # GitHub accepts a neutral check where a check is required.
+                    conclusion = "neutral"
+                    details += " The rules for this project let a REVIEW pass this check. Somebody should still look at it."
                 if found := evidence(result, title, project.terraform_root or "."):
                     details = f"{found}\n\n{details}"
         text = (

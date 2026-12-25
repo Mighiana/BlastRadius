@@ -145,8 +145,11 @@ def analyze_input(
     before, after = diff.before, diff.after
     policy = Policy()
     if policy_snapshot and policy_snapshot["rules"] is not None:
+        rules = dict(policy_snapshot["rules"])
+        if isinstance(rules.get("gate"), dict):   # this rule is for the check on GitHub, not for the decision
+            rules["gate"] = {name: value for name, value in rules["gate"].items() if name != "review_passes_check"}
         policy = load_policy_data(
-            policy_snapshot["rules"],
+            rules,
             source=f"{policy_snapshot['source']} policy v{policy_snapshot['version']}",
         )
     decision = decide(diff, policy)
