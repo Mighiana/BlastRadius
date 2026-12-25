@@ -78,7 +78,7 @@ Most real repositories return **REVIEW REQUIRED** on the first analysis. That is
 | --- | --- | --- |
 | `module` blocks with a remote source, `count` or `for_each` | `UNEXPANDED_MODULE` | Upload a `terraform show -json` plan. Local modules (`./modules/x`) are read when you use the GitHub App or the command line |
 | `count` / `for_each` / `dynamic` | `UNEXPANDED_RESOURCE` | Upload a `terraform show -json` plan instead of HCL |
-| Tags or CIDRs built from `var.` / `local.` / `merge()` | `UNRESOLVED_EXPRESSION` | Upload a `terraform show -json` plan instead of HCL |
+| Tags or CIDRs built from `var.` without a default, or from functions other than `merge()` | `UNRESOLVED_EXPRESSION` | Upload a `terraform show -json` plan instead of HCL |
 | Resource types outside the model (Lambda, RDS, EKS…) | `UNSUPPORTED_RESOURCE` | Nothing yet — the list of types is the most useful thing you can send us |
 | Managed IAM policy ARNs | `EXTERNAL_POLICY` | Nothing yet |
 

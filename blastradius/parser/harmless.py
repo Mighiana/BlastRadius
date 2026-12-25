@@ -96,9 +96,15 @@ _TOPIC = re.compile(r"arn:[\w-]+:sns:|\$\{aws_sns_topic\.[\w-]+\.arn\}\Z")
 DESCRIPTION_TYPES = frozenset({"aws_iam_role", "aws_kms_key", "aws_lambda_function"})
 TAG_ATTRIBUTES = ("tags", "tags_all")
 
+TAGS_CHANGE = "blastradius_tags_change"
 HARMLESS_CHANGE = "blastradius_harmless_change"   # in a reduced plan, which does not hold the settings themselves
 # Set by AWS on every update, and not known before.
 _STAMPS = {"aws_lambda_function": frozenset({"last_modified"})}
+# Policies by AWS that say nothing about tags, read in the AWS managed policy reference in December 2026.
+POLICIES_WITHOUT_TAGS = frozenset(f"arn:aws:iam::aws:policy/{name}" for name in (
+    "AmazonSSMManagedInstanceCore", "CloudWatchAgentServerPolicy", "AmazonEC2ContainerRegistryReadOnly", "AmazonS3ReadOnlyAccess",
+    "AmazonEKSWorkerNodePolicy", "AmazonEKS_CNI_Policy", "service-role/AWSLambdaBasicExecutionRole",
+    "service-role/AWSLambdaVPCAccessExecutionRole", "service-role/AmazonECSTaskExecutionRolePolicy"))
 _PLAIN_KEY = re.compile(r"[A-Za-z0-9 _-]+")
 # A setting or a text that selects by tag. Not `staging` or `etag`.
 _READS_TAGS = re.compile(r"(?<![a-z])tag|Tag|TAG|(?i:(?:resource|request|principal|object)tag)")
@@ -207,6 +213,22 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
             str(entry.get("address")) for entry in entries}:
         return False   # a resource whose plan is not shown
     return not retagged or not _selects_by_tag(data, entries)
+
+
+def changes_tags(data: Mapping[str, Any]) -> bool:
+    """Whether a harmless plan changes tags, or could."""
+    told = data.get(TAGS_CHANGE)
+    if isinstance(told, bool):
+        return told   # a reduced plan does not show every setting
+    for entry in data.get("resource_changes") or []:
+        change = entry.get("change") or {}
+        if change.get("actions") == ["no-op"]:
+            continue
+        before, after = change.get("before") or {}, change.get("after") or {}
+        if not isinstance(before, dict) or not isinstance(after, dict) or before == after or any(
+                before.get(name) != after.get(name) for name in TAG_ATTRIBUTES):
+            return True
+    return False
 
 
 def _harmless_creation(data: Mapping[str, Any], entry: Mapping[str, Any], change: Mapping[str, Any], reduced: bool) -> bool:

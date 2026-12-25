@@ -15,7 +15,7 @@ from blastradius.graph.inherited import UNSEEN_VALUES
 from blastradius.parser.blocks import read_blocks
 from blastradius.parser.harmless import neutral_tags
 from blastradius.parser.terraform_parser import parse_directory
-from blastradius.parser.traced import _split, changed_sources, retagged
+from blastradius.parser.traced import split_arguments, changed_sources, retagged
 from blastradius.security.decision import Decision, decide
 from blastradius.server.analysis import analyze_input
 from blastradius.server.schemas import AnalysisInput
@@ -289,9 +289,9 @@ def test_a_harmless_change_beside_variables_is_safe(tmp_path, name):
 
 
 def test_the_split_respects_strings_and_brackets():
-    assert _split('a, {b = "x,y", c = "${f("q,}", 1)}"}, [1, 2]') == ["a", '{b = "x,y", c = "${f("q,}", 1)}"}', "[1, 2]"]
-    assert _split(r'"a\",b", "$${c", d') == [r'"a\",b"', '"$${c"', "d"]
-    assert [_split(text) for text in ('"a', "(a", "a)", "[a)", '"${a"')] == [None] * 5
+    assert split_arguments('a, {b = "x,y", c = "${f("q,}", 1)}"}, [1, 2]') == ["a", '{b = "x,y", c = "${f("q,}", 1)}"}', "[1, 2]"]
+    assert split_arguments(r'"a\",b", "$${c", d') == [r'"a\",b"', '"$${c"', "d"]
+    assert [split_arguments(text) for text in ('"a', "(a", "a)", "[a)", '"${a"')] == [None] * 5
 
 
 def test_random_tags_against_a_calculation():

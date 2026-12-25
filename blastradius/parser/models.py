@@ -131,6 +131,7 @@ class ParsedConfig:
     tracked: dict[str, str] = field(default_factory=dict)
     # A plan in which nothing but settings without any effect on reachability changes (parser.harmless).
     harmless_change: bool = False
+    tags_change: bool = True   # whether such a plan changes tags, or could
 
     @property
     def managed(self) -> dict[str, str]:

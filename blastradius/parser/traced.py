@@ -125,13 +125,13 @@ def _read(text: str, blocks: Blocks, depth: int) -> list[Layer]:
         inside = _inside(text, call + "(", ")")
         if inside is None:
             continue
-        parts = _split(inside)
+        parts = split_arguments(inside)
         if parts is None or any(part.endswith("...") for part in parts) or call == "tomap" and len(parts) != 1:
             return [text]
         return [layer for part in parts for layer in _read(part, blocks, depth + 1)]
     inside = _inside(text, "{", "}")
     if inside is not None:
-        entries = [_ENTRY.fullmatch(part) for part in _split(inside) or ()]
+        entries = [_ENTRY.fullmatch(part) for part in split_arguments(inside) or ()]
         if all(entries) and (entries or not inside.strip()):
             found = [(_plain(entry[1]), entry[2].strip()) for entry in entries if entry]
             if len(dict(found)) == len(found):
@@ -149,10 +149,10 @@ def _inside(text: str, start: str, end: str) -> Optional[str]:
     if not text.startswith(start) or not text.endswith(end):
         return None
     inside = text[len(start):-len(end)]
-    return inside if _split(inside) is not None else None
+    return inside if split_arguments(inside) is not None else None
 
 
-def _split(text: str) -> Optional[list[str]]:
+def split_arguments(text: str) -> Optional[list[str]]:
     """The parts between commas that are not inside brackets or strings. None when it does not add up."""
     parts, start, open_ = [], 0, []   # type: list[str], int, list[str]
     position = 0

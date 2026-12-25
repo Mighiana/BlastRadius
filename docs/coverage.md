@@ -8,7 +8,7 @@ Terraform `.tf.json` inputs are not evaluated; their presence in a source root
 is diagnosed. HCL quotations, heredocs and literal resource references retain
 the original parser normalization contract. Literal variable defaults are used
 as described under Variable defaults. Literal `jsonencode` policy
-documents are normalized (see below). Other variables, locals, unsupported
+documents are normalized (see below). A local is replaced by its value. Other variables, unsupported
 functions, `dynamic`, `count`, `for_each` and unexpanded module calls are
 diagnosed when relevant rather than silently establishing safety.
 
@@ -195,7 +195,20 @@ public access only: paths to a private database through a server are not modeled
 Standalone rules linked to a root security group also join its graph edges, so
 they can complete an attack path. With plan JSON these checks also cover
 resources inside modules and `count`/`for_each`. Values from variables or module
-inputs are resolved in plan JSON. In source files only literal defaults and the inputs of [local modules](#local-modules-in-source-files) are.
+inputs are resolved in plan JSON. In source files only locals, literal defaults and the inputs of [local modules](#local-modules-in-source-files) are.
+
+### Locals
+
+`local.name`, also with a key or an index (`local.ports.ssh`, `local.ranges[0]`), is replaced by
+what the `locals` block says, through other locals too. Nothing outside the files can change a
+local, so this is not an assumption. What the local contains is then read like any other value:
+a function in it still needs review, and a variable in it counts as described next. A local that is
+defined twice, or in a circle, is not replaced.
+
+`merge()` of maps that are written out, or that come from locals, is read as one map in the
+tags of an S3 bucket. The policy of an IAM role, an IAM policy or a bucket may also be a
+`data.aws_iam_policy_document` in the same folder. It is read like the same policy in JSON. A
+document that uses `source_policy_documents`, `dynamic` or a value that is not known needs review.
 
 ### Variable defaults
 
@@ -292,7 +305,7 @@ Source forms: heredoc JSON, literal JSON, `jsonencode`, and
 `data.aws_iam_policy_document` with `statement`, `principals`, `condition`,
 `effect` and `actions`. `source_policy_documents`,
 `override_policy_documents`, `dynamic` blocks, `minified_json`, variables,
-locals, module outputs and functions give `TRUST_POLICY_UNRESOLVED`. A variable
+module outputs and functions give `TRUST_POLICY_UNRESOLVED`. A variable
 default is used only when the whole attribute is the variable. In a plan, a
 trust policy that is unknown until apply is unresolved. A role with no
 `assume_role_policy` attribute at all gets no note.
@@ -498,7 +511,7 @@ with a condition. A policy that could not be read always asks for review. A plan
 it is complete (Terraform 1.8 or later). For Terraform files the rules of the next section apply.
 
 `python -m blastradius.plan_export` looks at the full plan and passes on only yes or no, in
-`blastradius_harmless_change`. A reduced plan made by an earlier version asks for review as before.
+`blastradius_harmless_change`, and whether tags change, in `blastradius_tags_change`. A reduced plan made by an earlier version asks for review as before.
 
 A start script counts as a reader of tags when it mentions them, also in base64, and when it
 cannot be read: it comes from a file, is compressed, or the plan holds only its hash. Program
@@ -584,9 +597,18 @@ own `.tf` and `.tfvars` files differs between the two commits (a policy document
 archive, a file in a subfolder). With `--before`/`--after` folders and in the hosted service
 other files are not compared, so the rules above are the only protection there.
 
-Only `UNSUPPORTED_RESOURCE` and `UNEXPANDED_MODULE` can be inherited. Every other
-diagnostic, such as an IAM policy or trust policy that could not be read, and a
-truncated path search, keeps REVIEW.
+A part that is not read as a whole can be inherited (`UNSUPPORTED_RESOURCE`,
+`UNEXPANDED_MODULE`), and so can a single value of a resource that could not be read: an address
+range, a name, a policy, a trust policy, a link to another resource, `count` or a `dynamic` block.
+What it allows is not known, but it allows the same before and after.
+
+A change of tags is different, because a policy can give access to everything with a certain tag.
+Beside such a change a policy that could not be read, or that is attached by its ARN, keeps REVIEW.
+Nine common AWS policies that say nothing about tags, such as `AmazonSSMManagedInstanceCore`, are
+the exception. This also holds for plans.
+
+A gap that concerns the
+whole analysis, such as a truncated path search or a `.tf.json` file, keeps REVIEW.
 
 Not covered: a tag read by a policy, controller or automation that is not in the
 analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.

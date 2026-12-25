@@ -139,6 +139,8 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
                 return "Scope the IAM policy to specific bucket ARNs before merging."
     if decision.decision is Decision.BLOCK:
         return "Resolve the blocking paths or repository policy violations before merging."
+    if not diff.newly_exposed and not diff.new_attack_paths:
+        return "Check that this change is intended before merging."
     return "Review the new internet-facing exposure before merging."
 
 

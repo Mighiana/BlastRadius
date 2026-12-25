@@ -487,7 +487,7 @@ ELSEWHERE = 'true ? "other-e" : aws_s3_bucket.d.id'
 OUTSIDE = KMS.replace("aws_s3_bucket.d.id", '"outside-bucket"')
 SETTINGS += [
     ("guard of another bucket", "BLOCK", B + SHUT % ELSEWHERE, B + SHUT % ELSEWHERE + OPEN_WRITE % "aws_s3_bucket.d.id"),
-    ("guard through a local", "REVIEW", B + "locals {\n b = aws_s3_bucket.d.id\n}\n" + SHUT % "local.b",
+    ("guard through a local", "SAFE", B + "locals {\n b = aws_s3_bucket.d.id\n}\n" + SHUT % "local.b",
      B + "locals {\n b = aws_s3_bucket.d.id\n}\n" + SHUT % "local.b" + OPEN_WRITE % "aws_s3_bucket.d.id"),
     ("guard of an outside bucket removed", "REVIEW", B + SHUT % '"outside-bucket"', B),
     ("guard removed with its bucket", "SAFE", B + OTHER_BUCKET + SHUT % "aws_s3_bucket.o.id", B),

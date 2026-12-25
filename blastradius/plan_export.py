@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from blastradius.parser.coverage import INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
-from blastradius.parser.harmless import HARMLESS_CHANGE, harmless_change
+from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_tags, harmless_change
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.plan_parser import (
     ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan, validate_shape,
@@ -71,6 +71,7 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     if root:
         plan["configuration"] = {"root_module": _configured_module(root)}
     plan[HARMLESS_CHANGE] = harmless_change(data)
+    plan[TAGS_CHANGE] = changes_tags(data)
     earlier = data.get(HIDDEN_VALUES)
     hidden.update(a for a in (earlier if isinstance(earlier, list) else []) if isinstance(a, str))
     if hidden:

@@ -67,6 +67,7 @@ class _Module:
     children: dict[str, "_Module"] = field(default_factory=dict)
     variables: dict[str, dict] = field(default_factory=dict)
     outputs: dict[str, Any] = field(default_factory=dict)
+    locals: dict[str, Any] = field(default_factory=dict)   # only where they are to be replaced
 
     @cached_property
     def resources(self) -> frozenset[tuple[str, str]]:
@@ -195,6 +196,29 @@ def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[
                 reasons.update({(name,): error.args[0] for name in root.children})
                 root.children.clear()
     return documents, {}, _diagnostics(root, reasons)
+
+
+def with_locals(documents: list[Document]) -> list[Document]:
+    """The resources and data sources with each `local.name` replaced by its value.
+
+    That is what Terraform does, and nothing outside the files can change a local. The other
+    blocks are left out. When locals depend on one another in a circle, nothing is replaced.
+    """
+    values: dict[str, Any] = {}
+    twice: set[str] = set()
+    for _, document in documents:
+        for block in document.get("locals", []):
+            for name, value in block.items():
+                if not name.startswith("__"):
+                    twice.update({_unquote(name)} & values.keys())
+                    values[_unquote(name)] = value
+    writer = _Writer(_Module(".", (), documents, locals={name: value for name, value in values.items() if name not in twice}))
+    try:
+        return [(file, {section: [writer.value(writer.root, block) for block in blocks]
+                        for section, blocks in document.items() if section in _RESOURCE_SECTIONS and isinstance(blocks, list)})
+                for file, document in documents] if values else documents
+    except _NotExact:
+        return documents
 
 
 def _find(module: _Module, load: Load, reasons: dict[tuple[str, ...], str], calls: list[int]) -> None:
@@ -482,13 +506,17 @@ class _Writer:
     def _source(self, module: _Module, text: str, start: int, depth: int) -> Optional[tuple[Any, int, str]]:
         """The value of the input or output that `text` names at `start`, where the name ends, and what follows it."""
         name = _NAME.match(text, start)
-        if name is None or name[0] not in ("var", "module") or name[0] == "var" and not module.path:
+        if name is None or name[0] not in ("var", "module", "local") or name[0] == "var" and not module.path:
             return None
         first = _ATTRIBUTE.match(text, name.end())
         if first is None:
             return None
         end = first.end()
-        if name[0] == "var":
+        if name[0] == "local":
+            if first[1] not in module.locals:
+                return None
+            value = self._remember(module, "local", first[1], lambda: self.value(module, module.locals[first[1]], depth + 1))
+        elif name[0] == "var":
             value = self._input(module, first[1], depth)
         else:
             child = module.children.get(first[1])
@@ -615,6 +643,8 @@ class _Writer:
             value, end, rest = found
             inside = _step_into(value, rest) if rest else value
             written = _written(inside)
+            if written is None and name[0] == "local":
+                return text[name.start():end], end
             if written is None:
                 kind = "var" if name[0] == "var" else "output"
                 owner = module if kind == "var" else module.children[first[1]]

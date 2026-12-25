@@ -111,10 +111,11 @@ def _statement_grant(statement: dict, buckets: list[TerraformResource]) -> Grant
         actions.append("*")   # everything except a list: the exception is not evaluated
     if any(a in ("*", "*:*") for a in actions) and "*" in resources and "NotAction" not in statement:
         return None   # reported as full administrator access
-    only_buckets = all(any(rules.bucket_resource_matches([r], b) for b in buckets) for r in resources)
+    if all(r != "*" and any(rules.bucket_resource_matches([r], b) for b in buckets) for r in resources):
+        actions = ["s3:*" if a in ("*", "*:*") else a for a in actions]   # nothing else can be done to a bucket
     followed = any(rules.bucket_resource_matches(resources, b) for b in buckets)
     left = [a for a in actions if not _covered(a, HARMLESS_ACTIONS)
-            and not (followed and a.startswith(_S3_READS)) and not (a == "*" and only_buckets and "*" not in resources)]
+            and not (followed and a.startswith(_S3_READS))]
     if not left:
         return None
     conditions = statement.get("Condition")

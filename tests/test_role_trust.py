@@ -279,7 +279,7 @@ LITERAL = json.dumps(json.dumps({"Statement": [{"Effect": "Allow", "Principal": 
     (role_block("data.aws_iam_policy_document.t.minified_json") + document(statement(SERVICE)), [],
      ["TRUST_POLICY_UNRESOLVED"]),
     (role_block("var.trust"), [], ["TRUST_POLICY_UNRESOLVED"]),
-    (role_block("local.trust") + f"locals {{\n  trust = {OPEN}\n}}\n", [], ["TRUST_POLICY_UNRESOLVED"]),
+    (role_block("local.trust") + f"locals {{\n  trust = {OPEN}\n}}\n", ["public_role_trust"], []),
     (role_block("module.trust.json"), [], ["TRUST_POLICY_UNRESOLVED"]),
     (role_block('file("trust.json")'), [], ["TRUST_POLICY_UNRESOLVED"]),
     (role_block('templatefile("trust.json", {})'), [], ["TRUST_POLICY_UNRESOLVED"]),
