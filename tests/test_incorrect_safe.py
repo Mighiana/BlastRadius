@@ -669,8 +669,6 @@ INERT_REASONS = {
     "time_static": "no cloud resource",
     "time_offset": "no cloud resource",
     "time_rotating": "no cloud resource",
-    "tls_cert_request": "no cloud resource",
-    "tls_self_signed_cert": "no cloud resource",
     "aws_acm_certificate": "a certificate; grants nothing",
     "aws_s3_bucket_server_side_encryption_configuration": "grants nothing; a changed key is reported on its own",
     "aws_acm_certificate_validation": "a certificate check; grants nothing",

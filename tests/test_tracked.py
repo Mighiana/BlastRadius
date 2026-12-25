@@ -150,6 +150,14 @@ def test_a_command_that_runs_more_often(tmp_path):
     assert result(tmp_path, BUCKET + text('"staging"'), BUCKET + text('"staging", "production"'))[0] is not Decision.SAFE
 
 
+def test_a_bucket_name_in_a_local(tmp_path):
+    def text(name):
+        return f'locals {{\n  logs = {{\n    bucket = "{name}"\n  }}\n}}\n' + BUCKET + block(
+            "aws_s3_bucket_logging", "bucket = aws_s3_bucket.b.id\ntarget_bucket = local.logs.bucket")
+
+    assert result(tmp_path, text("audit"), text("other")) == (Decision.REVIEW, ["aws_s3_bucket_logging.x"])
+
+
 def test_a_value_from_another_file(tmp_path):
     text = block("aws_kinesis_stream", 'name = "s"\nretention_period = tonumber(file("days.txt"))')
     assert result(tmp_path, text, text) == (Decision.REVIEW, ["aws_kinesis_stream.x"])

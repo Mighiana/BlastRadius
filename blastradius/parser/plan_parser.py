@@ -37,7 +37,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.plan_unchanged import unchanged_parts
-from blastradius.parser.plan_defaults import left_to_aws, settle, starts_empty
+from blastradius.parser.plan_defaults import GROUP_LISTS, left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
     ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
@@ -627,7 +627,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         (data.get("configuration") or {}).get("root_module") or {}, inventory) if phase == "after" else None
     _relink([*resources, *exposure_resources], configuration, aliases)
     linked = {(aliases.get(r.address, r.address), attribute) for r in [*resources, *exposure_resources]
-              for (kind, attribute) in _REFERENCE_ATTRS if kind == r.type and _linked(r.get(attribute))}
+              for (kind, attribute) in _REFERENCE_ATTRS
+              if kind == r.type and attribute not in GROUP_LISTS and _linked(r.get(attribute))}
     diagnostics = [d for d in diagnostics
                    if d.code != "UNKNOWN_PLAN_VALUE" or (d.resource, d.attribute) not in linked]
     if phase == "after":

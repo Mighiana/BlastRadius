@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from blastradius.graph import analyze, build_graph, compare
-from blastradius.parser.plan_defaults import without_unset_inline_policies
+from blastradius.parser.plan_defaults import settled_by_files
 from blastradius.parser.plan_parser import parse_plan
 from blastradius.parser.terraform_parser import parse_directory
 from blastradius.plan_export import reduce_plan
@@ -42,7 +42,7 @@ def decision(plan, folder=None, files=FILES):
     before, after = parse_plan(plan, "before"), parse_plan(plan, "after")
     if folder is not None:
         (folder / "main.tf").write_text(files, "utf-8")
-        after = without_unset_inline_policies(after, parse_directory(folder))
+        after = settled_by_files(after, parse_directory(folder))
     return decide(compare(analyze(build_graph(before), "before"), analyze(build_graph(after), "after"))).decision.value
 
 
@@ -50,6 +50,15 @@ def test_a_normal_new_project(tmp_path):
     assert decision(load(), tmp_path) == "SAFE TO MERGE"
     # Without the files nobody can see whether a role has a `dynamic "inline_policy"` block.
     assert decision(load()) == "REVIEW REQUIRED"
+
+
+@pytest.mark.parametrize("groups, expected", [
+    ("[aws_security_group.app.id]", "SAFE TO MERGE"), ('[aws_security_group.app.id, "sg-0123456789abcdef0"]', "REVIEW REQUIRED"),
+    ("concat([aws_security_group.app.id], var.more)", "REVIEW REQUIRED"), ("[aws_security_group.app.id, var.more]", "REVIEW REQUIRED")])
+def test_a_group_from_outside_beside_a_new_one(tmp_path, groups, expected):
+    """The plan is the same in all cases: it lists only the references of an unknown list."""
+    text = FILES.replace("[aws_security_group.app.id]", groups)
+    assert groups in text and decision(load(), tmp_path, text) == expected
 
 
 @pytest.mark.parametrize("address, attribute", [

@@ -29,7 +29,7 @@ from blastradius.graph.diff_engine import GraphDiff
 from blastradius.parser.inputs import parse_input
 from blastradius.parser.limits import InputLimitError
 from blastradius.parser.coverage import safe_source
-from blastradius.parser.plan_defaults import without_unset_inline_policies
+from blastradius.parser.plan_defaults import settled_by_files
 from blastradius.parser.plan_parser import PlanParseError, load_plan, parse_plan, parse_plan_pair
 from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.report import build_report, build_pr_comment, coverage_lines, fix_summary
@@ -316,7 +316,7 @@ def _read_plan(args, comparison, head_config):
     check_same_code(data, set(head_config.inventory or {}) | gitsource.json_declarations(
         comparison.repo, comparison.head_sha, comparison.terraform_dir))
     (before, was), (after, planned) = sides
-    after = without_unset_inline_policies(after, head_config)
+    after = settled_by_files(after, head_config)
     return [analyze(build_graph(before), was), analyze(build_graph(after), planned)]
 
 

@@ -106,7 +106,8 @@ A bucket's `grant` is included although it is a block: ACLs are off for every ne
 AWS refuses a grant while it creates one. `inline_policy` is not included. A plan does not
 show a `dynamic` block whose number of copies is unknown. The files show it, so the check
 of files and plan together (`--repo` with `--plan`) settles this for roles of the root
-module. A new role inside a module, or a check of the plan alone, still needs review. So
+module. The same holds for the security groups of a server or database: a plan with a new group
+in the list does not mention an ID that is written out beside it, and the files do. A new role or such a list inside a module, or a check of the plan alone, still needs review. So
 does a server without a security group, because it gets the default group of its network.
 
 ## Supported resources
@@ -536,7 +537,7 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 `aws_egress_only_internet_gateway`, `aws_main_route_table_association`, `aws_budgets_budget`,
 `aws_resourcegroups_group`, `random_integer`, `random_uuid`, `random_bytes`, `random_shuffle`,
 `time_static`, `time_offset`, `time_rotating`,
-`tls_cert_request`, `tls_self_signed_cert`, `aws_acm_certificate`,
+`aws_acm_certificate`,
 `aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`, `random_string`,
 `random_id`, `random_password`, `random_pet`, `null_resource`, `time_sleep`, `local_file`,
 `tls_private_key`.

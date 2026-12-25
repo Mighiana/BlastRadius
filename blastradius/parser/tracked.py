@@ -36,6 +36,7 @@ _ACTS_ON_OTHERS = frozenset({
 TRACKED_SETTINGS = "blastradius_settings"   # in a reduced plan: the digest in place of the settings
 _HARMLESS = frozenset({"tags", "tags_all", "timeouts", "description", "read_capacity", "write_capacity", "billing_mode"})
 _WHOLE_ID = re.compile(r"\$\{(\w+\.[\w-]+)\.(?:id|bucket|arn)\}")
+_RESOURCE = re.compile(r"(?!data\.)[a-z][a-z0-9]*_\w+\.")
 _OWN = "own "
 _OPEN = "outside the files "
 
@@ -77,7 +78,7 @@ def _behind(address: str, blocks: Mapping[str, Block]) -> tuple[list[Any], bool]
             seen[name] = block.fingerprint
         text = json.dumps(body, sort_keys=True, default=str)
         # Which bucket or key it is, not what is set there.
-        pending.extend(other for other in block.references if re.search(
+        pending.extend(other for other in block.references if not _RESOURCE.match(other) or re.search(
             rf"(?<![\w.-]){re.escape(other)}(?![\w-])(?!(?:\[[^\]]*\])?\.(?:id|arn|bucket)\b)", text)
             or not re.search(rf"(?<![\w.-]){re.escape(other)}(?![\w-])", text))
     seen.pop(address, None)

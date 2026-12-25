@@ -9,12 +9,13 @@ adds nothing.
 A new resource also has settings that are unknown until apply only because the code does
 not set them (`left_to_aws`). For a plain argument the plan proves that: it lists every
 argument that is set. It does not list `dynamic` blocks, so an unknown `inline_policy`
-stays unknown unless the Terraform files settle it (`without_unset_inline_policies`).
+stays unknown unless the Terraform files settle it (`settled_by_files`).
 """
 
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from typing import Any, Iterable, Mapping, Optional
 
@@ -88,6 +89,11 @@ def settle(
     return settled, owned
 
 
+# Lists in which an ID from outside the project can stand beside groups of the project.
+GROUP_LISTS = frozenset({"vpc_security_group_ids", "security_groups"})
+_GROUP = re.compile(r"\$\{aws_security_group\.[\w-]+(?:\[[^\]]*\])?\.(?:id|name)\}")
+
+
 def left_to_aws(change: Mapping[str, Any], attribute: str, configured: Optional[Mapping[str, Any]]) -> bool:
     """Whether an unknown setting of a new resource is only a harmless default.
 
@@ -120,18 +126,24 @@ def starts_empty(data: Mapping[str, Any]) -> bool:
                     and set((c.get("change") or {}).get("actions") or ["?"]) <= {"create", "read"} for c in changes))
 
 
-def without_unset_inline_policies(plan: ParsedConfig, files: ParsedConfig) -> ParsedConfig:
-    """The plan without notes about inline policies that the Terraform files show are not set.
+def settled_by_files(plan: ParsedConfig, files: ParsedConfig) -> ParsedConfig:
+    """The plan without notes that the Terraform files answer.
 
-    Only for roles of the root module: the files of other modules are not read.
+    They show that an inline policy is not set, and that a list of security groups holds only groups of this
+    project: a plan does not mention an ID that is written out beside them. Only for the root module: the
+    files of other modules are not read.
     """
-    def unset(note: Diagnostic) -> bool:
+    def settled(note: Diagnostic) -> bool:
         block = (files.blocks or {}).get(without_keys(note.resource))
-        return (note.code == "UNKNOWN_PLAN_VALUE" and note.attribute == "inline_policy"
-                and block is not None and not block.duplicate and block.type == "aws_iam_role"
-                and isinstance(block.body, dict) and not {"dynamic", "inline_policy"} & block.body.keys())
+        if note.code != "UNKNOWN_PLAN_VALUE" or block is None or block.duplicate or not isinstance(block.body, dict):
+            return False
+        if note.attribute == "inline_policy":
+            return block.type == "aws_iam_role" and not {"dynamic", "inline_policy"} & block.body.keys()
+        groups = block.body.get(note.attribute)
+        return (note.attribute in GROUP_LISTS and "dynamic" not in block.body and isinstance(groups, list) and bool(groups)
+                and all(isinstance(group, str) and _GROUP.fullmatch(group) for group in groups))
 
-    return replace(plan, diagnostics=[d for d in plan.diagnostics if not unset(d)])
+    return replace(plan, diagnostics=[d for d in plan.diagnostics if not settled(d)])
 
 
 def _values(entry: Mapping[str, Any]) -> Mapping[str, Any]:

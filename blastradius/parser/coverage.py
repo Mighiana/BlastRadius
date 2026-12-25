@@ -103,8 +103,6 @@ INERT_TYPES = frozenset({
     "time_static",
     "time_offset",
     "time_rotating",
-    "tls_cert_request",
-    "tls_self_signed_cert",
     "aws_acm_certificate",
     "aws_acm_certificate_validation",
     "aws_route53_zone",
