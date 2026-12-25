@@ -948,7 +948,7 @@ def test_body_file_resource_limits_and_sanitized_errors(client, app, monkeypatch
     proj = project(client, login(client))
     assert (
         submit(
-            client, proj["id"], before_files={f"f{index}.tf": "" for index in range(31)}
+            client, proj["id"], before_files={f"f{index}.tf": "" for index in range(61)}
         ).status_code
         == 413
     )
