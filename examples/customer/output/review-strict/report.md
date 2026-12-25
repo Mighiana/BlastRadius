@@ -3,10 +3,9 @@
 
 **Decision: ⚠ REVIEW REQUIRED**
 
+Security-critical inputs or paths are incomplete; manual review is required.
+
 **Security score:** 100 → 100
-**New critical attack paths:** 0
-**Newly reachable sensitive resources:** 0
-**Newly internet-reachable resources:** 0
 
 No new modeled critical attack paths detected.
 

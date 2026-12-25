@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.security.remediation import guidance
 from blastradius.brand import NAME
-from blastradius.security.decision import Decision, DeploymentDecision, decide, named_findings
+from blastradius.security.decision import INHERITED_NOTE, STRICT_NOTE, Decision, DeploymentDecision, decide, named_findings
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, read_bounded, InputLimitError
 from blastradius.parser.local_modules import module_files
 from blastradius.parser.variable_files import variable_file_paths
@@ -76,17 +76,61 @@ def _terraform_text(directory: Path) -> str:
     return "\n".join(documents)
 
 
-def coverage_lines(diff: "GraphDiff") -> list[str]:
-    lines = ["", "Analysis coverage: " + (
+MAX_COVERAGE_LINES = 25
+
+
+def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
+    """The state of the analysis, a line for every gap that asks for a review, and lines about the rest.
+
+    A note that is on both sides is one line. The complete list is in the JSON and SARIF reports.
+    """
+    state = "Analysis coverage: " + (
         "complete within documented model" if diff.complete else
         "complete for this change only; the unchanged parts marked 'inherited' were not analyzed"
-        if diff.change_complete else "INCOMPLETE")]
-    for phase, result in (("before", diff.before), ("after", diff.after)):
-        for item in result.diagnostics[:25]:
-            location = ": ".join(part for part in (item.source_file, item.resource, item.attribute) if part)
-            lines.append(f"- {_safe_markdown(phase)} [{item.code}]{' (inherited)' if item.inherited else ''} {_safe_markdown(location)}: {_safe_markdown(item.message)}")
-        if len(result.diagnostics) > 25:
-            lines.append(f"- {len(result.diagnostics) - 25} additional diagnostics; see JSON/SARIF.")
+        if diff.change_complete else "INCOMPLETE")
+    sides = [list(dict.fromkeys(result.diagnostics)) for result in (diff.before, diff.after)]
+    gaps: list[str] = []
+    notes: list[str] = []
+    unchanged: dict[str, None] = {}
+    types: dict[tuple[str, str, bool], list[str]] = {}
+    for item in dict.fromkeys([*sides[0], *sides[1]]):
+        side = "" if item in sides[0] and item in sides[1] else "before " if item in sides[0] else "after "
+        about, _, kind = item.message.rpartition(": ")
+        by_type = item.code == "UNSUPPORTED_RESOURCE" and bool(about)
+        if item.inherited:
+            unchanged[_safe_markdown(kind if by_type else item.resource or item.message)] = None
+            continue
+        if by_type:
+            types.setdefault((side, about, item.blocks_analysis), []).append(_safe_markdown(kind))
+            continue
+        location = ": ".join(part for part in (item.source_file, item.resource, item.attribute) if part)
+        line = f"- {side}[{item.code}] " + (f"{_safe_markdown(location)}: " if location else "") + _safe_markdown(item.message)
+        (gaps if item.blocks_analysis else notes).append(line)
+    for (side, about, blocks), kinds in types.items():
+        (gaps if blocks else notes).append(f"- {side}[UNSUPPORTED_RESOURCE] {_safe_markdown(about)}: {', '.join(kinds)}")
+    if unchanged:
+        notes.insert(0, "- (inherited) Not analyzed, and not touched by this change: " + ", ".join(unchanged))
+    return state, gaps, notes
+
+
+def _limited(lines: list[str]) -> list[str]:
+    more = len(lines) - MAX_COVERAGE_LINES
+    return lines[:MAX_COVERAGE_LINES] + ([f"- {more} additional diagnostics; see JSON/SARIF."] if more > 0 else [])
+
+
+def coverage_lines(diff: "GraphDiff") -> list[str]:
+    state, gaps, notes = _coverage(diff)
+    return ["", state, *_limited(gaps + notes)]
+
+
+def policy_lines(decision: DeploymentDecision) -> list[str]:
+    """What the policy says. The unchanged parts are listed with the coverage; here is only why they need a review."""
+    lines = []
+    for note in decision.policy_notes:
+        if not note.startswith(INHERITED_NOTE):
+            lines.append(note)
+        elif note.endswith(STRICT_NOTE):
+            lines.append("Unchanged parts were not analyzed. " + STRICT_NOTE)
     return lines
 
 
@@ -216,7 +260,7 @@ def build_report(
     lines.append("")
 
     lines.append(f"Decision: {decision.decision.value}")
-    lines.extend(f"Policy: {note}" for note in decision.policy_notes)
+    lines.extend(f"Policy: {note}" for note in policy_lines(decision))
     lines.append(
         f"Security score: {diff.before.score} -> {diff.after.score} "
         f"({diff.score_delta:+d})" + _score_caveat(diff)
@@ -283,10 +327,12 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None, fix=N
     unsupported = _unsupported_coverage(diff)
     lines = [MARKER, f'## {TITLE}', '',
              f'**Decision: {decision.icon} {decision.decision.value}**', '',
+             _safe_markdown(decision.headline), '',
              f'**Security score:** {diff.before.score} → {diff.after.score}' + _score_caveat(diff),
-             f'**New critical attack paths:** {len(diff.new_critical_paths)}',
-             f'**Newly reachable sensitive resources:** {len(diff.newly_reachable_sensitive)}',
-             f'**Newly internet-reachable resources:** {len(diff.newly_exposed)}', '']
+             *(f'**{name}:** {len(found)}' for name, found in (
+                 ('New critical attack paths', diff.new_critical_paths),
+                 ('Newly reachable sensitive resources', diff.newly_reachable_sensitive),
+                 ('Newly internet-reachable resources', diff.newly_exposed)) if found), '']
     findings = named_findings(diff)
     if findings:
         lines.append('**New exposures:**')
@@ -305,17 +351,22 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None, fix=N
     change = responsible_change(before_dir, after_dir)
     if change:
         lines.extend(['', '**Responsible infrastructure change:**', _safe_markdown(change)[:2000]])
-    if decision.policy_notes:
-        lines.extend(['', '**Policy:**'] + ['- ' + _safe_markdown(note) for note in decision.policy_notes[:8]])
+    if policy_lines(decision):
+        lines.extend(['', '**Policy:**'] + ['- ' + _safe_markdown(note) for note in policy_lines(decision)[:8]])
     lines.extend(['', '**Recommendation:**', _recommendation(diff, decision)])
-    if unsupported:
-        lines.extend(['', '**Outside current model coverage:** ' + unsupported])
-    lines.extend(coverage_lines(diff))
+    state, gaps, notes = _coverage(diff)
+    lines.extend(['', state, *_limited(gaps)])
+    if notes or unsupported:
+        lines.extend(['', '<details><summary>What was not analyzed, and what was assumed</summary>', '', *_limited(notes)])
+        if unsupported:
+            lines.extend(['', '**Outside current model coverage:** ' + unsupported])
+        lines.extend(['', '</details>'])
     lines.extend(['', '_Simplified static AWS model, not proof of infrastructure safety. '
                   'Unsupported relationships and unknown values can hide paths. No AWS access or deployment._'])
     report = "\n".join(lines)
     section = "\n\n" + _patch_section(fix) if fix else ""
     if len(report) + len(section) > 60000:
         note = "\n\nReport truncated. See artifacts."
-        report = report[:60000 - len(section) - len(note)] + note
+        report = report[:60000 - len(section) - len(note) - 12]
+        report += ("\n\n</details>" if report.count("<details>") > report.count("</details>") else "") + note
     return report + section

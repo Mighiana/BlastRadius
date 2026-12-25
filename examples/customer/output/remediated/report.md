@@ -3,10 +3,9 @@
 
 **Decision: ✅ SAFE TO MERGE**
 
+1 critical attack path removed and no new exposure introduced.
+
 **Security score:** 20 → 100
-**New critical attack paths:** 0
-**Newly reachable sensitive resources:** 0
-**Newly internet-reachable resources:** 0
 
 No new modeled critical attack paths detected.
 
