@@ -18,7 +18,7 @@ function WorkspaceSettings({ organization }: { organization: Organization }) {
   }}><label>Workspace name<input required maxLength={100} value={name} disabled={!canManage(organization.role)} onChange={e => setName(e.target.value)} /></label>
     {canManage(organization.role) && <button className="button primary" disabled={action.busy}>Save workspace</button>}</form>
     <ErrorNotice error={action.error} />{action.notice && <p role="status">{action.notice}</p>}
-    <p className="muted">Your role: {organization.role}. Owners and admins manage settings; developers run analyses; viewers read and export evidence.</p>
+    <p className="muted">Your role: {organization.role}. Owners and admins manage settings; developers run analyses; viewers read and export results.</p>
   </section>;
 }
 function ProjectSettings({ project, editable, reload, onSaveStart, onSaved }: { project: Project; editable: boolean; reload: () => void; onSaveStart: () => void; onSaved: (projectId: string) => void }) {

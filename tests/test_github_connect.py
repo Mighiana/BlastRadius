@@ -26,7 +26,7 @@ CODE = "one-time-code"
 
 def installation(number, account, login, kind="Organization", **changes):
     return {"id": number, "app_id": 40, "account": {"id": account, "login": login, "type": kind},
-            "permissions": dict(WRITE_PERMISSIONS), "suspended_at": None, **changes}
+            "permissions": {**WRITE_PERMISSIONS, "members": "read"}, "suspended_at": None, **changes}
 
 
 class GitHub:
@@ -153,7 +153,7 @@ def test_an_admin_connects_an_account_without_an_operator(flow, caplog):
     caplog.set_level(logging.DEBUG)
     _, client, github, org = flow
     assert client.get("/api/github/config").json()["self_service"] is True
-    assert options(flow) == {"verified": False, "github_login": None, "accounts": [], "refused": []}
+    assert options(flow) == {"verified": False, "github_login": None, "accounts": [], "refused": [], "unconfirmed": []}
     assert come_back(flow, begin(flow)) == {"organization": org, "github": "choose"}
     found = options(flow)
     assert found["accounts"] == [{"installation_id": 10, "account_login": "acme", "state": "ready"},
@@ -402,3 +402,30 @@ def test_a_saved_start_cookie_does_not_go_around_the_limit(flow):
         results.append(come_back(flow, state)["github"])
     assert results == ["choose"] * 10 + ["limited"] * 2
     assert github.requests.count(("POST", "github.com", "/login/oauth/access_token")) == 10
+
+
+def test_the_log_shows_counts_but_no_names(flow):
+    lines: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda record: lines.append(record.getMessage())  # type: ignore[method-assign]
+    logger = logging.getLogger("blastradius.github")
+    logger.addHandler(handler)
+    try:
+        come_back(flow, begin(flow))
+    finally:
+        logger.removeHandler(handler)
+    answered = [json.loads(line) for line in lines if "github.connect_answered" in line]
+    assert [set(line) for line in answered] == [{"event", "installations", "administered_organizations"}]
+    assert all(type(value) is int for key, value in answered[0].items() if key != "event")
+
+
+def test_an_organization_that_hides_its_members_is_not_called_a_refusal(flow):
+    # The first real organization did this: no error, and the owner was missing from the list.
+    _, _, github, _ = flow
+    github.installations = [installation(10, 30, "acme", permissions=dict(WRITE_PERMISSIONS))]
+    github.memberships = []
+    come_back(flow, begin(flow))
+    found = options(flow)
+    assert found["accounts"] == [] and found["refused"] == [] and found["unconfirmed"] == ["acme"]
+    assert events(flow, "github.connect_refused")[0][1]["reason"] == "members_permission_missing"
+    assert choose(flow, 10).status_code == 409 and registered(flow) == {}

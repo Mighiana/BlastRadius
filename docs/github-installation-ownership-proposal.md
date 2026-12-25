@@ -8,9 +8,9 @@ Status: built on 25 December 2026 with the owner's word, switched off by default
 * **The number from the redirect is not used at all.** The person signs in on GitHub and chooses
   from the accounts GitHub names. The App settings need a callback URL, but not "OAuth during
   installation", so installing and connecting are two separate steps.
-* **No new permission.** Reading one organization membership needs the "Members" permission. The
-  list of the signed-in person's own memberships (`GET /user/memberships/orgs`) needs none and
-  also gives the role.
+* **One new permission: "Members: read-only".** GitHub documents that the list of the signed-in
+  person's own memberships (`GET /user/memberships/orgs`) needs none. The first real test showed
+  that GitHub leaves an organization out, without an error, until the App may read its members.
 * **No new table.** The one-time `state`, a PKCE verifier and the proved accounts are kept for 10
   minutes in the signed, HTTP-only cookie of that browser. They count only for the same user,
   browser session and workspace.

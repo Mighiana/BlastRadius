@@ -170,6 +170,7 @@ def github_router(db: Database, settings: Settings, service: GitHubService) -> A
                 "pull_requests": "write",
                 "checks": "write",
                 "metadata": "read",
+                "members": "read",
             },
         }
 

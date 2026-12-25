@@ -173,7 +173,7 @@ export const githubConfigSchema = z.object({
 });
 export const githubStartSchema = z.object({ authorize_url: z.string() });
 export const githubChoicesSchema = z.object({
-  verified: z.boolean(), github_login: z.string().nullable(), refused: z.array(z.string()),
+  verified: z.boolean(), github_login: z.string().nullable(), refused: z.array(z.string()), unconfirmed: z.array(z.string()).default([]),
   accounts: z.array(z.object({
     installation_id: z.number().int(), account_login: z.string(),
     state: z.enum(['ready', 'connected', 'other_workspace', 'suspended', 'permissions_missing']),
