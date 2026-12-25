@@ -12,6 +12,7 @@ import re
 from typing import Any, Container, Iterable, Mapping
 
 from blastradius.parser.blocks import Block, value_digest
+from blastradius.parser.plan_addresses import PlanReferences
 
 LIFECYCLE = "aws_s3_bucket_lifecycle_configuration"
 TRACKED_TYPES = frozenset({
@@ -28,6 +29,7 @@ _SECRET = "aws_secretsmanager_secret"
 SECRET_TYPES = frozenset({"aws_secretsmanager_secret_version"})
 # A new one of these changes how the other keeps what it holds: the setting that names it, and its type.
 _PART_OF = {LIFECYCLE: ("bucket", "aws_s3_bucket"), "aws_s3_bucket_versioning": ("bucket", "aws_s3_bucket"),
+            "aws_s3_bucket_logging": ("bucket", "aws_s3_bucket"),
             "aws_secretsmanager_secret_version": ("secret_id", _SECRET)}
 # A new one acts on something that can exist already, such as servers or a network.
 _ACTS_ON_OTHERS = frozenset({
@@ -36,7 +38,7 @@ _ACTS_ON_OTHERS = frozenset({
 TRACKED_SETTINGS = "blastradius_settings"   # in a reduced plan: the digest in place of the settings
 _HARMLESS = frozenset({"tags", "tags_all", "timeouts", "description", "read_capacity", "write_capacity", "billing_mode"})
 _WHOLE_ID = re.compile(r"\$\{(\w+\.[\w-]+)\.(?:id|bucket|arn)\}")
-_RESOURCE = re.compile(r"(?!data\.)[a-z][a-z0-9]*_\w+\.")
+_RESOURCE = re.compile(r"aws_\w+\.")   # the ID of random_uuid is a value, not a name
 _OWN = "own "
 _OPEN = "outside the files "
 
@@ -85,7 +87,8 @@ def _behind(address: str, blocks: Mapping[str, Block]) -> tuple[list[Any], bool]
     return sorted(seen.items()), outside
 
 
-def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping[str, Any]], phase: str) -> dict[str, str]:
+def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping[str, Any]], phase: str,
+                 configuration: PlanReferences) -> dict[str, str]:
     """Digest of each tracked resource on one side of a plan; one that cannot be compared differs from the other side."""
     actions = {str(change.get("address")): (change.get("change") or {}).get("actions") or [] for change in changes}
     managed = [entry for entry in entries if entry.get("mode", "managed") == "managed"]
@@ -99,8 +102,12 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
         done = actions.get(address, [])
         setting, parent = _PART_OF.get(kind, ("", ""))
         values = values if isinstance(values, dict) else {}
-        # The name of a bucket or secret is unknown in a plan only when the plan makes it.
-        own = bool(parent) and (values.get(setting) is None or (parent, values[setting]) in names)
+        if values.get(setting) is None:   # not known yet: the configuration says which bucket or secret it is
+            named = configuration.expressions(address).get(setting) if parent else None
+            references = named.get("references") if isinstance(named, dict) else None
+            own = bool(references) and configuration.targets(address, references or [], (parent,)) is not None
+        else:
+            own = (parent, values[setting]) in names
         if kind in SECRET_TYPES:   # not even a digest of a secret leaves a plan
             digest = "untouched" if done == ["no-op"] else f"not comparable ({phase})"
         elif {"create", "delete"} <= set(done) or not values:
@@ -108,7 +115,7 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
         else:
             reduced = values.get(TRACKED_SETTINGS)
             digest = reduced if isinstance(reduced, str) else settings_digest(values)
-        found[address] = (_OWN if own and (values or done == ["create"]) else "") + digest
+        found[address] = (_OWN if own else "") + digest
     return found
 
 

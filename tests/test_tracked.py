@@ -81,7 +81,7 @@ def test_untouched_or_with_another_change_is_quiet(tmp_path, name):
 @pytest.mark.parametrize("name", CASES)
 def test_new_and_removed(tmp_path, name):
     kind, old, _ = CASES[name]
-    part = kind.endswith(("lifecycle_configuration", "versioning"))
+    part = kind.endswith(("lifecycle_configuration", "versioning", "logging"))
     base, text = BUCKET + days(365), BUCKET + days(365) + block(kind, old)
     assert result(tmp_path, base, text) == ((Decision.REVIEW, [kind + ".x"]) if part else (Decision.SAFE, []))
     (tmp_path / "again").mkdir()
@@ -156,6 +156,14 @@ def test_a_bucket_name_in_a_local(tmp_path):
             "aws_s3_bucket_logging", "bucket = aws_s3_bucket.b.id\ntarget_bucket = local.logs.bucket")
 
     assert result(tmp_path, text("audit"), text("other")) == (Decision.REVIEW, ["aws_s3_bucket_logging.x"])
+
+
+def test_an_id_that_is_the_value(tmp_path):
+    def text(keeper):
+        return (f'resource "random_uuid" "t" {{\n  keepers = {{\n    a = "{keeper}"\n  }}\n}}\n' + SECRET + block(
+            VERSION, "secret_id = aws_secretsmanager_secret.s.id\nsecret_string = random_uuid.t.id"))
+
+    assert result(tmp_path, text(1), text(2)) == (Decision.REVIEW, [VERSION + ".x"])
 
 
 def test_a_value_from_another_file(tmp_path):
@@ -260,9 +268,14 @@ def test_in_a_plan(kind):
     assert plan_decision(kind, old, new, sensitive=dict.fromkeys(old, True)) is Decision.REVIEW
 
 
-@pytest.mark.parametrize("name, unknown, expected", [
-    ("blast-new", False, Decision.SAFE), (None, True, Decision.SAFE), ("somewhere-else", False, Decision.REVIEW)])
-def test_a_new_expiry_rule_in_a_plan(name, unknown, expected):
+OWN = ["aws_s3_bucket.b.id", "aws_s3_bucket.b"]
+
+
+@pytest.mark.parametrize("name, references, expected", [
+    ("blast-new", OWN, Decision.SAFE), (None, OWN, Decision.SAFE), ("somewhere-else", [], Decision.REVIEW),
+    (None, ["data.aws_s3_bucket.d.id", "data.aws_s3_bucket.d"], Decision.REVIEW), (None, [], Decision.REVIEW),
+    (None, [*OWN, "data.aws_s3_bucket.d.id", "data.aws_s3_bucket.d"], Decision.REVIEW)])
+def test_a_new_expiry_rule_in_a_plan(name, references, expected):
     kind = "aws_s3_bucket_lifecycle_configuration"
     queue = {"address": "aws_sqs_queue.q", "mode": "managed", "type": "aws_sqs_queue", "name": "q", "values": {"name": "q"}}
     bucket = {"address": "aws_s3_bucket.b", "mode": "managed", "type": "aws_s3_bucket", "name": "b", "values": {"bucket": "blast-new"}}
@@ -270,10 +283,37 @@ def test_a_new_expiry_rule_in_a_plan(name, unknown, expected):
             "values": {"rule": [{"expiration": [{"days": 1}]}], **({"bucket": name} if name else {})}}
     plan = {"format_version": "1.2", "complete": True, "planned_values": {"root_module": {"resources": [queue, bucket, rule]}},
             "prior_state": {"values": {"root_module": {"resources": [queue]}}},
+            "configuration": {"root_module": {"resources": [
+                {k: v for k, v in bucket.items() if k != "values"},
+                {**{k: v for k, v in rule.items() if k != "values"}, "expressions": {"bucket": {"references": references}}}]}},
             "resource_changes": [{**{k: v for k, v in r.items() if k != "values"}, "change": {
                 "actions": ["create"], "before": None, "after": r["values"], "after_unknown": {}}} for r in (bucket, rule)]}
     for data in (plan, reduce_plan(plan)):
         after = analyze(build_graph(parse_plan(copy.deepcopy(data), "after")), "after")
         diff = compare(analyze(build_graph(parse_plan(copy.deepcopy(data), "before")), "before"), after)
+        found = [d for d in diff.after.diagnostics if d.code == CHANGED_SETTING]
+        assert bool(found) is (expected is Decision.REVIEW)
+
+
+@pytest.mark.parametrize("references, expected", [
+    (["aws_secretsmanager_secret.s.id", "aws_secretsmanager_secret.s"], Decision.SAFE), (["var.secret"], Decision.REVIEW)])
+def test_a_new_secret_in_a_plan(references, expected):
+    queue = {"address": "aws_sqs_queue.q", "mode": "managed", "type": "aws_sqs_queue", "name": "q", "values": {"name": "q"}}
+    secret = {"address": "aws_secretsmanager_secret.s", "mode": "managed", "type": "aws_secretsmanager_secret", "name": "s",
+              "values": {"name": "s"}}
+    version = {"address": f"{VERSION}.x", "mode": "managed", "type": VERSION, "name": "x", "values": {"secret_string": "a"},
+               "sensitive_values": {"secret_string": True}}
+
+    def bare(row):
+        return {k: v for k, v in row.items() if k not in ("values", "sensitive_values")}
+
+    plan = {"format_version": "1.2", "complete": True, "planned_values": {"root_module": {"resources": [queue, secret, version]}},
+            "prior_state": {"values": {"root_module": {"resources": [queue]}}},
+            "configuration": {"root_module": {"resources": [
+                bare(secret), {**bare(version), "expressions": {"secret_id": {"references": references}}}]}},
+            "resource_changes": [{**bare(r), "change": {"actions": ["create"], "before": None, "after": r["values"],
+                                                        "after_unknown": {}}} for r in (secret, version)]}
+    for data in (plan, reduce_plan(plan)):
+        diff = compare(*(analyze(build_graph(parse_plan(copy.deepcopy(data), s)), s) for s in ("before", "after")))
         found = [d for d in diff.after.diagnostics if d.code == CHANGED_SETTING]
         assert bool(found) is (expected is Decision.REVIEW)

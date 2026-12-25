@@ -568,8 +568,8 @@ A reduced plan holds a digest of these settings, and for a secret version only w
 changes it. `aws_secretsmanager_secret_version` is on this list; a new version of a secret that
 exists asks for review.
 
-A change of only tags, description, billing mode or capacity stays quiet. A new lifecycle rule
-or versioning setting asks for review unless its bucket is new as well. A new scaling policy or schedule, a new main route
+A change of only tags, description, billing mode or capacity stays quiet. A new lifecycle rule,
+versioning or logging setting asks for review unless its bucket is new as well. A new scaling policy or schedule, a new main route
 table and a new tiering rule always ask for review, because they act on something that can exist.
 
 ### Explicit exclusions

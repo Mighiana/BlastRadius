@@ -637,7 +637,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
-                          tracked=plan_digests(entries, data.get("resource_changes") or [], phase),
+                          tracked=plan_digests(entries, data.get("resource_changes") or [], phase, PlanReferences(
+                              (data.get("configuration") or {}).get("root_module") or {}, inventory)),
                           commands=_commands(data) if phase == "after" else {}, unchanged_parts=_left_alone(data))
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
