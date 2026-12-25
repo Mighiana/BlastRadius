@@ -98,6 +98,7 @@ class GateRules(StrictModel):
     block_new_sensitive_exposure: bool = True
     block_public_admin_ports: bool = True
     strict_coverage: bool = False
+    # Read by `github_publish.py` alone: it changes the check on GitHub, never a decision.
     review_passes_check: bool = False
 
 
@@ -148,6 +149,13 @@ class PolicyInput(StrictModel):
     thresholds: ThresholdRules = Field(default_factory=ThresholdRules)
     trust: TrustRules = Field(default_factory=TrustRules)
     network: NetworkRules = Field(default_factory=NetworkRules)
+
+    def stored(self) -> dict:
+        """The rules as they are saved. One that is off is left out, so that an older version can still read them."""
+        rules = self.model_dump()
+        if not rules["gate"]["review_passes_check"]:
+            del rules["gate"]["review_passes_check"]
+        return rules
 
 
 class EnterpriseLimits(StrictModel):

@@ -467,6 +467,7 @@ def test_github_policy_entitlements_reach_real_worker_and_filtered_history(harne
     (False, "review", "REVIEW REQUIRED", "failure"),
     (None, "review", "REVIEW REQUIRED", "failure"),
     (True, "vulnerable", "BLOCK CHANGE", "failure"),
+    (True, "nothing", "REVIEW REQUIRED", "failure"),
     (True, "safe", "SAFE TO MERGE", "success"),
 ])
 def test_only_a_finished_review_can_pass_the_check(harness, lets_pass, head, decision, conclusion):
@@ -476,8 +477,13 @@ def test_only_a_finished_review_can_pass_the_check(harness, lets_pass, head, dec
     policy = {"gate": {} if lets_pass is None else {"review_passes_check": lets_pass}}
     assert client.put(f"/api/organizations/{org_id}/policy", json=policy).status_code == 200
     safe = (ROOT / "examples/safe/main.tf").read_bytes()
-    provider.files[HEAD] = {"safe": safe + b"\n", "vulnerable": provider.files[HEAD],
+    provider.files[HEAD] = {"safe": safe + b"\n", "vulnerable": provider.files[HEAD], "nothing": b"# empty\n",
                             "review": safe + b'\nmodule "network" {\n  source = "./network"\n}\n'}[head]
+    if head == "nothing":
+        provider.files[BASE] = b"# still empty\n"
+    # A rule that is off is not stored: the version before it does not know it.
+    saved = client.get(f"/api/organizations/{org_id}/policy").json()["policy"]["gate"]
+    assert ("review_passes_check" in saved) is (lets_pass is True)
     assert send(harness).status_code == 202
     drain(app)
     assert provider.checks[-1]["conclusion"] == conclusion

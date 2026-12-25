@@ -107,7 +107,6 @@ gate:
   block_new_sensitive_exposure: true
   block_public_admin_ports: true
   strict_coverage: false   # true: REVIEW whenever anything is outside coverage, even unchanged parts
-  review_passes_check: false   # only for the GitHub App; the command line has --fail-on-review
 allowed:
   public_https: true
 thresholds:

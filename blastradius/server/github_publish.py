@@ -176,10 +176,11 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
                     details += " SAFE for this change. Some existing, unchanged parts were not analyzed."
                 if not complete and title == Decision.SAFE.value:
                     title = Decision.REVIEW.value
-                if job.decision == Decision.REVIEW.value and _review_passes(job):
+                if (job.decision == Decision.REVIEW.value and result.get("nothing_to_analyze") is not True
+                        and _review_passes(job)):
                     # GitHub accepts a neutral check where a check is required.
                     conclusion = "neutral"
-                    details += " Your workspace rules let a REVIEW pass this check. Somebody should still look at it."
+                    details += " The rules for this project let a REVIEW pass this check. Somebody should still look at it."
                 if found := evidence(result, title, project.terraform_root or "."):
                     details = f"{found}\n\n{details}"
         text = (
