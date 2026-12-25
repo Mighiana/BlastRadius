@@ -120,12 +120,11 @@ INERT_TYPES = frozenset({
     "tls_private_key",
 })
 """Inert types have no edge in the reachability model, so ignoring them cannot change a result."""
-# Policies of AWS that a function or container needs to start: they write logs and traces, manage
-# their own network interfaces or pull images. Contents read in the AWS Managed Policy Reference
+# Policies of AWS that a function or container needs to start: they write logs and traces
+# or pull images. Contents read in the AWS Managed Policy Reference
 # on 2026-12-24. The value is the services on which they do more than write logs or traces.
 STARTUP_POLICIES = {
     "service-role/AWSLambdaBasicExecutionRole": frozenset(),
-    "service-role/AWSLambdaVPCAccessExecutionRole": frozenset({"ec2"}),
     "AWSXRayDaemonWriteAccess": frozenset(),
     "service-role/AmazonECSTaskExecutionRolePolicy": frozenset({"ecr"}),
 }

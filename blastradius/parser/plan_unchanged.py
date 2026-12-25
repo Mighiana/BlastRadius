@@ -48,6 +48,7 @@ _ALL = frozenset({"*"})
 # Policies of AWS that reach only these services. Any other one can reach everything.
 _AWS_POLICIES = {
     **STARTUP_POLICIES,
+    "service-role/AWSLambdaVPCAccessExecutionRole": frozenset({"ec2"}),
     "AmazonEC2ContainerRegistryReadOnly": frozenset({"ecr"}),
 }
 _SERVICES = (("aws_s3_", "s3"), ("aws_iam_", "iam"), ("aws_sqs_", "sqs"), ("aws_sns_", "sns"), ("aws_kms_", "kms"),

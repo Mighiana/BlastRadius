@@ -248,7 +248,9 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     exposure_resources.append(policy_document)
                     assumed.update({(policy_document.address, name): names for name, names in used.items()})
     blocks = read_blocks((path.name, document) for path, document in documents)
-    if variable_files is not None and (assumed or any(b.kind == "provider" and b.references for b in blocks.values())):
+    compared = any(_unquote(kind) in TRACKED_TYPES for _, document in documents
+                   for block in document.get("resource", []) for kind in block)
+    if variable_files is not None and (assumed or compared or any(b.kind == "provider" and b.references for b in blocks.values())):
         overrides = variable_file_values(variable_files, defaults)
         for block in blocks.values():
             if block.kind == "variable":

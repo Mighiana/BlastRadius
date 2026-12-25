@@ -18,8 +18,15 @@ TRACKED_TYPES = frozenset({
     "aws_dynamodb_table", "aws_kinesis_stream", "aws_ecs_cluster",
     "aws_rds_cluster_parameter_group", "aws_elasticache_parameter_group",
     "aws_cloudwatch_composite_alarm", "aws_cloudwatch_event_rule", "aws_cloudwatch_log_metric_filter",
-    "aws_main_route_table_association", "aws_egress_only_internet_gateway",
+    "aws_main_route_table_association", "aws_egress_only_internet_gateway", "aws_s3_bucket_metric",
+    "aws_cloudwatch_dashboard", "aws_cloudwatch_log_stream", "aws_elasticache_subnet_group", "aws_redshift_subnet_group",
+    "aws_autoscaling_policy", "aws_autoscaling_schedule", "aws_appautoscaling_policy", "aws_appautoscaling_scheduled_action",
+    "aws_budgets_budget", "aws_resourcegroups_group",
 })
+# A new one acts on something that can exist already, such as servers or a network.
+_ACTS_ON_OTHERS = frozenset({
+    "aws_autoscaling_policy", "aws_autoscaling_schedule", "aws_appautoscaling_policy", "aws_appautoscaling_scheduled_action",
+    "aws_main_route_table_association", "aws_s3_bucket_intelligent_tiering_configuration"})
 TRACKED_SETTINGS = "blastradius_settings"   # in a reduced plan: the digest in place of the settings
 _HARMLESS = frozenset({"tags", "tags_all", "timeouts", "description", "read_capacity", "write_capacity", "billing_mode"})
 _OWN_BUCKET = re.compile(r"\$\{(aws_s3_bucket\.[\w-]+)\.(?:id|bucket)\}")
@@ -68,4 +75,5 @@ def changed_settings(before: Mapping[str, str], after: Mapping[str, str], types:
     # A new rule can delete what is in a bucket that exists.
     found |= {address for address, digest in after.items() if address not in now and types.get(address) == LIFECYCLE
               and (keeps_a_bucket or not digest.startswith(_OWN))}
+    found |= {address for address in after if address not in now and types.get(address) in _ACTS_ON_OTHERS}
     return sorted(found)

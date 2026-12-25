@@ -7,6 +7,7 @@ import pytest
 
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.diff_engine import CHANGED_SETTING
+from blastradius.parser.coverage import INERT_TYPES
 from blastradius.parser.plan_parser import parse_plan
 from blastradius.parser.tracked import TRACKED_SETTINGS, TRACKED_TYPES
 from blastradius.parser.terraform_parser import parse_directory
@@ -87,6 +88,39 @@ def test_new_and_removed(tmp_path, name):
     decision, found = result(tmp_path / "again", text, base)
     assert bool(found) is (kind not in ("aws_dynamodb_table", "aws_kinesis_stream"))
     assert decision is not Decision.SAFE   # a removed table or stream has its own finding
+
+
+@pytest.mark.parametrize("name", ["terraform.tfvars", "prod.auto.tfvars", "terraform.tfvars.json"])
+def test_a_value_from_a_variable_file(tmp_path, name):
+    text = 'variable "hours" {\n  type = number\n  default = 168\n}\n' + block(
+        "aws_kinesis_stream", 'name = "s"\nretention_period = var.hours')
+    sides = []
+    for side, hours in (("before", 168), ("after", 24)):
+        folder = tmp_path / side
+        folder.mkdir()
+        (folder / "main.tf").write_text(text, "utf-8")
+        (folder / name).write_text(f'{{"hours": {hours}}}' if name.endswith("json") else f"hours = {hours}\n", "utf-8")
+        sides.append(analyze(build_graph(parse_directory(folder)), side))
+    assert decide(compare(*sides)).decision is Decision.REVIEW
+
+
+def test_a_new_schedule_for_servers_that_exist(tmp_path):
+    base = 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n'
+    schedule = block("aws_autoscaling_schedule", 'scheduled_action_name = "a"\nautoscaling_group_name = "web"\nmin_size = 0\nmax_size = 0')
+    assert result(tmp_path, base, base + schedule) == (Decision.REVIEW, ["aws_autoscaling_schedule.x"])
+
+
+def test_every_type_is_tracked_unless_there_is_a_reason():
+    before = {"aws_vpc", "aws_subnet", "aws_route_table", "aws_route_table_association", "aws_route", "aws_internet_gateway",
+              "aws_nat_gateway", "aws_eip", "aws_vpc_dhcp_options", "aws_vpc_dhcp_options_association", "aws_flow_log",
+              "aws_cloudwatch_log_group", "aws_cloudwatch_metric_alarm", "aws_kms_alias", "aws_key_pair", "aws_ebs_volume",
+              "aws_ebs_snapshot", "aws_volume_attachment", "aws_placement_group", "aws_db_subnet_group",
+              "aws_db_parameter_group", "aws_db_option_group", "aws_ecr_repository", "aws_ssm_parameter",
+              "aws_s3_bucket_server_side_encryption_configuration", "aws_acm_certificate", "aws_acm_certificate_validation",
+              "aws_route53_zone", "aws_route53_record"}   # inert since the first releases
+    secret = {"aws_secretsmanager_secret_version"}   # not even a digest of a secret may leave the plan
+    assert {kind for kind in INERT_TYPES if kind.startswith("aws_")} - TRACKED_TYPES == before | secret
+    assert TRACKED_TYPES <= INERT_TYPES
 
 
 def test_only_tags_or_capacity(tmp_path):

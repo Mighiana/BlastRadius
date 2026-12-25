@@ -555,10 +555,15 @@ replacing one, asks for review (`UNREAD_SETTING_CHANGED`):
 `aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_intelligent_tiering_configuration`,
 `aws_rds_cluster_parameter_group`, `aws_elasticache_parameter_group`, `aws_ecs_cluster`,
 `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_log_metric_filter`,
-`aws_main_route_table_association`, `aws_egress_only_internet_gateway`.
+`aws_main_route_table_association`, `aws_egress_only_internet_gateway`, `aws_s3_bucket_metric`,
+`aws_cloudwatch_dashboard`, `aws_cloudwatch_log_stream`, `aws_elasticache_subnet_group`,
+`aws_redshift_subnet_group`, `aws_autoscaling_policy`, `aws_autoscaling_schedule`,
+`aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`, `aws_budgets_budget`,
+`aws_resourcegroups_group`.
 
 A change of only tags, description, billing mode or capacity stays quiet. A new lifecycle rule
-asks for review unless its bucket is new as well, because it can delete what a bucket holds.
+asks for review unless its bucket is new as well, because it can delete what a bucket holds. A new scaling policy or schedule, a new main route
+table and a new tiering rule always ask for review, because they act on something that can exist.
 
 ### Explicit exclusions
 
