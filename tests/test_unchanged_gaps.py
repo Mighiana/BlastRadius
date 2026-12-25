@@ -100,15 +100,44 @@ def test_another_change_beside_an_old_gap_gets_its_usual_answer(tmp_path, habit,
 @pytest.mark.parametrize(("habit", "old", "new"), [
     ("local cidr", "203.0.113.0/24", "0.0.0.0/0"),
     ("local list cidr", "203.0.113.0/24", "0.0.0.0/0"),
-    ("local map port", "ssh = 22", "ssh = 3389"),
-    ("bucket name local", 'env = "prod"', 'env = "test"'),
-    ("bucket tags local", 'tags = { Team = "a"', 'tags = { Sensitive = "true"'),
+    ("local map port", "ssh = 22", "ssh = local.unknown"),
     ("bucket tags merge", 'tags = { Team = "a"', 'tags = { Sensitive = "true"'),
     ("server count cond", 'variable "env" { default = "prod"', 'variable "env" { default = "test"'),
 ])
 def test_a_changed_value_behind_a_gap_needs_review(tmp_path, habit, old, new):
     assert old in SHARED
     assert answer(tmp_path, HABITS[habit], HABITS[habit], (SHARED, SHARED.replace(old, new))) is not Decision.SAFE
+
+
+@pytest.mark.parametrize("used", [
+    "[local.x]", '["${local.x}"]', "[local.map.a]", 'local.map["list"]', "[local.map.list[0]]", "[local.again]", '["${local.start}/${local.size}"]'])
+@pytest.mark.parametrize("value", ["0.0.0.0/0", "10.0.0.0/8"])
+def test_a_local_counts_like_its_value(tmp_path, used, value):
+    shared = (f'locals {{\n  x = "{value}"\n  again = local.x\n  map = {{ a = "{value}", list = ["{value}"] }}\n'
+              f'  start = "{value.split("/")[0]}"\n  size = {value.split("/")[1]}\n}}\n')
+    texts = [GROUP % ("443", "443", '["0.0.0.0/0"]', "") + APP, GROUP % ("22", "22", used, "") + APP]
+    written = [texts[0], texts[1].replace(used, f'["{value}"]')]
+    expected = answer(tmp_path / "written", *written, ("", ""))
+    assert answer(tmp_path / "local", *texts, (shared, shared)) is expected
+    assert (expected is Decision.SAFE) is value.startswith("10.")
+
+
+@pytest.mark.parametrize("shared", [
+    "locals {\n  x = local.y\n  y = local.x\n}\n",
+    'locals {\n  x = "10.0.0.0/8"\n}\nlocals {\n  x = "0.0.0.0/0"\n}\n',
+    'locals {\n  x = data.http.ip.body\n}\n',
+    'locals {\n  x = lookup({ a = "10.0.0.0/8" }, "a")\n}\n',
+    "locals {\n  y = 1\n}\n",
+], ids=["circle", "twice", "data", "function", "missing"])
+def test_a_local_that_is_not_known_needs_review(tmp_path, shared):
+    texts = [GROUP % ("443", "443", '["0.0.0.0/0"]', "") + APP, GROUP % ("22", "22", "[local.x]", "") + APP]
+    assert answer(tmp_path, *texts, (shared, shared)) is Decision.REVIEW
+
+
+def test_a_default_behind_a_local_is_still_an_assumption(tmp_path):
+    shared = 'variable "v" { default = "10.0.0.0/8" }\nlocals {\n  x = var.v\n}\n'
+    texts = [GROUP % ("443", "443", '["0.0.0.0/0"]', "") + APP, GROUP % ("22", "22", "[local.x]", "") + APP]
+    assert answer(tmp_path, *texts, (shared, shared)) is Decision.REVIEW
 
 
 @pytest.mark.parametrize(("habit", "old", "new"), [

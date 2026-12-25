@@ -8,7 +8,7 @@ Terraform `.tf.json` inputs are not evaluated; their presence in a source root
 is diagnosed. HCL quotations, heredocs and literal resource references retain
 the original parser normalization contract. Literal variable defaults are used
 as described under Variable defaults. Literal `jsonencode` policy
-documents are normalized (see below). Other variables, locals, unsupported
+documents are normalized (see below). A local is replaced by its value. Other variables, unsupported
 functions, `dynamic`, `count`, `for_each` and unexpanded module calls are
 diagnosed when relevant rather than silently establishing safety.
 
@@ -195,7 +195,15 @@ public access only: paths to a private database through a server are not modeled
 Standalone rules linked to a root security group also join its graph edges, so
 they can complete an attack path. With plan JSON these checks also cover
 resources inside modules and `count`/`for_each`. Values from variables or module
-inputs are resolved in plan JSON. In source files only literal defaults and the inputs of [local modules](#local-modules-in-source-files) are.
+inputs are resolved in plan JSON. In source files only locals, literal defaults and the inputs of [local modules](#local-modules-in-source-files) are.
+
+### Locals
+
+`local.name`, also with a key or an index (`local.ports.ssh`, `local.ranges[0]`), is replaced by
+what the `locals` block says, through other locals too. Nothing outside the files can change a
+local, so this is not an assumption. What the local contains is then read like any other value:
+a function in it still needs review, and a variable in it counts as described next. A local that is
+defined twice, or in a circle, is not replaced.
 
 ### Variable defaults
 
@@ -292,7 +300,7 @@ Source forms: heredoc JSON, literal JSON, `jsonencode`, and
 `data.aws_iam_policy_document` with `statement`, `principals`, `condition`,
 `effect` and `actions`. `source_policy_documents`,
 `override_policy_documents`, `dynamic` blocks, `minified_json`, variables,
-locals, module outputs and functions give `TRUST_POLICY_UNRESOLVED`. A variable
+module outputs and functions give `TRUST_POLICY_UNRESOLVED`. A variable
 default is used only when the whole attribute is the variable. In a plan, a
 trust policy that is unknown until apply is unresolved. A role with no
 `assume_role_policy` attribute at all gets no note.

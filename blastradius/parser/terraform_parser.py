@@ -21,7 +21,7 @@ from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResourc
 from blastradius.parser.blocks import command_blocks, read_blocks
 from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
-from blastradius.parser.local_modules import expand, module_path
+from blastradius.parser.local_modules import expand, module_path, with_locals
 from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
     check_structure, check_text_depth, read_bounded,
@@ -234,7 +234,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
     documents = [(path.name, reader.read(path, path.name)) for path in files]
     documents, aliases, diagnostics = expand(documents, reader.folder)
     defaults = variable_defaults([document for _, document in documents])
-    for file_name, document in documents:
+    for (file_name, document), (_, filled_in) in zip(documents, with_locals(documents)):
         _record_definitions(document, definitions)
         for block in document.get("module", []):
             inventory.update({real(f"module.{_unquote(name)}"): "module" for name in block})
@@ -242,7 +242,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
             old, new = _address_literal(block.get("from")), _address_literal(block.get("to"))
             if old and new:
                 moved[old] = new
-        for block in document.get("resource", []):
+        for block in filled_in.get("resource", []):
             for raw_type, bodies in block.items():
                 resource_count += len(bodies)
                 if resource_count > MAX_RESOURCES:
@@ -271,7 +271,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     )
                     target.append(resource)
                     assumed.update({(resource.address, name): names for name, names in used.items()})
-        for block in document.get("data", []):
+        for block in filled_in.get("data", []):
             for raw_type, bodies in block.items():
                 if _unquote(raw_type) not in ("aws_iam_policy_document", "aws_caller_identity"):
                     continue
