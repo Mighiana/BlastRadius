@@ -101,7 +101,6 @@ def test_another_change_beside_an_old_gap_gets_its_usual_answer(tmp_path, habit,
     ("local cidr", "203.0.113.0/24", "0.0.0.0/0"),
     ("local list cidr", "203.0.113.0/24", "0.0.0.0/0"),
     ("local map port", "ssh = 22", "ssh = local.unknown"),
-    ("bucket tags merge", 'tags = { Team = "a"', 'tags = { Sensitive = "true"'),
     ("server count cond", 'variable "env" { default = "prod"', 'variable "env" { default = "test"'),
 ])
 def test_a_changed_value_behind_a_gap_needs_review(tmp_path, habit, old, new):

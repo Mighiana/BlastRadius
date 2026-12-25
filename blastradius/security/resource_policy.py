@@ -339,6 +339,8 @@ _DOCUMENT_REFERENCE = re.compile(r"data\.aws_iam_policy_document\.([A-Za-z_][\w-
 _CALLER_TEMPLATE = re.compile(r"\$\{\s*data\.aws_caller_identity\.([A-Za-z_][\w-]*)\.account_id\s*\}")
 _CALLER_BARE = re.compile(r'(?<![\w.${"])data\.aws_caller_identity\.([A-Za-z_][\w-]*)\.account_id(?![\w.\[])')
 _BARE_ARN_REFERENCE = re.compile(r"aws_iam_(?:role|user)\.[A-Za-z_][\w-]*\.arn")
+_RESOURCE_ARN = re.compile(r"aws_[a-z0-9_]+\.[A-Za-z_][\w-]*\.arn")
+_ARN_TEMPLATE = re.compile(r"\$\{" + _RESOURCE_ARN.pattern + r"\}")
 _STATEMENT_KEYS = {"sid", "effect", "actions", "not_actions", "resources", "not_resources", "principals",
                    "not_principals", "condition"}
 
@@ -379,6 +381,18 @@ def _data_value(value: object, callers: frozenset[str]) -> object:
     return _CALLER_TEMPLATE.sub(lambda m: OWN_ACCOUNT if m[1] in callers else m[0], value)
 
 
+def _data_resource(value: object, callers: frozenset[str]) -> object:
+    """Like `_data_value`, for resource addresses: the ARN of any resource may stand in them."""
+    if isinstance(value, list):
+        return [_data_resource(item, callers) for item in value]
+    if isinstance(value, str):
+        if _RESOURCE_ARN.fullmatch(value):
+            return "${" + value + "}"
+        if "${" in value and not _computed(_ARN_TEMPLATE.sub("", value)):
+            return _CALLER_TEMPLATE.sub(lambda m: OWN_ACCOUNT if m[1] in callers else m[0], value)
+    return _data_value(value, callers)
+
+
 def _data_document(block: TerraformResource, callers: frozenset[str]) -> tuple[Optional[dict], Optional[str]]:
     """`data "aws_iam_policy_document"` as a JSON-shaped policy; unsupported constructs are not guessed."""
     extra = set(block.attributes) - {"statement", "version", "policy_id"}
@@ -394,7 +408,8 @@ def _data_document(block: TerraformResource, callers: frozenset[str]) -> tuple[O
         for source, target in (("actions", "Action"), ("not_actions", "NotAction"),
                                ("resources", "Resource"), ("not_resources", "NotResource")):
             if source in raw:
-                statement[target] = _data_value(raw[source], callers)
+                read = _data_resource if source.endswith("resources") else _data_value
+                statement[target] = read(raw[source], callers)
         for source, target in (("principals", "Principal"), ("not_principals", "NotPrincipal")):
             if source not in raw:
                 continue
@@ -418,6 +433,25 @@ def _data_document(block: TerraformResource, callers: frozenset[str]) -> tuple[O
             statement["Condition"] = condition
         statements.append(statement)
     return {"Statement": statements}, None
+
+
+def fill_in_documents(config: ParsedConfig) -> None:
+    """Put `data.aws_iam_policy_document.x.json` in the place where an IAM or bucket policy uses it.
+
+    A document that cannot be read in full stays a reference, and the policy is reported.
+    """
+    documents: dict[str, list[TerraformResource]] = {}
+    for block in config.exposure_resources:
+        if block.type == DOCUMENT_TYPE:
+            documents.setdefault(block.name, []).append(block)
+    for resource in config.resources:
+        raw = resource.get("policy")
+        reference = _DOCUMENT_REFERENCE.fullmatch(raw.strip()) if isinstance(raw, str) else None
+        found = documents.get(reference[1], []) if reference else []
+        if len(found) == 1:
+            document, _ = _data_document(found[0], frozenset() if _aliased(resource) else _callers(config))
+            if document is not None:
+                resource.attributes["policy"] = document
 
 
 def resolve_policy(raw: object, config: ParsedConfig, own_known: bool = True) -> tuple[Optional[dict], Optional[str]]:

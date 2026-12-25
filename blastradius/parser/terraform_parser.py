@@ -32,7 +32,7 @@ from blastradius.parser.values import (
 )
 from blastradius.parser.plan_addresses import restore
 from blastradius.parser.variable_files import ANY_VARIABLE, NAMES_A_FILE, variable_file_values
-from blastradius.parser.variables import apply_defaults, variable_defaults
+from blastradius.parser.variables import apply_defaults, merged, variable_defaults
 
 # Resource types the MVP understands. Anything else is ignored rather than
 # guessed at, so the graph never contains resources we cannot reason about.
@@ -263,6 +263,8 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                 target = resources if resource_type in SUPPORTED_TYPES else exposure_resources
                 for raw_name, body in bodies.items():
                     filled, used = apply_defaults(body, defaults)
+                    if resource_type == "aws_s3_bucket" and "tags" in filled:
+                        filled = {**filled, "tags": merged(filled["tags"])}
                     resource = TerraformResource(
                         type=resource_type,
                         name=_unquote(raw_name),
@@ -304,6 +306,9 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                           inventory=inventory, moved=moved, definitions=definitions,
                           blocks=blocks, aliases=aliases,
                           commands={real(address): found for address, found in command_blocks(blocks).items()})
+    from blastradius.security.resource_policy import fill_in_documents   # it imports this package
+
+    fill_in_documents(config)
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
 

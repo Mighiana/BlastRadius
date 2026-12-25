@@ -12,6 +12,10 @@ import json
 import re
 from typing import Any
 
+from blastradius.parser.expression import ExpressionError, evaluate_expression
+from blastradius.parser.limits import InputLimitError
+from blastradius.parser.traced import split_arguments
+
 _WHOLE = re.compile(r"\$\{\s*var\.([A-Za-z_][\w-]*)\s*\}")
 _EMBEDDED = re.compile(r"(?<!\$)\$\{\s*var\.([A-Za-z_][\w-]*)\s*\}")
 # Text that would change the structure of the string it is placed in.
@@ -62,6 +66,24 @@ def apply_defaults(body: dict, defaults: dict[str, Any]) -> tuple[dict, dict[str
         source = json.dumps(body, sort_keys=True, default=str)
         used = {key: {name: f"{default} in {source}" for name, default in names.items()} for key, names in used.items()}
     return result, used
+
+
+def merged(value: Any) -> Any:
+    """`merge({...}, {...})` as one map, when every map in it is written out. Later keys win."""
+    inner = re.fullmatch(r"\$\{\s*merge\((.*)\)\s*\}", value, re.DOTALL) if isinstance(value, str) else None
+    parts = split_arguments(inner[1]) if inner else None
+    if not parts:
+        return value
+    result: dict[str, Any] = {}
+    for part in parts:
+        try:
+            found, problems = evaluate_expression(part)
+        except (ExpressionError, InputLimitError):
+            return value
+        if problems or not isinstance(found, dict) or any(isinstance(v, (dict, list)) for v in found.values()):
+            return value
+        result.update({str(key): f'"{item}"' if isinstance(item, str) else item for key, item in found.items()})
+    return result
 
 
 def _fill(value: Any, defaults: dict[str, Any], used: dict[str, str]) -> Any:

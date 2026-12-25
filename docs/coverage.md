@@ -205,6 +205,11 @@ local, so this is not an assumption. What the local contains is then read like a
 a function in it still needs review, and a variable in it counts as described next. A local that is
 defined twice, or in a circle, is not replaced.
 
+`merge()` of maps that are written out, or that come from locals, is read as one map in the
+tags of an S3 bucket. The policy of an IAM role, an IAM policy or a bucket may also be a
+`data.aws_iam_policy_document` in the same folder. It is read like the same policy in JSON. A
+document that uses `source_policy_documents`, `dynamic` or a value that is not known needs review.
+
 ### Variable defaults
 
 `var.name` is replaced by the literal default from the uploaded files when it stands
