@@ -12,6 +12,8 @@ the bucket sets itself wins over a default with the same key, as in AWS.
 
 from __future__ import annotations
 
+import hashlib
+import re
 from typing import Any, Mapping, Optional
 
 SENSITIVE_TAG_KEYS = ("sensitive", "blastradius_sensitive")
@@ -36,15 +38,22 @@ def default_tags(body: Any) -> Any:
         dynamic = body.get("dynamic")
         written = any("default_tags" in str(name) for block in (dynamic if isinstance(dynamic, list) else [])
                       if isinstance(block, dict) for name in block)
-        return "${dynamic.default_tags}" if written else None
+        return str(dynamic) if written else None
     blocks = body["default_tags"]
     if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict):
-        return "${default_tags}"
+        return str(blocks)
     return blocks[0].get("tags")
 
 
+def readable(tags: Any) -> Any:
+    """Normalized default tags, or a text that counts as a value nobody could read. Another value gives another text."""
+    if isinstance(tags, dict) and all(re.fullmatch(r"[\w .:/=+@-]*", str(key)) for key in tags):
+        return tags
+    return f"default_tags({hashlib.sha256(repr(tags).encode()).hexdigest()[:16]})"
+
+
 def with_defaults(own: Any, given: Any) -> Any:
-    """The tags of a bucket with those of its provider. Both are normalized; text is a value nobody could read."""
+    """The tags of a bucket with those of its provider. Both are normalized; see `readable` for text."""
     if given is None or own is not None and not isinstance(own, dict):
         return own
     tags: Mapping[str, Any] = own or {}

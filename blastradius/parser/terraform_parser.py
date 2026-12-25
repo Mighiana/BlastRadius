@@ -19,7 +19,7 @@ from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.blocks import command_blocks, read_blocks
-from blastradius.parser.provider_tags import default_tags, provider_name, with_defaults
+from blastradius.parser.provider_tags import default_tags, marks_data, provider_name, readable, with_defaults
 from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.local_modules import expand, module_path, with_locals
@@ -334,7 +334,7 @@ def _default_tags(documents: list[dict], defaults: dict) -> dict[str, tuple[obje
                     alias = _unquote(body.get("alias") or "")
                     filled, used = apply_defaults({"tags": tags}, defaults)
                     found[_unquote(kind) + (f".{alias}" if alias else "")] = (
-                        _normalize(merged(filled["tags"])), used.get("tags", {}))
+                        readable(_normalize(merged(filled["tags"], marks_data))), used.get("tags", {}))
     return found
 
 

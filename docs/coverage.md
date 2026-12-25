@@ -232,8 +232,11 @@ flags and variable files elsewhere are not seen. Use plan JSON to check the real
 A bucket can also be marked as sensitive by the `default_tags` of its provider, with the
 same keys and values as its own tags. An own tag with the same key wins. The provider that
 the bucket names is used, also inside a local module. When the default tags cannot be read,
-the bucket has a gap, unless its own tags already hold a marker. In a plan the marker is
-read from `tags_all`; while Terraform does not know that value yet, it is not seen.
+the bucket has a gap, unless its own tags already hold a marker. A value from elsewhere is
+no gap when its key is written out and is not one of these keys. When a variable gives the
+tags, its default is used, and it is named as an assumption only when it holds a marker. In
+a plan the marker is read from `tags_all`; while Terraform does not know that value yet, it
+is not seen.
 
 ### Removed sensitive tags
 

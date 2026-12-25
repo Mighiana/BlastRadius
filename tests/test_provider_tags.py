@@ -46,6 +46,9 @@ CASES = {
     "another provider": (provider(MARK, '  alias = "x"\n') + BUCKET % "", False),
     "the provider it names": (provider(MARK, '  alias = "x"\n') + BUCKET % "  provider = aws.x\n", True),
     "it names the other one": (provider(MARK) + 'provider "aws" {\n  alias = "x"\n}\n' + BUCKET % "  provider = aws.x\n", False),
+    "merged with a value from elsewhere": (provider("merge(local.t, { Env = var.env })")
+                                            + f'variable "env" {{}}\nlocals {{\n  t = {MARK}\n}}\n' + BUCKET % "", True),
+    "no marker beside a value from elsewhere": (provider('merge({ Team = "a" }, { Env = var.env })') + 'variable "env" {}\n' + BUCKET % "", False),
     "no marker": (provider('{ Team = "a" }') + BUCKET % "", False),
 }
 
@@ -81,6 +84,20 @@ def test_unread_default_tags_are_a_gap_only_where_they_matter(tmp_path):
     assert answer(tmp_path / "d", hidden + BUCKET % "" + server % "t3.small", hidden + BUCKET % "" + server % "t3.large")[0] is Decision.SAFE
 
 
+DYNAMIC = 'provider "aws" {\n  dynamic "default_tags" {\n    for_each = [1]\n    content {\n      tags = %s\n    }\n  }\n}\n'
+
+
+@pytest.mark.parametrize("before, after", [
+    (provider('{ Team = "a" }'), DYNAMIC % MARK), (DYNAMIC % MARK, provider('{ Team = "a" }')), (DYNAMIC % '{ Team = "a" }', DYNAMIC % MARK),
+    (provider("var.a") + 'variable "a" {}\n', provider("var.b") + 'variable "a" {}\n'),
+    (provider('{ Team = "a" }'), provider('{ (var.k) = "true" }') + 'variable "k" {}\n'),
+    (provider('{ Team = "a" }'), provider('merge({ Team = "a" }, { Sensitive = var.s })') + 'variable "s" {}\n')],
+    ids=["dynamic added", "dynamic removed", "inside dynamic", "another variable", "a key from elsewhere", "a marker from elsewhere"])
+def test_default_tags_that_nobody_can_read_are_never_safe(tmp_path, before, after):
+    text = BUCKET % "" + OPEN % "public-read"
+    assert answer(tmp_path, before + text, after + text)[0] is not Decision.SAFE
+
+
 def test_an_assumed_default_is_named(tmp_path):
     config = parsed(tmp_path / "a", CASES["a default of a variable"][0])
     assert any(d.code == "VARIABLE_DEFAULT_ASSUMED" and d.attribute == "tags" for d in config.diagnostics)
@@ -114,3 +131,12 @@ def test_a_plan_and_its_reduced_form(tags):
     assert marker(parse_plan(plan)) == marker(parse_plan(reduced)) == 'DataClassification = "confidential"'
     assert "private-name" not in json.dumps(reduced)   # other default tags stay out
     assert marker(parse_plan(_plan(tags, tags or {}))) is None
+
+
+def test_a_tag_that_terraform_marks_as_sensitive_stays_out_of_the_reduced_plan():
+    plan = _plan({"DataClassification": "confidential"}, {"DataClassification": "confidential"})
+    plan["planned_values"]["root_module"]["resources"][0]["sensitive_values"] = {"tags": {"DataClassification": True}, "tags_all": {}}
+    plan["resource_changes"][0]["change"]["after_sensitive"] = {"tags": {"DataClassification": True}, "tags_all": {}}
+    reduced = reduce_plan(plan)
+    assert "confidential" not in json.dumps(reduced)
+    assert any(d.code == "SENSITIVE_PLAN_VALUE" for d in parse_plan(reduced).diagnostics)

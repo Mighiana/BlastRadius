@@ -114,7 +114,8 @@ def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidde
     every = values.get("tags_all")
     if entry.get("type") == "aws_s3_bucket" and isinstance(every, dict):   # with the default tags of the provider
         marks = {key: value for key, value in every.items() if marks_data(key)}
-        if marks and _marked(sensitive.get("tags_all") if isinstance(sensitive, dict) else sensitive):
+        # The provider computes `tags_all`, so a mark on `tags` is not repeated there.
+        if marks and (_marked([sensitive.get("tags"), sensitive.get("tags_all")]) if isinstance(sensitive, dict) else _marked(sensitive)):
             hidden.add(str(entry.get("address")))
         elif marks:
             kept["tags_all"] = marks
