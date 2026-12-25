@@ -7,16 +7,20 @@ change make reachable that was not reachable before?".
 from __future__ import annotations
 
 from collections import Counter
+import json
+import re
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Dict, List, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
-from blastradius.graph.graph_builder import node_of
+from blastradius.graph.graph_builder import node_of, sensitive_node_id
 from blastradius.graph.inherited import mark_inherited
+from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
+from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
 from blastradius.security.exposures import (
@@ -40,6 +44,7 @@ from blastradius.security.exposures import (
 
 NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
 EMPTY_BASELINE = "EMPTY_BASELINE"
+CHANGED_SETTING = "UNREAD_SETTING_CHANGED"
 
 
 class Verdict(str, Enum):
@@ -203,10 +208,6 @@ def _sensitive_buckets(result: AnalysisResult) -> set[str]:
     }
 
 
-def _contains_path(result: AnalysisResult, path: AttackPath) -> bool:
-    return all(result.graph.has_edge(a, b) for a, b in zip(path.nodes, path.nodes[1:]))
-
-
 def _determine_verdict(diff: GraphDiff) -> Verdict:
     """Prioritise sensitive-data reachability, then paths, then score."""
     if diff.newly_reachable_sensitive or diff.new_critical_paths:
@@ -269,6 +270,8 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult) -> List[Exp
             findings.append(protected_removed_finding(address, "bucket marked sensitive"))
         elif resource_type in DATABASE_TYPES:
             findings.append(protected_removed_finding(address, "database"))
+        elif resource_type in ("aws_dynamodb_table", "aws_kinesis_stream"):
+            findings.append(protected_removed_finding(address, "data store"))
         elif resource_type == "aws_secretsmanager_secret":
             findings.append(protected_removed_finding(address, "secret"))
         elif resource_type == "aws_kms_key":
@@ -280,19 +283,25 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     """Protections that this change takes away from something that stays."""
     renamed, present = _renames(before, after), _managed(after) or {}
     sensitive = _sensitive_buckets(before) | _sensitive_buckets(after)
+    managed = _managed(before) or {}
+
+    def stays(bucket: str) -> bool:
+        """Only a bucket of this configuration can be known to be gone."""
+        return renamed.get(bucket, bucket) in present or managed.get(bucket) != "aws_s3_bucket"
+
     findings = []
     new_guards = after.graph.graph.get("bucket_guards", {})
     for bucket, flags in sorted(before.graph.graph.get("bucket_guards", {}).items()):
         now = renamed.get(bucket, bucket)
         lost = set(flags) - set(new_guards.get(now, ()))
-        if lost and now in present:
+        if lost and stays(bucket):
             findings.append(guard_removed_finding(now, lost, bucket in sensitive or now in sensitive))
     new_encryption = after.graph.graph.get("bucket_encryption", {})
     old_encryption = {renamed.get(b, b): (algorithm, renamed.get(key, key)) for b, (algorithm, key)
                       in before.graph.graph.get("bucket_encryption", {}).items()}
     for bucket in sorted(set(old_encryption) | set(new_encryption)):
         found = encryption_finding(bucket, old_encryption.get(bucket), new_encryption.get(bucket))
-        if found and (bucket in present or bucket in new_encryption):
+        if found and (stays(bucket) or bucket in new_encryption):
             findings.append(found)
     new_denies = after.graph.graph.get("denies", {})
     for target, denies in sorted(before.graph.graph.get("denies", {}).items()):
@@ -315,6 +324,34 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     return findings
 
 
+def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[str, str]) -> bool:
+    """Whether the Terraform files differ in these names only. A renamed server can be another server."""
+    old, new = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
+    if not renamed or old is None or new is None:   # a plan
+        return False
+    word = re.compile(r"(?<![\w.-])(" + "|".join(
+        re.escape(a) for a in sorted(renamed, key=len, reverse=True)) + r")(?![\w-])")
+
+    def content(blocks: Dict[str, Block]) -> Dict[str, str]:
+        return {word.sub(lambda m: renamed[m[1]], address): word.sub(lambda m: renamed[m[1]], json.dumps(
+            [block.kind, block.body if block.body is not None else block.fingerprint, block.overrides, block.duplicate],
+            sort_keys=True, default=str)) for address, block in blocks.items() if block.type != "moved"}
+
+    return content(old) == content(new)
+
+
+def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:
+    old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
+    types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
+    changed = changed_settings(
+        before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed)
+    if not changed:
+        return after
+    return replace(after, diagnostics=[*after.diagnostics, *(Diagnostic(
+        CHANGED_SETTING, "This change alters or removes a resource whose settings are not evaluated, such as how data is encrypted, kept or deleted.",
+        resource=address) for address in changed)])
+
+
 def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
@@ -332,9 +369,11 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
                 "Neither side contains a managed resource or module call, so nothing was analyzed.", True)
     if inherit:
         old_notes, new_notes = mark_inherited(
-            before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics)
+            before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics,
+            before.graph.graph.get("unchanged_parts", frozenset()) & after.graph.graph.get("unchanged_parts", frozenset()))
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
+    after = _with_changed_settings(before, after)
     diff = GraphDiff(before=before, after=after)
 
     before_nodes, after_nodes = set(before.graph.nodes), set(after.graph.nodes)
@@ -355,7 +394,14 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
     diff.newly_exposed = sorted(after_exposed - before_exposed)
     diff.no_longer_exposed = sorted(before_exposed - after_exposed)
 
-    before_sensitive = set(before.reachable_sensitive)
+    # When the change is nothing but a new name, so was everything behind it: compare paths under the new names.
+    names = {**renamed, **{sensitive_node_id(old): sensitive_node_id(new) for old, new in renamed.items()
+                           if old.startswith("aws_s3_bucket.")}} if inherit and _only_renamed(before, after, renamed) else {}
+
+    def now_named(node: str) -> str:
+        return names.get(node, node)
+
+    before_sensitive = set(map(now_named, before.reachable_sensitive))
     after_sensitive = set(after.reachable_sensitive)
     diff.newly_reachable_sensitive = sorted(after_sensitive - before_sensitive)
     diff.no_longer_reachable_sensitive = sorted(before_sensitive - after_sensitive)
@@ -368,15 +414,16 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
          *(b for b in unmarked if b in diff.newly_exposed)}
     )
 
-    before_paths = {p.key: p for p in before.attack_paths}
+    before_paths = {" -> ".join(map(now_named, p.nodes)): p for p in before.attack_paths}
+    known_steps = {(now_named(a), now_named(b)) for a, b in before_edges}
     after_paths = {p.key: p for p in after.attack_paths}
     diff.new_attack_paths = [
         p for k, p in after_paths.items()
-        if k not in before_paths and not _contains_path(before, p)
+        if k not in before_paths and not known_steps.issuperset(zip(p.nodes, p.nodes[1:]))
     ]
     diff.removed_attack_paths = [
         p for k, p in before_paths.items()
-        if k not in after_paths and not _contains_path(after, p)
+        if k not in after_paths and not after_edges.keys() >= set(zip(k.split(" -> "), k.split(" -> ")[1:]))
     ]
     diff.new_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
     diff.removed_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))

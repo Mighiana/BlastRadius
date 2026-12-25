@@ -17,6 +17,7 @@ only job is to give the demo a single comparable number. The rules:
     | Database with a public address                 |   -15   | -30 |
     | Lambda URL without sign-in                     |   -15   | -30 |
     | Full administrator permissions                 |   -20   | -40 |
+    | Bucket, key, secret or role open to anyone     |   -40   | -40 |
 
     The score is clamped to [0, 100]. Identical input always gives the same
     score, which is what makes the before/after comparison trustworthy.
@@ -48,7 +49,7 @@ PENALTIES = {
     "public_ecr_policy": (15, 30, "ECR repository open to anyone with AWS credentials"),
     "public_kms_policy": (40, 40, "KMS key that anyone with AWS credentials can use"),
     "public_sns_policy": (15, 30, "SNS topic open to anyone with AWS credentials"),
-    "public_s3_policy": (20, 40, "Bucket that anyone on the internet can change or list"),
+    "public_s3_policy": (40, 40, "Bucket that anyone on the internet can change or list"),
     "public_role_trust": (40, 40, "IAM role that anyone with AWS credentials can assume"),
 }
 

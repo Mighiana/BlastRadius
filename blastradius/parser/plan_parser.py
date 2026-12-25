@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 import json
+import os
 import copy
 from collections import Counter
 from dataclasses import dataclass
@@ -35,10 +36,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.plan_defaults import settle
+from blastradius.parser.plan_unchanged import unchanged_parts
+from blastradius.parser.plan_defaults import REFERENCE_ATTRS, left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
-    ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
+    ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
     RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source,
 )
 from blastradius.parser.ingress_rules import RULE_TYPES
@@ -46,38 +48,34 @@ from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES, SUPPORTED_TYPES
-from blastradius.parser.values import unique_object, DuplicateKeyError
+from blastradius.parser.tracked import plan_digests
+from blastradius.parser.values import DuplicateKeyError, flat, nested, unique_object
 
 PathLike = str | Path
 
-# Attributes that hold a reference to another resource, and the attribute of
-# the target that the HCL parser would have produced (`aws_x.y.<suffix>`).
-_REFERENCE_ATTRS: Dict[Tuple[str, str], Tuple[Tuple[str, ...], str]] = {
-    ("aws_instance", "vpc_security_group_ids"): (("aws_security_group",), "id"),
-    ("aws_instance", "security_groups"): (("aws_security_group",), "name"),
-    ("aws_instance", "iam_instance_profile"): (("aws_iam_instance_profile",), "name"),
-    ("aws_iam_instance_profile", "role"): (("aws_iam_role",), "name"),
-    ("aws_iam_role_policy", "role"): (("aws_iam_role",), "id"),
-    ("aws_iam_role_policy_attachment", "role"): (("aws_iam_role",), "id"),
-    ("aws_iam_role_policy_attachment", "policy_arn"): (("aws_iam_policy",), "arn"),
-    ("aws_s3_bucket_acl", "bucket"): (("aws_s3_bucket",), "id"),
-    ("aws_s3_bucket_policy", "bucket"): (("aws_s3_bucket",), "id"),
-    ("aws_s3_bucket_public_access_block", "bucket"): (("aws_s3_bucket",), "id"),
-    ("aws_security_group_rule", "security_group_id"): (("aws_security_group",), "id"),
-    ("aws_vpc_security_group_ingress_rule", "security_group_id"): (("aws_security_group",), "id"),
-    ("aws_db_instance", "vpc_security_group_ids"): (("aws_security_group",), "id"),
-    ("aws_redshift_cluster", "vpc_security_group_ids"): (("aws_security_group",), "id"),
-}
+ENCRYPTION = "aws_s3_bucket_server_side_encryption_configuration"
+DEFAULT_ENCRYPTION = "apply_server_side_encryption_by_default"
 
 # Identifying attribute values used to match a resolved value back to a resource.
 _IDENTITY_ATTRS = ("id", "arn", "name", "bucket")
 
 
 # Resource types whose settings the engine reads.
-KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYPES
+KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYPES | PLAN_INERT_TYPES
 
 # Addresses with settings that `plan_export` left out because Terraform marks them as sensitive.
 HIDDEN_VALUES = "blastradius_hidden_values"
+
+
+# What `parser.plan_unchanged` found in the full plan; the reduced one no longer holds the settings to see it.
+UNCHANGED_PARTS = "blastradius_unchanged_parts"
+# Off until it also follows links inside encoded text, such as the start script of a server.
+UNCHANGED_PARTS_SETTING = "BR_UNCHANGED_PARTS"
+
+
+# Parts of a plan whose field names are the setting names of a resource, such as `configuration`.
+_FREE_FIELDS = ("after_unknown", "before_sensitive", "after_sensitive", "sensitive_values",
+                "before_identity", "after_identity", "identity", "identity_values")
 
 
 class PlanParseError(ValueError):
@@ -148,7 +146,7 @@ def validate_shape(data: Mapping[str, Any], *, bounded: bool = True) -> None:
             if key == "values" and isinstance(value, dict) and "root_module" in value:
                 pending.append(value)
                 continue
-            if key in ("values", "before", "after", "after_unknown"):
+            if key in ("values", "before", "after", *_FREE_FIELDS):
                 continue
             if key == "constant_value":
                 continue
@@ -175,13 +173,17 @@ def _has_unknown(value: object) -> bool:
 
 
 def _unknown_attributes(resource_type: str) -> tuple[str, ...]:
-    return (SECURITY_ATTRIBUTES.get(resource_type) or POLICY_CHECKED_ATTRIBUTES.get(resource_type)
+    links = tuple(name for kind, name in REFERENCE_ATTRS if kind == resource_type)
+    read = (SECURITY_ATTRIBUTES.get(resource_type) or POLICY_CHECKED_ATTRIBUTES.get(resource_type)
             or RULE_ATTRIBUTES.get(resource_type, ()))
+    return tuple(dict.fromkeys((*read, *links)))
 
 
 def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
     findings = []
     masks = []
+    configuration = PlanReferences((data.get("configuration") or {}).get("root_module") or {}, ())
+    changes = {str(c.get("address")): c for c in data.get("resource_changes") or []}
     for entry in data.get("resource_changes") or []:
         masks.append((entry.get("address", ""), entry.get("type", ""),
                       (entry.get("change") or {}).get("after_unknown")))
@@ -195,6 +197,8 @@ def _unknown_diagnostics(data: dict, source: str) -> list[Diagnostic]:
             continue
         for attribute, value in mask.items():
             if attribute in _unknown_attributes(resource_type) and _has_unknown(value):
+                if value is True and left_to_aws(changes.get(address) or {}, attribute, configuration.configured(address)):
+                    continue
                 if attribute == "assume_role_policy":
                     findings.append(Diagnostic(
                         "TRUST_POLICY_UNRESOLVED",
@@ -401,8 +405,8 @@ def _link_attribute(
     unknown = any(value is None for value in values)
     referenced = links.references(real, attribute) if unknown or unresolved else []
     direct = links.direct(real, referenced, target_types)
-    if direct:
-        addresses, unresolved = list(dict.fromkeys([*addresses, *direct])), []
+    if unknown and direct and (listed or len(direct) == 1):
+        addresses = list(dict.fromkeys([*addresses, *direct]))   # a known value that matches nothing stays unresolved
     elif unknown and referenced and links.configuration:
         targets = links.configuration.targets(real, referenced, target_types)
         if not targets or not (listed or len(targets) == 1):
@@ -434,6 +438,49 @@ def _link_policy_documents(
     resource.attributes["policy"] = policy
 
 
+def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource],
+                        configuration: Optional[PlanReferences]) -> List[Diagnostic]:
+    """Fill in encryption settings that a plan leaves out because they are not known yet.
+
+    A key that the same change creates is unknown too; the configuration says which one it is, and
+    the Terraform files whether it is exactly that one (`settled_by_files`).
+    """
+    notes: List[Diagnostic] = []
+    masks: Dict[str, List[Any]] = {}
+    for change in data.get("resource_changes") or []:
+        masks.setdefault(str(change.get("address")), []).append((change.get("change") or {}).get("after_unknown"))
+    # A replaced key keeps its address, but it is another key.
+    new_keys = {str(change.get("address")) for change in data.get("resource_changes") or []
+                if (change.get("change") or {}).get("actions") == ["create"]}
+    for entry in _iter_module_resources((data.get("proposed_unknown") or {}).get("root_module") or {}):
+        masks.setdefault(str(entry.get("address")), []).append(entry.get("values"))
+    for resource in resources:
+        address = resource.module_address or resource.address
+        unknown = [True if mask is True else mask.get("rule") if isinstance(mask, dict) else None
+                   for mask in masks.get(address, ())]
+        if resource.type != ENCRYPTION or not _has_unknown(unknown):
+            continue
+        references = _expression_references(nested(
+            configuration.expressions(address).get("rule") if configuration else None,
+            DEFAULT_ENCRYPTION, "kms_master_key_id"))
+        keys = configuration.targets(address, references, ("aws_kms_key",)) if configuration and references else None
+        key = keys[0] if keys and len(keys) == 1 and keys[0] in new_keys else _UNKNOWN_LINK
+        if key != _UNKNOWN_LINK and _has_unknown(nested(unknown, DEFAULT_ENCRYPTION, "kms_master_key_id")):
+            notes.append(Diagnostic("UNKNOWN_PLAN_VALUE", "Plan contains an unknown security-relevant value.",
+                                    resource=address, attribute="kms_master_key_id", source_file=resource.source_file or ""))
+        if True in flat(unknown) or True in flat(nested(unknown, DEFAULT_ENCRYPTION)):
+            resource.attributes["rule"] = [{DEFAULT_ENCRYPTION: [
+                {"sse_algorithm": _UNKNOWN_LINK, "kms_master_key_id": key}]}]
+            continue
+        # A bucket has one rule, so it does not matter which one a mask belongs to.
+        for default in flat(nested(resource.attributes.get("rule"), DEFAULT_ENCRYPTION)):
+            if isinstance(default, dict) and _has_unknown(nested(unknown, DEFAULT_ENCRYPTION, "sse_algorithm")):
+                default["sse_algorithm"] = _UNKNOWN_LINK
+            if isinstance(default, dict) and _has_unknown(nested(unknown, DEFAULT_ENCRYPTION, "kms_master_key_id")):
+                default["kms_master_key_id"] = key
+    return notes
+
+
 def _relink(
     resources: List[TerraformResource], configuration: Optional[PlanReferences], aliases: Dict[str, str]
 ) -> None:
@@ -441,7 +488,7 @@ def _relink(
                    {real: short for short, real in aliases.items()}, frozenset(aliases.get(r.address, r.address) for r in resources))
     buckets = [r for r in resources if r.type == "aws_s3_bucket"]
     for resource in resources:
-        for (resource_type, attribute), (targets, suffix) in _REFERENCE_ATTRS.items():
+        for (resource_type, attribute), (targets, suffix) in REFERENCE_ATTRS.items():
             if resource.type == resource_type:
                 _link_attribute(resource, attribute, targets, suffix, links)
         if resource.type in ("aws_iam_role_policy", "aws_iam_policy", "aws_s3_bucket_policy"):
@@ -465,7 +512,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     unsupported: List[str] = []
     aliases: Dict[str, str] = {}
     diagnostics = _unknown_diagnostics(data, source) if phase == "after" else []
-    if (phase == "after" and "planned_values" not in data) or (phase == "before" and "prior_state" not in data):
+    if (phase == "after" and "planned_values" not in data) or (
+            phase == "before" and "prior_state" not in data and not starts_empty(data)):
         diagnostics.append(Diagnostic("PARTIAL_PLAN_SNAPSHOT",
             "Full phase snapshot is absent; resource_changes alone may omit unchanged relationships.",
             source_file=source))
@@ -514,7 +562,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             if resource_type in ACCESS_ATTRIBUTES and entry.get("values") is None:
                 diagnostics.append(Diagnostic("UNKNOWN_PLAN_VALUE", "Resource values are missing.",
                                               resource=str(entry.get("address") or ""), source_file=source))
-            if resource_type in INERT_TYPES and "policy" in (entry.get("values") or {}):
+            if resource_type in INERT_TYPES | PLAN_INERT_TYPES and "policy" in (entry.get("values") or {}):
                 diagnostics.append(Diagnostic(
                     "UNSUPPORTED_CONTROL", f"A policy on {resource_type} is not evaluated.",
                     resource=str(entry.get("address") or ""), attribute="policy", source_file=source))
@@ -551,13 +599,31 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     configuration = PlanReferences(
         (data.get("configuration") or {}).get("root_module") or {}, inventory) if phase == "after" else None
     _relink([*resources, *exposure_resources], configuration, aliases)
+    if phase == "after":
+        diagnostics += _unknown_encryption(data, exposure_resources, configuration)
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
-                          commands=_commands(data) if phase == "after" else {})
+                          tracked=plan_digests(entries, data.get("resource_changes") or [], phase),
+                          commands=_commands(data) if phase == "after" else {}, unchanged_parts=_left_alone(data))
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
+
+
+def _left_alone(data: Mapping[str, Any]) -> frozenset[str]:
+    if os.environ.get(UNCHANGED_PARTS_SETTING) != "1":
+        return frozenset()
+    changes = [c for c in data.get("resource_changes") or [] if c.get("mode", "managed") == "managed"]
+    # A reduced plan has no settings of the types that are not read. With settings, look again.
+    full = any((c.get("change") or {}).get(side) for c in changes if c.get("type") not in KNOWN_TYPES
+               for side in ("before", "after"))
+    if UNCHANGED_PARTS not in data or full:
+        return unchanged_parts(data)
+    found = data[UNCHANGED_PARTS]
+    changed = {c.get(name) for c in changes for name in ("type", "address")
+               if (c.get("change") or {}).get("actions") != ["no-op"]}
+    return frozenset(t for t in (found if isinstance(found, list) else []) if isinstance(t, str)) - changed
 
 
 def _commands(data: Dict[str, Any]) -> Dict[str, str]:

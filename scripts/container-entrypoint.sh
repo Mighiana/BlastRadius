@@ -19,11 +19,9 @@ materialize_github_key() {
 }
 
 serve_app() {
-  if [ "${BR_TRUST_PROXY_HEADERS:-false}" = "true" ]; then
-    exec python -I -m uvicorn blastradius.server.app:app \
-      --host 0.0.0.0 --port 8000 --workers 1 --no-access-log \
-      --proxy-headers --forwarded-allow-ips='*'
-  fi
+  # Forwarded headers are never read by the server process. The application takes
+  # the scheme from BR_PUBLIC_URL (BR_TRUST_PROXY_HEADERS) and the client address
+  # from the header its host's proxy sets (BR_CLIENT_ADDRESS_HEADER).
   exec python -I -m uvicorn blastradius.server.app:app \
     --host 0.0.0.0 --port 8000 --workers 1 --no-access-log --no-proxy-headers
 }

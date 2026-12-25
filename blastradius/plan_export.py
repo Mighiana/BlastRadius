@@ -16,10 +16,13 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
-from blastradius.parser.coverage import INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
+from blastradius.parser.coverage import INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
 from blastradius.parser.limits import MAX_INPUT_BYTES
-from blastradius.parser.plan_parser import HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan, validate_shape
+from blastradius.parser.plan_parser import (
+    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNCHANGED_PARTS, PlanParseError, _left_alone, check_plan, validate_shape,
+)
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
+from blastradius.parser.tracked import SECRET_TYPES, exported_settings, from_other_data
 from blastradius.parser.values import DuplicateKeyError, unique_object
 
 MAX_FULL_PLAN_BYTES = 64 * 1024 * 1024
@@ -31,13 +34,14 @@ KEPT_ATTRIBUTES = frozenset(
     | {"id", "arn", "name", "bucket", "tags", "url",
        "security_group_id", "source_security_group_id", "referenced_security_group_id",
        "prefix_list_id", "prefix_list_ids", "self",
-       "metadata_options", "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type", "rule"}
+       "metadata_options", "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type", "rule", "launch_template"}
 )
 # Fields inside settings that are lists of blocks.
 _KEPT_FIELDS = {
     "ingress": ("from_port", "to_port", "protocol", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
                 "prefix_list_ids", "self"),
     "metadata_options": ("http_tokens",),
+    "launch_template": ("id", "name"),
     "rule": ("apply_server_side_encryption_by_default",),
     "apply_server_side_encryption_by_default": ("sse_algorithm", "kms_master_key_id"),
     "grant": ("id", "type", "permissions", "uri"),
@@ -64,6 +68,7 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     root = (data.get("configuration") or {}).get("root_module")
     if root:
         plan["configuration"] = {"root_module": _configured_module(root)}
+    plan[UNCHANGED_PARTS] = sorted(_left_alone(data))
     earlier = data.get(HIDDEN_VALUES)
     hidden.update(a for a in (earlier if isinstance(earlier, list) else []) if isinstance(a, str))
     if hidden:
@@ -88,8 +93,14 @@ def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidde
         return None
     if entry.get("mode") == "data" or entry.get("type") not in KNOWN_TYPES:
         return {}
-    if entry.get("type") in INERT_TYPES and entry.get("type") not in EXPOSURE_TYPES:
-        return {"policy": None} if "policy" in values else {}  # Only its presence is read.
+    if entry.get("type") in INERT_TYPES | PLAN_INERT_TYPES and entry.get("type") not in EXPOSURE_TYPES:
+        read: dict[str, Any] = {"policy": None} if "policy" in values else {}  # Only its presence is read.
+        marks = sensitive if isinstance(sensitive, dict) else {}
+        if entry.get("type") in SECRET_TYPES and sensitive is not True:   # holds only which secret it is
+            read.update(exported_settings(str(entry["type"]), {k: v for k, v in values.items() if not _marked(marks.get(k))}))
+        elif entry.get("type") in PLAN_INERT_TYPES and sensitive is not True and not _marked(sensitive):
+            read.update(exported_settings(str(entry["type"]), values))
+        return read
     kept = {}
     for name in KEPT_ATTRIBUTES & values.keys():
         if sensitive is True or isinstance(sensitive, dict) and _marked(sensitive.get(name)):
@@ -108,6 +119,15 @@ def _fields(name: str, value: Any) -> Any:
     return {field: _fields(field, value[field]) for field in fields if field in value} if isinstance(value, dict) else value
 
 
+def _unknown_fields(name: str, mask: Any) -> Any:
+    """Which of the kept fields are unknown. Holds nothing but true and false."""
+    if isinstance(mask, list):
+        return [_unknown_fields(name, item) for item in mask]
+    if isinstance(mask, dict) and name in _KEPT_FIELDS:
+        return {field: _unknown_fields(field, mask[field]) for field in _KEPT_FIELDS[name] if field in mask}
+    return _marked(mask)
+
+
 def _values(values: object, hidden: set[str]) -> dict[str, Any]:
     root = values.get("root_module") if isinstance(values, dict) else None
     return {"root_module": _module(root, hidden)} if root else {}
@@ -124,6 +144,8 @@ def _module(module: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
 def _change(entry: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
     change = entry.get("change") or {}
     kept: dict[str, Any] = {"actions": [a for a in change.get("actions") or [] if isinstance(a, str)]}
+    if change.get("importing"):
+        kept["importing"] = {"id": ""}   # that it exists already, not which one it is
     for side in ("before", "after"):
         if side in change:
             kept[side] = _settings(entry, change[side], change.get(f"{side}_sensitive"), hidden)
@@ -131,8 +153,12 @@ def _change(entry: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
     if unknown is True:
         kept["after_unknown"] = True
     elif isinstance(unknown, dict):
-        kept["after_unknown"] = {name: True for name in sorted(KEPT_ATTRIBUTES & unknown.keys())
+        kept["after_unknown"] = {name: unknown[name] is True or [True] for name in sorted(KEPT_ATTRIBUTES & unknown.keys())
                                  if _marked(unknown[name])}
+        if entry.get("type") == ENCRYPTION and "rule" in kept["after_unknown"]:
+            kept["after_unknown"]["rule"] = _unknown_fields("rule", unknown["rule"])
+        if entry.get("type") in PLAN_INERT_TYPES:
+            kept["after_unknown"].update(dict.fromkeys(from_other_data(unknown), True))
     return {**_identity(entry), "change": kept}
 
 

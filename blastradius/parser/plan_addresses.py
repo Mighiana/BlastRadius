@@ -162,6 +162,15 @@ class PlanReferences:
                 for r in (self._module(owner.modules) or {}).get("resources") or []}
         return self._expressions[path].get(f"{owner.type}.{owner.name}", {})
 
+    def configured(self, address: str) -> Optional[Mapping[str, Any]]:
+        """The same, or None when the configuration does not hold the resource."""
+        found = self.expressions(address)
+        owner = parse_address(address)
+        if owner is None:
+            return None
+        path = tuple(name for name, _ in owner.modules)
+        return found if f"{owner.type}.{owner.name}" in self._expressions[path] else None
+
     def _module(self, path: ModulePath) -> Optional[Mapping[str, Any]]:
         module: Optional[Mapping[str, Any]] = self._root
         for name, _ in path:

@@ -27,7 +27,7 @@ import pytest
 from blastradius.cli import run as cli_run
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
-from blastradius.parser.coverage import INERT_TYPES
+from blastradius.parser.coverage import INERT_TYPES, PLAN_INERT_TYPES
 from blastradius.parser.plan_parser import parse_plan_pair
 from blastradius.security.decision import decide
 
@@ -636,6 +636,39 @@ INERT_REASONS = {
     "aws_db_option_group": "engine settings only",
     "aws_ecr_repository": "access is granted by aws_ecr_repository_policy, which is not inert",
     "aws_ssm_parameter": "no resource policy attribute; access needs IAM",
+    "aws_s3_bucket_versioning": "keeps old versions; grants nothing",
+    "aws_s3_bucket_lifecycle_configuration": "moves or expires objects; grants nothing",
+    "aws_s3_bucket_logging": "writes access logs to a bucket of the same account; grants nothing",
+    "aws_s3_bucket_metric": "metrics only",
+    "aws_s3_bucket_intelligent_tiering_configuration": "storage class only",
+    "aws_cloudwatch_composite_alarm": "an alarm; grants nothing",
+    "aws_cloudwatch_dashboard": "a display; grants nothing",
+    "aws_cloudwatch_event_rule": "a schedule or filter; what it starts is a separate target, which is not listed",
+    "aws_cloudwatch_log_metric_filter": "metrics only",
+    "aws_cloudwatch_log_stream": "log storage only",
+    "aws_dynamodb_table": "access comes from IAM or a separate policy resource, which is not listed",
+    "aws_kinesis_stream": "access comes from IAM or a separate policy resource, which is not listed",
+    "aws_ecs_cluster": "a group of services; what runs in it is not listed",
+    "aws_elasticache_subnet_group": "names subnets; opens nothing",
+    "aws_elasticache_parameter_group": "engine settings; opens nothing",
+    "aws_rds_cluster_parameter_group": "engine settings; opens nothing",
+    "aws_redshift_subnet_group": "names subnets; opens nothing",
+    "aws_secretsmanager_secret_version": "the value of a secret; who can read it is checked on the secret",
+    "aws_autoscaling_policy": "capacity only",
+    "aws_autoscaling_schedule": "capacity only",
+    "aws_appautoscaling_policy": "capacity only",
+    "aws_appautoscaling_scheduled_action": "capacity only",
+    "aws_egress_only_internet_gateway": "outgoing traffic only",
+    "aws_main_route_table_association": "like aws_route_table_association",
+    "aws_budgets_budget": "cost alerts only",
+    "aws_resourcegroups_group": "a saved search; grants nothing",
+    "random_integer": "no cloud resource",
+    "random_uuid": "no cloud resource",
+    "random_bytes": "no cloud resource",
+    "random_shuffle": "no cloud resource",
+    "time_static": "no cloud resource",
+    "time_offset": "no cloud resource",
+    "time_rotating": "no cloud resource",
     "aws_acm_certificate": "a certificate; grants nothing",
     "aws_s3_bucket_server_side_encryption_configuration": "grants nothing; a changed key is reported on its own",
     "aws_acm_certificate_validation": "a certificate check; grants nothing",
@@ -654,7 +687,7 @@ INERT_REASONS = {
 
 def test_inert_listed():
     """Adding an inert type needs a written reason here."""
-    assert set(INERT_REASONS) == set(INERT_TYPES)
+    assert set(INERT_REASONS) == INERT_TYPES | PLAN_INERT_TYPES
     assert all(reason.strip() and "\n" not in reason for reason in INERT_REASONS.values())
 
 

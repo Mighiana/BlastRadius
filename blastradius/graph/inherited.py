@@ -3,6 +3,7 @@
 A blocking diagnostic is *inherited* when the same gap exists on both sides and the
 change as a whole is neutral: only tags, or a description with no security meaning,
 changed on resources, to literal values, and no block was added or removed.
+For a plan, `parser.plan_unchanged` answers instead, from the values that Terraform resolved.
 Two identical inputs are not a change, so nothing is inherited there. This is
 the only place that can turn REVIEW into SAFE, so every doubt answers "not inherited".
 """
@@ -27,6 +28,10 @@ _BY_MODULE = "UNEXPANDED_MODULE"
 # The only gaps that can be inherited: a whole block the model does not read. A supported
 # resource with a value that could not be read (a policy, a trust, a rule) always needs review.
 INHERITABLE = frozenset({_BY_TYPE, _BY_MODULE})
+# In a plan also these: the setting was read in full, only what lies behind it is not modeled.
+_READ_IN_PLAN = frozenset({
+    "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
+    "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
 _TAG_WORD = re.compile(r"tag", re.IGNORECASE)
 _DESCRIPTION_USE = re.compile(r"\.\s*description\b")
 _PLAIN_KEY = re.compile(r"[A-Za-z0-9 _-]+")
@@ -150,13 +155,18 @@ def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
 def mark_inherited(
     before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
     before_diagnostics: list[Diagnostic], after_diagnostics: list[Diagnostic],
+    unchanged_parts: frozenset[str] = frozenset(),
 ) -> tuple[list[Diagnostic], list[Diagnostic]]:
     """Both diagnostic lists, with `inherited=True` on the blocking gaps this change did not touch."""
-    if before is None or after is None or not neutral_change(before, after):
+    plan = before is None and after is None and bool(unchanged_parts)
+    if not plan and not neutral_change(before, after):
         return before_diagnostics, after_diagnostics
 
     def unchanged(diagnostic: Diagnostic) -> bool:
-        if diagnostic.code not in INHERITABLE:
+        if plan:
+            return (diagnostic.message.rsplit(": ", 1)[-1] in unchanged_parts if diagnostic.code == _BY_TYPE
+                    else diagnostic.code in _READ_IN_PLAN and diagnostic.resource in unchanged_parts)
+        if diagnostic.code not in INHERITABLE or before is None or after is None:
             return False
         owners = _owners(diagnostic, after)
         if not owners or sorted(owners) != sorted(_owners(diagnostic, before)):

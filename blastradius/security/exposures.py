@@ -20,7 +20,7 @@ from blastradius.parser.blocks import Block, value_digest
 from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
 from blastradius.parser.ingress_rules import linked_groups, standalone_ingress
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
-from blastradius.parser.values import as_list, parse_policy_document, policy_statements, references
+from blastradius.parser.values import as_list, named_resource, parse_policy_document, policy_statements, references
 from blastradius.security import permissions, resource_policy, rules
 from blastradius.security.resource_policy import Audience, Grant
 from blastradius.security.rules import aws_pattern_matches
@@ -229,16 +229,42 @@ def permission_notes(config: ParsedConfig) -> list:
         config, permissions.role_reach(config, lambda group: _is_open(groups.get(group.address, group))))
 
 
+_LOCAL = re.compile(r"(?:\$\{\s*)?local\.([A-Za-z_][\w-]*)(?:\s*\})?")
 GUARD_FLAGS = ("block_public_acls", "ignore_public_acls", "block_public_policy", "restrict_public_buckets")
 
 
 def _bucket_of(value: object, config: ParsedConfig) -> str:
     """The one bucket in the configuration that a `bucket` setting names, or an empty string."""
-    named = references(value)
-    if not named and isinstance(value, str):
+    value = _behind_locals(value, config)
+    named = [named_resource(value)]
+    if not named[0] and isinstance(value, str):
         named = [r.module_address or r.address for r in _all(config)
                  if r.type == "aws_s3_bucket" and value and r.get("bucket") == value]
     return named[0] if len(named) == 1 else ""
+
+
+def _behind_locals(value: object, config: ParsedConfig) -> object:
+    """What a plain `local.name` stands for. Any other expression is returned as it is."""
+    for _ in range(10):
+        match = _LOCAL.fullmatch(value.strip()) if isinstance(value, str) else None
+        block = (config.blocks or {}).get(f"local.{match[1]}") if match else None
+        if block is None or block.duplicate or not isinstance(block.body, str):
+            break
+        text = block.body
+        value = text[1:-1] if len(text) > 1 and text[0] == text[-1] == '"' else text
+    return value
+
+
+def _setting_target(setting: TerraformResource, config: ParsedConfig) -> str:
+    """What a bucket setting belongs to: a bucket here, the name of one elsewhere, or an expression with its digest."""
+    bucket = _behind_locals(setting.get("bucket"), config)
+    named = _bucket_of(bucket, config)
+    if not named and isinstance(bucket, str) and re.fullmatch(r"[a-z0-9.-]{3,63}", bucket):
+        named = f"S3 bucket {bucket}"
+    if named or not bucket:
+        return named or setting.module_address or setting.address
+    # Another expression can name another bucket, so it is another target.
+    return f"The bucket of {setting.module_address or setting.address} ({value_digest(bucket, config.blocks or {})[:8]})"
 
 
 def bucket_guards(config: ParsedConfig) -> dict[str, list[str]]:
@@ -246,33 +272,56 @@ def bucket_guards(config: ParsedConfig) -> dict[str, list[str]]:
     found: dict[str, set[str]] = {}
     for block in _all(config):
         if block.type == "aws_s3_bucket_public_access_block" and not _disabled(block):
-            bucket = _bucket_of(block.get("bucket"), config)
-            if bucket:
-                found.setdefault(bucket, set()).update(f for f in GUARD_FLAGS if block.get(f) is True)
+            found.setdefault(_setting_target(block, config), set()).update(
+                f for f in GUARD_FLAGS if block.get(f) is True)
     return {bucket: sorted(flags) for bucket, flags in found.items()}
 
 
+_ALGORITHMS = ("aes256", "aws:kms", "aws:kms:dsse")
 _ENCRYPTION = "aws_s3_bucket_server_side_encryption_configuration"
 _OTHER_KEY = "other key "
+_UNREAD = "unread "
 
 
 def bucket_encryption(config: ParsedConfig) -> dict[str, tuple[str, str]]:
-    """{bucket: (algorithm, key)}. The key is an address in this configuration, or a digest of any other key."""
+    """{bucket: (algorithm, key)}. The key is an address in this configuration, or a digest of any other key.
+
+    An algorithm that is not a literal is a digest too, with everything that it depends on.
+    """
     keys = {str(r.get(name)): r.module_address or r.address for r in _all(config) if r.type == "aws_kms_key"
             for name in ("arn", "id", "key_id") if r.get(name)}
+    own = set(keys.values()) | {r.module_address or r.address for r in _all(config) if r.type == "aws_kms_key"}
+
+    def digest(value: object) -> str:
+        return value_digest(value, config.blocks or {})
+
+    def own_key(key: object) -> str:
+        key = _behind_locals(key, config)
+        named = named_resource(key)
+        if named.startswith("aws_kms_alias."):
+            if not str(key).rstrip(" }").endswith(".arn"):
+                return ""   # AWS looks up a plain alias name in the account of whoever uploads
+            alias = (config.blocks or {}).get(named)
+            named = named_resource(_behind_locals(
+                alias.body.get("target_key_id"), config)) if alias and isinstance(alias.body, dict) else ""
+        if named in own or named.split("[")[0] in own:
+            return named
+        return str(key) if key in own else keys.get(str(key), "")
+
     found = {}
     for setting in _all(config):
         if setting.type != _ENCRYPTION or _disabled(setting):
             continue
         used = [d for rule in as_list(setting.get("rule")) if isinstance(rule, dict)
                 for d in as_list(rule.get("apply_server_side_encryption_by_default")) if isinstance(d, dict)]
-        algorithm = str(used[0].get("sse_algorithm") or "").strip().lower() if len(used) == 1 else "unknown" if used else ""
+        algorithm = ""
+        if used or setting.get("dynamic") or any(
+                isinstance(rule, dict) and rule.get("dynamic") for rule in as_list(setting.get("rule"))):
+            plain = str(_behind_locals(used[0].get("sse_algorithm"), config) or "").strip().lower() if len(used) == 1 else ""
+            algorithm = plain if plain in _ALGORITHMS else _UNREAD + digest(setting.attributes)
         key = used[0].get("kms_master_key_id") if used else None
-        named = [ref for ref in references(key) if ref.startswith("aws_kms_key.")]
-        text = named[0] if len(named) == 1 else keys.get(str(key), "") if key else ""
-        if key and not text:
-            text = _OTHER_KEY + hashlib.sha256(str(key).encode()).hexdigest()
-        found[_bucket_of(setting.get("bucket"), config) or setting.module_address or setting.address] = (algorithm, text)
+        text = (own_key(key) or _OTHER_KEY + digest(key)) if key else ""
+        found[_setting_target(setting, config)] = (algorithm, text)
     return found
 
 
@@ -283,13 +332,13 @@ def encryption_finding(bucket: str, old: Optional[tuple[str, str]],
     had_key = old is not None and old[0].startswith("aws:kms")
     if new == old:
         return None
-    if algorithm not in ("", "aes256", "aws:kms", "aws:kms:dsse"):
+    if algorithm.startswith(_UNREAD):
         title, detail = "uses an encryption setting that could not be read", "The algorithm is not a known literal value."
     elif had_key and not algorithm.startswith("aws:kms"):
         title = "is no longer encrypted with a KMS key"
         detail = "New objects get the default encryption of S3. Permissions of the key no longer protect them."
     elif key.startswith(_OTHER_KEY):
-        title = "is encrypted with a key that is not in this configuration"
+        title = "is encrypted with a key that could not be found in this configuration"
         detail = "Whoever controls that key can stop access to new objects."
     elif had_key and old is not None and key != old[1]:
         title, detail = "is encrypted with another key", "The permissions of the new key decide who can read new objects."
@@ -297,7 +346,7 @@ def encryption_finding(bucket: str, old: Optional[tuple[str, str]],
         return None
     return ExposureFinding(
         kind=BUCKET_ENCRYPTION_CHANGED, title=f"{bucket} {title}", detail=detail,
-        current=f"Algorithm: {_shown(algorithm) or 'not set'}",
+        current=f"Algorithm: {'not a known value' if algorithm.startswith(_UNREAD) else algorithm or 'not set'}",
         fix="Confirm that this change of the encryption is intended.",
         severity=Risk.MEDIUM, resource=bucket, subject=bucket)
 

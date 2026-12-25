@@ -87,9 +87,31 @@ ignored, because they add nothing:
 | Security group `ingress` range | it belongs to a separate rule that this plan changes or deletes, and the group itself does not change |
 
 Everything else still needs review, for example a public grant, a policy added by hand
-or a value that is unknown until apply. The plan does not name the owner of a
-bucket, so check the noted grant if another account may have been given access. The first plan of new infrastructure
-usually needs review, because many values are not known yet.
+or a value that is unknown until apply, apart from the cases below. The plan does not
+name the owner of a bucket, so check the noted grant if another account may have been
+given access.
+
+### New resources in plans
+
+Before a resource exists, its plan marks many settings as unknown. Three kinds need no review:
+
+* **A link to another resource of the plan**, when the plan names exactly one target and the
+  Terraform files show its plain address, such as `aws_iam_policy.app.arn`.
+* **A setting that the code does not set.** A plan lists every argument that is set, so this
+  is certain. AWS then uses a private default: a bucket without policy, ACL or grants, a
+  key, topic, queue or secret with access for its own account only, a role without managed
+  policies, a security group without incoming rules.
+* **A missing prior state**, when the plan only creates resources.
+
+A bucket's `grant` is included although it is a block: ACLs are off for every new bucket, so
+AWS refuses a grant while it creates one. `inline_policy` is not included.
+
+A plan does not show everything: not a `dynamic` block whose number of copies is unknown, not what
+an expression makes of the address it refers to, and not an ID that is written out beside a new
+security group. The files show it, so the check of files and plan together (`--repo` with `--plan`)
+settles the links and the roles of the root module. A new role or link inside a module, or a
+check of the plan alone, still needs review. So does a server without a security group, because it
+gets the default group of its network.
 
 ## Supported resources
 
@@ -398,6 +420,42 @@ them reliably, and a script loaded with `file()` can change without a visible
 difference. A policy that contains only deny statements does not need review by itself.
 Pure plan input shows provisioners only for resources that the plan creates.
 
+### Unchanged parts in a plan
+
+**Experimental and off.** `BR_UNCHANGED_PARTS=1` turns it on, for tests only: a link inside
+encoded text, such as the start script of a server, is not followed yet, so a change can be
+called safe although an unread resource uses it. Without the setting these parts ask for review.
+
+A plan holds the resolved settings of every resource, so more can be proven there. A
+resource type outside coverage, for example a load balancer, does not ask for review when
+
+* the plan leaves every resource of that type as it is, and
+* nothing that the plan changes is linked to one of them, over any number of steps.
+
+The same holds for notes about one resource whose settings are known in full: traffic from
+another security group, an attached policy of AWS, a link to something outside the project, a
+policy with a condition or a deny, and a setting that is not evaluated. All other notes, such as
+a policy that could not be read, always ask for review.
+
+| Counts as a link | Detail |
+|---|---|
+| An id, ARN, name, URL or address of one stands in the settings of the other | also inside JSON text |
+| Both mention the same thing outside the project | an ARN, a security group id, a role or bucket name |
+| A permission with a wildcard can cover the other | the services of the actions and the pattern of the resource count, also a pattern in a condition; a policy on a resource that depends on who calls, for example with a condition on the role, covers every role; an attached policy of AWS covers everything, except five narrow ones |
+| A value not known until apply refers to the other | followed through variables, outputs and policy documents; a `local` or a lookup cannot be followed and counts as a link to everything |
+| Being in the same VPC or subnet | only when the plan changes the network itself |
+
+Everything keeps asking for review when the plan adds an incoming rule for an address range or
+a prefix list, when nothing changes, when tags change and a resource selects by tag, and when
+the plan is partial, does not say that it is complete (Terraform before 1.8), or has no
+configuration or prior state. The same holds when a changed resource uses an encryption key from
+outside the project. The link through a private address
+range that was already open is not looked at.
+
+With the setting, `python -m blastradius.plan_export` finds this out in the full plan and passes on only the
+type names and addresses, in `blastradius_unchanged_parts`. A reduced plan made by an earlier
+version does not have them and asks for review as before.
+
 ### Unchanged parts outside coverage (inherited)
 
 In HCL input (two folders or two Git revisions), a coverage gap that exists on both
@@ -407,7 +465,8 @@ gap is inherited, a change with no finding gives
 > SAFE for this change. Some existing, unchanged parts were not analyzed.
 
 and the inherited gaps are listed. `analysis_complete` stays `false`;
-`change_analysis_complete` is `true`. Plan JSON input never inherits a gap.
+`change_analysis_complete` is `true`. Plan JSON has its own rule, see
+[Unchanged parts in a plan](#unchanged-parts-in-a-plan).
 
 This applies only when the whole change is neutral:
 
@@ -463,21 +522,53 @@ analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.
 These resource types have no edge in the reachability model and remain listed
 as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 
-`aws_vpc`, `aws_subnet`, `aws_route_table`, `aws_route_table_association`,
-`aws_route`, `aws_internet_gateway`, `aws_nat_gateway`, `aws_eip`,
-`aws_vpc_dhcp_options`, `aws_vpc_dhcp_options_association`, `aws_flow_log`,
-`aws_cloudwatch_log_group`, `aws_cloudwatch_metric_alarm`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
-`aws_ebs_snapshot`, `aws_volume_attachment`, `aws_placement_group`,
-`aws_db_subnet_group`, `aws_db_parameter_group`, `aws_db_option_group`,
-`aws_ecr_repository`, `aws_ssm_parameter`, `aws_s3_bucket_server_side_encryption_configuration`,
-`aws_acm_certificate`,
-`aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`,
-`random_string`, `random_id`, `random_password`, `random_pet`, `null_resource`,
-`time_sleep`, `local_file`, `tls_private_key`.
+`aws_vpc`, `aws_subnet`, `aws_route_table`, `aws_route_table_association`, `aws_route`,
+`aws_internet_gateway`, `aws_nat_gateway`, `aws_eip`, `aws_vpc_dhcp_options`,
+`aws_vpc_dhcp_options_association`, `aws_flow_log`, `aws_cloudwatch_log_group`,
+`aws_cloudwatch_metric_alarm`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
+`aws_ebs_snapshot`, `aws_volume_attachment`, `aws_placement_group`, `aws_db_subnet_group`,
+`aws_db_parameter_group`, `aws_db_option_group`, `aws_ecr_repository`, `aws_ssm_parameter`,
+`aws_s3_bucket_server_side_encryption_configuration`, `aws_acm_certificate`,
+`aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`, `random_string`,
+`random_id`, `random_password`, `random_pet`, `null_resource`, `time_sleep`, `local_file`,
+`tls_private_key`.
 
 One setting of a bucket's encryption is checked: a bucket that loses its KMS key, gets
 another key, or gets a key that is not in the analyzed configuration needs review.
+A key that a plan replaces is another key. A key may be named directly, through a local or through the ARN of its alias. AWS looks up a plain
+alias name in the account of whoever uploads, so that needs review. An algorithm that is
+not a literal needs review when it, or anything behind it, changes.
 Adding encryption, or removing the default `AES256` setting, does not.
+
+Some more types open nothing, but a change of them can lose data, switch off encryption or stop
+logs. Terraform files do not say what happens to a resource, so there these types need review like
+any other that is not read. A plan does say it. There they are quiet when they are new or stay as
+they are, and any other change, also removing or replacing one, asks for review
+(`UNREAD_SETTING_CHANGED`):
+
+`aws_dynamodb_table`, `aws_kinesis_stream`, `aws_s3_bucket_versioning`, `aws_s3_bucket_logging`,
+`aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_intelligent_tiering_configuration`,
+`aws_rds_cluster_parameter_group`, `aws_elasticache_parameter_group`, `aws_ecs_cluster`,
+`aws_cloudwatch_composite_alarm`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_log_metric_filter`,
+`aws_main_route_table_association`, `aws_egress_only_internet_gateway`, `aws_s3_bucket_metric`,
+`aws_cloudwatch_dashboard`, `aws_cloudwatch_log_stream`, `aws_elasticache_subnet_group`,
+`aws_redshift_subnet_group`, `aws_autoscaling_policy`, `aws_autoscaling_schedule`,
+`aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`, `aws_budgets_budget`,
+`aws_resourcegroups_group`, `aws_secretsmanager_secret_version`, `random_integer`, `random_uuid`,
+`random_bytes`, `random_shuffle`, `time_static`, `time_offset`, `time_rotating`.
+
+A reduced plan holds a digest of these settings. For a secret version, a random value and a time it
+holds only whether the plan changes it.
+
+A change of only description, billing mode or capacity stays quiet. Tags do not, because a policy can
+use them to decide who has access. A new lifecycle rule,
+versioning, logging setting or secret version asks for review unless every bucket or secret of the
+plan is new and the setting certainly belongs to one of them. While its name is not known yet, only
+the Terraform files can show that (`--repo` with `--plan`). An imported resource asks for review,
+because it exists already, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
+route table, outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new
+event rule, composite alarm, dashboard, metric filter or bucket metric, because AWS writes over one
+with the same name, and a new budget, because it writes to the addresses that it names.
 
 ### Explicit exclusions
 

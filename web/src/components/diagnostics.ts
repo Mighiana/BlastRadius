@@ -14,6 +14,7 @@ export const CODE_LABEL: Record<string, string> = {
   IAM_POLICY_EXPRESSION_UNRESOLVED: 'IAM policy not evaluable',
   UNMODELED_SG_HOP: 'Security-group-to-security-group traffic',
   VARIABLE_DEFAULT_ASSUMED: 'Variable defaults assumed',
+  UNREAD_SETTING_CHANGED: 'Settings changed that are not evaluated',
   OWNER_GRANT_ASSUMED: 'Bucket access taken to be the owner’s',
 };
 export const CODE_HELP: Record<string, string> = {
@@ -27,6 +28,7 @@ export const CODE_HELP: Record<string, string> = {
   IAM_POLICY_EXPRESSION_UNRESOLVED: 'The policy document is templated or not literal JSON.',
   UNMODELED_SG_HOP: 'SG-to-SG ingress is not modeled.',
   VARIABLE_DEFAULT_ASSUMED: 'The default from your files was used. A .tfvars file or -var flag can set another value, so confirm the real one or use plan JSON.',
+  UNREAD_SETTING_CHANGED: 'This change alters or removes something that exists and that is not evaluated, such as how data is encrypted, kept or deleted. Check in your files that this is intended.',
   OWNER_GRANT_ASSUMED: 'The bucket gives one account full control, and this change leaves that as it is. A plan does not name the owner, so check the account if someone else may have been given access.',
 };
 export const UNSUPPORTED_RESOURCE_HELP = CODE_HELP.UNSUPPORTED_RESOURCE!;

@@ -1,7 +1,7 @@
 # Before a public launch
 
-Status on 24 December 2026. The [readiness report](../readiness.md) is older and
-has the technical details.
+Status on 25 December 2026. The [readiness report](../readiness.md) is from
+September and is kept as a record of the tests at that time.
 
 ## Blockers
 
@@ -11,12 +11,24 @@ has the technical details.
 | Licence of this repository | Owner | Open, see below |
 | Terms, privacy and support pages checked by a lawyer, with a real contact | Owner | Open. The pages are templates |
 | Paid database. The free one is reported to end on 22 January 2027 | Owner | Open |
-| Daily encrypted backup outside the host, and a tested restore | Owner, then engineering | Tool in review, not installed |
-| Alerts to a mailbox that somebody reads | Owner, then engineering | Open |
-| GitHub App tried on a real installation by somebody outside the project | Owner | Open |
+| Daily encrypted backup outside the host, and a tested restore | Owner, then engineering | The tool is ready and a restore was tested on a disposable database. No place, key holder or schedule is chosen, so no backup runs yet |
+| Alerts to a mailbox that somebody reads | Owner, then engineering | The service can report problems, but no mailbox is chosen, so nobody is told |
+| GitHub App set up on the live site | Owner | Open. Until then customers use the website or the GitHub Action |
+| GitHub App and plan check tried in a real repository and AWS account by somebody outside the project | Owner | Open. Tested so far with real Terraform against a local AWS stand-in |
 | First interviews and pilot results | Owner | Open |
 
 Not blockers for a free beta: payments, SAML, more than one server.
+
+A free beta with a few known testers needs only the paid database, the backup, the
+alerts and a real contact address. Everything in the table is needed before anybody pays.
+
+## What to tell the first testers
+
+- "Safe" means that no modeled problem was found, not that the change is secure.
+- The plan check gives the clearest answers. Checks of Terraform files alone ask for
+  review more often, for example in every project with a load balancer.
+- A type of resource that the tool does not read asks for review when the change can
+  reach it. The [coverage page](../coverage.md) lists what is read.
 
 ## Licence
 

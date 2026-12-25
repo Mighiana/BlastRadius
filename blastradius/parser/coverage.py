@@ -84,6 +84,42 @@ INERT_TYPES = frozenset({
     "tls_private_key",
 })
 """Inert types have no edge in the reachability model, so ignoring them cannot change a result."""
+PLAN_INERT_TYPES = frozenset({
+    "aws_s3_bucket_versioning",
+    "aws_s3_bucket_lifecycle_configuration",
+    "aws_s3_bucket_logging",
+    "aws_s3_bucket_metric",
+    "aws_s3_bucket_intelligent_tiering_configuration",
+    "aws_cloudwatch_composite_alarm",
+    "aws_cloudwatch_dashboard",
+    "aws_cloudwatch_event_rule",
+    "aws_cloudwatch_log_metric_filter",
+    "aws_cloudwatch_log_stream",
+    "aws_dynamodb_table",
+    "aws_kinesis_stream",
+    "aws_ecs_cluster",
+    "aws_elasticache_subnet_group",
+    "aws_elasticache_parameter_group",
+    "aws_rds_cluster_parameter_group",
+    "aws_redshift_subnet_group",
+    "aws_secretsmanager_secret_version",
+    "aws_autoscaling_policy",
+    "aws_autoscaling_schedule",
+    "aws_appautoscaling_policy",
+    "aws_appautoscaling_scheduled_action",
+    "aws_egress_only_internet_gateway",
+    "aws_main_route_table_association",
+    "aws_budgets_budget",
+    "aws_resourcegroups_group",
+    "random_integer",
+    "random_uuid",
+    "random_bytes",
+    "random_shuffle",
+    "time_static",
+    "time_offset",
+    "time_rotating",
+})
+"""Also quiet in a plan, which says what happens to each one (parser.tracked). Terraform files do not say that."""
 DATABASE_TYPES = ("aws_db_instance", "aws_rds_cluster_instance", "aws_redshift_cluster")
 DATABASE_ENGINE_PORTS = (
     ("postgres", 5432), ("mysql", 3306), ("mariadb", 3306), ("oracle", 1521), ("sqlserver", 1433),
@@ -320,10 +356,11 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
 
 def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = list(config.diagnostics)
+    inert = INERT_TYPES if config.blocks is not None else INERT_TYPES | PLAN_INERT_TYPES   # files or a plan
     addresses = Counter(r.address for r in config.resources)
     checked_databases = _checked_database_types(config)
     for unsupported in config.unsupported:
-        if unsupported in INERT_TYPES:
+        if unsupported in inert:
             message = f"Outside modeled coverage (no reachability effect): {unsupported}"
         elif unsupported in POLICY_CHECKED_TYPES:
             message = f"Checked for who its policy lets in only: {unsupported}"
@@ -334,7 +371,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         findings.append(Diagnostic(
             "UNSUPPORTED_RESOURCE",
             message,
-            blocks_analysis=unsupported not in INERT_TYPES | POLICY_CHECKED_TYPES and unsupported not in checked_databases,
+            blocks_analysis=unsupported not in inert | POLICY_CHECKED_TYPES and unsupported not in checked_databases,
         ))
     groups = config.of_type("aws_security_group")
     for rule in config.exposure_resources:

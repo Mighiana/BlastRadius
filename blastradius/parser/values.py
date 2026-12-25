@@ -4,7 +4,7 @@ import json
 import re
 from functools import lru_cache
 from ipaddress import IPv4Network, IPv6Network, collapse_addresses, ip_network
-from typing import Iterable
+from typing import Any, Iterable
 
 from blastradius.parser.expression import (
     ExpressionError,
@@ -52,6 +52,34 @@ def references(value: object) -> list[str]:
         elif isinstance(node, dict):
             pending.extend(reversed(list(node.values())))
     return found
+
+
+_ONE_RESOURCE = re.compile(
+    r"(?:\$\{\s*)?(aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*)(\[(?:\d+|\"[^\"\]]*\")\])?"
+    r"(?:\.(?:id|arn|name|bucket|key_id|key_arn))?(?:\s*\})?"
+)
+
+
+def nested(value: Any, *names: str) -> list[Any]:
+    """Everything under these names in blocks inside blocks."""
+    found = [value]
+    for name in names:
+        found = [item[name] for item in flat(found) if isinstance(item, dict) and name in item]
+    return found
+
+
+def flat(value: Any) -> list[Any]:
+    return [inner for item in value for inner in flat(item)] if isinstance(value, list) else [value]
+
+
+def named_resource(value: object) -> str:
+    """The resource that a value is a plain reference to, or an empty string.
+
+    `true ? "other" : aws_s3_bucket.d.id` mentions a bucket but does not name it.
+    An index stays in the answer: `aws_kms_key.k[0]` and `aws_kms_key.k[1]` are different keys.
+    """
+    match = _ONE_RESOURCE.fullmatch(value.strip()) if isinstance(value, str) else None
+    return match[1] + (match[2] or "") if match else ""
 
 
 def policy_references(value: object) -> list[str]:

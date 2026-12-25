@@ -5,10 +5,12 @@ harmless twins that must stay SAFE. Reported by outside testers in December 2026
 """
 
 import json
+from pathlib import Path
 
 import pytest
 
 from blastradius.graph import analyze, build_graph, compare
+from blastradius.parser.plan_defaults import settled_by_files
 from blastradius.parser.plan_parser import parse_plan
 from blastradius.parser.terraform_parser import parse_directory
 from blastradius.plan_export import reduce_plan
@@ -456,6 +458,63 @@ SETTINGS += [
 ]
 
 
+ALIAS = 'resource "aws_kms_alias" "a" {\n  name = "alias/a"\n  target_key_id = aws_kms_key.k.key_id\n}\n'
+OTHER_BUCKET = 'resource "aws_s3_bucket" "o" {\n  bucket = "o-bucket"\n}\n'
+DYNAMIC = """resource "aws_s3_bucket_server_side_encryption_configuration" "e" {
+  bucket = aws_s3_bucket.d.id
+  dynamic "rule" {
+    for_each = ["alias/other"]
+    content {
+      apply_server_side_encryption_by_default {
+        sse_algorithm = "aws:kms"
+        kms_master_key_id = rule.value
+      }
+    }
+  }
+}
+"""
+TWO_KEYS = B + KEY % "k" + KEY % "j"
+BY_LOCAL = ENC % ("aws:kms", "kms_master_key_id = local.key")
+SHUT = """resource "aws_s3_bucket_public_access_block" "g" {
+  bucket = %s
+  block_public_acls = true
+  ignore_public_acls = true
+  block_public_policy = true
+  restrict_public_buckets = true
+}
+"""
+ELSEWHERE = 'true ? "other-e" : aws_s3_bucket.d.id'
+OUTSIDE = KMS.replace("aws_s3_bucket.d.id", '"outside-bucket"')
+SETTINGS += [
+    ("guard of another bucket", "BLOCK", B + SHUT % ELSEWHERE, B + SHUT % ELSEWHERE + OPEN_WRITE % "aws_s3_bucket.d.id"),
+    ("guard through a local", "REVIEW", B + "locals {\n b = aws_s3_bucket.d.id\n}\n" + SHUT % "local.b",
+     B + "locals {\n b = aws_s3_bucket.d.id\n}\n" + SHUT % "local.b" + OPEN_WRITE % "aws_s3_bucket.d.id"),
+    ("guard of an outside bucket removed", "REVIEW", B + SHUT % '"outside-bucket"', B),
+    ("guard removed with its bucket", "SAFE", B + OTHER_BUCKET + SHUT % "aws_s3_bucket.o.id", B),
+    ("key behind a local changes", "REVIEW", TWO_KEYS + "locals {\n key = aws_kms_key.k.arn\n}\n" + BY_LOCAL,
+     TWO_KEYS + "locals {\n key = aws_kms_key.j.arn\n}\n" + BY_LOCAL),
+    ("own key behind a local", "SAFE", TWO_KEYS, TWO_KEYS + "locals {\n key = aws_kms_key.k.arn\n}\n" + BY_LOCAL),
+    ("own key moved into a local", "SAFE", TWO_KEYS + KMS, TWO_KEYS + "locals {\n key = aws_kms_key.k.arn\n}\n" + BY_LOCAL),
+    ("own key only mentioned", "REVIEW", TWO_KEYS,
+     TWO_KEYS + KMS.replace("aws_kms_key.k.arn", 'true ? "alias/other" : aws_kms_key.k.arn')),
+    ("own key through its alias", "SAFE", TWO_KEYS, TWO_KEYS + ALIAS + KMS.replace("aws_kms_key.k.arn", "aws_kms_alias.a.arn")),
+    ("own key through a plain alias name", "REVIEW", TWO_KEYS + ALIAS + KMS,
+     TWO_KEYS + ALIAS + KMS.replace("aws_kms_key.k.arn", "aws_kms_alias.a.name")),
+    ("own key with an index", "SAFE", TWO_KEYS, TWO_KEYS + KMS.replace("key.k.arn", "key.k[0].arn")),
+    ("own key with another index", "REVIEW", TWO_KEYS + KMS.replace("key.k.arn", "key.k[0].arn"),
+     TWO_KEYS + KMS.replace("key.k.arn", "key.k[1].arn")),
+    ("own key with another name", "REVIEW", TWO_KEYS + KMS.replace("key.k.arn", 'key.k["x"].arn'),
+     TWO_KEYS + KMS.replace("key.k.arn", 'key.k["y"].arn')),
+    ("algorithm behind a variable changes", "REVIEW", B + 'variable "a" {\n default = "aws:kms"\n}\n' + ENC % ("${var.a}", ""),
+     B + 'variable "a" {\n default = "AES256"\n}\n' + ENC % ("${var.a}", "")),
+    ("algorithm behind a variable stays", "SAFE", B + 'variable "a" {\n default = "aws:kms"\n}\n' + ENC % ("${var.a}", ""),
+     B + 'variable "a" {\n default = "aws:kms"\n}\n' + ENC % ("${var.a}", "") + OTHER),
+    ("encryption of an outside bucket removed", "REVIEW", B + KEY % "k" + OUTSIDE, B + KEY % "k"),
+    ("encryption removed with its bucket", "SAFE", B + KEY % "k" + OTHER_BUCKET + KMS.replace("bucket.d.", "bucket.o."), B + KEY % "k"),
+    ("encryption in a dynamic block", "REVIEW", B, B + DYNAMIC),
+]
+
+
 @pytest.mark.parametrize("expected, before, after", [case[1:] for case in SETTINGS], ids=[case[0] for case in SETTINGS])
 def test_provider_and_server_settings(tmp_path, expected, before, after):
     _, decision = result(tmp_path, before, after)
@@ -487,9 +546,11 @@ def plan(after, provisioner=False):
     }
 
 
-def plan_decision(data):
-    before, after = (analyze(build_graph(parse_plan(data, side)), side) for side in ("before", "after"))
-    return decide(compare(before, after))
+def plan_decision(data, folder=None):
+    before, after = (parse_plan(data, side) for side in ("before", "after"))
+    if folder is not None:
+        after = settled_by_files(after, parse_directory(folder))
+    return decide(compare(analyze(build_graph(before), "before"), analyze(build_graph(after), "after")))
 
 
 @pytest.mark.parametrize("reduced", [False, True])
@@ -561,3 +622,93 @@ def test_bucket_encryption_in_a_plan(algorithm, key, expected, reduced):
     decision = plan_decision(reduce_plan(data) if reduced else data)
     assert decision.decision.value.startswith(expected), decision.headline
     assert "999988887777" not in decision.headline
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+@pytest.mark.parametrize("named, mask, expected, key", [
+    (["aws_kms_key.k.arn", "aws_kms_key.k"], {"kms_master_key_id": True}, "SAFE", ["create"]),
+    (["aws_kms_key.k.arn", "aws_kms_key.k"], {"kms_master_key_id": True}, "REVIEW", ["delete", "create"]),
+    (["aws_kms_key.k.arn", "aws_kms_key.k"], {"kms_master_key_id": True}, "REVIEW", ["create", "delete"]),
+    (["aws_kms_key.k.arn", "aws_kms_key.k", "var.other"], {"kms_master_key_id": True}, "REVIEW", ["create"]),
+    (["data.external.k.result"], {"kms_master_key_id": True}, "REVIEW", ["create"]),
+    ([], {"kms_master_key_id": True}, "REVIEW", ["create"]), ([], {"sse_algorithm": True}, "REVIEW", ["create"]),
+    ([], True, "REVIEW", ["create"]), ([], {}, "SAFE", ["create"]),
+])
+def test_unknown_encryption_in_a_plan(tmp_path, named, mask, expected, key, reduced):
+    kind = "aws_s3_bucket_server_side_encryption_configuration"
+    default = "apply_server_side_encryption_by_default"
+    data = plan({"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"}, "aws_kms_key.k": {"enable_key_rotation": True},
+                 f"{kind}.e": {"bucket": "d", "rule": [{default: [{"sse_algorithm": "aws:kms"}]}]}})
+    data["resource_changes"] = [
+        {"address": f"{kind}.e", "type": kind, "name": "e", "change": {
+            "actions": ["create"], "before": None, "after": {"bucket": "d"},
+            "after_unknown": {"id": True, "rule": [{"bucket_key_enabled": True, default: [mask]}]}}},
+        {"address": "aws_kms_key.k", "type": "aws_kms_key", "name": "k", "change": {
+            "actions": key, "before": None, "after": {"enable_key_rotation": True}, "after_unknown": {}}}]
+    data["configuration"] = {"root_module": {"resources": [
+        {"address": f"{kind}.e", "mode": "managed", "type": kind, "name": "e", "expressions": {
+            "rule": [{default: [{"kms_master_key_id": {"references": named}}]}]}}]}}
+    data = reduce_plan(data) if reduced else data
+    text = B + KEY % "k" + ENC % ("aws:kms", "kms_master_key_id = %s")
+    (tmp_path / "main.tf").write_text(text % "aws_kms_key.k.arn", "utf-8")
+    decision = plan_decision(data, tmp_path)
+    assert decision.decision.value.startswith(expected), decision.headline
+    if mask:   # the plan looks the same when the code picks another key
+        assert plan_decision(data).decision.value == "REVIEW REQUIRED"
+        for other in ('sort([aws_kms_key.k.arn, "arn:aws:kms:eu-west-1:999988887777:key/1"])[0]', "aws_kms_key.other.arn"):
+            (tmp_path / "main.tf").write_text(text % other, "utf-8")
+            assert plan_decision(data, tmp_path).decision.value == "REVIEW REQUIRED"
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+def test_encryption_that_moves_to_a_bucket_with_a_similar_name(reduced):
+    kind = "aws_s3_bucket_server_side_encryption_configuration"
+    own = "arn:aws:kms:eu-west-1:111122223333:key/own"
+
+    def side(bucket):
+        return {"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"},
+                "aws_kms_key.k": {"arn": own, "id": "own", "key_id": "own"},
+                f"{kind}.e": {"bucket": bucket, "rule": [{"apply_server_side_encryption_by_default": [
+                    {"sse_algorithm": "aws:kms", "kms_master_key_id": own}]}]}}
+
+    data = plan(side("d-archive"))
+    data["prior_state"] = {"values": plan(side("d"))["planned_values"]}
+    data["configuration"] = {"root_module": {"resources": [   # bucket = "${aws_s3_bucket.d.id}-archive"
+        {"address": f"{kind}.e", "mode": "managed", "type": kind, "name": "e", "expressions": {
+            "bucket": {"references": ["aws_s3_bucket.d.id", "aws_s3_bucket.d"]}}}]}}
+    assert plan_decision(reduce_plan(data) if reduced else data).decision.value == "REVIEW REQUIRED"
+
+
+def _made(folder):
+    folder.mkdir()
+    return folder
+
+
+def test_a_renamed_part_of_an_old_attack_path(tmp_path):
+    text = (Path(__file__).parents[1] / "examples/vulnerable/main.tf").read_text("utf-8")
+    for kind, old in (("aws_iam_role", "app"), ("aws_s3_bucket", "customer_data"), ("aws_instance", "web_server")):
+        new = text.replace(f"{kind}.{old}.", f"{kind}.now.").replace(f'"{kind}" "{old}"', f'"{kind}" "now"')
+        assert new != text
+        moved = f"moved {{\n  from = {kind}.{old}\n  to = {kind}.now\n}}\n"
+        diff, decision = result(_made(tmp_path / kind), text, new + moved)
+        assert not diff.new_critical_paths and not diff.newly_reachable_sensitive, kind
+        assert not diff.removed_attack_paths and decision.decision.value == "SAFE TO MERGE", decision.headline
+        assert result(_made(tmp_path / f"{kind}-again"), text, new)[1].decision.value == "BLOCK CHANGE"
+        # With another setting it can be another server or bucket.
+        for number, (was, now) in enumerate((("ami ", "ebs_optimized = true\n  ami "), ('acme-customer-data', 'acme-customer-data-2'))):
+            other = new.replace(was, now)
+            if other != new:
+                assert result(_made(tmp_path / f"{kind}-{number}"), text, other + moved)[1].decision.value == "BLOCK CHANGE"
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+def test_unknown_encryption_only_in_the_older_field(reduced):
+    kind = "aws_s3_bucket_server_side_encryption_configuration"
+    default = "apply_server_side_encryption_by_default"
+    bucket = {"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"}}
+    data = plan({**bucket, f"{kind}.e": {"bucket": "d", "rule": [{default: [{"sse_algorithm": "aws:kms"}]}]}})
+    assert plan_decision(data).decision.value.startswith("SAFE")
+    data["proposed_unknown"] = {"root_module": {"resources": [
+        {"address": f"{kind}.e", "mode": "managed", "type": kind, "name": "e",
+         "values": {"rule": [{default: [{"kms_master_key_id": True}]}]}}]}}
+    assert plan_decision(reduce_plan(data) if reduced else data).decision.value.startswith("REVIEW")

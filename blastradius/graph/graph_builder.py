@@ -173,6 +173,8 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     graph.graph["managed"] = dict(config.managed)
     graph.graph["moved"] = dict(config.moved)
     graph.graph["blocks"] = config.blocks
+    graph.graph["tracked"] = dict(config.tracked)
+    graph.graph["unchanged_parts"] = config.unchanged_parts
     graph.graph["sensitive_buckets"] = sorted(
         r.module_address or r.address for r in [*config.resources, *config.exposure_resources]
         if r.type == "aws_s3_bucket" and rules.is_sensitive_bucket(r)
