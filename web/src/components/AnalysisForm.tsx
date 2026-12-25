@@ -8,7 +8,7 @@ import { ErrorNotice } from './UI';
 export function validateFiles(files: Record<string, string>) {
   const entries = Object.entries(files);
   if (!entries.length) throw new Error('Select at least one Terraform file for each snapshot.');
-  if (entries.length > 60) throw new Error('Each snapshot supports up to 30 Terraform files.');
+  if (entries.length > 60) throw new Error('Each snapshot supports up to 60 Terraform files.');
   for (const [name, text] of entries) {
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.tf$/.test(name) || name.includes('..')) {
       throw new Error('Use simple ASCII .tf filenames without directories or consecutive dots.');
