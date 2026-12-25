@@ -126,7 +126,7 @@ In the GitHub App settings, add the callback URL `<BR_PUBLIC_URL>/api/github/cal
 account when customers of other accounts use it. No other permission is needed.
 
 * `POST /api/organizations/{id}/github/connect/start` returns the GitHub address to open. At most
-  10 starts an hour per workspace.
+  10 starts and 10 answers from GitHub count per workspace and hour.
 * `GET /api/github/callback` receives the answer and returns to the GitHub page of the workspace.
 * `GET /api/organizations/{id}/github/connect` lists the accounts that were proved, for 10 minutes.
 * `POST /api/organizations/{id}/github/connect` with `installation_id` connects one of them.

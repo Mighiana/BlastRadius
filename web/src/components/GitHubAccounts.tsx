@@ -9,6 +9,7 @@ const results: Record<string, string> = {
   expired: 'This sign-in took too long or was opened in another browser. Start again.',
   failed: 'GitHub did not confirm your sign-in. Nothing was connected. Start again.',
   unavailable: 'GitHub did not answer. Nothing was connected. Try again in a moment.',
+  limited: 'Too many attempts from this workspace. Try again in an hour.',
   disabled: 'Connecting GitHub yourself is switched off here.',
 };
 const states = {

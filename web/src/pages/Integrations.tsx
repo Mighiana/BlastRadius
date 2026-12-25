@@ -16,7 +16,7 @@ const revokedHelp = 'GitHub reported that access to this repository ended. Resto
 const health: Record<string, { label: string; kind: 'ok' | 'warning' | 'error'; help: string }> = {
   healthy: { label: 'Healthy', kind: 'ok', help: 'GitHub confirms the App can read this repository and publish checks.' },
   installation_suspended: { label: 'App suspended', kind: 'error', help: 'The App installation is suspended on GitHub. A GitHub account admin must unsuspend it; pull requests are not checked until then.' },
-  installation_removed: { label: 'App removed', kind: 'error', help: 'The App is no longer installed on this GitHub account. Install it again, then connect the new installation to this workspace.' },
+  installation_removed: { label: 'App removed', kind: 'error', help: 'The App is no longer installed on this GitHub account. Install it again. Then choose “Connect GitHub” on this page, or, if that button is missing, ask the operator to verify the new installation.' },
   permissions_missing: { label: 'Permissions missing', kind: 'error', help: 'The installation lacks a required permission. A GitHub account admin must accept the permissions listed under “Required permissions”.' },
   repository_unavailable: { label: 'Repository not reachable', kind: 'error', help: 'The repository was deleted, transferred or removed from the App installation. Add it again on GitHub, or disconnect and choose another repository.' },
   rate_limited: { label: 'Not checked: GitHub rate limit', kind: 'warning', help: 'GitHub is limiting requests. The connection was not changed. Check again in a minute.' },

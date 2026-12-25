@@ -251,7 +251,7 @@ const errorMessages: Record<string, string> = {
   github_rate_limited: 'GitHub is limiting requests right now. Nothing was changed. Wait a minute, then try again.',
   github_unavailable: 'GitHub did not answer in time. Nothing was changed. Try again in a moment.',
   github_installation_unavailable: 'GitHub no longer lets the App read this installation. Check on GitHub that the App is still installed and not suspended, then refresh.',
-  github_installation_inactive: 'This installation is suspended or was removed on GitHub. Install or unsuspend the App, then connect it to this workspace again.',
+  github_installation_inactive: 'This installation is suspended or was removed on GitHub. Install or unsuspend the App. Then choose “Connect GitHub” on the GitHub page, or, if that button is missing, ask the operator to verify it again.',
   github_self_service_disabled: 'Connecting GitHub yourself is switched off here. Ask the operator to connect your account.',
   github_connect_limit: 'Too many attempts from this workspace. Try again in an hour.',
   github_proof_expired: 'Your GitHub sign-in is no longer valid here. Choose “Connect GitHub” again.',

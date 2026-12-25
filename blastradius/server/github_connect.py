@@ -95,6 +95,19 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
             status_code=303,
         )
 
+    def limited(session: Session, organization_id: str, action: str) -> bool:
+        """Whether this workspace did `action` too often in the last hour."""
+        count = session.scalar(
+            select(func.count())
+            .select_from(AuditEvent)
+            .where(
+                AuditEvent.organization_id == organization_id,
+                AuditEvent.action == action,
+                AuditEvent.created_at > time.time() - 3600,
+            )
+        )
+        return (count or 0) >= STARTS_PER_HOUR
+
     def valid(request: Request, session: Session, name: str, organization_id: str | None = None) -> dict[str, Any] | None:
         """The stored step `name` when it belongs to this user, browser session and workspace."""
         step = request.session.get(name)
@@ -118,16 +131,7 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
         with db.session(write=True) as session:
             user = require_user(request, session, settings, mutation=True)
             authorized_org(session, user, organization_id, MANAGERS)
-            started = session.scalar(
-                select(func.count())
-                .select_from(AuditEvent)
-                .where(
-                    AuditEvent.organization_id == organization_id,
-                    AuditEvent.action == "github.connect_started",
-                    AuditEvent.created_at > time.time() - 3600,
-                )
-            )
-            if (started or 0) >= STARTS_PER_HOUR:
+            if limited(session, organization_id, "github.connect_started"):
                 raise HTTPException(429, "github_connect_limit", headers={"Retry-After": "3600"})
             audit(session, organization_id, user.id, "github.connect_started", organization_id)
             login = current_session(request, session)
@@ -168,6 +172,16 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
         organization_id = step["organization"]
         if not code or len(code) > 200:
             return finished(organization_id, "cancelled")
+        with db.session(write=True) as session:
+            # A saved cookie can bring the same start back, so the answers are counted too.
+            try:
+                user = require_user(request, session, settings)
+                authorized_org(session, user, organization_id, MANAGERS)
+            except HTTPException:
+                return finished(organization_id, "failed")
+            if limited(session, organization_id, "github.connect_answered"):
+                return finished(organization_id, "limited")
+            audit(session, organization_id, user.id, "github.connect_answered", organization_id)
         try:
             with service.api_factory() as api:
                 token = api.user_token(code, step["verifier"], redirect_uri)
