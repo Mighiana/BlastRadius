@@ -692,6 +692,11 @@ def test_a_renamed_part_of_an_old_attack_path(tmp_path):
         assert not diff.new_critical_paths and not diff.newly_reachable_sensitive, kind
         assert not diff.removed_attack_paths and decision.decision.value == "SAFE TO MERGE", decision.headline
         assert result(_made(tmp_path / f"{kind}-again"), text, new)[1].decision.value == "BLOCK CHANGE"
+        # With another setting it can be another server or bucket.
+        for number, (was, now) in enumerate((("ami ", "ebs_optimized = true\n  ami "), ('acme-customer-data', 'acme-customer-data-2'))):
+            other = new.replace(was, now)
+            if other != new:
+                assert result(_made(tmp_path / f"{kind}-{number}"), text, other + moved)[1].decision.value == "BLOCK CHANGE"
 
 
 @pytest.mark.parametrize("reduced", [False, True])

@@ -7,6 +7,8 @@ change make reachable that was not reachable before?".
 from __future__ import annotations
 
 from collections import Counter
+import json
+import re
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Dict, List, Tuple
@@ -15,6 +17,7 @@ from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of, sensitive_node_id
 from blastradius.graph.inherited import mark_inherited
+from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.tracked import changed_settings
@@ -321,6 +324,22 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     return findings
 
 
+def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[str, str]) -> bool:
+    """Whether the Terraform files differ in these names only. A renamed server can be another server."""
+    old, new = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
+    if not renamed or old is None or new is None:   # a plan
+        return False
+    word = re.compile(r"(?<![\w.-])(" + "|".join(
+        re.escape(a) for a in sorted(renamed, key=len, reverse=True)) + r")(?![\w-])")
+
+    def content(blocks: Dict[str, Block]) -> Dict[str, str]:
+        return {word.sub(lambda m: renamed[m[1]], address): word.sub(lambda m: renamed[m[1]], json.dumps(
+            [block.kind, block.body if block.body is not None else block.fingerprint, block.overrides, block.duplicate],
+            sort_keys=True, default=str)) for address, block in blocks.items() if block.type != "moved"}
+
+    return content(old) == content(new)
+
+
 def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:
     old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
@@ -375,9 +394,9 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
     diff.newly_exposed = sorted(after_exposed - before_exposed)
     diff.no_longer_exposed = sorted(before_exposed - after_exposed)
 
-    # So was everything behind it: compare paths under the new names.
+    # When the change is nothing but a new name, so was everything behind it: compare paths under the new names.
     names = {**renamed, **{sensitive_node_id(old): sensitive_node_id(new) for old, new in renamed.items()
-                           if old.startswith("aws_s3_bucket.")}}
+                           if old.startswith("aws_s3_bucket.")}} if inherit and _only_renamed(before, after, renamed) else {}
 
     def now_named(node: str) -> str:
         return names.get(node, node)

@@ -43,6 +43,12 @@ def settings_digest(values: Mapping[str, Any]) -> str:
         {name: value for name, value in values.items() if name not in _HARMLESS}, {})
 
 
+def from_other_data(unknown: object) -> list[str]:
+    """Settings that fill a new resource with data that exists, out of those a plan does not know yet."""
+    names = unknown if isinstance(unknown, dict) else {"restore_source_name": unknown}
+    return sorted(name for name, mark in names.items() if mark and _FROM_OTHER_DATA.match(name))
+
+
 def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping[str, Any]], phase: str) -> dict[str, str]:
     """Digest of each tracked resource on one side of a plan; one that cannot be compared differs from the other side."""
     details = {str(change.get("address")): change.get("change") or {} for change in changes}
@@ -69,7 +75,8 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
             prefix = _IMPORTED
         reduced = values.get(TRACKED_SETTINGS)
         settings = reduced if isinstance(reduced, str) else settings_digest(values)
-        if "create" in done and not parent and kind not in SECRET_TYPES and (settings.startswith(_COPY) or not values):
+        if "create" in done and not parent and kind not in SECRET_TYPES and (
+                settings.startswith(_COPY) or not values or from_other_data(detail.get("after_unknown"))):
             prefix = _COPY   # or a reduced plan that had to leave the settings out
         if kind in SECRET_TYPES:
             digest = "untouched" if done == ["no-op"] else f"not comparable ({phase})"

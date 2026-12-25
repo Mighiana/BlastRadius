@@ -22,7 +22,7 @@ from blastradius.parser.plan_parser import (
     ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNCHANGED_PARTS, PlanParseError, _left_alone, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
-from blastradius.parser.tracked import SECRET_TYPES, exported_settings
+from blastradius.parser.tracked import SECRET_TYPES, exported_settings, from_other_data
 from blastradius.parser.values import DuplicateKeyError, unique_object
 
 MAX_FULL_PLAN_BYTES = 64 * 1024 * 1024
@@ -157,6 +157,8 @@ def _change(entry: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
                                  if _marked(unknown[name])}
         if entry.get("type") == ENCRYPTION and "rule" in kept["after_unknown"]:
             kept["after_unknown"]["rule"] = _unknown_fields("rule", unknown["rule"])
+        if entry.get("type") in PLAN_INERT_TYPES:
+            kept["after_unknown"].update(dict.fromkeys(from_other_data(unknown), True))
     return {**_identity(entry), "change": kept}
 
 

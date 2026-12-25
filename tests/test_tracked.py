@@ -258,13 +258,13 @@ def test_a_rule_for_a_group_that_the_plan_does_not_show_in_full(tmp_path, kind, 
         assert [d.attribute for d in after.diagnostics if d.blocks_analysis] == expected
 
 
-def new_resource(kind, values, sensitive=None) -> list[bool]:
+def new_resource(kind, values, sensitive=None, unknown=None) -> list[bool]:
     """Whether a new resource asks for review, with a full and a reduced plan."""
     row = {"address": f"{kind}.x", "mode": "managed", "type": kind, "name": "x"}
     marked = sensitive or {}
     plan = {"format_version": "1.2", "complete": True, "prior_state": {"values": {"root_module": {"resources": []}}},
             "planned_values": {"root_module": {"resources": [{**row, "values": values, "sensitive_values": marked}]}},
-            "resource_changes": [{**row, "change": {"actions": ["create"], "before": None, "after": values, "after_unknown": {},
+            "resource_changes": [{**row, "change": {"actions": ["create"], "before": None, "after": values, "after_unknown": unknown or {},
                                                     "after_sensitive": marked}}]}
     found = []
     for data in (plan, reduce_plan(plan)):
@@ -280,6 +280,11 @@ def test_a_new_table_with_data_that_exists(source, expected):
     assert new_resource("aws_dynamodb_table", {"name": "t", **source}) == [expected, expected]
     if expected:   # the reduced plan leaves a hidden setting out, and may not call the table empty then
         assert new_resource("aws_dynamodb_table", {"name": "t", **source}, dict.fromkeys(source, True)) == [True, True]
+
+
+def test_a_new_table_with_a_source_that_is_not_known_yet():
+    assert new_resource("aws_dynamodb_table", {"name": "t"}, unknown={"restore_source_name": True, "arn": True}) == [True, True]
+    assert new_resource("aws_dynamodb_table", {"name": "t"}, unknown={"arn": True, "import_table": []}) == [False, False]
 
 
 def test_which_new_types_are_quiet():
