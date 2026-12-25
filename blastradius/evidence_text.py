@@ -110,6 +110,8 @@ for service, subject in {
         )
 
 _INPUTS = {
+    "VARIABLE_VALUES_CAN_DIFFER": "Another file in this change can give the variables other values.",
+    "VARIABLE_VALUES_TAKEN_AS_UNCHANGED": "Values of variables that are set outside the files were taken to be unchanged.",
     "VARIABLE_DEFAULT_ASSUMED": "The analysis assumed a default value for a variable.",
     "UNKNOWN_PLAN_VALUE": "The plan leaves a setting’s value unknown.",
     "UNKNOWN_VALUE": "A setting has an unknown or missing value.",

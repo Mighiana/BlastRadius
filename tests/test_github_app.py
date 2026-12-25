@@ -1787,3 +1787,83 @@ def test_failed_webhook_requests_count_against_the_sender_only(harness):
     assert [count for _, count in middleware.webhook_failures.values()] == [1]
     assert send(harness).status_code == 202
     assert [count for _, count in middleware.webhook_failures.values()] == [1]
+
+
+@pytest.mark.parametrize("path, old, new, expected", [
+    ("env/prod.tfvars", b"a = 1", b"a = 2", True),
+    ("live/terragrunt.hcl", b"a", b"b", True),
+    (".github/workflows/deploy.yml", b"run: x -var a=1", b"run: x", True),
+    (".github/workflows/deploy.yml", b"run: x", b"run: TF_VAR_a=1 x", True),
+    (".github/workflows/test.yml", b"run: x", b"run: y", False),
+    ("src/app.py", b"a", b"b", False),
+    ("README.md", b"a", b"terraform -var a=1", False),
+    ("other/main.tf", b"a", b"b", False),
+    ("env/prod.tfvars", b"same", b"same", False),
+    ("data.bin", b"a", b"\0" * 300_000, True),
+], ids=["tfvars", "terragrunt", "flag-gone", "flag-new", "workflow", "code", "readme", "terraform", "same", "too-large"])
+def test_a_changed_file_that_can_set_variables_is_noticed(settings, path, old, new, expected):
+    provider = Provider()
+    provider.entry_path = path
+    provider.files = {BASE: old, HEAD: new}
+    repository = Repository.model_validate(provider.repository)
+    with GitHubAPI(settings, httpx.MockTransport(provider)) as api:
+        assert api.values_can_differ(TOKEN, repository, BASE, HEAD, "infra") is expected
+
+
+def test_a_changed_link_or_submodule_can_set_variables(settings):
+    provider = Provider()
+    provider.entry_path, provider.entry_mode = "deploy", "160000"
+    provider.files = {BASE: b"a", HEAD: b"b"}
+    repository = Repository.model_validate(provider.repository)
+    with GitHubAPI(settings, httpx.MockTransport(provider)) as api:
+        assert api.values_can_differ(TOKEN, repository, BASE, HEAD, "infra") is True
+
+
+def _several_files(provider, sides):
+    """Answers for trees with more than one file."""
+    blobs = {git_blob(data): data for files in sides.values() for data in files.values()}
+
+    def answer(request):
+        kind, sha = request.url.path.split("/")[-2:]
+        if kind == "trees":
+            return httpx.Response(200, json={"sha": sha, "truncated": False, "tree": [
+                {"path": path, "mode": "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
+                for path, data in sides[sha].items()]})
+        if kind == "blobs":
+            data = blobs[sha]
+            return httpx.Response(200, json={"sha": sha, "size": len(data), "encoding": "base64",
+                                             "content": base64.b64encode(data).decode()})
+        return provider(request)
+    return answer
+
+
+_APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n'
+
+
+@pytest.mark.parametrize("root, unchanged, path, old, new, expected", [
+    ("modules/app", {}, "live/prod/main.tf", _APP, _APP.replace(b"var.x", b"false"), True),
+    ("modules/app", {"live/prod/main.tf": _APP}, "live/prod/variables.tf", b"a", b"b", True),
+    ("modules/other", {"live/prod/main.tf": _APP}, "live/prod/variables.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": _APP}, "modules/app/main.tf", b"a", b"b", False),
+    (".", {"live/main.tf": b'module "a" {\n  source = "../"\n}'}, "live/variables.tf", b"a", b"b", True),
+    ("infra", {f"m{n}/main.tf": b"%d" % n for n in range(41)}, "m0/x.tf", b"a", b"b", True),
+    ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
+    ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "too-many", "terragrunt", "yaml"])
+def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
+    provider = Provider()
+    sides = {BASE: {**unchanged, path: old}, HEAD: {**unchanged, path: new}}
+    repository = Repository.model_validate(provider.repository)
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        assert api.values_can_differ(TOKEN, repository, BASE, HEAD, root) is expected
+
+
+def test_a_comment_before_a_variable_does_not_switch_the_rule_off(harness, monkeypatch):
+    app, _, provider, _, _ = harness
+    text = b'/* owner */ variable "team" {\n  default = "%s"\n}\n'
+    provider.files = {BASE: text % b"a", HEAD: text % b"b"}
+    asked = []
+    monkeypatch.setattr(GitHubAPI, "values_can_differ", lambda self, *args: asked.append(args[-1]) or True)
+    send(harness)
+    drain(app)
+    assert len(asked) == 1

@@ -10,27 +10,62 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import posixpath
+import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Optional
 
 import hcl2
 
+from blastradius.parser.blocks import names_a_file
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, InputLimitError, check_structure, check_text_depth
 
 SUFFIXES = (".tfvars", ".tfvars.json")
+NAMES_A_FILE = "file "   # before the hash of a value such as "./policy.json", whose content is not seen
 ANY_VARIABLE = "*"   # a file that cannot be read as variables may set any of them
-_SKIPPED_FOLDERS = ("node_modules",)
+_SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")   # nobody keeps their own values there
+# What a file mentions that runs Terraform or gives it values, such as a workflow or a script.
+# Written so that Python and `git grep -E` read it in the same way.
+TERRAFORM = (".tf", ".tf.json")
+LOCAL_SOURCE = r'"\.\.?(/|")'   # a relative path in quotes, for `git grep -E`
+_LOCAL_SOURCE = re.compile(r'\bsource"?\s*[=:]\s*"(\.{1,2}(?:/[^"]*)?)"')
+_DATA = (".yaml", ".yml", ".json", ".toml")
+MENTIONS_VALUES = "TF_VAR_|TF_CLI_ARGS|TF_WORKSPACE|tfvars|terraform|terragrunt|tofu|-var"
 
 
 def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def skipped_folder(name: str) -> bool:
+    return name in _SKIPPED_FOLDERS
+
+
+def may_set_values(path: str) -> Optional[bool]:
+    """Whether a file anywhere in the repository can give variables their values; None when its content decides."""
+    name = path.rsplit("/", 1)[-1].lower()
+    if name.endswith((*SUFFIXES, ".env", ".vars")) or name.startswith(".env") or name.endswith(".hcl") and name != ".terraform.lock.hcl":
+        return True
+    return False if name.endswith((".md", ".terraform.lock.hcl")) else None
+
+
+def read_by_terragrunt(changed: Iterable[str], everything: Iterable[str]) -> bool:
+    """Whether a changed data file can be the inputs of a Terragrunt configuration, which often reads them from YAML."""
+    return (any(path.lower().endswith(_DATA) for path in changed)
+            and any(path.rsplit("/", 1)[-1] in ("terragrunt.hcl", "root.hcl") for path in everything))
+
+
+def calls_folder(path: str, text: str, directory: str) -> bool:
+    """Whether the Terraform file at `path` calls `directory` as a module, so that it chooses its variables."""
+    folder = posixpath.dirname(path)
+    return any(posixpath.normpath(posixpath.join(folder, source)) == directory for source in _LOCAL_SOURCE.findall(text))
+
+
 def variable_file_paths(directory: Path) -> list[Path]:
     """Regular variable files in the folder and below it, such as `env/prod.tfvars`."""
     found: list[Path] = []
     for folder, names, files in os.walk(directory):
-        names[:] = sorted(n for n in names if not n.startswith(".") and n not in _SKIPPED_FOLDERS)
+        names[:] = sorted(n for n in names if not skipped_folder(n))
         found.extend(Path(folder, name) for name in sorted(files) if name.endswith(SUFFIXES))
         if len(found) > MAX_FILES:
             raise InputLimitError(f"Input exceeds {MAX_FILES} variable files")
@@ -77,5 +112,6 @@ def variable_file_values(directory: Path, defaults: dict[str, Any]) -> dict[str,
             raise InputLimitError(f"Variable files exceed {MAX_INPUT_BYTES} bytes")
         for name, value in _values(path, raw).items():
             if name not in defaults or value != defaults[name]:
-                result.setdefault(name, {})[path.relative_to(directory).as_posix()] = _hash(value)
+                result.setdefault(name, {})[path.relative_to(directory).as_posix()] = (
+                    NAMES_A_FILE if names_a_file(value) else "") + _hash(value)
     return result

@@ -183,11 +183,13 @@ alone or inside a plain string or heredoc. It is not replaced in `count`, `for_e
 functions or operators. A dangerous default is judged like a written value, so it can
 BLOCK. A default is still an assumption (`VARIABLE_DEFAULT_ASSUMED`), because a
 `.tfvars` file or `-var` flag can override it. It therefore needs review, unless the
-resource and the default are the same on both sides and the change adds no node or link.
+resource and the default are the same on both sides and the change adds no node or link,
+or the whole change is neutral as described under
+[Unchanged parts](#unchanged-parts-outside-coverage-inherited).
 
 A change to what `.tfvars` or `.tfvars.json` files set for such a variable also needs
-review. Directory and Git input read these files in the Terraform folder and below it
-(`env/prod.tfvars`), but not in folders that start with a dot. The analysis still uses the
+review. The exception is a variable that is only used in harmless places. Directory and Git input read these files in the Terraform folder and below it
+(`env/prod.tfvars`), but not in `.git`, `.terraform`, `.terragrunt-cache` and `node_modules`. The analysis still uses the
 default, because the command line can decide which file applies. `TF_VAR_` settings, `-var`
 flags and variable files elsewhere are not seen. Use plan JSON to check the real values.
 
@@ -499,17 +501,20 @@ This applies only when the whole change is neutral:
 |---|---|
 | Something changed | two identical inputs keep REVIEW for every gap |
 | No address is defined twice and there is no override file | `override.tf`, `*_override.tf` |
-| No block is added, removed or renamed | resources, data sources, modules, locals, variables, providers, outputs, `moved`, `terraform` |
-| Only resources change, and only in `tags` / `tags_all` or a setting on the list above | nothing else in the input may refer to that setting, or use the changed resource as a whole (`jsonencode(aws_instance.web)`); a security group description forces replacement and is not on the list |
-| New and old values are literals | a reference or function call in a changed value gives REVIEW |
+| No block is added, removed or renamed | resources, data sources, modules, providers, outputs, `moved`, `terraform`. Variables and locals may come and go, and so may [new resources that open nothing](#changes-that-cannot-affect-what-is-reachable) |
+| Only resources change, and only in `tags` / `tags_all` or a setting on the list above; a provider may change its `default_tags` | nothing else in the input may refer to that setting, or use the changed resource as a whole (`jsonencode(aws_instance.web)`); a security group description forces replacement and is not on the list |
+| New and old values are literals, or are built from declared variables and locals | a value that reads a file, a resource or a data source gives REVIEW |
+| A variable or local that changed is followed to every place that uses it | through other locals and through `.tfvars` files. Each place must be a tag or a setting on the list above; its description or validation does not matter |
+| A changed number of copies stays above zero | the same variable is used before and after, and both defaults are above zero |
+| Changed tag keys can be read | `merge()`, `tomap()`, maps and locals are followed. If a key that is not known could change, the answer is REVIEW |
 | Changed tag keys have no meaning to the tool or to AWS services | not the sensitive markers (`Sensitive`, `Sensitivity`, `DataClass…`); only letters, digits, space, `_`, `-` (so not `aws:…` or `kubernetes.io/…`) |
-| Nothing else in the input reads tags | any mention of tags outside a resource's own `tags`/`tags_all` (a policy condition such as `aws:ResourceTag` or `aws:PrincipalTag`, a data source filter, an expression) gives REVIEW |
+| Nothing else in the input reads tags | any mention of tags outside a resource's own `tags`/`tags_all` (a policy condition such as `aws:ResourceTag` or `aws:PrincipalTag`, a data source filter, an expression) gives REVIEW. So does a start script, policy or filter name whose whole text is a variable |
 
 A gap is then inherited only if the block it belongs to, and everything that block
 refers to (resources, data sources, locals, modules, `depends_on`), is identical on
 both sides apart from the listed settings. It is **not** inherited when that chain:
 
-* contains a variable (values can come from `.tfvars` or `-var`, which are not read);
+* contains a variable whose default or `.tfvars` value names a file;
 * reads `file()`, `templatefile()` or `terraform.workspace`;
 * uses `path.module`, `path.root` or `path.cwd`;
 * contains a data source of the `local`, `external`, `archive`, `template`, `http`, `null` or
@@ -530,10 +535,30 @@ both sides apart from the listed settings. It is **not** inherited when that cha
 | Git with a tag, a branch or no ref | no |
 | Local path (`./modules/x`) | no: module contents are not compared in this version |
 
+**Values set outside the files.** `-var`, `TF_VAR_` settings and workspace variables are not
+seen. They are taken to be the same before and after the change, because a pull request cannot
+change what is outside the repository. When an inherited part uses
+variables, the report says so and names them (`VARIABLE_VALUES_TAKEN_AS_UNCHANGED`). Use plan
+JSON, or `gate.strict_coverage: true`, when they can differ.
+
+**Files elsewhere in the repository.** With `--repo` and in the GitHub App, a project with
+variables keeps REVIEW, and no default counts as unchanged, when the same change also touches a
+file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
+
+* a `.tfvars`, `.vars`, `.hcl` or `.env` file, a link or a submodule;
+* any file that mentions `TF_VAR_`, `-var`, `tfvars`, `terraform`, `tofu` or `terragrunt` before
+  or after the change, such as a workflow or a script;
+* a YAML, JSON or TOML file in a repository that uses Terragrunt;
+* any other `.tf` file, when the analyzed folder is called as a local module (`source = "../app"`).
+
+`.md` files do not count. A file that a script reads without naming Terraform
+(`config/prod.json`), and commands behind a name (`$(TF) apply $(ARGS)`), are not noticed. With `--before`/`--after` folders and uploads,
+only the given files are seen.
+
 With `--repo`, nothing is inherited when any file under the Terraform folder other than its
-own `.tf` files differs between the two commits (a policy document, a `.tfvars` file, an
+own `.tf` and `.tfvars` files differs between the two commits (a policy document, an
 archive, a file in a subfolder). With `--before`/`--after` folders and in the hosted service
-only `.tf` files are read, so the rules above are the only protection there.
+other files are not compared, so the rules above are the only protection there.
 
 Only `UNSUPPORTED_RESOURCE` and `UNEXPANDED_MODULE` can be inherited. Every other
 diagnostic, such as an IAM policy or trust policy that could not be read, and a

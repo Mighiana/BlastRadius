@@ -166,6 +166,8 @@ class AnalysisInput(StrictModel):
     before_files: dict[str, str] | None = None
     after_files: dict[str, str] | None = None
     plan: dict[str, JsonValue] | None = None
+    # The change also touches a file that is not sent here and that can give the variables other values.
+    values_can_differ: bool = False
     base_ref: str | None = Field(default=None, min_length=1, max_length=120)
     candidate_ref: str | None = Field(default=None, min_length=1, max_length=120)
     base_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")

@@ -300,8 +300,9 @@ def _run_analysis(args, out):
 
         # In Git mode a changed file beside the Terraform files means no gap counts as untouched.
         inherit = not (git_mode and comparison.other_files_changed)
+        same_values = not (git_mode and comparison.values_can_differ)
         return _report(args, before, after, before_dir, after_dir, out,
-                       patched_dir=Path(workdir) / "patched", inherit=inherit, prefix=prefix, saved=saved)
+                       patched_dir=Path(workdir) / "patched", inherit=inherit, same_values=same_values, prefix=prefix, saved=saved)
 
 
 def _read_plan(args, comparison, head_config):
@@ -330,10 +331,11 @@ def _report(
     *,
     patched_dir: Optional[Path] = None,
     inherit: bool = True,
+    same_values: bool = True,
     prefix: Optional[Path] = None,
     saved: Optional[list] = None,
 ) -> int:
-    diff = compare(before, after, inherit=inherit)
+    diff = compare(before, after, inherit=inherit, same_values=same_values)
     try:
         policy = args.resolved_policy or discover_policy(
             before_dir or Path(args.plan).parent, Path.cwd()
@@ -356,7 +358,7 @@ def _report(
             plan = generate_safer_config(after_dir, prefix or Path("."), before_dir)
             if plan.can_autofix:
                 check = verify_fix(before, after, plan, after_dir, patched_dir, policy,
-                                   inherit=inherit, prefix=prefix)
+                                   inherit=inherit, same_values=same_values, prefix=prefix)
                 if check:
                     fix = {**check.payload(), "diff": plan.diff}
         except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:

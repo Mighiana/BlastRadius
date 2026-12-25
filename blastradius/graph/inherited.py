@@ -2,7 +2,9 @@
 
 A blocking diagnostic is *inherited* when the same gap exists on both sides and the
 change as a whole is neutral: only plain tags and settings that cannot affect what is
-reachable changed (`parser/harmless.py`), to literal values, and no block was added or removed.
+reachable changed (`parser/harmless.py`), to literal values, variables or locals, and no block
+was added or removed, except new resources that open nothing. A variable or local that changed
+is followed to every setting that uses it (`parser/traced.py`).
 For a plan, `harmless_change` answers instead, from the values that Terraform resolved.
 Two identical inputs are not a change, so nothing is inherited there. This is
 the only place that can turn REVIEW into SAFE, so every doubt answers "not inherited".
@@ -16,11 +18,15 @@ from dataclasses import replace
 from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
 from blastradius.parser.blocks import Block
-from blastradius.parser.harmless import START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, neutral_tags, readable
+from blastradius.parser.coverage import VARIABLE_DEFAULT
+from blastradius.parser.harmless import (
+    COUNTS, HARMLESS_SETTINGS, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
 from blastradius.parser.models import Diagnostic
+from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, without_names
 
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
 _BY_MODULE = "UNEXPANDED_MODULE"
+UNSEEN_VALUES = "VARIABLE_VALUES_TAKEN_AS_UNCHANGED"
 # The only gaps that can be inherited: a whole block the model does not read. A supported
 # resource with a value that could not be read (a policy, a trust, a rule) always needs review.
 INHERITABLE = frozenset({_BY_TYPE, _BY_MODULE})
@@ -30,6 +36,9 @@ _READ_IN_PLAN = frozenset({
     "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
 _TAG_WORD = re.compile(r"tag", re.IGNORECASE)
 _FROM_A_FILE = re.compile(r"file\w*\s*\(")
+# A setting that is nothing but one variable or local, and a map key that is one.
+_WHOLE = re.compile(r"\$\{\s*(?:base64encode\(\s*)?(var|local)\s*\.\s*([A-Za-z_][\w-]*)([^{}(),?+]*?)\s*\)?\s*\}")
+_VARIABLE_KEY = re.compile(r"\(\s*(?:var|local)\s*\.[^()]*\)\s*[=:]")
 # What may follow a resource name in an expression: an index or a splat, then one setting.
 _SETTING = re.compile(r"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*([A-Za-z_]\w*)")
 
@@ -43,29 +52,17 @@ def _literal(value: Any) -> bool:
             and value.startswith('"') and value.endswith('"'))
 
 
-def _key(key: str) -> str:
-    return key[1:-1] if len(key) >= 2 and key[0] == '"' and key[-1] == '"' else key
-
-
-def _tags_neutral(old: Any, new: Any) -> bool:
-    """Both maps are written out, and no changed key can carry meaning for this tool or for AWS."""
-    for value in (old, new):
-        if value is None:
-            continue
-        if not isinstance(value, dict) or not all(_literal(item) for item in value.values()):
-            return False
-    return neutral_tags({_key(k): v for k, v in (old or {}).items()}, {_key(k): v for k, v in (new or {}).items()})
-
-
 def _mentions(blocks: Mapping[str, Block], pattern: re.Pattern, skip: tuple[str, ...]) -> bool:
-    """Whether any block uses `pattern` outside its own `skip` attributes."""
+    """Whether any block uses `pattern` outside its own `skip` attributes, other than in the name of a variable or local."""
     for block in blocks.values():
         body = block.body
         if block.kind == "resource" and isinstance(body, dict):
             body = {key: value for key, value in body.items() if key not in skip}
         elif block.kind == "provider" and isinstance(body, dict):
             body = {key: value for key, value in body.items() if key != "default_tags"}
-        if block.duplicate or pattern.search(json.dumps(body, sort_keys=True, default=str)):
+        elif block.kind == "variable" and isinstance(body, dict):
+            body = body.get("default")   # its description reads nothing
+        if block.duplicate or pattern.search(without_names([json.dumps(body, sort_keys=True, default=str)])):
             return True
     return False
 
@@ -96,9 +93,13 @@ def _strings(value: Any) -> Iterator[str]:
         yield value
 
 
-def _harmless_block(block: Block, added: Container[str]) -> bool:
-    if block.kind != "resource" or not isinstance(block.body, dict) or not all(
-            _tags_neutral(None, block.body[name]) for name in TAG_ATTRIBUTES if name in block.body):
+def _harmless_block(block: Block, blocks: Mapping[str, Block], added: Container[str]) -> bool:
+    if block.kind == "variable":
+        return True   # it matters where it is used
+    if block.kind == "local":
+        return from_inputs(block.body, blocks)
+    if block.kind != "resource" or not isinstance(block.body, dict) or any(
+            retagged(None, block.body[name], blocks, blocks, ()) is None for name in TAG_ATTRIBUTES if name in block.body):
         return False
     values = {name: [item.strip('"') if isinstance(item, str) else item for item in value] if isinstance(value, list) else value
               for name, value in block.body.items()}
@@ -116,41 +117,123 @@ def _hidden_tag_reader(blocks: Mapping[str, Block]) -> bool:
             script = block.body[name]
             if not isinstance(script, str) or _FROM_A_FILE.search(script) or not readable(script.strip('"')):
                 return True
+        if any(_from_a_variable(value, blocks) for value in _selectors(block.body)):
+            return True
     return False
 
 
+def _selectors(value: Any, key: str = "", inside: str = "") -> Iterator[Any]:
+    """Scripts, policies, and the names in filters and conditions: the places that can choose by tag."""
+    if isinstance(value, dict):
+        for name, item in value.items():
+            yield from _selectors(item, name, key)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _selectors(item, key, inside)
+    elif (key in START_SCRIPTS or "policy" in key or "script" in key or key == "variable" or key == "tag_key"
+          or key == "name" and inside == "filter"):
+        yield value
+
+
+def _from_a_variable(value: Any, blocks: Mapping[str, Block]) -> bool:
+    """Whether the whole text comes from a variable, whose value is not in the files."""
+    for _ in range(len(blocks) + 1):
+        whole = _WHOLE.fullmatch(value) if isinstance(value, str) else None
+        if whole is None:
+            return isinstance(value, str) and _VARIABLE_KEY.search(value) is not None
+        block = blocks.get(f"{whole[1]}.{whole[2]}")
+        if whole[1] == "var" or block is None or whole[3]:
+            return True
+        value = block.body
+    return True
+
+
+def _above_zero(value: Any, blocks: Mapping[str, Block]) -> Optional[int]:
+    """The default behind `var.name`, when it is a whole number above zero."""
+    whole = _WHOLE.fullmatch(value) if isinstance(value, str) else None
+    block = blocks.get(f"var.{whole[2]}") if whole and whole[1] == "var" and not whole[3] else None
+    default = block.body.get("default") if block and isinstance(block.body, dict) else None
+    return default if isinstance(default, int) and not isinstance(default, bool) and default > 0 else None
+
+
+def _harmless_value(kind: str, name: str, was: Any, now: Any, before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+    if harmless_setting(kind, name, was, now) and all(v is None or _literal(v) for v in (was, now)):
+        return True
+    if name in COUNTS.get(kind, ()):
+        # The same variable with another default. What else can set it is the same on both sides.
+        numbers = [_above_zero(value, side) for value, side in ((was, before), (now, after))]
+        address = f"var.{_WHOLE.fullmatch(now)[2]}" if was == now and None not in numbers else ""   # type: ignore[index]
+        return bool(address) and before[address].overrides == after[address].overrides
+    return name in HARMLESS_SETTINGS.get(kind, ()) and all(
+        v is None or not isinstance(v, (dict, list)) and from_inputs(v, side) for v, side in ((was, before), (now, after)))
+
+
+def _default_tags(block: Block) -> tuple[Any, Any]:
+    """The tags that a provider gives to every resource, and the rest of its settings."""
+    if not isinstance(block.body, dict) or "default_tags" not in block.body:
+        return None, block.body
+    found = block.body["default_tags"]
+    if not isinstance(found, list) or len(found) != 1 or not isinstance(found[0], dict) or found[0].keys() - {"tags"}:
+        return None, block.body
+    return found[0].get("tags"), {key: value for key, value in block.body.items() if key != "default_tags"}
+
+
 def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]]) -> bool:
-    """Stage A: the same blocks, differing only in allowlisted literal attributes, and new ones that open nothing."""
-    if before is None or after is None or before.keys() - after.keys():
+    """Stage A: the same blocks, differing only in allowlisted attributes, and new ones that open nothing."""
+    if before is None or after is None:
         return False
     if any(block.duplicate for side in (before, after) for block in side.values()):
         return False   # an address defined twice, or an override file: which definition applies is not modeled
+    if any(before[address].kind not in SOURCES for address in before.keys() - after.keys()):
+        return False
     settings: set[str] = set()
     changed: dict[str, set[str]] = {}
-    added = [after[address] for address in after.keys() - before.keys()]
-    if not all(_harmless_block(block, after.keys() - before.keys()) for block in added):
+    sources = changed_sources(before, after)
+    created = after.keys() - before.keys()
+    if not all(_harmless_block(after[address], after, created) for address in created):
         return False
+    added = [after[address] for address in created if after[address].kind == "resource"]
+    edited = bool(before.keys() - after.keys() or created - {block.address for block in added})
     tags_changed = any(set(block.body) & set(TAG_ATTRIBUTES) for block in added)
     for address, old in before.items():
-        new = after[address]
-        if old.fingerprint == new.fingerprint:
+        new = after.get(address)
+        if new is None:
             continue
-        if new.kind != "resource" or old.kind != "resource" or old.duplicate or new.duplicate:
+        same = old.fingerprint == new.fingerprint and old.overrides == new.overrides
+        if old.kind in SOURCES:
+            # Where it is used is looked at below. Here only what it is made of.
+            if not same and old.kind == "local" and not (from_inputs(old.body, before) and from_inputs(new.body, after)):
+                return False
+            edited = edited or not same
+            continue
+        if same and not new.everything and sources.isdisjoint(new.references) or same and not sources:
+            continue
+        if new.kind == old.kind == "provider":
+            (was, rest_before), (now, rest_after) = _default_tags(old), _default_tags(new)
+            moved = retagged(was, now, before, after, sources)
+            if rest_before != rest_after or reached(rest_after, sources) or moved is None:
+                return False
+            tags_changed |= moved
+            continue
+        if new.kind != "resource" or old.kind != "resource":
             return False
         if not isinstance(old.body, dict) or not isinstance(new.body, dict):
             return False
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
-            if was == now:
+            if was == now and not reached(now, sources):
                 continue
             changed.setdefault(address, set()).add(name)
-            if name in TAG_ATTRIBUTES and _tags_neutral(was, now):
-                tags_changed = True
-            elif harmless_setting(new.type, name, was, now) and all(v is None or _literal(v) for v in (was, now)):
+            if name in TAG_ATTRIBUTES:
+                moved = retagged(was, now, before, after, sources)
+                if moved is None:
+                    return False
+                tags_changed |= moved
+            elif _harmless_value(new.type, name, was, now, before, after):
                 settings.add(name)
             else:
                 return False
-    if not (tags_changed or settings or added):
+    if not (tags_changed or settings or added or edited or changed):
         return False   # nothing changed: this is an analysis of one configuration, and its gaps stand
     # A tag that anything else reads (a policy condition, a data source filter, a selector, an
     # expression) is not neutral. Any other mention of tags in the input counts as such a reader.
@@ -175,8 +258,7 @@ def _closure(blocks: Mapping[str, Block], start: Iterable[str]) -> Optional[set[
         block = blocks.get(address)
         if block is None:
             continue   # a name with no block: nothing here to compare
-        if block.everything or block.outside or block.duplicate or block.kind == "variable":
-            # A variable's value can come from a .tfvars file or a -var flag, which are not read.
+        if block.everything or block.outside or block.duplicate:
             return None
         seen.add(address)
         pending.extend(block.references)
@@ -208,6 +290,8 @@ def mark_inherited(
     if not plan and not neutral_change(before, after):
         return before_diagnostics, after_diagnostics
 
+    behind: set[str] = set()
+
     def unchanged(diagnostic: Diagnostic) -> bool:
         if plan:
             return diagnostic.code in INHERITABLE | _READ_IN_PLAN
@@ -217,11 +301,23 @@ def mark_inherited(
         if not owners or sorted(owners) != sorted(_owners(diagnostic, before)):
             return False
         old, new = _closure(before, owners), _closure(after, owners)
-        return old is not None and old == new   # `neutral_change` compared what is in them
+        behind.update(name for name in new or () if name.startswith("var."))
+        # `neutral_change` compared what is in them. A harmless setting can have moved to another variable.
+        return old is not None and new is not None and all(
+            name.startswith(("var.", "local.")) for name in old ^ new)
 
     shared = ({_same(d) for d in before_diagnostics if d.blocks_analysis}
               & {_same(d) for d in after_diagnostics if d.blocks_analysis})
     inherited = {_same(d) for d in after_diagnostics if _same(d) in shared and unchanged(d)}
+    # The setting that uses the default is the same on both sides, and so is whatever overrides it.
+    assumed = set() if plan else {same for same in shared if same[0] == VARIABLE_DEFAULT}
+    if inherited and behind:
+        names = sorted(behind)
+        after_diagnostics = [*after_diagnostics, Diagnostic(
+            UNSEEN_VALUES, "Parts that were not analyzed use " + ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
+            + ". Values set outside these files (-var, TF_VAR_ or a workspace) were taken to be the same before and after.",
+            blocks_analysis=False)]
     return tuple(  # type: ignore[return-value]
-        [replace(d, inherited=True) if d.blocks_analysis and _same(d) in inherited else d for d in side]
+        [replace(d, inherited=True) if d.blocks_analysis and _same(d) in inherited
+         else replace(d, blocks_analysis=False) if _same(d) in assumed else d for d in side]
         for side in (before_diagnostics, after_diagnostics))

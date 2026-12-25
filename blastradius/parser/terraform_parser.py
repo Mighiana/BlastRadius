@@ -29,7 +29,7 @@ from blastradius.parser.values import (
     as_list as as_list, parse_policy_document as parse_policy_document,
     policy_statements as policy_statements, references as references,
 )
-from blastradius.parser.variable_files import ANY_VARIABLE, variable_file_values
+from blastradius.parser.variable_files import ANY_VARIABLE, NAMES_A_FILE, variable_file_values
 from blastradius.parser.variables import apply_defaults, variable_defaults
 
 # Resource types the MVP understands. Anything else is ignored rather than
@@ -249,11 +249,12 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     exposure_resources.append(policy_document)
                     assumed.update({(policy_document.address, name): names for name, names in used.items()})
     blocks = read_blocks((path.name, document) for path, document in documents)
-    if variable_files is not None and (assumed or any(b.kind == "provider" and b.references for b in blocks.values())):
+    if variable_files is not None and any(block.kind == "variable" for block in blocks.values()):
         overrides = variable_file_values(variable_files, defaults)
         for block in blocks.values():
             if block.kind == "variable":
                 block.overrides = {**overrides.get(block.address.partition(".")[2], {}), **overrides.get(ANY_VARIABLE, {})}
+                block.outside |= any(value.startswith(NAMES_A_FILE) for value in block.overrides.values())
         # What may override a default is part of the assumption: changing it is a change.
         for names in assumed.values():
             for name in names:

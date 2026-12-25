@@ -50,7 +50,7 @@ def _run(repo: Path, args: Sequence[str], binary: Literal[True]) -> bytes: ...
 
 
 def _run(repo: Path, args: Sequence[str], binary: bool = False) -> str | bytes:
-    """Run a read-only git command inside `repo`."""
+    """Run a read-only git command inside `repo`. A search that finds nothing is not an error."""
     try:
         completed = subprocess.run(
             ["git", "--no-pager", *args],
@@ -66,6 +66,8 @@ def _run(repo: Path, args: Sequence[str], binary: bool = False) -> str | bytes:
 
     if completed.returncode != 0:
         message = completed.stderr.decode("utf-8", "replace").strip()
+        if args[0] == "grep" and completed.returncode == 1 and not message:
+            return b"" if binary else ""
         raise GitAnalysisError(message or f"git {' '.join(args)} failed")
     return completed.stdout if binary else completed.stdout.decode("utf-8", "replace")
 
@@ -194,14 +196,70 @@ def _blocks(value: object) -> List[dict]:
 
 
 def other_files(repo: Path, ref: str, directory: str) -> str:
-    """A digest of everything under `directory` at `ref` except its own `.tf` files."""
+    """A digest of everything under `directory` at `ref` except the files that the analysis reads itself.
+
+    Those are its own `.tf` files, and variable files where `variable_file_paths` finds them.
+    """
     args = ["ls-tree", "-rz", ref] + ([] if directory == "." else ["--", directory])
     entries = [
         entry for entry in _run(repo, args).split("\0")
-        if entry and not (entry.endswith(".tf")
-                          and (posixpath.dirname(entry.split("\t", 1)[-1]) or ".") == directory)
+        if entry and not _analyzed(entry.partition("\t")[2], entry[:6], directory)
     ]
     return hashlib.sha256("\0".join(sorted(entries)).encode()).hexdigest()
+
+
+def _analyzed(path: str, mode: str, directory: str) -> bool:
+    """Whether the analysis reads this file of the repository itself."""
+    from blastradius.parser.variable_files import SUFFIXES, skipped_folder
+
+    if path.endswith(".tf"):
+        return (posixpath.dirname(path) or ".") == directory
+    folders = posixpath.dirname(posixpath.relpath(path, directory)).split("/")
+    return (path.endswith(SUFFIXES) and mode.startswith("100") and ".." not in folders
+            and not any(map(skipped_folder, folders)))
+
+
+def values_can_differ(repo: Path, base_sha: str, head_sha: str, directory: str) -> bool:
+    """Whether a changed file, anywhere in the repository, can give Terraform other values for its variables.
+
+    That is a variable file that the analysis does not read, or a file that mentions Terraform,
+    such as a workflow with `-var`. When other Terraform files call `directory` as a module, any of
+    them can. Both versions of a file count.
+    """
+    from blastradius.parser.variable_files import (
+        LOCAL_SOURCE, MENTIONS_VALUES, TERRAFORM, calls_folder, may_set_values, read_by_terragrunt)
+
+    top = Path(_run(repo, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
+    directory = posixpath.normpath(posixpath.join(_run(repo, ["rev-parse", "--show-prefix"]).rstrip("\n"), directory))
+    fields = _run(top, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", base_sha, head_sha]).split("\0")
+    unsure: set[str] = set()
+    terraform = False
+    for details, path in zip(fields[::2], fields[1::2]):
+        modes = details.lstrip(":").split(" ")[:2]
+        if all(mode == "000000" or _analyzed(path, mode, directory) for mode in modes):
+            continue
+        by_name = may_set_values(path)
+        if by_name or any(not mode.startswith(("100", "000")) for mode in modes):   # a link or a submodule: not seen
+            return True
+        if path.endswith(TERRAFORM):
+            terraform = True
+        elif by_name is None:
+            unsure.add(path)
+    for sha in (base_sha, head_sha):
+        if unsure and (read_by_terragrunt(unsure, _run(top, ["ls-tree", "-rz", "--name-only", sha]).split("\0"))
+                       or not unsure.isdisjoint(_searched(top, sha, MENTIONS_VALUES))):
+            return True
+        if terraform and any(
+                calls_folder(path, _run(top, ["show", f"{sha}:{path}"]), directory)
+                for path in _searched(top, sha, LOCAL_SOURCE) if path.endswith(TERRAFORM)):
+            return True
+    return False
+
+
+def _searched(top: Path, sha: str, pattern: str) -> list[str]:
+    """The files at `sha` that contain `pattern`."""
+    found = _run(top, ["grep", "-l", "-z", "-i", "--full-name", "-E", "-e", pattern, sha]).split("\0")
+    return [entry.partition(":")[2] for entry in found if entry]
 
 
 @dataclass
@@ -218,8 +276,10 @@ class GitComparison:
     after_dir: Path
     base_files: List[str] = field(default_factory=list)
     # A file beside the Terraform files differs between the refs. Terraform can read such a
-    # file (a policy document, a variable file, an archive) and the analysis does not.
+    # file (a policy document, an archive) and the analysis does not.
     other_files_changed: bool = False
+    # A file anywhere in the repository that can give variables other values differs.
+    values_can_differ: bool = False
     head_files: List[str] = field(default_factory=list)
 
     @property
@@ -320,4 +380,5 @@ def prepare_comparison(
         head_files=head_files,
         other_files_changed=(other_files(repository, base_sha, directory)
                              != other_files(repository, head_sha, directory)),
+        values_can_differ=values_can_differ(repository, base_sha, head_sha, directory),
     )
