@@ -46,6 +46,8 @@ def named(diff):
     (ROUTE, {"route_key": "OPTIONS /orders"}, False),
     (ROUTE, {"route_key": "$disconnect"}, False),
     (ROUTE, {"route_key": "sendMessage"}, False),
+    (ROUTE, {"route_key": "${local.key}"}, True),
+    (ROUTE, {"route_key": "${each.key}", "authorization_type": "NONE"}, True),
     (METHOD, {"http_method": "POST", "authorization": "NONE"}, True),
     (METHOD, {"http_method": "OPTIONS", "authorization": "NONE"}, False),
     (METHOD, {"http_method": "POST", "authorization": "COGNITO_USER_POOLS"}, False),
@@ -65,6 +67,32 @@ def test_a_route_that_changes(tmp_path, before, after, found):
         assert f"{ROUTE}.r does not require sign-in" in decide(diff).headline and diff.score_delta < 0
 
 
+SOCKET = f'''
+resource "{ROUTE}" "connect" {{
+  api_id             = aws_apigatewayv2_api.chat.id
+  route_key          = "$connect"
+  authorization_type = "AWS_IAM"
+}}
+resource "{ROUTE}" "rest" {{
+  api_id    = aws_apigatewayv2_api.chat.id
+  route_key = "$default"
+}}
+'''
+
+
+def test_the_default_route_of_a_websocket_is_checked_when_the_caller_connects(tmp_path):
+    http = SOCKET.replace('"rest"', '"web"').split("}\n")[1].replace("chat", "web") + "}\n"
+    assert named(files(tmp_path, "", SOCKET + http)) == [f"{ROUTE}.web"]
+    (tmp_path / "open").mkdir()
+    assert named(files(tmp_path / "open", "", SOCKET.replace("AWS_IAM", "NONE"))) == [f"{ROUTE}.connect"]
+
+
+def test_a_rest_method_whose_check_is_not_known_yet():
+    data = json.loads(json.dumps(plan(None, {"http_method": "GET"}, {"authorization": True})).replace(ROUTE, METHOD))
+    for side in (data, reduce_plan(data)):
+        assert not named(compare(*(analyze(build_graph(parse_plan(side, phase)), phase) for phase in ("before", "after"))))
+
+
 def plan(before, after, unknown=None):
     def side(values):
         rows = [] if values is None else [{"address": f'module.api.{ROUTE}.r["a"]', "mode": "managed", "type": ROUTE, "name": "r",
@@ -82,6 +110,7 @@ def plan(before, after, unknown=None):
     ({"route_key": "GET /a", "authorization_type": "NONE"}, None, True),
     ({"route_key": "GET /a"}, {"authorization_type": True}, False),
     ({"route_key": "OPTIONS /a", "authorization_type": "NONE"}, None, False),
+    ({"authorization_type": "NONE"}, {"route_key": True}, True),
 ])
 def test_plans_full_and_reduced(after, unknown, found):
     full = plan(None, after, unknown)
