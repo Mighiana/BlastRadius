@@ -417,3 +417,23 @@ def test_a_module_that_is_too_large_does_not_stop_the_analysis(tmp_path, monkeyp
     config = parse_directory(write(tmp_path, files))
     assert set(config.inventory) == {"module.a.aws_security_group.g", "module.b"}
     assert any("it is too large, or the project has too many files" in d.message for d in config.diagnostics)
+
+
+def test_a_large_module_that_is_called_often_is_not_put_together(tmp_path, monkeypatch):
+    monkeypatch.setattr("blastradius.parser.local_modules.MAX_INPUT_BYTES", 5 * len(GROUP))
+    files = {"main.tf": "".join(f'module "a{i}" {{ source = "./m" }}\n' for i in range(20)), "m/main.tf": GROUP}
+    config = parse_directory(write(tmp_path, files))
+    assert not config.complete and len(config.inventory) == 20
+    assert all(d.message.endswith("the modules are too large when they are put together.") for d in config.diagnostics)
+
+
+def test_many_resources_or_many_unclear_calls_do_not_stop_the_analysis(tmp_path, monkeypatch):
+    monkeypatch.setattr("blastradius.parser.local_modules.MAX_RESOURCES", 10)
+    calls = "".join(f'module "a{i}" {{ source = "./m" }}\n' for i in range(20))
+    config = parse_directory(write(tmp_path / "many", {"main.tf": calls, "m/main.tf": GROUP}))
+    assert not config.complete and "too many resources" in config.diagnostics[0].message
+    monkeypatch.undo()
+    whole = "".join(f'output "o{i}" {{ value = module.a{i} }}\n' for i in range(40))
+    calls = "".join(f'module "a{i}" {{ source = "./m" }}\n' for i in range(41))
+    config = parse_directory(write(tmp_path / "unclear", {"main.tf": calls + whole, "m/main.tf": GROUP}))
+    assert not config.complete and set(config.inventory) == {f"module.a{i}" for i in range(41)}

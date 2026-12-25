@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Optional
 
-from blastradius.parser.limits import MAX_DEPTH, MAX_FILES, MAX_INPUT_BYTES, InputLimitError, read_bounded
+from blastradius.parser.limits import MAX_DEPTH, MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, read_bounded
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.plan_addresses import alias
 
@@ -27,6 +27,7 @@ Document = tuple[str, dict]                       # file name relative to the ro
 Load = Callable[[str], "list[Document] | str"]    # the files of a folder, or why they cannot be read
 
 MAX_MODULE_CALLS = 200
+MAX_ATTEMPTS = 30              # calls that turn out not to work; after that none is put in place
 ABOVE = ".blastradius-above"   # holds the module folders above the analyzed one
 NOT_READ = "UNEXPANDED_MODULE"
 _RESOURCE_SECTIONS = ("resource", "data")
@@ -164,14 +165,16 @@ def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[
     root = _Module(".", (), documents)
     calls = [0]
     _find(root, load, reasons, calls)
+    attempts = 0
     while root.children:
+        attempts += 1
         try:
             writer = _Writer(root)
             flat = writer.documents()
             return flat, writer.aliases, _diagnostics(root, reasons)
         except _NotExact as error:
             # Leave out the one call that does not work, or all of them when it is not known which.
-            path = error.args[1] if len(error.args) > 1 else ()
+            path = error.args[1] if len(error.args) > 1 and attempts < MAX_ATTEMPTS else ()
             owner = root
             for name in path[:-1]:
                 owner = owner.children[name]
@@ -261,6 +264,7 @@ class _Writer:
         self._open: list[tuple[tuple[str, ...], str, str]] = []
         self._locals: dict[str, Any] = {}
         self._written = 0
+        self._sizes: dict[str, int] = {}
         # Names of the root folder, which an alias must not repeat.
         self._taken = {f"{_unquote(kind)}.{_unquote(name)}" for _, document in root.documents
                        for block in document.get("resource", []) for kind, bodies in block.items()
@@ -269,13 +273,27 @@ class _Writer:
     def documents(self) -> list[Document]:
         found: list[Document] = []
         pending = [self.root]
+        resources = 0
         while pending:
             module = pending.pop(0)
+            if module.path:
+                if module.folder not in self._sizes:
+                    self._sizes[module.folder] = len(json.dumps(module.documents, default=str))
+                self._count(self._sizes[module.folder])
+            resources += sum(len(bodies) for _, document in module.documents for block in document.get("resource", [])
+                             for bodies in block.values() if isinstance(bodies, dict))
+            if module.path and resources > MAX_RESOURCES:
+                raise _NotExact("the project has too many resources when its modules are put together")
             found.extend((file, self._document(module, document)) for file, document in module.documents)
             pending.extend(child for _, child in sorted(module.children.items()))
         if self._locals:
             found.append(("", {"locals": [{f'"{name}"': value for name, value in self._locals.items()}]}))
         return found
+
+    def _count(self, size: int) -> None:
+        self._written += size
+        if self._written > MAX_INPUT_BYTES:
+            raise _NotExact("the modules are too large when they are put together")
 
     # --- blocks ---------------------------------------------------------
 
@@ -506,9 +524,7 @@ class _Writer:
                 module, kind, name, {"value": value, "type": converted})   # its parts are not known exactly
         value = self._values[key]
         if isinstance(value, (str, list, dict)):
-            self._written += len(value) if isinstance(value, str) else len(json.dumps(value, default=str))
-            if self._written > MAX_INPUT_BYTES:
-                raise _NotExact("the modules are too large when they are put together")
+            self._count(len(value) if isinstance(value, str) else len(json.dumps(value, default=str)))
         return value
 
     def _as_local(self, module: _Module, kind: str, name: str, value: Any) -> str:
@@ -591,7 +607,7 @@ class _Writer:
                 owner = module if kind == "var" else module.children[first[1]]
                 label = first[1] if kind == "var" else _ATTRIBUTE.match(text, first.end())[1]   # type: ignore[index]
                 written = f"local.{self._as_local(owner, kind, label, value)[8:-1]}{rest}"
-            self._written += len(written)
+            self._count(len(written))
             return written, end
         if not module.path:
             return text[name.start():first.end()], first.end()
