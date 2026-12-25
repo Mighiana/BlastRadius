@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.security.remediation import guidance
 from blastradius.brand import NAME
-from blastradius.security.decision import INHERITED_NOTE, Decision, DeploymentDecision, decide, named_findings
+from blastradius.security.decision import INHERITED_NOTE, STRICT_NOTE, Decision, DeploymentDecision, decide, named_findings
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, read_bounded, InputLimitError
 from blastradius.parser.local_modules import module_files
 from blastradius.parser.variable_files import variable_file_paths
@@ -124,8 +124,14 @@ def coverage_lines(diff: "GraphDiff") -> list[str]:
 
 
 def policy_lines(decision: DeploymentDecision) -> list[str]:
-    """What the policy says. The unchanged parts are listed with the coverage."""
-    return [note for note in decision.policy_notes if not note.startswith(INHERITED_NOTE)]
+    """What the policy says. The unchanged parts are listed with the coverage; here is only why they need a review."""
+    lines = []
+    for note in decision.policy_notes:
+        if not note.startswith(INHERITED_NOTE):
+            lines.append(note)
+        elif note.endswith(STRICT_NOTE):
+            lines.append("Unchanged parts were not analyzed. " + STRICT_NOTE)
+    return lines
 
 
 def _unsupported_coverage(diff: "GraphDiff") -> str:

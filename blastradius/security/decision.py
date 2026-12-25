@@ -210,6 +210,7 @@ def _some(texts: list[str]) -> str:
 
 INHERITED_HEADLINE = "SAFE for this change. Some existing, unchanged parts were not analyzed."
 INHERITED_NOTE = "Not analyzed, and not touched by this change:"
+STRICT_NOTE = "The policy sets strict_coverage, so this still needs review."
 
 
 def _inherited_parts(diff: GraphDiff) -> str:
@@ -353,7 +354,7 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
     covered = diff.complete or (diff.change_complete and not policy.strict_coverage)
     if diff.inherited_only:
         notes.append(INHERITED_NOTE + " " + _inherited_parts(diff) + (
-            " The policy sets strict_coverage, so this still needs review." if policy.strict_coverage else ""))
+            " " + STRICT_NOTE if policy.strict_coverage else ""))
     elif not diff.complete:
         notes.append("Analysis incomplete: resolve coverage diagnostics before treating this change as safe.")
 
