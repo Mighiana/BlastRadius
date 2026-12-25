@@ -16,6 +16,7 @@ from typing import List, Tuple
 from blastradius.parser.limits import read_bounded
 from blastradius.parser.models import INTERNET_ID, NodeType, ParsedConfig, Relationship, Risk
 from blastradius.parser.plan_addresses import restore
+from blastradius.parser.local_modules import module_files
 from blastradius.parser.variable_files import variable_file_paths
 from blastradius.security import exposures, hcl_edit, rules
 
@@ -255,7 +256,7 @@ def write_plan(plan: RemediationPlan, target_dir: str | Path, source_dir: str | 
         content = plan.patched_files.get(tf_file.name, read_bounded(tf_file))
         (target / tf_file.name).write_bytes(content.encode("utf-8"))
     source = Path(source_dir)
-    for path in variable_file_paths(source):
+    for path in [*module_files(source).values(), *variable_file_paths(source)]:
         destination = target / path.relative_to(source)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, destination)

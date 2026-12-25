@@ -24,6 +24,7 @@ from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.diff_engine import GraphDiff, Verdict, highlight_edges, highlight_nodes
 from blastradius.parser import parse_directory
+from blastradius.parser.local_modules import module_files
 from blastradius.report import build_report, responsible_change
 from blastradius.policy import Policy, PolicyError, discover_policy
 from blastradius.parser.models import AttackPath, GraphEdge, NodeType, ResourceNode, Risk
@@ -235,8 +236,8 @@ DirectoryKey = Tuple[str, str]
 
 def directory_key(directory: Path) -> DirectoryKey:
     fingerprint = hashlib.sha256()
-    for path in sorted(directory.glob("*.tf")):
-        fingerprint.update(path.name.encode("utf-8"))
+    for path in [*sorted(directory.glob("*.tf")), *module_files(directory).values()]:
+        fingerprint.update(path.relative_to(directory).as_posix().encode("utf-8"))
         fingerprint.update(path.read_bytes())
     return str(directory), fingerprint.hexdigest()
 

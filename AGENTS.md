@@ -50,6 +50,10 @@ change.
   so tests must assert a specific faded colour, not the substring.
 * `.streamlit/config.toml` pins a dark theme. The CSS assumes dark; without the
   pin, light-theme users get unreadable pale text.
+* Local modules are put in place of their calls in `blastradius/parser/local_modules.py`.
+  Inside the engine their resources have short alias names (`aws_x.m_<hash>`); the real
+  address comes back through `config.aliases`. `graph.graph["blocks"]` keeps the short names
+  on purpose. A call that cannot be replaced exactly must stay `UNEXPANDED_MODULE`.
 * **Terraform edits live in one place**: `blastradius/security/hcl_edit.py`.
   Simulation widens a CIDR, remediation narrows it, and both must only touch
   `ingress` blocks that reach an admin port (22/3389). Rewriting a public 443

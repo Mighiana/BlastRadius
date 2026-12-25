@@ -7,6 +7,7 @@ else says what the patch did not solve. The user's files are never changed.
 
 from __future__ import annotations
 
+import posixpath
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
@@ -51,9 +52,9 @@ def prefix_sources(config: ParsedConfig, prefix: Path) -> None:
     """Give all Git snapshots the same repository-relative source paths."""
     for resource in [*config.resources, *config.exposure_resources]:
         if resource.source_file:
-            resource.source_file = (prefix / Path(resource.source_file).name).as_posix()
+            resource.source_file = posixpath.normpath((prefix / resource.source_file).as_posix())
     config.diagnostics = [
-        replace(note, source_file=(prefix / Path(note.source_file).name).as_posix())
+        replace(note, source_file=posixpath.normpath((prefix / note.source_file).as_posix()))
         if note.source_file else note
         for note in config.diagnostics
     ]
@@ -62,7 +63,8 @@ def prefix_sources(config: ParsedConfig, prefix: Path) -> None:
 def _flags(result: AnalysisResult, enabled: bool) -> set[tuple[str, str]]:
     # The gate models public bucket access, not individual disabled safeguards.
     blocks = result.graph.graph.get("blocks") or {}
-    return {(name, address) for address, block in blocks.items()
+    aliases = result.graph.graph.get("aliases") or {}
+    return {(name, aliases.get(address, address)) for address, block in blocks.items()
             if block.type == ACCESS_BLOCK and block.body
             for name in ACCESS_FLAGS if block.body.get(name) is enabled}
 

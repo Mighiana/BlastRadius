@@ -292,7 +292,7 @@ export class ApiError extends Error {
       404: 'This item is unavailable or you no longer have access.',
       402: 'This is not available on the workspace\'s current plan or its limit is reached. Check usage and plans.',
       409: 'This action is not available in the current state.',
-      413: 'The upload is too large. Keep the full request below 1 MiB and each snapshot at 30 files or fewer.',
+      413: 'The upload is too large. Keep the full request below 1 MiB and each snapshot at 60 files or fewer.',
       422: 'Check the input format and required fields.',
       429: 'Too many requests or the analysis queue is full. Wait a moment, then retry.',
       502: 'The provider is unavailable. Please try again later.',

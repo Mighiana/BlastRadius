@@ -166,6 +166,15 @@ class EnterpriseLimits(StrictModel):
     members: int = Field(ge=1, le=100000)
 
 
+def terraform_file_name(name: str) -> bool:
+    """`main.tf`, or a file of a local module relative to the analyzed folder: `../modules/web/main.tf`."""
+    steps = name.split("/")
+    ups = next((i for i, step in enumerate(steps) if step != ".."), len(steps))
+    return (ups <= 8 and 0 < len(steps) - ups <= 10 and len(name) <= 300
+            and all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", step) and ".." not in step for step in steps[ups:])
+            and steps[-1].endswith(".tf") and len(steps[-1]) > 3)
+
+
 class AnalysisInput(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -193,9 +202,11 @@ class AnalysisInput(StrictModel):
         elif not self.before_files or not self.after_files:
             raise ValueError("provide nonempty before_files and after_files")
         for files in (self.before_files, self.after_files):
+            if files and all("/" in name for name in files):
+                raise ValueError("provide at least one .tf file outside a module folder")
             for name, text in (files or {}).items():
-                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.tf", name) or ".." in name:
-                    raise ValueError("only simple .tf filenames are allowed")
+                if not terraform_file_name(name):
+                    raise ValueError("only simple .tf filenames, also in folders of local modules, are allowed")
                 if "\x00" in text:
                     raise ValueError("NUL bytes are not accepted")
         return self

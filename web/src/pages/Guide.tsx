@@ -35,7 +35,7 @@ const START: Guide[] = [
       <li>Open a pull request that changes Terraform. It gets one check and one comment.</li>
       <li>In the branch protection settings, make the check required. Without this step GitHub shows the result but does not stop the merge.</li></ol>
     <p>The workflow reads the proposed Terraform as text. It does not run it.</p>
-    <p>Do you use modules? Then the check often asks for a review, because it cannot see inside them. A second workflow file also makes a Terraform plan, so the check sees what the modules create. It needs a read-only AWS role. <External href={`${doc('github-actions.md')}#checking-a-saved-plan`}>How to add a plan</External></p>
+    <p>Do you use modules from a registry or another repository? Then the check often asks for a review, because it cannot see inside them. A second workflow file also makes a Terraform plan, so the check sees what the modules create. It needs a read-only AWS role. <External href={`${doc('github-actions.md')}#checking-a-saved-plan`}>How to add a plan</External></p>
     <External href={doc('github-action.yml')}>Workflow file</External> <External href={doc('github-actions.md')}>Full instructions</External></> },
   { id: 'app', title: 'GitHub App', body: <>
     <p>The App also saves each result in a workspace, so a team can look back. The GitHub page in your workspace shows the steps. During the beta, the operator of this service may still have to confirm that the GitHub account belongs to you.</p>
@@ -74,7 +74,7 @@ const REFERENCE: Guide[] = [
     <p>Data counts as sensitive when a bucket has a tag such as <code>DataClassification = "sensitive"</code>, or a name that suggests it.</p>
     <External href={doc('coverage.md')}>Coverage list</External></> },
   { id: 'limits', title: 'Known limits', body: <>
-    <ul><li>Modules, <code>count</code> and <code>for_each</code> are not expanded.</li><li>Values from outside the files are unknown. If they matter, the answer is REVIEW REQUIRED.</li><li>Routes, network ACLs and account-wide rules are not included, so a path can look open that your network still blocks.</li><li>It reads code, not your live account.</li><li>A path shows how your configuration connects. It is not proof that someone can use it.</li><li>This is a beta. Use it next to your normal review, not instead of it.</li></ul>
+    <ul><li>Remote modules, <code>count</code> and <code>for_each</code> are not expanded. Local modules (<code>./modules/web</code>) are read from GitHub.</li><li>Values from outside the files are unknown. If they matter, the answer is REVIEW REQUIRED.</li><li>Routes, network ACLs and account-wide rules are not included, so a path can look open that your network still blocks.</li><li>It reads code, not your live account.</li><li>A path shows how your configuration connects. It is not proof that someone can use it.</li><li>This is a beta. Use it next to your normal review, not instead of it.</li></ul>
     <External href={doc('limitations.md')}>All limits</External></> },
   { id: 'privacy', title: 'Where your data goes', body: <>
     <table className="exit-codes"><thead><tr><th scope="col">You use</th><th scope="col">Your Terraform</th></tr></thead><tbody>

@@ -729,8 +729,9 @@ class GitHubService:
             if run_status == RunStatus.PENDING and analysis_id:
                 response: dict
                 try:
-                    before = api.snapshot(token, repository, pull.base.sha, root)
-                    after = api.snapshot(token, repository, pull.head.sha, root)
+                    blobs: dict[str, str] = {}
+                    before = api.snapshot(token, repository, pull.base.sha, root, blobs)
+                    after = api.snapshot(token, repository, pull.head.sha, root, blobs)
                     inputs = AnalysisInput(
                         project_id=project.id,
                         before_files=before,
@@ -738,7 +739,7 @@ class GitHubService:
                         base_label=pull.base.ref,
                         candidate_label=pull.head.ref,
                         values_can_differ=any("variable" in text for files in (before, after) for text in files.values())
-                        and api.values_can_differ(token, repository, pull.base.sha, pull.head.sha, root),
+                        and api.values_can_differ(token, repository, pull.base.sha, pull.head.sha, root, blobs),
                     )
                     if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:
                         raise GitHubError("github_source_limit")

@@ -319,9 +319,11 @@ with REVIEW; there is no fallback that grants write tokens to fork code.
 
 Source is fetched by commit/tree/blob SHA, with a SHA-1 Git object integrity check
 on each blob. Truncated trees and invalid paths fail closed. The configured
-`terraform_root` must contain only supported simple `.tf` filenames for analysis.
-Nested Terraform, `.tf.json`, `.tfvars`, symlinks, submodules, Git LFS pointers,
-binary/NUL data, invalid UTF-8 and empty Terraform snapshots require review.
+`terraform_root` must contain only plain `.tf` files with simple names. The folders of
+[local modules](coverage.md#local-modules-in-source-files) that it calls are read too,
+within the same limits; other folders are not. A `.tf.json` file or symlinked `.tf` file in the root,
+Git LFS pointers, binary/NUL data, invalid UTF-8 and empty Terraform snapshots require review.
+`.tfvars` contents are never fetched, because they can hold secrets; a changed one is noticed.
 The engine also marks unsupported Terraform semantics incomplete.
 Scripts, workflows, Terraform, providers and modules are never executed.
 
@@ -360,7 +362,7 @@ the private analysis link and model/retention limitations. New heads update the 
 | --- | --- |
 | API origin | Fixed `https://api.github.com`; no redirects/proxy environment |
 | API headers | Version `2022-11-28`, JSON, identity content encoding |
-| Per-client request budget/deadline | 100 attempts / 90 seconds |
+| Per-client request budget/deadline | 160 attempts / 90 seconds |
 | HTTP timeout | 5 seconds; 3-second connection timeout |
 | API response size | 2 MiB |
 | GET retries | At most 3 attempts, bounded backoff |
@@ -368,7 +370,7 @@ the private analysis link and model/retention limitations. New heads update the 
 | Publication passes | At most 2 per delivery attempt |
 | Delivery retries | At most 3 automatic attempts (30 s × attempt backoff); signed redelivery re-arms `rejected` rows |
 | Recursive tree | At most 10,000 entries, never truncated |
-| Source | `BR_MAX_FILES` per snapshot; half `BR_MAX_BODY_BYTES` source bytes per snapshot; combined serialized input at most `BR_MAX_BODY_BYTES` |
+| Source | `BR_MAX_FILES` (60) per snapshot, modules included; half `BR_MAX_BODY_BYTES` source bytes per snapshot; combined serialized input at most `BR_MAX_BODY_BYTES` |
 | Check discovery | At most 100 checks at the head |
 | Comment discovery | At most 500 comments |
 | App JWT / installation token | JWT lifetime at most 10 minutes; token expires in 1–61 minutes and is scoped to exactly one repository |

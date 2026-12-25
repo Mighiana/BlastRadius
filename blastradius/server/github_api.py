@@ -12,13 +12,14 @@ import time
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from types import TracebackType
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TypeVar
 
 import httpx
 from authlib.jose import jwt
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
+from blastradius.parser.local_modules import called_folders
 from blastradius.parser.variable_files import (
     MENTIONS_VALUES,
     TERRAFORM,
@@ -27,6 +28,7 @@ from blastradius.parser.variable_files import (
     read_by_terragrunt,
 )
 from blastradius.server.config import Settings
+from blastradius.server.schemas import terraform_file_name
 from blastradius.server.github_types import (
     Account,
     Blob,
@@ -109,7 +111,7 @@ class GitHubAPI:
             trust_env=False,
             transport=transport,
         )
-        self.remaining = 100
+        self.remaining = 160
         self.deadline = time.monotonic() + 90
 
     def __enter__(self) -> GitHubAPI:
@@ -461,11 +463,13 @@ class GitHubAPI:
         return tree
 
     def values_can_differ(
-        self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str
+        self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str,
+        known: Mapping[str, str] | None = None,
     ) -> bool:
         """Whether a changed file that is not analyzed can give Terraform's variables other values.
 
-        `gitsource.values_can_differ` is the same rule for a local repository.
+        `gitsource.values_can_differ` is the same rule for a local repository. `known` holds
+        texts that were read before, by their digest.
         """
         before, after = (
             {entry.path: entry for entry in self._tree(token, repository, sha).tree if entry.type != "tree"}
@@ -490,6 +494,10 @@ class GitHubAPI:
         if read_by_terragrunt((entry.path for entry in unsure), before.keys() | after.keys()):
             return True
         callers = elsewhere if terraform else []
+        known = known or {}
+        if any(entry.sha in known and calls_folder(entry.path, known[entry.sha], directory) for entry in callers):
+            return True
+        callers = [entry for entry in callers if entry.sha not in known]
         to_read = {entry.sha: entry.size for entry in [*unsure, *callers]}
         if len(to_read) > MAX_CHECKED_FILES or any(size > MAX_CHECKED_BYTES for size in to_read.values()):
             return True   # too much to read: not known
@@ -509,14 +517,20 @@ class GitHubAPI:
                 return True
         return False
 
-    def snapshot(self, token: str, repository: Repository, sha: str, root: str) -> dict[str, str]:
-        prefix = f"/repos/{repository.full_name}/git"
-        tree = self._tree(token, repository, sha)
-        root_prefix = "" if root == "." else root.rstrip("/") + "/"
-        files: dict[str, str] = {}
-        total = 0
+    def snapshot(
+        self, token: str, repository: Repository, sha: str, root: str, blobs: dict[str, str] | None = None
+    ) -> dict[str, str]:
+        """The `.tf` files of `root` and of the local modules it calls, by their name relative to `root`.
+
+        Other folders are not read. A module folder that does not fit in the limits, or that holds
+        something else than plain `.tf` files, is left out, and the analysis then reports that the module was not read. `blobs` keeps texts by
+        their digest, so that a file that two commits share is fetched once.
+        """
+        blobs = {} if blobs is None else blobs
+        directory = posixpath.normpath(root)
+        folders: dict[str, dict[str, TreeEntry]] = {}
         seen: set[str] = set()
-        for entry in tree.tree:
+        for entry in self._tree(token, repository, sha).tree:
             path = PurePosixPath(entry.path)
             if (
                 path.is_absolute()
@@ -527,41 +541,60 @@ class GitHubAPI:
             ):
                 raise GitHubError("github_unsafe_tree")
             seen.add(entry.path)
-            if not entry.path.startswith(root_prefix):
-                continue
-            relative = entry.path[len(root_prefix) :]
-            if entry.mode in {"120000", "160000"}:
-                raise GitHubError("github_unsupported_tree")
-            if not relative.endswith((".tf", ".tf.json", ".tfvars", ".tfvars.json")):
-                continue
-            if "/" in relative or not re.fullmatch(
-                r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.tf", relative
-            ):
-                raise GitHubError("github_unsupported_terraform")
-            if ".." in relative or entry.type != "blob" or entry.mode not in {"100644", "100755"}:
-                raise GitHubError("github_unsupported_terraform")
-            total += entry.size
-            if total > self.settings.max_body_bytes // 2 or len(files) >= self.settings.max_files:
-                raise GitHubError("github_source_limit")
-            blob = self.model(Blob, "GET", f"{prefix}/blobs/{entry.sha}", token)
-            try:
-                content = base64.b64decode("".join(blob.content.split()), validate=True)
-                digest = hashlib.sha1(
-                    b"blob " + str(len(content)).encode() + b"\0" + content,
-                    usedforsecurity=False,
-                ).hexdigest()
-                if blob.sha != entry.sha or digest != entry.sha or blob.size != entry.size:
-                    raise GitHubError("github_blob_mismatch")
-                if len(content) != entry.size or b"\0" in content:
-                    raise GitHubError("github_blob_invalid")
-                text = content.decode("utf-8")
-                if text.startswith("version https://git-lfs.github.com/spec/"):
+            if entry.path.endswith(TERRAFORM):
+                folders.setdefault(posixpath.dirname(entry.path) or ".", {})[path.name] = entry
+        total = 0
+
+        def plain(folder: str, name: str, entry: TreeEntry) -> bool:
+            return (entry.type == "blob" and entry.mode in {"100644", "100755"}
+                    and terraform_file_name(posixpath.relpath(f"{folder}/{name}", directory)))
+
+        def read(folder: str) -> dict[str, str]:
+            nonlocal total
+            entries = folders.get(folder, {})
+            if folder == directory:
+                if any(entry.mode in {"120000", "160000"} for entry in entries.values()):
+                    raise GitHubError("github_unsupported_tree")
+                if not all(plain(folder, name, entry) for name, entry in entries.items()):
                     raise GitHubError("github_unsupported_terraform")
-                files[relative] = text
-            except (UnicodeError, binascii.Error):
-                raise GitHubError("github_blob_invalid") from None
-        if not files:
+            elif not all(plain(folder, name, entry) for name, entry in entries.items()):
+                return {}
+            size = total + sum(entry.size for entry in entries.values())
+            if size > self.settings.max_body_bytes // 2 or len(files) + len(entries) > self.settings.max_files:
+                if folder == directory:
+                    raise GitHubError("github_source_limit")
+                return {}
+            total = size
+            texts: dict[str, str] = {}
+            for name, entry in entries.items():
+                if entry.sha not in blobs:
+                    blobs[entry.sha] = self._terraform_text(token, repository, entry)
+                texts[name] = files[posixpath.relpath(f"{folder}/{name}", directory)] = blobs[entry.sha]
+            return texts
+
+        files: dict[str, str] = {}
+        called_folders(directory, read)
+        if not folders.get(directory):
             raise GitHubError("github_no_terraform")
         if len(json.dumps(files).encode()) > self.settings.max_body_bytes:
             raise GitHubError("github_source_limit")
         return files
+
+    def _terraform_text(self, token: str, repository: Repository, entry: TreeEntry) -> str:
+        blob = self.model(Blob, "GET", f"/repos/{repository.full_name}/git/blobs/{entry.sha}", token)
+        try:
+            content = base64.b64decode("".join(blob.content.split()), validate=True)
+            digest = hashlib.sha1(
+                b"blob " + str(len(content)).encode() + b"\0" + content,
+                usedforsecurity=False,
+            ).hexdigest()
+            if blob.sha != entry.sha or digest != entry.sha or blob.size != entry.size:
+                raise GitHubError("github_blob_mismatch")
+            if len(content) != entry.size or b"\0" in content:
+                raise GitHubError("github_blob_invalid")
+            text = content.decode("utf-8")
+        except (UnicodeError, binascii.Error):
+            raise GitHubError("github_blob_invalid") from None
+        if text.startswith("version https://git-lfs.github.com/spec/"):
+            raise GitHubError("github_unsupported_terraform")
+        return text

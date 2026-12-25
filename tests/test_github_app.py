@@ -52,6 +52,7 @@ from blastradius.server.models import (
     GitHubRun,
     Membership,
     Organization,
+    Project,
     RepositoryConnection,
     Usage,
 )
@@ -754,8 +755,7 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
         ),
         (
             "github_unsupported_terraform",
-            "The Terraform root contains .tf.json files or nested directories that BlastRadius cannot analyze from GitHub. "
-            "Only .tf files in one directory are supported.",
+            "The Terraform root contains .tf.json files, or .tf files with a name that BlastRadius cannot analyze from GitHub.",
         ),
     ],
 )
@@ -1947,6 +1947,83 @@ def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged,
     repository = Repository.model_validate(provider.repository)
     with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
         assert api.values_can_differ(TOKEN, repository, BASE, HEAD, root) is expected
+
+
+def _with_modules(ranges, **files):
+    """A project in `live/prod` that calls a module beside it, in a repository with other folders."""
+    main = (b'module "net" {\n  source = "../../modules/net"\n  ranges = %s\n}\n'
+            b'resource "aws_instance" "i" {\n  vpc_security_group_ids = [module.net.id]\n}\n') % ranges
+    group = (b'variable "ranges" {}\nresource "aws_security_group" "g" {\n  ingress {\n    from_port = 22\n    to_port = 22\n'
+             b'    protocol = "tcp"\n    cidr_blocks = var.ranges\n  }\n}\noutput "id" {\n  value = aws_security_group.g.id\n}\n')
+    return {"live/prod/main.tf": main, "live/prod/terraform.tfvars": b'x = 1\n', "modules/net/main.tf": group,
+            "modules/net/README.md": b"x", "modules/unused/main.tf": b"not terraform {", "live/prod/old/main.tf": b"{{",
+            **{name.replace("__", "/"): data for name, data in files.items()}}
+
+
+def test_the_modules_of_a_project_are_read_from_github(harness, monkeypatch):
+    app, client, provider, project, _ = harness
+    sides = {BASE: _with_modules(b'["10.0.0.0/8"]'), HEAD: _with_modules(b'["0.0.0.0/0"]')}
+    with app.state.db.session(write=True) as session:
+        for stored in session.scalars(select(Project)):
+            stored.terraform_root = "live/prod"
+    inner = provider.__class__.__call__
+    fetched = []
+
+    def answer(self, request):
+        if "/git/blobs/" in request.url.path:
+            fetched.append(request.url.path)
+        return _several_files(lambda other: inner(self, other), sides)(request)
+
+    monkeypatch.setattr(provider.__class__, "__call__", answer)
+    assert send(harness).status_code == 202
+    drain(app)
+    job = client.get(f"/api/analyses/{run_record(app).analysis_id}").json()
+    assert job["status"] == "succeeded" and job["result"]["analysis_complete"] is True, job
+    assert [path["nodes"] for path in job["result"]["new_attack_paths"]] == [
+        ["INTERNET", "module.net.aws_security_group.g", "aws_instance.i"]]
+    assert "module.net.aws_security_group.g" in provider.comments[0]["body"]
+    assert "`modules/net/main.tf`" not in provider.comments[0]["body"]   # only the call changed
+    assert len(fetched) == len(set(fetched)) == 3   # two versions of the call, and the module once
+
+
+@pytest.mark.parametrize(("extra", "mode"), [
+    ({"modules__net__more.tf.json": b"{}"}, "100644"),
+    ({"modules__net__link.tf": b"x"}, "120000"),
+])
+def test_a_module_folder_that_is_not_plain_is_not_read(settings, extra, mode):
+    provider = Provider()
+    sides = {BASE: _with_modules(b"[]", **extra)}
+    answer = _several_files(provider, sides)
+
+    def with_mode(request):
+        response = answer(request)
+        if "/git/trees/" in request.url.path:
+            tree = response.json()
+            for entry in tree["tree"]:
+                entry["mode"] = mode if entry["path"].endswith(("link.tf", ".tf.json")) else entry["mode"]
+            return httpx.Response(200, json=tree)
+        return response
+
+    repository = Repository.model_validate(provider.repository)
+    with GitHubAPI(settings, httpx.MockTransport(with_mode)) as api:
+        assert set(api.snapshot(TOKEN, repository, BASE, "live/prod")) == {"main.tf"}
+
+
+def test_modules_that_do_not_fit_are_left_out(settings):
+    provider = Provider()
+    sides = {BASE: _with_modules(b"[]", **{f"modules__net__{n}.tf": b"#" for n in range(settings.max_files)})}
+    repository = Repository.model_validate(provider.repository)
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        assert set(api.snapshot(TOKEN, repository, BASE, "live/prod")) == {"main.tf"}
+
+
+def test_module_files_have_plain_names():
+    from blastradius.server.schemas import terraform_file_name
+    for name in ("main.tf", "_data.tf", "modules/net/main.tf", "../net/main.tf", "../../a/b_c/d-e/x.y.tf", "../a.tf"):
+        assert terraform_file_name(name), name
+    for name in ("", ".tf", "a.tf.json", "/etc/a.tf", "a/../b.tf", "a//b.tf", "a/./b.tf", "a\\b.tf", ".git/a.tf",
+                 "a/.x/b.tf", "a b.tf", "../" * 9 + "a/b.tf", "a/" * 11 + "b.tf", "a..tf", "C:/a.tf", "a\n.tf"):
+        assert not terraform_file_name(name), name
 
 
 def test_a_comment_before_a_variable_does_not_switch_the_rule_off(harness, monkeypatch):

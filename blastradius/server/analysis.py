@@ -8,6 +8,7 @@ from pathlib import Path
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.parser import parse_directory
+from blastradius.parser.local_modules import stored_path
 from blastradius.parser.models import AttackPath, GraphEdge
 from blastradius.parser.plan_parser import parse_plan_pair
 from blastradius.parser.terraform_parser import TerraformSyntaxError
@@ -118,7 +119,9 @@ def analyze_input(
         ):
             directory.mkdir()
             for name, content in sorted((files or {}).items()):
-                (directory / name).write_text(content, encoding="utf-8")
+                path = directory / stored_path(name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
         try:
             before_config = parse_directory(before_dir)
         except TerraformSyntaxError as error:
@@ -134,7 +137,7 @@ def analyze_input(
         if len(addresses) != len(set(addresses)):
             raise ValueError("duplicate_resource_address")
         for resource in [*config.resources, *config.exposure_resources]:
-            if resource.source_file:
+            if resource.source_file and payload.plan is not None:
                 resource.source_file = Path(resource.source_file).name
     before = analyze(build_graph(before_config), payload.base_label)
     after = analyze(build_graph(after_config), payload.candidate_label)

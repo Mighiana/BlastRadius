@@ -53,7 +53,7 @@ and JSON/Markdown/SARIF reports. Local remediation handles a limited set of HCL
 edits such as the sample's administrative CIDR; it does not repair arbitrary IAM.
 
 Read the exact [coverage table](coverage.md), [limitations](limitations.md) and
-[security model](security-model.md). Unexpanded modules, unresolved expressions,
+[security model](security-model.md). Remote modules, unresolved expressions,
 unknown plan values, unsupported resources and analysis budgets can prevent a
 complete result. There is no live AWS discovery, drift check, full routing,
 effective-IAM evaluation, cross-account path analysis or universal AWS coverage.
@@ -88,7 +88,7 @@ the operator has confirmed identity, access, retention and deletion arrangements
 Demo authentication is for local development, not private customer onboarding.
 
 Uploads are bounded UTF-8 file maps or plan JSON. The current UI accepts up to
-30 `.tf` files per snapshot, simple filenames, a 1 MiB full request and
+60 `.tf` files per snapshot, simple filenames, a 1 MiB full request and
 300 resources per snapshot. These service bounds differ from the
 [CLI engine budgets](coverage.md#fixed-analysis-budgets). Split inputs only when
 the resulting analysis still includes the relationships you need to assess.

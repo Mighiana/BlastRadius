@@ -17,6 +17,7 @@ from blastradius.security.remediation import guidance
 from blastradius.brand import NAME
 from blastradius.security.decision import Decision, DeploymentDecision, decide, named_findings
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, read_bounded, InputLimitError
+from blastradius.parser.local_modules import module_files
 from blastradius.parser.variable_files import variable_file_paths
 from blastradius.github_pr import MARKER
 
@@ -61,7 +62,7 @@ def _changed_variable_files(before: Path, after: Path) -> list[str]:
 
 
 def _terraform_text(directory: Path) -> str:
-    files = sorted(directory.glob("*.tf"))
+    files = [*sorted(directory.glob("*.tf")), *module_files(directory).values()]
     if len(files) > MAX_FILES:
         raise InputLimitError("Too many files for textual comparison")
     documents = []

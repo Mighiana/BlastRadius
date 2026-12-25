@@ -26,7 +26,7 @@ you start. The first load can take about a minute.
 |---|---|
 | Do you need our AWS keys? | No. It reads Terraform files or a saved plan. |
 | Do we already have this with Checkov or Trivy? | Those find risky settings with far more rules and more clouds. BlastRadius compares two versions and shows new paths. You can run both. See the [comparison](comparison.md). |
-| Does it work with modules? | Yes, with a saved plan. From source files alone, modules need a review. |
+| Does it work with modules? | Local modules (`./modules/x`), yes. Remote modules need a saved plan; from source files alone they need a review. |
 | Is SAFE a guarantee? | No. It means no new blocking problem in the parts it reads. |
 | Does AI decide? | No. Fixed rules decide. |
 | Who uses it? | It is a beta. Do not name customers unless they agreed in writing. |
