@@ -52,6 +52,26 @@ describe('account sessions', () => {
   });
 });
 
+describe('an account that signed in with GitHub', () => {
+  const person = { ...account, auth: { ...account.auth, mode: 'oidc' as const }, user: { ...account.user!, name: 'octocat', email: '', email_verified: false, github: true } };
+  it('shows the sign-in instead of an empty email on the account page', async () => {
+    mockApi(person, () => ({ sessions: [] }));
+    mount(<Account />, '/account');
+    expect((await screen.findByText('Sign-in')).nextElementSibling).toHaveTextContent('GitHub');
+    expect(screen.getByText('octocat')).toBeInTheDocument();
+    expect(screen.queryByText('Email')).not.toBeInTheDocument();
+    expect(screen.queryByText('Email verification')).not.toBeInTheDocument();
+  });
+  it('is listed in the team with its role only', async () => {
+    const members = [{ user_id: 'owner', name: 'octocat', email: '', role: 'owner' }, { user_id: 'reader', name: 'Reader', email: 'reader@example.test', role: 'viewer' }];
+    mockApi({ ...person, organizations: [teamOrg] }, url => url.endsWith('/members') ? { members } : url.includes('/invitations?') ? { invitations: [] } : {});
+    mount(<Team />, '/team');
+    const line = within((await screen.findByLabelText('Role for octocat')).closest('article')!).getByText('owner', { selector: 'p' });
+    expect(line.textContent).toBe('owner');
+    expect(screen.getByText('reader@example.test · viewer')).toBeInTheDocument();
+  });
+});
+
 describe('policy role and plan gates', () => {
   it.each([
     ['Free owner', organization, 'project'],
@@ -307,6 +327,10 @@ describe('invitation acceptance', () => {
     mount(<Invitation />, '/invitations/accept');
     expect(await screen.findByRole('button', { name: 'Accept invitation' })).toBeDisabled();
     if (_label === 'GitHub sign-in') expect(screen.getByText(/has no verified email.*sign in with Google using the email/)).toBeVisible();
+    if (_label === 'GitHub sign-in') {
+      expect(screen.getByText(/Signed in as/)).toHaveTextContent(`Signed in as ${account.user!.name}.`);
+      expect(document.body).not.toHaveTextContent('this address matches');
+    }
     expect(window.location.hash).toBe('');
     expect(fetcher.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
   });
