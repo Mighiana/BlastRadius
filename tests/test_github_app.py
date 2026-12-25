@@ -462,6 +462,43 @@ def test_github_policy_entitlements_reach_real_worker_and_filtered_history(harne
     assert client.get(f"/api/organizations/{org_id}/usage").json()["analyses"] == 1
 
 
+@pytest.mark.parametrize(("lets_pass", "head", "decision", "conclusion"), [
+    (True, "review", "REVIEW REQUIRED", "neutral"),
+    (False, "review", "REVIEW REQUIRED", "failure"),
+    (None, "review", "REVIEW REQUIRED", "failure"),
+    (True, "vulnerable", "BLOCK CHANGE", "failure"),
+    (True, "safe", "SAFE TO MERGE", "success"),
+])
+def test_only_a_finished_review_can_pass_the_check(harness, lets_pass, head, decision, conclusion):
+    app, client, provider, project, _ = harness
+    org_id = project["organization_id"]
+    assign_plan(app.state.db, org_id, "team")
+    policy = {"gate": {} if lets_pass is None else {"review_passes_check": lets_pass}}
+    assert client.put(f"/api/organizations/{org_id}/policy", json=policy).status_code == 200
+    safe = (ROOT / "examples/safe/main.tf").read_bytes()
+    provider.files[HEAD] = {"safe": safe + b"\n", "vulnerable": provider.files[HEAD],
+                            "review": safe + b'\nmodule "network" {\n  source = "./network"\n}\n'}[head]
+    assert send(harness).status_code == 202
+    drain(app)
+    assert provider.checks[-1]["conclusion"] == conclusion
+    assert provider.checks[-1]["output"]["title"] == decision
+    body = provider.comments[-1]["body"]
+    assert f"## {decision}" in body
+    assert ("let a REVIEW pass this check" in body) is (conclusion == "neutral")
+
+
+def test_an_analysis_that_could_not_run_never_passes_the_check(harness):
+    app, client, provider, project, _ = harness
+    org_id = project["organization_id"]
+    assign_plan(app.state.db, org_id, "team")
+    assert client.put(f"/api/organizations/{org_id}/policy", json={"gate": {"review_passes_check": True}}).status_code == 200
+    provider.entry_path = "main.tf.json"   # a file that the App does not read
+    assert send(harness).status_code == 202
+    drain(app)
+    assert provider.checks[-1]["conclusion"] == "failure"
+    assert "let a REVIEW pass" not in provider.comments[-1]["body"]
+
+
 @pytest.mark.parametrize("bad", ["sha1=abc", "sha256=" + "0" * 64, "not-a-signature"])
 def test_forged_signatures_do_not_queue(harness, bad):
     assert send(harness, signature=bad).status_code == 401

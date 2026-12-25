@@ -34,6 +34,7 @@ function PolicyForm({ url, initial, editable, reload }: { url: string; initial: 
         ['block_new_sensitive_exposure', 'Block new sensitive exposure'],
         ['block_public_admin_ports', 'Block public admin ports'],
         ['strict_coverage', 'Require review for unchanged parts that were not analyzed'],
+        ['review_passes_check', 'Let a REVIEW pass the check on GitHub (a BLOCK always fails it)'],
       ] as const).map(([key, label]) => <label className="check-field" key={key}><input type="checkbox" checked={policy.gate[key] ?? false} onChange={e => setPolicy({ ...policy, gate: { ...policy.gate, [key]: e.target.checked } })} />{label}</label>)}
       <label className="check-field"><input type="checkbox" checked={policy.allowed.public_https} onChange={e => setPolicy({ ...policy, allowed: { public_https: e.target.checked } })} />Allow public HTTPS (never exempts critical paths)</label>
       <label>Minimum security score (blank for no threshold)<input type="number" min={0} max={100} step={1} value={policy.thresholds.minimum_security_score ?? ''} onChange={e => setPolicy({ ...policy, thresholds: { minimum_security_score: e.target.value === '' ? null : Number(e.target.value) } })} /></label>

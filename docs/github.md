@@ -339,6 +339,8 @@ serialized by the single GitHub control worker.
 
 Only a complete `SAFE TO MERGE` result produces a successful check. BLOCK,
 REVIEW, fetch/parser/worker failures and quota failures produce a failing check.
+The rule [`review_passes_check`](policy.md) lets a finished REVIEW give a neutral
+check instead; it changes nothing for BLOCK or for an analysis that could not run.
 When identity or authorization cannot be trusted, no check/comment is written;
 configure the GitHub check as required to keep a missing result from authorizing
 a merge. Checks/comments cannot atomically prevent a head change on GitHub.

@@ -16,6 +16,7 @@ standalone administrative-ingress blocking by default.
       block_new_sensitive_exposure: true
       block_public_admin_ports: true
       strict_coverage: false          # true: review whenever anything is outside coverage
+      review_passes_check: false      # true: in the GitHub App a REVIEW does not fail the check
 
     allowed:
       public_https: true        # 0.0.0.0/0 on 443 alone is not a blocker
@@ -47,6 +48,7 @@ DEFAULTS: Dict[str, Any] = {
         "block_new_sensitive_exposure": True,
         "block_public_admin_ports": True,
         "strict_coverage": False,
+        "review_passes_check": False,
     },
     "allowed": {
         # A public HTTPS listener is a normal design choice, so on its own it
@@ -96,6 +98,8 @@ class Policy:
     trusted_cidrs: tuple[str, ...] = ()
     # Require review whenever anything is outside coverage, even parts a change did not touch.
     strict_coverage: bool = False
+    # Only the check of the GitHub App reads this. The decision stays REVIEW.
+    review_passes_check: bool = False
 
     def network_limits(self) -> Dict[str, Any]:
         """The effective network settings, as written in a policy file."""
@@ -268,6 +272,9 @@ def load_policy_data(data: Any, source: Optional[str] = None) -> Policy:
         strict_coverage=_coerce_bool(
             gate.get("strict_coverage", defaults["strict_coverage"]), "strict_coverage", warnings,
             defaults["strict_coverage"]),
+        review_passes_check=_coerce_bool(
+            gate.get("review_passes_check", defaults["review_passes_check"]), "review_passes_check", warnings,
+            defaults["review_passes_check"]),
         allow_public_https=_coerce_bool(
             allowed.get("public_https", DEFAULTS["allowed"]["public_https"]),
             "public_https",
