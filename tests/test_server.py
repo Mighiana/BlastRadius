@@ -509,6 +509,7 @@ def test_disabled_auth_still_serves_demo(settings, demo_results, monkeypatch):
             "mode": "disabled",
             "login_url": None,
             "provider_name": None,
+            "github_login_url": None,
             "public_url": settings.public_url,
         }
         assert me["billing"] == {"enabled": False, "mode": "commercial_beta"}
