@@ -80,7 +80,7 @@ Most real repositories return **REVIEW REQUIRED** on the first analysis. That is
 | `count` / `for_each` / `dynamic` | `UNEXPANDED_RESOURCE` | Upload a `terraform show -json` plan instead of HCL |
 | Tags or CIDRs built from `var.` / `local.` / `merge()` | `UNRESOLVED_EXPRESSION` | Upload a `terraform show -json` plan instead of HCL |
 | Resource types outside the model (Lambda, RDS, EKS…) | `UNSUPPORTED_RESOURCE` | Nothing yet — the list of types is the most useful thing you can send us |
-| Managed IAM policy ARNs | `EXTERNAL_POLICY` | Nothing yet. Three policies that only start a function or container do not ask for review |
+| Managed IAM policy ARNs | `EXTERNAL_POLICY` | Nothing yet. Two policies that only write logs or traces do not ask for review |
 
 The report's **Why this needs review** box summarises these for each analysis. The one number we track for every tester is: *did any analysis of your real repository reach SAFE TO MERGE or BLOCK CHANGE?*
 

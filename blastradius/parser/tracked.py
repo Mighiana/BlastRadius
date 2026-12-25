@@ -7,6 +7,7 @@ the settings of `_HARMLESS`.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Container, Iterable, Mapping
 
@@ -21,59 +22,111 @@ TRACKED_TYPES = frozenset({
     "aws_main_route_table_association", "aws_egress_only_internet_gateway", "aws_s3_bucket_metric",
     "aws_cloudwatch_dashboard", "aws_cloudwatch_log_stream", "aws_elasticache_subnet_group", "aws_redshift_subnet_group",
     "aws_autoscaling_policy", "aws_autoscaling_schedule", "aws_appautoscaling_policy", "aws_appautoscaling_scheduled_action",
-    "aws_budgets_budget", "aws_resourcegroups_group",
+    "aws_budgets_budget", "aws_resourcegroups_group", "aws_secretsmanager_secret_version",
 })
+_SECRET = "aws_secretsmanager_secret"
+SECRET_TYPES = frozenset({"aws_secretsmanager_secret_version"})
+# A new one of these can delete or replace what the other holds: the setting that names it, and its type.
+_PART_OF = {LIFECYCLE: ("bucket", "aws_s3_bucket"), "aws_secretsmanager_secret_version": ("secret_id", _SECRET)}
 # A new one acts on something that can exist already, such as servers or a network.
 _ACTS_ON_OTHERS = frozenset({
     "aws_autoscaling_policy", "aws_autoscaling_schedule", "aws_appautoscaling_policy", "aws_appautoscaling_scheduled_action",
     "aws_main_route_table_association", "aws_s3_bucket_intelligent_tiering_configuration"})
 TRACKED_SETTINGS = "blastradius_settings"   # in a reduced plan: the digest in place of the settings
 _HARMLESS = frozenset({"tags", "tags_all", "timeouts", "description", "read_capacity", "write_capacity", "billing_mode"})
-_OWN_BUCKET = re.compile(r"\$\{(aws_s3_bucket\.[\w-]+)\.(?:id|bucket)\}")
-_OWN = "own bucket "
+_WHOLE_ID = re.compile(r"\$\{(\w+\.[\w-]+)\.(?:id|bucket|arn)\}")
+_SETTING_OF = re.compile(r"(?<![\w.-])([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][\w-]*)(?:\[[^\]]*\])?\.([A-Za-z_]\w*)")
+_NAMED = re.compile(r"(?<![\w.-])(?:local|var|module|data\.\w+)\.[\w-]+")
+_IDENTITY = frozenset({"id", "arn", "bucket"})
+_OWN = "own "
+_OPEN = "outside the files "
 
 
 def settings_digest(values: Mapping[str, Any], blocks: Mapping[str, Block] | None = None) -> str:
-    return value_digest({name: value for name, value in values.items() if name not in _HARMLESS}, blocks or {})
+    kept = {name: value for name, value in values.items() if name not in _HARMLESS}
+    return value_digest(kept, blocks or {})
 
 
-def file_digest(resource_type: str, body: object, blocks: Mapping[str, Block], managed: Container[str]) -> str:
-    values = body if isinstance(body, dict) else {}
-    bucket = _OWN_BUCKET.fullmatch(str(values.get("bucket")))
-    own = resource_type == LIFECYCLE and bucket is not None and bucket[1] in managed
-    return (_OWN if own else "") + settings_digest(values, blocks)
+def file_digest(resource_type: str, name: str, body: object, blocks: Mapping[str, Block], managed: Container[str]) -> str:
+    values = {k: v for k, v in body.items() if k not in _HARMLESS} if isinstance(body, dict) else {}
+    setting, parent = _PART_OF.get(resource_type, ("", ""))
+    match = _WHOLE_ID.fullmatch(str(values.get(setting)))
+    own = match is not None and match[1].startswith(parent + ".") and match[1] in managed
+    resources, outside = _behind(f"{resource_type}.{name}", values, blocks)
+    return (_OWN if own else "") + (_OPEN if outside else "") + value_digest([values, *resources], blocks)
+
+
+def _behind(address: str, value: Any, blocks: Mapping[str, Block]) -> tuple[list[Any], bool]:
+    """Resources that a value comes from, such as a parameter that holds a number of days.
+
+    Also whether any part of it comes from outside the Terraform files, where a change is not seen.
+    """
+    start = blocks.get(address)
+    outside = start is None or start.outside or start.everything
+    seen, found, pending = {address}, [], [value]
+    while pending:
+        text = json.dumps(pending.pop(), sort_keys=True, default=str)
+        resources = {f"{kind}.{name}" for kind, name, setting in _SETTING_OF.findall(text) if setting not in _IDENTITY}
+        for name in sorted((resources | set(_NAMED.findall(text))) - seen):
+            seen.add(name)
+            block = blocks.get(name)
+            if block is not None:
+                outside |= block.outside or block.everything
+                pending.append(block.body)
+                if name in resources:
+                    found.append([name, block.fingerprint])
+    return found, outside
 
 
 def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping[str, Any]], phase: str) -> dict[str, str]:
     """Digest of each tracked resource on one side of a plan; one that cannot be compared differs from the other side."""
-    again = {str(change.get("address")) for change in changes
-             if {"create", "delete"} <= set((change.get("change") or {}).get("actions") or [])}
+    actions = {str(change.get("address")): (change.get("change") or {}).get("actions") or [] for change in changes}
     managed = [entry for entry in entries if entry.get("mode", "managed") == "managed"]
-    buckets = {(entry.get("values") or {}).get("bucket") for entry in managed if entry.get("type") == "aws_s3_bucket"}
+    names = {(kind, (entry.get("values") or {}).get(name)) for entry in managed for kind, name in (
+        ("aws_s3_bucket", "bucket"), (_SECRET, "id"), (_SECRET, "arn")) if entry.get("type") == kind}
     found = {}
     for entry in managed:
-        address, values = str(entry.get("address")), entry.get("values")
-        if entry.get("type") not in TRACKED_TYPES:
+        kind, address, values = str(entry.get("type")), str(entry.get("address")), entry.get("values")
+        if kind not in TRACKED_TYPES:
             continue
-        if address in again or not values or not isinstance(values, dict):
-            found[address] = f"not comparable ({phase})"
-            continue
-        reduced = values.get(TRACKED_SETTINGS)
-        # The name of a bucket is unknown in a plan only when the plan makes that bucket.
-        own = entry["type"] == LIFECYCLE and (values.get("bucket") is None or values["bucket"] in buckets)
-        found[address] = (_OWN if own else "") + (reduced if isinstance(reduced, str) else settings_digest(values))
+        done = actions.get(address, [])
+        setting, parent = _PART_OF.get(kind, ("", ""))
+        values = values if isinstance(values, dict) else {}
+        # The name of a bucket or secret is unknown in a plan only when the plan makes it.
+        own = bool(parent) and (values.get(setting) is None or (parent, values[setting]) in names)
+        if kind in SECRET_TYPES:   # not even a digest of a secret leaves a plan
+            digest = "untouched" if done == ["no-op"] else f"not comparable ({phase})"
+        elif {"create", "delete"} <= set(done) or not values:
+            digest = f"not comparable ({phase})"
+        else:
+            reduced = values.get(TRACKED_SETTINGS)
+            digest = reduced if isinstance(reduced, str) else settings_digest(values)
+        found[address] = (_OWN if own and (values or done == ["create"]) else "") + digest
     return found
 
 
+def exported_settings(resource_type: str, values: Mapping[str, Any]) -> dict[str, str]:
+    """What a reduced plan holds of a tracked resource."""
+    if not values:
+        return {}
+    setting = _PART_OF.get(resource_type, ("",))[0]
+    kept = {setting: values[setting]} if isinstance(values.get(setting), str) else {}
+    if resource_type not in SECRET_TYPES:
+        already = values.get(TRACKED_SETTINGS)
+        kept[TRACKED_SETTINGS] = already if isinstance(already, str) else settings_digest(values)
+    return kept
+
+
 def changed_settings(before: Mapping[str, str], after: Mapping[str, str], types: Mapping[str, str],
-                     renamed: Mapping[str, str], keeps_a_bucket: bool) -> list[str]:
-    """Addresses of tracked resources that change or go. `types` names the type of each address."""
+                     renamed: Mapping[str, str], kept_types: Container[str]) -> list[str]:
+    """Addresses of tracked resources that change or go. `types` names the type of each address,
+    and `kept_types` holds the types of what stays."""
     now = {renamed.get(address, address): digest for address, digest in before.items()}
     # A removed table or stream is reported on its own.
     found = {address for address, digest in now.items() if after.get(address) != digest
              and (address in after or types.get(address) not in ("aws_dynamodb_table", "aws_kinesis_stream"))}
-    # A new rule can delete what is in a bucket that exists.
-    found |= {address for address, digest in after.items() if address not in now and types.get(address) == LIFECYCLE
-              and (keeps_a_bucket or not digest.startswith(_OWN))}
+    found |= {address for address, digest in after.items() if address in now and _OPEN in digest}
+    found |= {address for address, digest in after.items() if address not in now and types.get(address) in _PART_OF
+              and (_PART_OF[types[address]][1] in kept_types or not digest.startswith(_OWN))}
     found |= {address for address in after if address not in now and types.get(address) in _ACTS_ON_OTHERS}
     return sorted(found)

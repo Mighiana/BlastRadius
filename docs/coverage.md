@@ -561,6 +561,12 @@ replacing one, asks for review (`UNREAD_SETTING_CHANGED`):
 `aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`, `aws_budgets_budget`,
 `aws_resourcegroups_group`.
 
+A setting may come from a variable, a local, a `.tfvars` file or another resource; a change there
+counts too. One that comes from another file, such as a template, always asks for review.
+A reduced plan holds a digest of these settings, and for a secret version only whether the plan
+changes it. `aws_secretsmanager_secret_version` is on this list; a new version of a secret that
+exists asks for review.
+
 A change of only tags, description, billing mode or capacity stays quiet. A new lifecycle rule
 asks for review unless its bucket is new as well, because it can delete what a bucket holds. A new scaling policy or schedule, a new main route
 table and a new tiering rule always ask for review, because they act on something that can exist.

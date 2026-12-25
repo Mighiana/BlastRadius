@@ -247,7 +247,7 @@ def test_permissions_boundary_and_external_attachment_are_explicit():
 
 @pytest.mark.parametrize("name, needs_review", [
     ("service-role/AWSLambdaBasicExecutionRole", False), ("service-role/AWSLambdaVPCAccessExecutionRole", True),
-    ("AWSXRayDaemonWriteAccess", False), ("service-role/AmazonECSTaskExecutionRolePolicy", False),
+    ("AWSXRayDaemonWriteAccess", False), ("service-role/AmazonECSTaskExecutionRolePolicy", True),
     ("AWSLambdaBasicExecutionRole", True), ("AmazonS3ReadOnlyAccess", True), ("service-role/AWSLambdaRole", True)])
 def test_an_attached_policy_that_only_starts_a_function(name, needs_review):
     config = ParsedConfig(resources=[TerraformResource("aws_iam_role", "role", {}), TerraformResource(

@@ -262,7 +262,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                 if found:
                     names[name] += f" set by {json.dumps(found, sort_keys=True)}"
     tracked = {
-        f"{_unquote(kind)}.{_unquote(name)}": file_digest(_unquote(kind), body, blocks, inventory)
+        f"{_unquote(kind)}.{_unquote(name)}": file_digest(_unquote(kind), _unquote(name), body, blocks, inventory)
         for _, document in documents for block in document.get("resource", []) for kind, bodies in block.items()
         if _unquote(kind) in TRACKED_TYPES for name, body in bodies.items()}
     # Deterministic ordering keeps graphs and screenshots stable across runs.

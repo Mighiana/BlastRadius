@@ -326,7 +326,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
     changed = changed_settings(
         before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed,
-        any(kind == "aws_s3_bucket" and renamed.get(address, address) in new for address, kind in old.items()))
+        {kind for address, kind in old.items() if renamed.get(address, address) in new})
     if not changed:
         return after
     return replace(after, diagnostics=[*after.diagnostics, *(Diagnostic(

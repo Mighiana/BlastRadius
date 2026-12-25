@@ -120,13 +120,11 @@ INERT_TYPES = frozenset({
     "tls_private_key",
 })
 """Inert types have no edge in the reachability model, so ignoring them cannot change a result."""
-# Policies of AWS that a function or container needs to start: they write logs and traces
-# or pull images. Contents read in the AWS Managed Policy Reference
+# Policies of AWS that only write logs and traces. Contents read in the AWS Managed Policy Reference
 # on 2026-12-24. The value is the services on which they do more than write logs or traces.
-STARTUP_POLICIES = {
+STARTUP_POLICIES: dict[str, frozenset[str]] = {
     "service-role/AWSLambdaBasicExecutionRole": frozenset(),
     "AWSXRayDaemonWriteAccess": frozenset(),
-    "service-role/AmazonECSTaskExecutionRolePolicy": frozenset({"ecr"}),
 }
 AWS_POLICY = re.compile(r"arn:aws[\w-]*:iam::aws:policy/([\w+=,.@/-]+)")
 DATABASE_TYPES = ("aws_db_instance", "aws_rds_cluster_instance", "aws_redshift_cluster")
@@ -456,7 +454,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
                     "Multiple public access blocks target the same bucket; suppression is disabled."))
         if resource.type == "aws_iam_role_policy_attachment" and not references(resource.get("policy_arn")):
             findings.append(Diagnostic(
-                "EXTERNAL_POLICY", "Attached policy of AWS that only writes logs or traces, or starts a function or container.",
+                "EXTERNAL_POLICY", "Attached policy of AWS that only writes logs or traces.",
                 severity="info", resource=resource.address, attribute="policy_arn", source_file=safe_source(resource.source_file),
                 blocks_analysis=False) if startup_policy else
                 diagnostic(resource, "EXTERNAL_POLICY", "Attached policy content is unavailable.", "policy_arn"))

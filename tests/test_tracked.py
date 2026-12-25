@@ -9,7 +9,7 @@ from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.diff_engine import CHANGED_SETTING
 from blastradius.parser.coverage import INERT_TYPES
 from blastradius.parser.plan_parser import parse_plan
-from blastradius.parser.tracked import TRACKED_SETTINGS, TRACKED_TYPES
+from blastradius.parser.tracked import SECRET_TYPES, TRACKED_SETTINGS, TRACKED_TYPES
 from blastradius.parser.terraform_parser import parse_directory
 from blastradius.plan_export import reduce_plan
 from blastradius.security.decision import Decision, decide
@@ -104,6 +104,50 @@ def test_a_value_from_a_variable_file(tmp_path, name):
     assert decide(compare(*sides)).decision is Decision.REVIEW
 
 
+SECRET = 'resource "aws_secretsmanager_secret" "s" {\n  name = "s"\n}\n'
+VERSION = "aws_secretsmanager_secret_version"
+
+
+def test_a_secret_version(tmp_path):
+    def text(value):
+        return SECRET + block(VERSION, f'secret_id = aws_secretsmanager_secret.s.id\nsecret_string = {value}')
+
+    cases = [(text("var.db"), text("var.api"), Decision.REVIEW), (text("var.db"), text("var.db"), Decision.SAFE),
+             (BUCKET, BUCKET + text("var.db"), Decision.SAFE), (SECRET, text("var.db"), Decision.REVIEW),
+             (BUCKET, BUCKET + block(VERSION, 'secret_id = "prod/db"\nsecret_string = "x"'), Decision.REVIEW)]
+    for number, (before, after, expected) in enumerate(cases):
+        (tmp_path / str(number)).mkdir()
+        assert result(tmp_path / str(number), before, after)[0] is expected, number
+
+
+def test_a_reduced_plan_holds_nothing_of_a_secret():
+    row = {"address": f"{VERSION}.x", "mode": "managed", "type": VERSION, "name": "x"}
+    values = {"secret_id": "arn:aws:secretsmanager:eu-central-1:1:secret:s", "secret_string": "hunter2"}
+    side = {"root_module": {"resources": [{**row, "values": values, "sensitive_values": {"secret_string": True}}]}}
+    changes = [{**row, "change": {"actions": ["update"], "before": values, "after": values}}]
+    once = reduce_plan({"format_version": "1.2", "planned_values": side, "prior_state": {"values": side}, "resource_changes": changes})
+    kept = once["planned_values"]["root_module"]["resources"][0]["values"]
+    assert kept == {"secret_id": values["secret_id"]} and "hunter2" not in str(once) and TRACKED_SETTINGS not in str(once)
+
+
+@pytest.mark.parametrize("value", ["tonumber(aws_ssm_parameter.days.value)", "local.days"])
+def test_a_value_that_comes_from_another_resource(tmp_path, value):
+    def text(hours, tag="a"):
+        return ('locals {\n  days = tonumber(aws_ssm_parameter.days.value)\n}\n'
+                f'resource "aws_ssm_parameter" "days" {{\n  name = "d"\n  type = "String"\n  value = "{hours}"\n}}\n'
+                f'resource "aws_kms_key" "k" {{\n  description = "{tag}"\n}}\n'
+                + block("aws_kinesis_stream", f'name = "s"\nretention_period = {value}\nkms_key_id = aws_kms_key.k.arn'))
+
+    assert result(tmp_path, text(168), text(24)) == (Decision.REVIEW, ["aws_kinesis_stream.x"])
+    (tmp_path / "again").mkdir()
+    assert result(tmp_path / "again", text(168), text(168, "b"))[1] == []
+
+
+def test_a_value_from_another_file(tmp_path):
+    text = block("aws_kinesis_stream", 'name = "s"\nretention_period = tonumber(file("days.txt"))')
+    assert result(tmp_path, text, text) == (Decision.REVIEW, ["aws_kinesis_stream.x"])
+
+
 def test_a_new_schedule_for_servers_that_exist(tmp_path):
     base = 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n'
     schedule = block("aws_autoscaling_schedule", 'scheduled_action_name = "a"\nautoscaling_group_name = "web"\nmin_size = 0\nmax_size = 0')
@@ -118,8 +162,7 @@ def test_every_type_is_tracked_unless_there_is_a_reason():
               "aws_db_parameter_group", "aws_db_option_group", "aws_ecr_repository", "aws_ssm_parameter",
               "aws_s3_bucket_server_side_encryption_configuration", "aws_acm_certificate", "aws_acm_certificate_validation",
               "aws_route53_zone", "aws_route53_record"}   # inert since the first releases
-    secret = {"aws_secretsmanager_secret_version"}   # not even a digest of a secret may leave the plan
-    assert {kind for kind in INERT_TYPES if kind.startswith("aws_")} - TRACKED_TYPES == before | secret
+    assert {kind for kind in INERT_TYPES if kind.startswith("aws_")} - TRACKED_TYPES == before
     assert TRACKED_TYPES <= INERT_TYPES
 
 
@@ -192,7 +235,9 @@ def test_the_reduced_plan_holds_a_digest_and_no_settings():
 def test_in_a_plan(kind):
     old, new = VALUES.get(kind, ({"name": "a", "parameter": [{"value": "1"}]}, {"name": "a", "parameter": [{"value": "0"}]}))
     assert plan_decision(kind, old, new) is Decision.REVIEW
-    assert plan_decision(kind, {**old, "tags": {"a": "1"}}, {**old, "tags": {"a": "2"}}) is Decision.SAFE
+    only_tags = plan_decision(kind, {**old, "tags": {"a": "1"}}, {**old, "tags": {"a": "2"}})
+    assert only_tags is (Decision.REVIEW if kind in SECRET_TYPES else Decision.SAFE)
+    assert plan_decision(kind, old, old, actions=("no-op",)) is Decision.SAFE
     assert plan_decision(kind, old, old, actions=("delete", "create")) is Decision.REVIEW
     assert plan_decision(kind, old, old, actions=("create", "delete")) is Decision.REVIEW
     # An older `plan_export` left these settings out, and a hidden one cannot be compared.
