@@ -292,6 +292,23 @@ def test_a_grant_for_a_key_outside_the_project(used):
     plan["resource_changes"].append({"address": "aws_kms_grant.g", "mode": "managed", "type": "aws_kms_grant", "name": "g",
                                      "change": {"actions": ["no-op"], "before": values, "after": values}})
     assert "aws_kms_grant" not in unchanged_parts(plan)
+    parameter = {"id": "/shop/a", "name": "/shop/a", "type": "SecureString", "key_id": used, "value": "x", "version": 1}
+    row = {"address": "aws_ssm_parameter.p", "mode": "managed", "type": "aws_ssm_parameter", "name": "p"}
+    plan["resource_changes"].append({**row, "change": {"actions": ["no-op"], "before": parameter, "after": parameter}})
+    assert "aws_kms_grant" not in unchanged_parts(plan)
+    quiet(plan)
+    plan["resource_changes"][-1]["change"] = {"actions": ["update"], "before": parameter, "after": {**parameter, "version": 2}}
+    assert "aws_kms_grant" not in unchanged_parts(plan)
+
+
+def test_a_key_of_the_project_is_not_outside():
+    plan = copy.deepcopy(PLAN)
+    edited(plan, "aws_sqs_queue.q", kms_master_key_id=KEY)
+    values = {"id": KEY, "key_id": KEY, "arn": KEY_ARN}
+    plan["resource_changes"].append({"address": "aws_kms_key.k", "mode": "managed", "type": "aws_kms_key", "name": "k",
+                                     "change": {"actions": ["no-op"], "before": values, "after": values}})
+    parts = unchanged_parts(plan)
+    assert UNREAD <= parts and "aws_kms_key" not in parts
 
 
 def test_a_rule_that_moves_to_another_group():

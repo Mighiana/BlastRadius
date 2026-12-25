@@ -35,6 +35,7 @@ _NAMES = ("id", "arn", "name", "bucket", "key_id", "unique_id", "url", "endpoint
           "function_url", "invoke_arn", "qualified_arn", "bucket_domain_name", "bucket_regional_domain_name",
           "website_endpoint", "identifier", "cluster_identifier", "reader_endpoint", "arn_suffix",
           "primary_network_interface_id", "resource_id", "allocation_id")
+_KEYS = frozenset({"aws_kms_key", "aws_kms_replica_key", "aws_kms_external_key", "aws_kms_replica_external_key"})
 # Nearly everything stands in the same network. That alone does not connect two resources.
 _HUBS = frozenset({"aws_vpc", "aws_subnet"})
 _NETWORK = re.compile(r"aws_(vpc(?!_security_group)|subnet|default_|route(?!53)|main_route|internet_gateway|egress_only|"
@@ -56,7 +57,7 @@ _SERVICES = (("aws_s3_", "s3"), ("aws_iam_", "iam"), ("aws_sqs_", "sqs"), ("aws_
 # The same for something this project does not hold. Networks are left out, and so are policies of AWS.
 _OUTSIDE = re.compile(r"arn:[\w-]+:(?!iam::aws:)[\w-]+:[\w-]*:\d*:(?!root$)[^*?\s]+|(sg|i|eni|eipalloc|vpce|fs|lt|key)-[0-9a-f]{8,}"
                       r"|(mrk-)?[0-9a-f]{8}(-?[0-9a-f]{4}){3}-?[0-9a-f]{12}|alias/(?!aws/)[\w/-]+")
-_OUTSIDE_SETTINGS = frozenset({"role", "roles", "user", "users", "group", "groups", "bucket", "function_name", "kms_key_id",
+_OUTSIDE_SETTINGS = frozenset({"role", "roles", "user", "users", "group", "groups", "bucket", "function_name", "kms_key_id", "key_id",
                                "kms_master_key_id", "table_name", "log_group_name", "queue_url", "stream_name", "secret_id"})
 # Data sources that only work something out. Any other one can look a resource up by a literal name.
 _COMPUTED_DATA = frozenset({"aws_iam_policy_document", "aws_caller_identity", "aws_partition", "aws_region"})
@@ -91,7 +92,8 @@ class _Node:
         self.changed = (change.get("actions") != ["no-op"] or self.before != self.after
                         or bool(change.get("importing") or entry.get("previous_address") or entry.get("deposed")))
         sides = [side for side in (self.before, self.after) if isinstance(side, dict)]
-        self.names = {side[name] for side in sides for name in _NAMES if isinstance(side.get(name), str) and side[name]}
+        self.names = {side[name] for side in sides for name in _NAMES if isinstance(side.get(name), str) and side[name]
+                      and (name != "key_id" or self.type in _KEYS)}   # elsewhere it is a key that the resource uses
         self.arns = {name for name in self.names if name.startswith("arn:")}
         self.grants: list[_Grant] = []
         self.pieces: set[str] = set()
@@ -117,7 +119,7 @@ class _Node:
                 self._text(str(key))
                 if key in _OUTSIDE_SETTINGS:
                     self.outside.update(t for t in _texts(item) if t)
-                    if "kms" in key:
+                    if "kms" in key or key == "key_id":
                         self.foreign.update((t, "kms", t if t.startswith("arn:") and ":alias/" not in t else "arn:*:kms:*:*:*") for t in _texts(item) if t and "alias/aws/" not in t)
                 self._read(item)
         elif isinstance(value, list):
