@@ -81,9 +81,9 @@ def test_untouched_or_with_another_change_is_quiet(tmp_path, name):
 @pytest.mark.parametrize("name", CASES)
 def test_new_and_removed(tmp_path, name):
     kind, old, _ = CASES[name]
-    lifecycle = kind.endswith("lifecycle_configuration")
+    part = kind.endswith(("lifecycle_configuration", "versioning"))
     base, text = BUCKET + days(365), BUCKET + days(365) + block(kind, old)
-    assert result(tmp_path, base, text) == ((Decision.REVIEW, [kind + ".x"]) if lifecycle else (Decision.SAFE, []))
+    assert result(tmp_path, base, text) == ((Decision.REVIEW, [kind + ".x"]) if part else (Decision.SAFE, []))
     (tmp_path / "again").mkdir()
     decision, found = result(tmp_path / "again", text, base)
     assert bool(found) is (kind not in ("aws_dynamodb_table", "aws_kinesis_stream"))
@@ -130,7 +130,7 @@ def test_a_reduced_plan_holds_nothing_of_a_secret():
     assert kept == {"secret_id": values["secret_id"]} and "hunter2" not in str(once) and TRACKED_SETTINGS not in str(once)
 
 
-@pytest.mark.parametrize("value", ["tonumber(aws_ssm_parameter.days.value)", "local.days"])
+@pytest.mark.parametrize("value", ["tonumber(aws_ssm_parameter.days.value)", "local.days", "tonumber(each.value.value)\nfor_each = aws_ssm_parameter.days"])
 def test_a_value_that_comes_from_another_resource(tmp_path, value):
     def text(hours, tag="a"):
         return ('locals {\n  days = tonumber(aws_ssm_parameter.days.value)\n}\n'
@@ -141,6 +141,13 @@ def test_a_value_that_comes_from_another_resource(tmp_path, value):
     assert result(tmp_path, text(168), text(24)) == (Decision.REVIEW, ["aws_kinesis_stream.x"])
     (tmp_path / "again").mkdir()
     assert result(tmp_path / "again", text(168), text(168, "b"))[1] == []
+
+
+def test_a_command_that_runs_more_often(tmp_path):
+    def text(names):
+        return 'resource "terraform_data" "m" {\n  for_each = toset([%s])\n  provisioner "local-exec" {\n    command = "./migrate.sh ${each.key}"\n  }\n}\n' % names
+
+    assert result(tmp_path, BUCKET + text('"staging"'), BUCKET + text('"staging", "production"'))[0] is not Decision.SAFE
 
 
 def test_a_value_from_another_file(tmp_path):

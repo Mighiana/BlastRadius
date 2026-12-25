@@ -535,7 +535,7 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 `aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`,
 `aws_egress_only_internet_gateway`, `aws_main_route_table_association`, `aws_budgets_budget`,
 `aws_resourcegroups_group`, `random_integer`, `random_uuid`, `random_bytes`, `random_shuffle`,
-`time_static`, `time_offset`, `time_rotating`, `terraform_data`,
+`time_static`, `time_offset`, `time_rotating`,
 `tls_cert_request`, `tls_self_signed_cert`, `aws_acm_certificate`,
 `aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`, `random_string`,
 `random_id`, `random_password`, `random_pet`, `null_resource`, `time_sleep`, `local_file`,
@@ -568,7 +568,7 @@ changes it. `aws_secretsmanager_secret_version` is on this list; a new version o
 exists asks for review.
 
 A change of only tags, description, billing mode or capacity stays quiet. A new lifecycle rule
-asks for review unless its bucket is new as well, because it can delete what a bucket holds. A new scaling policy or schedule, a new main route
+or versioning setting asks for review unless its bucket is new as well. A new scaling policy or schedule, a new main route
 table and a new tiering rule always ask for review, because they act on something that can exist.
 
 ### Explicit exclusions

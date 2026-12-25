@@ -103,7 +103,6 @@ INERT_TYPES = frozenset({
     "time_static",
     "time_offset",
     "time_rotating",
-    "terraform_data",
     "tls_cert_request",
     "tls_self_signed_cert",
     "aws_acm_certificate",

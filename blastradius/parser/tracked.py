@@ -26,8 +26,9 @@ TRACKED_TYPES = frozenset({
 })
 _SECRET = "aws_secretsmanager_secret"
 SECRET_TYPES = frozenset({"aws_secretsmanager_secret_version"})
-# A new one of these can delete or replace what the other holds: the setting that names it, and its type.
-_PART_OF = {LIFECYCLE: ("bucket", "aws_s3_bucket"), "aws_secretsmanager_secret_version": ("secret_id", _SECRET)}
+# A new one of these changes how the other keeps what it holds: the setting that names it, and its type.
+_PART_OF = {LIFECYCLE: ("bucket", "aws_s3_bucket"), "aws_s3_bucket_versioning": ("bucket", "aws_s3_bucket"),
+            "aws_secretsmanager_secret_version": ("secret_id", _SECRET)}
 # A new one acts on something that can exist already, such as servers or a network.
 _ACTS_ON_OTHERS = frozenset({
     "aws_autoscaling_policy", "aws_autoscaling_schedule", "aws_appautoscaling_policy", "aws_appautoscaling_scheduled_action",
@@ -35,9 +36,6 @@ _ACTS_ON_OTHERS = frozenset({
 TRACKED_SETTINGS = "blastradius_settings"   # in a reduced plan: the digest in place of the settings
 _HARMLESS = frozenset({"tags", "tags_all", "timeouts", "description", "read_capacity", "write_capacity", "billing_mode"})
 _WHOLE_ID = re.compile(r"\$\{(\w+\.[\w-]+)\.(?:id|bucket|arn)\}")
-_SETTING_OF = re.compile(r"(?<![\w.-])([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][\w-]*)(?:\[[^\]]*\])?\.([A-Za-z_]\w*)")
-_NAMED = re.compile(r"(?<![\w.-])(?:local|var|module|data\.\w+)\.[\w-]+")
-_IDENTITY = frozenset({"id", "arn", "bucket"})
 _OWN = "own "
 _OPEN = "outside the files "
 
@@ -52,30 +50,38 @@ def file_digest(resource_type: str, name: str, body: object, blocks: Mapping[str
     setting, parent = _PART_OF.get(resource_type, ("", ""))
     match = _WHOLE_ID.fullmatch(str(values.get(setting)))
     own = match is not None and match[1].startswith(parent + ".") and match[1] in managed
-    resources, outside = _behind(f"{resource_type}.{name}", values, blocks)
-    return (_OWN if own else "") + (_OPEN if outside else "") + value_digest([values, *resources], blocks)
+    behind, outside = _behind(f"{resource_type}.{name}", blocks)
+    return (_OWN if own else "") + (_OPEN if outside else "") + value_digest([values, behind], {})
 
 
-def _behind(address: str, value: Any, blocks: Mapping[str, Block]) -> tuple[list[Any], bool]:
-    """Resources that a value comes from, such as a parameter that holds a number of days.
+def _behind(address: str, blocks: Mapping[str, Block]) -> tuple[list[Any], bool]:
+    """Every block that this one depends on, over any number of steps.
 
-    Also whether any part of it comes from outside the Terraform files, where a change is not seen.
+    Also whether any part comes from outside the Terraform files, where a change is not seen. The value of a
+    variable can too, but one that is the same on both sides here is set in the same way for both.
     """
-    start = blocks.get(address)
-    outside = start is None or start.outside or start.everything
-    seen, found, pending = {address}, [], [value]
+    seen: dict[str, Any] = {}
+    outside, pending = address not in blocks, [address]
     while pending:
-        text = json.dumps(pending.pop(), sort_keys=True, default=str)
-        resources = {f"{kind}.{name}" for kind, name, setting in _SETTING_OF.findall(text) if setting not in _IDENTITY}
-        for name in sorted((resources | set(_NAMED.findall(text))) - seen):
-            seen.add(name)
-            block = blocks.get(name)
-            if block is not None:
-                outside |= block.outside or block.everything
-                pending.append(block.body)
-                if name in resources:
-                    found.append([name, block.fingerprint])
-    return found, outside
+        name = pending.pop()
+        block = blocks.get(name)
+        if name in seen or block is None:
+            continue
+        outside |= block.outside or block.everything or block.duplicate
+        body = block.body
+        if name == address:
+            seen[name] = None
+        elif block.kind == "variable" and isinstance(body, dict):
+            seen[name] = [body.get("default"), dict(block.overrides)]
+        else:
+            seen[name] = block.fingerprint
+        text = json.dumps(body, sort_keys=True, default=str)
+        # Which bucket or key it is, not what is set there.
+        pending.extend(other for other in block.references if re.search(
+            rf"(?<![\w.-]){re.escape(other)}(?![\w-])(?!(?:\[[^\]]*\])?\.(?:id|arn|bucket)\b)", text)
+            or not re.search(rf"(?<![\w.-]){re.escape(other)}(?![\w-])", text))
+    seen.pop(address, None)
+    return sorted(seen.items()), outside
 
 
 def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping[str, Any]], phase: str) -> dict[str, str]:
