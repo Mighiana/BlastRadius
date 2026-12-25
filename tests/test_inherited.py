@@ -332,7 +332,7 @@ STILL_REVIEW = {
                 + LB.replace('resource "aws_lb" "front"', 'resource "aws_lb" "spare"')),
     "swapped": (SAFE + LB + LB.replace('"front"', '"back"').replace("true", "false"),
                 SAFE + LB.replace("true", "false") + LB.replace('"front"', '"back"')),
-    "block-added": (SAFE + LB, _retag(SAFE) + LB + '\noutput "name" {\n  value = "x"\n}\n'),
+    "block-added": (SAFE + LB, _retag(SAFE) + LB + '\ndata "aws_region" "now" {}\n'),
     "block-removed": (SAFE + LB + '\noutput "name" {\n  value = "x"\n}\n', _retag(SAFE) + LB),
     "lb-edited": (SAFE + LB, SAFE + LB.replace("true", "false")),
     "lb-retagged-by-reference": (SAFE + LB, SAFE.replace(NAME, "Name = aws_lb.front.name") + LB),

@@ -503,7 +503,7 @@ seen: a `dynamic` block of a new bucket whose *number* is known only after apply
 
 One change outside these lists and every gap asks for review again: another new resource, a
 removed, replaced, moved or imported one, another setting, a value not known until apply, or a changed
-output. New program code, environment values, backups and protection against deletion are not
+output. Backups and protection against deletion are not
 on the list on purpose. The list is `blastradius/parser/harmless.py`.
 
 The list is used for Terraform files and for plans. In a plan, all notes about parts that
@@ -536,7 +536,8 @@ This applies only when the whole change is neutral:
 |---|---|
 | Something changed | two identical inputs keep REVIEW for every gap |
 | No address is defined twice and there is no override file | `override.tf`, `*_override.tf` |
-| No block is added, removed or renamed | resources, data sources, modules, providers, outputs, `moved`, `terraform`. Variables and locals may come and go, and so may [new resources that open nothing](#changes-that-cannot-affect-what-is-reachable) |
+| No block is added, removed or renamed | resources, data sources, modules, providers, outputs, `moved`, `terraform`. Variables and locals may come and go, and so may [new resources that open nothing](#changes-that-cannot-affect-what-is-reachable). A new `output` of the root folder is fine too, unless it names a secret (`password`, `token`, `nonsensitive()` …) |
+| A program may get a new version | see [below](#new-versions-of-a-program-or-of-the-aws-provider) |
 | Only resources change, and only in `tags` / `tags_all` or a setting on the list above; a provider may change its `default_tags` | nothing else in the input may refer to that setting, or use the changed resource as a whole (`jsonencode(aws_instance.web)`); a security group description forces replacement and is not on the list |
 | New and old values are literals, or are built from declared variables and locals | a value that reads a file, a resource or a data source gives REVIEW |
 | A variable or local that changed is followed to every place that uses it | through other locals and through `.tfvars` files. Each place must be a tag or a setting on the list above; its description or validation does not matter |
@@ -618,6 +619,22 @@ whole analysis, such as a truncated path search or a `.tf.json` file, keeps REVI
 
 Not covered: a tag read by a policy, controller or automation that is not in the
 analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.
+
+### New versions of a program or of the AWS provider
+
+In Terraform files these count as neutral as well, because the network and the permissions stay
+as they are:
+
+| What changes | Condition |
+|---|---|
+| The image of an ECS task or of a function | same registry and repository, only the tag or the digest; everything else in `container_definitions` is equal |
+| `runtime`, `filename`, `source_code_hash`, `s3_key`, `s3_object_version` of a function | the role, the handler and the layers stay the same |
+| An environment value of a function | written out in the file, and its name does not sound like a secret (`API_KEY`, `DB_PASSWORD`) |
+| `version` of `hashicorp/aws` in `required_providers`, and its entry in `.terraform.lock.hcl` | the same major version, and nothing else in the `terraform` block |
+
+**What a new program does is not checked.** It can use every right that is already there. The
+answer says so, and the note `PROGRAM_NOT_CHECKED` names the resources. In a plan these changes
+keep REVIEW when it has parts that are not analyzed.
 
 ### Inert (non-blocking) types
 

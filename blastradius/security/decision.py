@@ -393,6 +393,8 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
             )
         if diff.inherited_only:
             headline = INHERITED_HEADLINE
+            if any(d.code == "PROGRAM_NOT_CHECKED" for d in diff.after.diagnostics):
+                headline += " What the new program does is not checked."
         known = {(d.resource, d.message) for d in diff.before.diagnostics if d.code == ACTIONS_NOT_MODELED}
         unjudged = [d for d in diff.after.diagnostics
                     if d.code == ACTIONS_NOT_MODELED and (d.resource, d.message) not in known]

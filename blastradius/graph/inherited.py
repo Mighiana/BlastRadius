@@ -27,11 +27,13 @@ from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
     COUNTS, HARMLESS_SETTINGS, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
 from blastradius.parser.models import Diagnostic
+from blastradius.parser.program import harmless_output, new_program, newer_provider
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, without_names
 
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
 _BY_MODULE = "UNEXPANDED_MODULE"
 UNSEEN_VALUES = "VARIABLE_VALUES_TAKEN_AS_UNCHANGED"
+PROGRAM = "PROGRAM_NOT_CHECKED"
 # A whole block that the model does not read.
 INHERITABLE = frozenset({_BY_TYPE, _BY_MODULE})
 # In Terraform files also a value of one resource that could not be read. Not in this list: whatever
@@ -114,6 +116,8 @@ def _harmless_block(block: Block, blocks: Mapping[str, Block], added: Container[
         return True   # it matters where it is used
     if block.kind == "local":
         return from_inputs(block.body, blocks)
+    if harmless_output(block):
+        return True
     if block.kind != "resource" or not isinstance(block.body, dict) or any(
             retagged(None, block.body[name], blocks, blocks, ()) is None for name in TAG_ATTRIBUTES if name in block.body):
         return False
@@ -206,8 +210,12 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
     return _tags_of_a_neutral_change(before, after) is not None
 
 
-def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]]) -> Optional[bool]:
-    """Whether a neutral change touches tags. None when the change is not neutral."""
+def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
+                              programs: Optional[set[str]] = None) -> Optional[bool]:
+    """Whether a neutral change touches tags. None when the change is not neutral.
+
+    `programs` receives the resources that run a new version of their program.
+    """
     if before is None or after is None:
         return None
     if any(block.duplicate for side in (before, after) for block in side.values()):
@@ -243,6 +251,9 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 return None
             tags_changed |= moved
             continue
+        if new.kind == old.kind == "terraform" and newer_provider(old.body, new.body):
+            edited = True
+            continue
         if new.kind != "resource" or old.kind != "resource":
             return None
         if not isinstance(old.body, dict) or not isinstance(new.body, dict):
@@ -259,6 +270,10 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 tags_changed |= moved
             elif _harmless_value(new.type, name, was, now, before, after):
                 settings.add(name)
+            elif new_program(new.type, name, was, now, before, after, sources):
+                settings.add(name)
+                if programs is not None:
+                    programs.add(address)
             else:
                 return None
     if not (tags_changed or settings or added or edited or changed):
@@ -314,6 +329,9 @@ def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str], conditio
     """
     if diagnostic.code in _HIDDEN_POLICY:
         return diagnostic.resource not in no_tags
+    if diagnostic.code == _BY_TYPE:   # such as a policy that is attached to a user or a group
+        kind = diagnostic.message.rsplit(": ", 1)[-1]
+        return kind.startswith("aws_iam_") and "policy" in kind
     names = re.sub(r"\[[^\]]*\]", "", diagnostic.resource).split(".")
     kind = names[-2] if len(names) > 1 else ""
     return (diagnostic.code in _MAY_HIDE_A_POLICY and diagnostic.resource not in no_tags
@@ -339,7 +357,8 @@ def mark_inherited(
     a plan changes tags, and `no_tags` which attached policies are known to choose nothing by tag.
     """
     plan = before is None and after is None and harmless_plan
-    tags = plan_tags if plan else _tags_of_a_neutral_change(before, after)
+    programs: set[str] = set()
+    tags = plan_tags if plan else _tags_of_a_neutral_change(before, after, programs)
     if tags is None:
         return before_diagnostics, after_diagnostics
 
@@ -367,6 +386,11 @@ def mark_inherited(
     inherited = {_same(d) for d in after_diagnostics if _same(d) in shared and unchanged(d)}
     # The setting that uses the default is the same on both sides, and so is whatever overrides it.
     assumed = set() if plan else {same for same in shared if same[0] == VARIABLE_DEFAULT}
+    if inherited and programs:
+        names = sorted(programs)
+        after_diagnostics = [*after_diagnostics, Diagnostic(
+            PROGRAM, "A new program version or a new setting of a program is not checked: " + ", ".join(names[:5])
+            + (" and more" if len(names) > 5 else "") + ". It can use every right that is already there.", blocks_analysis=False)]
     if inherited and behind:
         names = sorted(behind)
         after_diagnostics = [*after_diagnostics, Diagnostic(
