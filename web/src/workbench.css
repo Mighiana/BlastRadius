@@ -244,6 +244,13 @@ body.wb-modal{overflow:hidden}
   .wb-footer{padding:8px 16px}.wb-footer p{font-size:.8125rem}
   .wb-blank{min-height:420px}
 }
+/* Homepage: the same map with less height. */
+.wb.brief .wb-map{--node:64px}
+@container wb (max-width:700px){
+  .wb.brief .wb-map{--node:44px}
+  .wb.brief .wb-link{height:44px}
+  .wb.brief .wb-answer h2{margin-top:12px}
+}
 @container wb (max-width:340px){
   .wb-switch button{font-size:.75rem;padding:0 2px}
   .wb-answer .decision{font-size:.75rem;padding-inline:6px;gap:4px}
