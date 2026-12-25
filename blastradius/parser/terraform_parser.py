@@ -56,6 +56,8 @@ EXPOSURE_TYPES = (
     "aws_rds_cluster_instance",
     "aws_redshift_cluster",
     "aws_lambda_function_url",
+    "aws_apigatewayv2_route",
+    "aws_api_gateway_method",
     "aws_security_group_rule",
     "aws_vpc_security_group_ingress_rule",
     "aws_iam_user_policy",

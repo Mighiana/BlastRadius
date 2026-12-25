@@ -488,6 +488,8 @@ def _relink(
         for (resource_type, attribute), (targets, suffix) in REFERENCE_ATTRS.items():
             if resource.type == resource_type:
                 _link_attribute(resource, attribute, targets, suffix, links)
+        if resource.type == "aws_apigatewayv2_route":
+            _link_attribute(resource, "api_id", ("aws_apigatewayv2_api",), "id", links)
         if resource.type in ("aws_iam_role_policy", "aws_iam_policy", "aws_s3_bucket_policy"):
             _link_policy_documents(resource, buckets)
 
@@ -639,6 +641,9 @@ def _keep_for_exposure_checks(entry: Dict[str, Any], source: str, kept: List[Ter
     if resource_type in DATABASE_TYPES:
         # Plans leave out values they do not know yet, so absent is not the default.
         attributes.setdefault("publicly_accessible", None)
+    for kind, setting in (("aws_apigatewayv2_route", "authorization_type"), ("aws_api_gateway_method", "authorization")):
+        if resource_type == kind:
+            attributes.setdefault(setting, None)
     kept.append(TerraformResource(
         type=resource_type, name=name, attributes=attributes, source_file=source,
         module_address="" if address == f"{resource_type}.{name}" else address,

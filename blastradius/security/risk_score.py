@@ -43,6 +43,7 @@ PENALTIES = {
     "open_database": (40, 40, "Database open to the internet"),
     "public_database": (15, 30, "Database with a public address"),
     "public_function": (15, 30, "Lambda URL without sign-in"),
+    "public_api_route": (15, 30, "API route without sign-in"),
     "admin_permissions": (20, 40, "Full administrator permissions"),
     "public_secret_policy": (40, 40, "Secret open to anyone with AWS credentials"),
     "public_sqs_policy": (15, 30, "SQS queue open to anyone with AWS credentials"),

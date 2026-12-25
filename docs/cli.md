@@ -91,7 +91,7 @@ Plan inputs skip this check. Review every patch before using it.
 | RDS instances, RDS cluster instances and Redshift clusters | Restore `publicly_accessible = false`. |
 | S3 public access blocks | Restore any of the four flags changed from `true` to `false`. |
 | Lambda function URLs | Restore `authorization_type = "AWS_IAM"`. URL coverage remains incomplete. |
-| IAM permissions, role trust, KMS and SNS policies | Guidance only. Check principals, actions, resources and conditions. |
+| API Gateway routes, IAM permissions, role trust, KMS and SNS policies | Guidance only. Check principals, actions, resources and conditions. |
 
 Restoration requires a new finding and an earlier safe literal on the same
 resource and setting. Duplicate addresses, repeated or dynamic blocks, heredocs
