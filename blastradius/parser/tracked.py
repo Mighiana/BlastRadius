@@ -25,7 +25,7 @@ _PART_OF = {**dict.fromkeys((f"{_BUCKET}_lifecycle_configuration", f"{_BUCKET}_v
 # an existing one with the same name instead of refusing it.
 _ACTS_ON_OTHERS = frozenset({
     "aws_autoscaling_policy", "aws_autoscaling_schedule", "aws_appautoscaling_policy", "aws_appautoscaling_scheduled_action",
-    "aws_main_route_table_association", "aws_s3_bucket_intelligent_tiering_configuration",
+    "aws_main_route_table_association", "aws_egress_only_internet_gateway", "aws_s3_bucket_intelligent_tiering_configuration",
     "aws_cloudwatch_event_rule", "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
     "aws_cloudwatch_log_metric_filter", "aws_s3_bucket_metric"})
 TRACKED_SETTINGS = "blastradius_settings"   # in a reduced plan: the digest in place of the settings

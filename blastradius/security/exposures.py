@@ -299,6 +299,8 @@ def bucket_encryption(config: ParsedConfig) -> dict[str, tuple[str, str]]:
         key = _behind_locals(key, config)
         named = named_resource(key)
         if named.startswith("aws_kms_alias."):
+            if not str(key).rstrip(" }").endswith(".arn"):
+                return ""   # AWS looks up a plain alias name in the account of whoever uploads
             alias = (config.blocks or {}).get(named)
             named = named_resource(_behind_locals(
                 alias.body.get("target_key_id"), config)) if alias and isinstance(alias.body, dict) else ""

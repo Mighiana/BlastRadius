@@ -535,7 +535,8 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 
 One setting of a bucket's encryption is checked: a bucket that loses its KMS key, gets
 another key, or gets a key that is not in the analyzed configuration needs review.
-A key that a plan replaces is another key. A key may be named directly, through a local or through its alias. An algorithm that is
+A key that a plan replaces is another key. A key may be named directly, through a local or through the ARN of its alias. AWS looks up a plain
+alias name in the account of whoever uploads, so that needs review. An algorithm that is
 not a literal needs review when it, or anything behind it, changes.
 Adding encryption, or removing the default `AES256` setting, does not.
 
@@ -565,7 +566,7 @@ versioning, logging setting or secret version asks for review unless every bucke
 plan is new and the setting certainly belongs to one of them. While its name is not known yet, only
 the Terraform files can show that (`--repo` with `--plan`). An imported resource asks for review,
 because it exists already, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
-route table or tiering rule always does, because it acts on something that can exist. So does a new
+route table, outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new
 event rule, composite alarm, dashboard, metric filter or bucket metric, because AWS writes over one
 with the same name.
 

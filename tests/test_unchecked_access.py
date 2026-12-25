@@ -498,6 +498,8 @@ SETTINGS += [
     ("own key only mentioned", "REVIEW", TWO_KEYS,
      TWO_KEYS + KMS.replace("aws_kms_key.k.arn", 'true ? "alias/other" : aws_kms_key.k.arn')),
     ("own key through its alias", "SAFE", TWO_KEYS, TWO_KEYS + ALIAS + KMS.replace("aws_kms_key.k.arn", "aws_kms_alias.a.arn")),
+    ("own key through a plain alias name", "REVIEW", TWO_KEYS + ALIAS + KMS,
+     TWO_KEYS + ALIAS + KMS.replace("aws_kms_key.k.arn", "aws_kms_alias.a.name")),
     ("own key with an index", "SAFE", TWO_KEYS, TWO_KEYS + KMS.replace("key.k.arn", "key.k[0].arn")),
     ("own key with another index", "REVIEW", TWO_KEYS + KMS.replace("key.k.arn", "key.k[0].arn"),
      TWO_KEYS + KMS.replace("key.k.arn", "key.k[1].arn")),
