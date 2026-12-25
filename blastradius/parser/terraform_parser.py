@@ -21,6 +21,7 @@ from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResourc
 from blastradius.parser.blocks import command_blocks, read_blocks
 from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
+from blastradius.parser.local_modules import expand, module_path
 from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
     check_structure, check_text_depth, read_bounded,
@@ -29,6 +30,7 @@ from blastradius.parser.values import (
     as_list as as_list, parse_policy_document as parse_policy_document,
     policy_statements as policy_statements, references as references,
 )
+from blastradius.parser.plan_addresses import restore
 from blastradius.parser.variable_files import ANY_VARIABLE, NAMES_A_FILE, variable_file_values
 from blastradius.parser.variables import apply_defaults, variable_defaults
 
@@ -167,24 +169,22 @@ def parse_directory(path: PathLike) -> ParsedConfig:
     return config
 
 
-def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | None = None) -> ParsedConfig:
-    resources: List[TerraformResource] = []
-    exposure_resources: List[TerraformResource] = []
-    unsupported = set()
-    diagnostics = []
-    assumed: dict[tuple[str, str], dict[str, str]] = {}
-    documents: list[tuple[Path, dict]] = []
-    inventory: dict[str, str] = {}
-    moved: dict[str, str] = {}
-    definitions: dict[str, str] = {}
-    total_bytes = 0
-    resource_count = 0
-    for file_count, file_path in enumerate(files, 1):
-        if file_count > MAX_FILES:
+class _Reader:
+    """Reads the files of a configuration within one budget, and the folders of its local modules."""
+
+    def __init__(self, root: Path | None):
+        self._root = root
+        self._files = 0
+        self._bytes = 0
+        self._folders: dict[str, list[tuple[str, dict]] | str] = {}
+
+    def read(self, path: Path, name: str) -> dict:
+        self._files += 1
+        if self._files > MAX_FILES:
             raise InputLimitError(f"Input exceeds {MAX_FILES} Terraform files")
-        text = read_bounded(file_path)
-        total_bytes += len(text.encode("utf-8"))
-        if total_bytes > MAX_INPUT_BYTES:
+        text = read_bounded(path)
+        self._bytes += len(text.encode("utf-8"))
+        if self._bytes > MAX_INPUT_BYTES:
             raise InputLimitError(f"Terraform root exceeds {MAX_INPUT_BYTES} bytes")
         check_text_depth(text)
         try:
@@ -192,17 +192,49 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
         except RecursionError as error:
             raise InputLimitError("HCL parser nesting budget exceeded") from error
         except UnexpectedInput as error:
-            raise _syntax_error(file_path.name, text, error) from error
+            raise _syntax_error(name, text, error) from error
         check_structure(document)
-        documents.append((file_path, document))
+        return document
+
+    def folder(self, folder: str) -> list[tuple[str, dict]] | str:
+        """The files of a local module, or why they are not read."""
+        if folder not in self._folders:
+            self._folders[folder] = self._read_folder(folder)
+        return self._folders[folder]
+
+    def _read_folder(self, folder: str) -> list[tuple[str, dict]] | str:
+        path = module_path(self._root, folder) if self._root is not None else None
+        if path is None:
+            return "its folder is not part of this input"
+        if next(path.glob("*.tf.json"), None) is not None:
+            return "it has .tf.json files"
+        files = sorted(path.glob("*.tf"))
+        if not files:
+            return "its folder has no .tf files"
+        return [(file, self.read(entry, file)) for entry in files for file in [f"{folder}/{entry.name}"]]
+
+
+def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | None = None) -> ParsedConfig:
+    resources: List[TerraformResource] = []
+    exposure_resources: List[TerraformResource] = []
+    unsupported = set()
+    assumed: dict[tuple[str, str], dict[str, str]] = {}
+    inventory: dict[str, str] = {}
+    moved: dict[str, str] = {}
+    definitions: dict[str, str] = {}
+    resource_count = 0
+
+    def real(address: str) -> str:
+        return aliases.get(address, address)
+
+    reader = _Reader(variable_files)
+    documents = [(path.name, reader.read(path, path.name)) for path in files]
+    documents, aliases, diagnostics = expand(documents, reader.folder)
     defaults = variable_defaults([document for _, document in documents])
-    for file_path, document in documents:
+    for file_name, document in documents:
         _record_definitions(document, definitions)
-        if document.get("module"):
-            diagnostics.append(Diagnostic("UNEXPANDED_MODULE", "HCL modules are not downloaded or expanded.",
-                                          source_file=file_path.name))
         for block in document.get("module", []):
-            inventory.update({f"module.{_unquote(name)}": "module" for name in block})
+            inventory.update({real(f"module.{_unquote(name)}"): "module" for name in block})
         for block in document.get("moved", []):
             old, new = _address_literal(block.get("from")), _address_literal(block.get("to"))
             if old and new:
@@ -213,7 +245,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                 if resource_count > MAX_RESOURCES:
                     raise InputLimitError(f"Input exceeds {MAX_RESOURCES} resources")
                 resource_type = _unquote(raw_type)
-                inventory.update({f"{resource_type}.{_unquote(name)}": resource_type for name in bodies})
+                inventory.update({real(f"{resource_type}.{_unquote(name)}"): resource_type for name in bodies})
                 if resource_type not in SUPPORTED_TYPES:
                     if resource_type not in RULE_TYPES:
                         unsupported.add(resource_type)
@@ -221,7 +253,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                         diagnostics.extend(
                             Diagnostic("UNSUPPORTED_CONTROL", f"A policy on {resource_type} is not evaluated.",
                                        resource=f"{resource_type}.{_unquote(name)}", attribute="policy",
-                                       source_file=file_path.name)
+                                       source_file=file_name)
                             for name, body in bodies.items() if isinstance(body, dict) and "policy" in body)
                     if resource_type not in EXPOSURE_TYPES:
                         continue
@@ -232,7 +264,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                         type=resource_type,
                         name=_unquote(raw_name),
                         attributes=_normalize(filled),
-                        source_file=file_path.name,
+                        source_file=file_name,
                     )
                     target.append(resource)
                     assumed.update({(resource.address, name): names for name, names in used.items()})
@@ -244,11 +276,11 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     filled, used = apply_defaults(body, defaults)
                     policy_document = TerraformResource(
                         type=f"data.{_unquote(raw_type)}", name=_unquote(raw_name),
-                        attributes=_normalize(filled), source_file=file_path.name,
+                        attributes=_normalize(filled), source_file=file_name,
                     )
                     exposure_resources.append(policy_document)
                     assumed.update({(policy_document.address, name): names for name, names in used.items()})
-    blocks = read_blocks((path.name, document) for path, document in documents)
+    blocks = read_blocks(documents)
     if variable_files is not None and any(block.kind == "variable" for block in blocks.values()):
         overrides = variable_file_values(variable_files, defaults)
         for block in blocks.values():
@@ -267,8 +299,9 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, assumed_defaults=assumed,
                           inventory=inventory, moved=moved, definitions=definitions,
-                          blocks=blocks, commands=command_blocks(blocks))
-    config.diagnostics = config_diagnostics(config)
+                          blocks=blocks, aliases=aliases,
+                          commands={real(address): found for address, found in command_blocks(blocks).items()})
+    config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
 
 
@@ -292,10 +325,10 @@ def _record_definitions(document: dict, definitions: dict[str, str]) -> None:
                     record(f"{prefix}{_unquote(raw_type)}.{_unquote(name)}", body)
 
 
-_ADDRESS = re.compile(r"^\$\{([A-Za-z_][\w-]*\.[A-Za-z_][\w-]*)\}$")
+_ADDRESS = re.compile(r"^\$\{((?:module\.[A-Za-z_][\w-]*\.)*(?!module\.)[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*)\}$")
 
 
 def _address_literal(value: object) -> str:
-    """A plain `type.name` address from a `moved` block; anything else is ignored."""
+    """A plain address, `type.name` or `module.a.type.name`, from a `moved` block; anything else is ignored."""
     match = _ADDRESS.match(value) if isinstance(value, str) else None
     return match.group(1) if match else ""

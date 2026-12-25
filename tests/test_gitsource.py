@@ -293,3 +293,57 @@ resource "aws_security_group" "counted" {
         for item in diagnostics
     )
     assert len(diagnostics) == len(folder_payload["coverage_diagnostics"])
+
+
+MODULE = 'variable "ranges" {}\nresource "aws_security_group" "g" {\n  name = "g"\n}\n'
+
+
+@pytest.fixture
+def modules(tmp_path):
+    """A project in `live/prod` with a module beside it, and a change that a test makes."""
+    root = tmp_path / "modules-repo"
+    (root / "live/prod").mkdir(parents=True)
+    (root / "modules/net").mkdir(parents=True)
+    (root / "modules/other").mkdir()
+    (root / "live/prod/main.tf").write_text(
+        'module "net" {\n  source = "../../modules/net"\n  ranges = []\n}\nresource "aws_ecs_service" "s" {\n  name = "s"\n}\n')
+    (root / "modules/net/main.tf").write_text(MODULE)
+    (root / "modules/net/policy.json").write_text("{}")
+    (root / "modules/other/main.tf").write_text(MODULE)
+    _git(root, "init", "-q", "-b", "main")
+
+    def commit(name="", text=""):
+        if name:
+            (root / name).write_text(text)
+        _git(root, "add", "-A")
+        _git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+    commit()
+    return root, commit
+
+
+@pytest.mark.parametrize(("name", "text", "other_changed", "safe"), [
+    ("modules/net/main.tf", MODULE.replace('name = "g"', 'name = "g"\n  tags = { Name = "x" }'), False, True),
+    ("modules/net/policy.json", '{"a": 1}', True, False),
+    ("modules/other/main.tf", MODULE.replace('"g"', '"h"'), False, False),
+])
+def test_modules_beside_the_folder_are_compared(modules, tmp_path, name, text, other_changed, safe):
+    root, commit = modules
+    commit(name, text)
+    comparison = gitsource.prepare_comparison(root, "HEAD~1", "HEAD", tmp_path / "work", "live/prod")
+    assert comparison.other_files_changed is other_changed
+    assert not (comparison.after_dir / "../modules").exists()
+    assert "module.net.aws_security_group.g" in parse_directory(comparison.after_dir).inventory
+    out = io.StringIO()
+    code = run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod",
+                 "--format", "json"], out)
+    payload = json.loads(out.getvalue())
+    assert code == 0 and (payload["decision"] == "SAFE TO MERGE") is safe
+
+
+def test_paths_in_a_module_are_named_from_the_repository(modules):
+    root, commit = modules
+    commit("modules/net/main.tf", MODULE.replace('name = "g"', 'ingress {\n    from_port = 22\n    to_port = 22\n'
+           '    protocol = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }'))
+    out = io.StringIO()
+    run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "sarif"], out)
+    assert '"uri": "modules/net/main.tf"' in out.getvalue() and ".blastradius-above" not in out.getvalue()

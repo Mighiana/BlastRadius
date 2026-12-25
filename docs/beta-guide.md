@@ -53,7 +53,7 @@ and JSON/Markdown/SARIF reports. Local remediation handles a limited set of HCL
 edits such as the sample's administrative CIDR; it does not repair arbitrary IAM.
 
 Read the exact [coverage table](coverage.md), [limitations](limitations.md) and
-[security model](security-model.md). Unexpanded modules, unresolved expressions,
+[security model](security-model.md). Remote modules, unresolved expressions,
 unknown plan values, unsupported resources and analysis budgets can prevent a
 complete result. There is no live AWS discovery, drift check, full routing,
 effective-IAM evaluation, cross-account path analysis or universal AWS coverage.

@@ -4,7 +4,7 @@
 
 BlastRadius performs bounded static analysis of selected AWS/Terraform inputs.
 It does not inspect live cloud state, evaluate effective IAM or complete routing,
-execute Terraform/providers, expand arbitrary modules, or certify compliance.
+execute Terraform/providers, download remote modules, or certify compliance.
 See the exact [coverage table and budgets](coverage.md) and
 [security model](security-model.md). Unknowns and truncation require review;
 a high score or absent path cannot establish infrastructure safety.

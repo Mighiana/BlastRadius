@@ -23,7 +23,7 @@ from typing import Any, Container, Iterable, Mapping, Optional
 
 _NAME = re.compile(r"[A-Za-z_][\w-]*")
 _INDEX = re.compile(r'\[(?:(\d+)|("(?:[^"\\]|\\.)*"))\]')
-_ALIAS = re.compile(r"(?<![\w.-])(aws_[a-z0-9_]+|sensitive_data)\.(m_[0-9a-f]{32})(?![\w-])")
+_ALIAS = re.compile(r"(?<![\w.-])((?:data\.)?[a-z][a-z0-9_]*)\.(m_[0-9a-f]{32})(?![\w-])")
 _MAX_DEPTH = 32
 
 Key = int | str | None

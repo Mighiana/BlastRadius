@@ -1,4 +1,3 @@
-import { brand } from '../brand';
 import type { Report } from '../api';
 
 export type Diagnostic = Report['diagnostics'][number];
@@ -42,7 +41,7 @@ export const CODE_LABEL: Record<string, string> = {
 };
 export const CODE_HELP: Record<string, string> = {
   UNSUPPORTED_RESOURCE: 'These types are not in the reachability model. An attack path through them could be missed. Some of them are still checked on their own for direct public access.',
-  UNEXPANDED_MODULE: `module blocks are not downloaded or expanded. Point ${brand.name} at the root that declares the resources.`,
+  UNEXPANDED_MODULE: 'The content of this module was not read. Local modules are read from GitHub and by the command line; remote modules, count and for_each need a saved plan.',
   UNEXPANDED_RESOURCE: 'Resources built from loops are not enumerated, so their rules and links are unknown.',
   UNRESOLVED_EXPRESSION: 'Security-relevant attributes (tags, CIDRs, policies) use variables, locals or functions. Use plan JSON to analyze resolved values.',
   UNRESOLVED_RELATIONSHIP: 'A modeled resource links to something outside coverage, so the link cannot be followed.',

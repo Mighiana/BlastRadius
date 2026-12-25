@@ -87,7 +87,7 @@ pin is `61ccf96123eb7e2edbd573e20b5d2159f392c79a`; it does not automatically
 adopt newer commits. If you copied the workflow with an older pin, update it:
 older revisions can miss public access split across ranges or separate rules, or
 set only in a `.tfvars` file. If you use
-modules, [add a saved plan](docs/github-actions.md#checking-a-saved-plan). The
+remote modules, [add a saved plan](docs/github-actions.md#checking-a-saved-plan). The
 [GitHub App](docs/github.md) is a separate operator-managed integration.
 Neither flow executes candidate code, providers or workflows.
 

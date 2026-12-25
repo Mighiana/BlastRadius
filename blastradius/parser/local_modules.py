@@ -1,0 +1,659 @@
+"""Puts the content of local modules (`source = "./modules/web"`) in the place of their calls.
+
+The result reads as if everything had been written in the root folder. Every resource of a
+module gets a short alias of the form `aws_type.m_<hash>`, as in plans (`plan_addresses.py`),
+and the real address, `module.web.aws_type.name`, is put back when the graph is finished.
+
+An input is put where the module uses `var.name`, and an output where `module.web.name` is
+used. That is what Terraform does with them, so no value is guessed and nothing is evaluated.
+A call that this cannot do exactly stays as it is, and the module is reported as not read.
+"""
+
+from __future__ import annotations
+
+import json
+import posixpath
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterator, Mapping, Optional
+
+from blastradius.parser.limits import MAX_DEPTH, MAX_FILES, MAX_INPUT_BYTES, InputLimitError, read_bounded
+from blastradius.parser.models import Diagnostic
+from blastradius.parser.plan_addresses import alias
+
+Document = tuple[str, dict]                       # file name relative to the root folder, parsed HCL
+Load = Callable[[str], "list[Document] | str"]    # the files of a folder, or why they cannot be read
+
+MAX_MODULE_CALLS = 200
+ABOVE = ".blastradius-above"   # holds the module folders above the analyzed one
+NOT_READ = "UNEXPANDED_MODULE"
+_RESOURCE_SECTIONS = ("resource", "data")
+_CALL_SETTINGS = ("source", "version", "count", "for_each", "providers", "depends_on")
+_LOCAL_SOURCE = re.compile(r'"(\.\.?/[^"$%\\]*)"')
+_SOURCE_SETTING = re.compile(r'\bsource\s*=\s*"(\.\.?/[^"$%\\]*)"')
+_NAME = re.compile(r"[A-Za-z_][\w-]*")
+_STEP = re.compile(r'\s*\.\s*([A-Za-z_][\w-]*)|\[\s*(\d+)\s*\]|\[\s*"([^"\\$%]*)"\s*\]')
+_ATTRIBUTE = re.compile(r"\s*\.\s*([A-Za-z_][\w-]*)")
+_CALL = re.compile(r"\s*\(")
+_HEREDOC = re.compile(r"<<[-~]?(\w+)\r?\n")
+_PLAIN_PATH = re.compile(r'[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*|\[\d+\]|\["[^"\\$%]*"\])*')
+_CHANGES_VALUE = re.compile(r"\b(?:object|optional|tuple)\s*\(")   # a type that can add or drop parts
+_UNSAFE_TEXT = re.compile(r'[\\"\r\n]|\$\{|%\{')
+_OVERRIDE = re.compile(r"(?:^|_)override\.tf$")
+_MISSING = object()
+
+
+class _NotExact(Exception):
+    """The calls cannot be replaced without guessing."""
+
+
+@dataclass
+class _Module:
+    """One folder of Terraform files as it is used at one place."""
+
+    folder: str
+    path: tuple[str, ...]                 # names of the calls that lead here; () is the root
+    documents: list[Document]
+    parent: Optional["_Module"] = None
+    inputs: dict[str, Any] = field(default_factory=dict)
+    call: dict[str, Any] = field(default_factory=dict)
+    children: dict[str, "_Module"] = field(default_factory=dict)
+    variables: dict[str, dict] = field(default_factory=dict)
+    outputs: dict[str, Any] = field(default_factory=dict)
+
+    def address(self, name: str) -> str:
+        return "".join(f"module.{step}." for step in self.path) + name
+
+
+def _unquote(text: str) -> str:
+    return text[1:-1] if len(text) >= 2 and text[0] == text[-1] == '"' else text
+
+
+def _entries(documents: list[Document], section: str) -> Iterator[tuple[str, str, Any]]:
+    """`(file, name, body)` of the blocks with one label, and of `locals`."""
+    for file, document in documents:
+        for block in document.get(section, []):
+            for name, body in (block.items() if isinstance(block, dict) else ()):
+                if not name.startswith("__"):
+                    yield file, _unquote(name), body
+
+
+def local_folder(source: Any, folder: str) -> Optional[str]:
+    """The folder a module call in `folder` names, relative to the root folder. None when it is not a local one."""
+    found = _LOCAL_SOURCE.fullmatch(source) if isinstance(source, str) else None
+    return posixpath.normpath(posixpath.join(folder, found[1])) if found else None
+
+
+def called_folders(root: str, read: Callable[[str], Mapping[str, str]]) -> dict[str, dict[str, str]]:
+    """`{folder: {file name: text}}` of the local modules that `root` calls, and that those call.
+
+    `read` gives the `.tf` files of a folder, none when there is no such folder. The texts are only
+    searched for `source = "./..."`, so a folder can be listed that no call uses. That does no harm.
+    """
+    found: dict[str, dict[str, str]] = {}
+    pending = [(root, read(root))]
+    while pending:
+        folder, files = pending.pop(0)
+        for text in files.values():
+            for source in _SOURCE_SETTING.findall(text):
+                called = posixpath.normpath(posixpath.join(folder, source))
+                if called == root or called in found or len(found) >= MAX_MODULE_CALLS:
+                    continue
+                found[called] = dict(read(called))
+                pending.append((called, found[called]))
+    return {folder: files for folder, files in found.items() if files}
+
+
+def stored_path(name: str) -> str:
+    """Where a file that is named relative to the analyzed folder lies below it; see `module_path`."""
+    steps = posixpath.normpath(name).split("/")
+    ups = steps.count("..")
+    return "/".join([*([ABOVE, str(ups)] if ups else []), *steps[ups:]])
+
+
+def module_files(root: Path) -> dict[str, Path]:
+    """The `.tf` files of the local modules that the configuration in `root` calls, by their name."""
+    paths: dict[str, Path] = {}
+
+    def read(folder: str) -> dict[str, str]:
+        path = root if folder == "." else module_path(root, folder)
+        files = sorted(path.glob("*.tf")) if path is not None else []
+        if len(paths) + len(files) > MAX_FILES:
+            raise InputLimitError(f"Input exceeds {MAX_FILES} Terraform files")
+        if folder != ".":
+            paths.update({f"{folder}/{file.name}": file for file in files})
+        return {file.name: read_bounded(file) for file in files}
+
+    called_folders(".", read)
+    return dict(sorted(paths.items()))
+
+
+def module_path(root: Path, folder: str) -> Optional[Path]:
+    """Where the files of a module folder are below `root`. None when they are not there.
+
+    Nothing outside `root` is read. A comparison of two commits puts the folders that lie
+    above the analyzed one, such as `../modules/web`, below `ABOVE`.
+    """
+    path = root / stored_path(folder)
+    here = path
+    while here != root:
+        if here.is_symlink():
+            return None
+        here = here.parent
+    return path if path.is_dir() else None
+
+
+def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[str, str], list[Diagnostic]]:
+    """The documents with local modules put in place, `{alias: real address}`, and what was not read."""
+    if not any(document.get("module") for _, document in documents):
+        return documents, {}, []
+    reasons: dict[tuple[str, ...], str] = {}
+    root = _Module(".", (), documents)
+    calls = [0]
+    _find(root, load, reasons, calls)
+    while root.children:
+        try:
+            writer = _Writer(root)
+            flat = writer.documents()
+            return flat, writer.aliases, _diagnostics(root, reasons)
+        except _NotExact as error:
+            # Leave out the one call that does not work, or all of them when it is not known which.
+            path = error.args[1] if len(error.args) > 1 else ()
+            owner = root
+            for name in path[:-1]:
+                owner = owner.children[name]
+            if path:
+                del owner.children[path[-1]]
+                reasons[path] = error.args[0]
+            else:
+                reasons.update({(name,): error.args[0] for name in root.children})
+                root.children.clear()
+    return documents, {}, _diagnostics(root, reasons)
+
+
+def _find(module: _Module, load: Load, reasons: dict[tuple[str, ...], str], calls: list[int]) -> None:
+    """Attach the folders that `module` calls, and theirs."""
+    names: set[str] = set()
+    for _, name, body in _entries(module.documents, "module"):
+        path = (*module.path, name)
+        if name in names or not isinstance(body, dict):
+            module.children.pop(name, None)
+            reasons[path] = "it is defined more than once"
+            continue
+        names.add(name)
+        child = _child(module, name, body, load, calls)
+        if isinstance(child, str):
+            reasons[path] = child
+            continue
+        module.children[name] = child
+        _find(child, load, reasons, calls)
+
+
+def _child(module: _Module, name: str, body: dict, load: Load, calls: list[int]) -> "_Module | str":
+    folder = local_folder(body.get("source"), module.folder)
+    if folder is None:
+        return "it is not a folder of this project"
+    if "count" in body or "for_each" in body:
+        return "it uses count or for_each"
+    above: Optional[_Module] = module
+    while above is not None:
+        if above.folder == folder:
+            return "it calls itself"
+        above = above.parent
+    calls[0] += 1
+    if calls[0] > MAX_MODULE_CALLS or len(module.path) >= MAX_DEPTH // 4:
+        return "there are too many module calls"
+    documents = load(folder)
+    if isinstance(documents, str):
+        return documents
+    if any(_OVERRIDE.search(posixpath.basename(file)) for file, _ in documents):
+        return "it has an override file"
+    child = _Module(folder, (*module.path, name), documents, module,
+                    call={key: value for key, value in body.items() if key in _CALL_SETTINGS},
+                    inputs={key: value for key, value in body.items()
+                            if key not in _CALL_SETTINGS and not key.startswith("__")})
+    for section, found in (("variable", child.variables), ("output", child.outputs)):
+        for _, key, block in _entries(documents, section):
+            if key in found or not isinstance(block, dict):
+                return f"its {section} {key} is defined more than once"
+            found[key] = block   # type: ignore[index]
+    if unknown := sorted(child.inputs.keys() - child.variables.keys()):
+        return f"it has no variable {unknown[0]}"
+    for key, block in child.variables.items():
+        if key not in child.inputs and "default" not in block:
+            return f"its variable {key} is not set"
+    return child
+
+
+def _diagnostics(root: _Module, reasons: dict[tuple[str, ...], str]) -> list[Diagnostic]:
+    files: dict[tuple[str, ...], str] = {}
+    pending = [root]
+    while pending:
+        module = pending.pop()
+        files.update({(*module.path, name): file for file, name, _ in _entries(module.documents, "module")})
+        pending.extend(module.children.values())
+    return [Diagnostic(NOT_READ, f"The content of {'.'.join(f'module.{name}' for name in path)} was not read: {reason}.",
+                       source_file=files[path])
+            for path, reason in sorted(reasons.items()) if path in files]
+
+
+class _Writer:
+    """Writes the modules below `root` as documents of one folder."""
+
+    def __init__(self, root: _Module):
+        self.root = root
+        self.aliases: dict[str, str] = {}
+        self._names: dict[str, str] = {}
+        self._values: dict[tuple[tuple[str, ...], str, str], Any] = {}
+        self._open: list[tuple[tuple[str, ...], str, str]] = []
+        self._locals: dict[str, Any] = {}
+        self._written = 0
+        # Names of the root folder, which an alias must not repeat.
+        self._taken = {f"{_unquote(kind)}.{_unquote(name)}" for _, document in root.documents
+                       for block in document.get("resource", []) for kind, bodies in block.items()
+                       if isinstance(bodies, dict) for name in bodies}
+
+    def documents(self) -> list[Document]:
+        found: list[Document] = []
+        pending = [self.root]
+        while pending:
+            module = pending.pop(0)
+            found.extend((file, self._document(module, document)) for file, document in module.documents)
+            pending.extend(child for _, child in sorted(module.children.items()))
+        if self._locals:
+            found.append(("", {"locals": [{f'"{name}"': value for name, value in self._locals.items()}]}))
+        return found
+
+    # --- blocks ---------------------------------------------------------
+
+    def _document(self, module: _Module, document: dict) -> dict:
+        written: dict[str, Any] = {}
+        for section, blocks in document.items():
+            if not isinstance(blocks, list):
+                written[section] = blocks
+            elif section in _RESOURCE_SECTIONS:
+                written[section] = [self._labelled(module, section, block) for block in blocks]
+            elif section == "locals":
+                written[section] = [{self._name(module, "local", name): self.value(module, body)
+                                     if not name.startswith("__") else body for name, body in block.items()} for block in blocks]
+            elif section == "module":
+                self._calls(module, blocks, written)
+            elif section == "moved":
+                written[section] = [{key: self._moved(module, value) for key, value in block.items()} for block in blocks]
+            elif section in ("import", "removed"):   # they hold addresses, not values
+                written[f"{'module_' if module.path else ''}{section}"] = blocks
+            elif section == "variable":
+                if not module.path:   # in a module nothing is left of them: their values are in place
+                    written[section] = blocks
+            elif module.path:
+                # Settings, providers, outputs and checks of a module: a change to them stays visible.
+                written[f"module_{section}"] = [
+                    {"of": module.address(""), section: self.value(module, block)} for block in blocks]
+            else:
+                written[section] = [self.value(module, block) for block in blocks]
+        return written
+
+    def _labelled(self, module: _Module, section: str, block: dict) -> dict:
+        prefix = "data." if section == "data" else ""
+        result: dict = {}
+        for raw_type, bodies in block.items():
+            if not isinstance(bodies, dict):
+                result[raw_type] = bodies
+                continue
+            result[raw_type] = {
+                name if name.startswith("__") else self._name(module, prefix + _unquote(raw_type), name):
+                    self._body(module, body) for name, body in bodies.items()}
+        return result
+
+    def _body(self, module: _Module, body: Any) -> Any:
+        written = self.value(module, body)
+        if isinstance(written, dict) and module.path:
+            above: list = []
+            inner: Optional[_Module] = module
+            while inner is not None and inner.parent is not None:
+                above += self._depends(inner.parent, inner.call.get("depends_on"))
+                inner = inner.parent
+            if above:
+                own = written.get("depends_on")
+                written["depends_on"] = [*(own if isinstance(own, list) else []), *above]
+        return written
+
+    def _calls(self, module: _Module, blocks: list, written: dict) -> None:
+        for block in blocks:
+            for name, body in block.items():
+                child = module.children.get(_unquote(name))
+                if name.startswith("__"):
+                    continue
+                if child is None:
+                    written.setdefault("module", []).append(
+                        {self._name(module, "module", name): self.value(module, body)})
+                else:
+                    written.setdefault("module_call", []).append(
+                        {"of": child.address(""), "call": self.value(module, child.call)})
+
+    def _moved(self, module: _Module, value: Any) -> Any:
+        inner = value[2:-1] if isinstance(value, str) and value.startswith("${") else ""
+        return "${" + module.address(inner) + "}" if inner and module.path else value
+
+    def _name(self, module: _Module, kind: str, raw: str) -> str:
+        return raw if not module.path or raw.startswith("__") else f'"{self._flat(module, kind, _unquote(raw))}"'
+
+    def _flat(self, module: _Module, kind: str, name: str) -> str:
+        """The name in the root folder of something in a module."""
+        if not module.path:
+            return name
+        address = module.address(f"{kind}.{name}")
+        if address not in self._names:
+            short = alias(address, kind, self._taken)
+            self.aliases[short] = address
+            self._names[address] = short.rpartition(".")[2]
+        return self._names[address]
+
+    # --- expressions ----------------------------------------------------
+
+    def value(self, module: _Module, value: Any, depth: int = 0) -> Any:
+        """`value`, written in `module`, as it reads in the root folder."""
+        if depth > MAX_DEPTH:
+            raise _NotExact("its expressions are nested too deeply")
+        if isinstance(value, dict):
+            result = {}
+            for key, item in value.items():
+                new_key = self._text(module, key, depth) if isinstance(key, str) and "${" in key else key
+                if key == "depends_on":
+                    result[key] = self._depends(module, item)
+                    continue
+                new = self.value(module, item, depth + 1)
+                if new is None and item is not None and value.get("__is_block__"):
+                    continue   # an argument that is null is one that is not set
+                result[new_key] = new
+            return result
+        if isinstance(value, list):
+            return [self.value(module, item, depth + 1) for item in value]
+        if not isinstance(value, str):
+            return value
+        whole = self._whole(module, value, depth)
+        return self._text(module, value, depth) if whole is _MISSING else whole
+
+    def _depends(self, module: _Module, value: Any) -> list:
+        """A dependency on a module is one on everything in it."""
+        result: list = []
+        for item in value if isinstance(value, list) else []:
+            found = re.fullmatch(r"\$\{\s*module\s*\.\s*([A-Za-z_][\w-]*)\s*\}", item) if isinstance(item, str) else None
+            child = module.children.get(found[1]) if found else None
+            if child is None:
+                result.append(self.value(module, item))
+                continue
+            pending = [child]
+            while pending:
+                inner = pending.pop()
+                pending.extend(inner.children.values())
+                result += [f"${{{_unquote(kind)}.{self._flat(inner, _unquote(kind), _unquote(name))}}}"
+                           for _, document in inner.documents for block in document.get("resource", [])
+                           for kind, bodies in block.items() if isinstance(bodies, dict)
+                           for name in bodies if not name.startswith("__")]
+        return result
+
+    def _whole(self, module: _Module, text: str, depth: int) -> Any:
+        """The value behind an expression that is nothing but one input or output."""
+        if not (text.startswith("${") and text.endswith("}")):
+            return _MISSING
+        inner = text[2:-1].strip()
+        found = self._source(module, inner, 0, depth)
+        if found is None or found[1] != len(inner):
+            return _MISSING
+        value, _, rest = found
+        return _step_into(value, rest) if rest else value
+
+    def _source(self, module: _Module, text: str, start: int, depth: int) -> Optional[tuple[Any, int, str]]:
+        """The value of the input or output that `text` names at `start`, where the name ends, and what follows it."""
+        name = _NAME.match(text, start)
+        if name is None or name[0] not in ("var", "module") or name[0] == "var" and not module.path:
+            return None
+        first = _ATTRIBUTE.match(text, name.end())
+        if first is None:
+            return None
+        end = first.end()
+        if name[0] == "var":
+            value = self._input(module, first[1], depth)
+        else:
+            child = module.children.get(first[1])
+            if child is None:
+                return None
+            output = _ATTRIBUTE.match(text, end)
+            if output is None or output[1] not in child.outputs:
+                raise _NotExact("the module is used as a whole, or an output of it is not found", child.path)
+            end = output.end()
+            value = self._output(child, output[1], depth)
+        after = end
+        while step := _STEP.match(text, after):
+            after = step.end()
+        return value, after, text[end:after]
+
+    def _input(self, module: _Module, name: str, depth: int) -> Any:
+        block = module.variables.get(name)
+        if block is None:
+            raise _NotExact(f"it has no variable {name}", module.path)
+        assert module.parent is not None
+        given = name in module.inputs
+
+        def read() -> Any:
+            value = self.value(module.parent, module.inputs[name], depth + 1) if given else block.get("default")   # type: ignore[arg-type]
+            if value is None and block.get("nullable") is False:
+                value = block.get("default")
+            return value
+        kind = block.get("type")
+        return self._remember(module, "var", name, read, kind if _CHANGES_VALUE.search(str(kind)) else None)
+
+    def _output(self, module: _Module, name: str, depth: int) -> Any:
+        return self._remember(module, "output", name, lambda: self.value(module, module.outputs[name].get("value"), depth + 1))
+
+    def _remember(self, module: _Module, kind: str, name: str, read: Callable[[], Any], converted: Any = None) -> Any:
+        key = (module.path, kind, name)
+        if key not in self._values:
+            if key in self._open:
+                raise _NotExact("its inputs and outputs depend on one another", module.path)
+            self._open.append(key)
+            value = read()
+            self._open.pop()
+            self._values[key] = value if converted is None or value is None else self._as_local(
+                module, kind, name, {"value": value, "type": converted})   # its parts are not known exactly
+        value = self._values[key]
+        if isinstance(value, (str, list, dict)):
+            self._written += len(value) if isinstance(value, str) else len(json.dumps(value, default=str))
+            if self._written > MAX_INPUT_BYTES:
+                raise _NotExact("the modules are too large when they are put together")
+        return value
+
+    def _as_local(self, module: _Module, kind: str, name: str, value: Any) -> str:
+        """A value that is not put in place, only named."""
+        flat = self._flat(module, kind, name)
+        self._locals[flat] = value
+        self.aliases[f"local.{flat}"] = module.address(f"{kind}.{name}")
+        return f"${{local.{flat}}}"
+
+    def _text(self, module: _Module, text: str, depth: int) -> str:
+        if text.startswith('"') and text.endswith('"') and len(text) > 1:
+            return f'"{self._template(module, text[1:-1], depth)}"'
+        if text.startswith("${") and text.endswith("}"):
+            return "${" + self._code(module, text[2:-1], depth) + "}"
+        return self._template(module, text, depth)
+
+    def _template(self, module: _Module, text: str, depth: int) -> str:
+        """Text in quotes or a heredoc: only what stands in `${}` and `%{}` is an expression."""
+        parts, position = [], 0
+        while (start := _next(text, position)) >= 0:
+            end = _closing(text, start + 2)
+            inner = text[start + 2:end]
+            parts.append(text[position:start])
+            position = end + 1
+            plain = self._whole(module, "${" + inner + "}", depth) if text[start] == "$" else _MISSING
+            words = None
+            if isinstance(plain, bool):
+                words = str(plain).lower()
+            elif isinstance(plain, (int, float)):
+                words = str(plain)
+            elif isinstance(plain, str) and plain.startswith('"') and not plain.startswith('"<<'):
+                words = plain[1:-1]
+            if words is not None and not _UNSAFE_TEXT.search(words):
+                parts.append(words)
+            else:
+                parts.append(text[start:start + 2] + self._code(module, inner, depth + 1) + "}")
+        return "".join(parts) + text[position:]
+
+    def _code(self, module: _Module, text: str, depth: int) -> str:
+        """An expression with its names replaced. Text in quotes inside it is a template again."""
+        if depth > MAX_DEPTH:
+            raise _NotExact("its expressions are nested too deeply")
+        parts: list[str] = []
+        position = 0
+        while position < len(text):
+            char = text[position]
+            heredoc = _HEREDOC.match(text, position)
+            if char == '"':
+                end = _end_of_string(text, position + 1)
+                parts.append(f'"{self._template(module, text[position + 1:end], depth + 1)}"')
+                position = end + 1
+            elif heredoc:
+                close = re.compile(rf"^[ \t]*{re.escape(heredoc[1])}\b", re.MULTILINE).search(text, heredoc.end())
+                end = close.end() if close else len(text)
+                parts.append(heredoc[0] + self._template(module, text[heredoc.end():end], depth + 1))
+                position = end
+            elif name := _NAME.match(text, position):
+                new, position = self._reference(module, text, name, "".join(parts[-1:]), depth)
+                parts.append(new)
+            elif char.isdigit():   # a number such as 1e5 holds no name
+                end = position + len(re.match(r"[\w.]+", text[position:])[0])   # type: ignore[index]
+                parts.append(text[position:end])
+                position = end
+            else:
+                parts.append(char)
+                position += 1
+        return "".join(parts)
+
+    def _reference(self, module: _Module, text: str, name: re.Match, before: str, depth: int) -> tuple[str, int]:
+        first = _ATTRIBUTE.match(text, name.end())
+        if before.rstrip().endswith(".") or first is None or _CALL.match(text, name.end()):
+            return name[0], name.end()   # an attribute of something else, a key, a keyword or a function
+        found = self._source(module, text, name.start(), depth)
+        if found is not None:
+            value, end, rest = found
+            inside = _step_into(value, rest) if rest else value
+            written = _written(inside)
+            if written is None:
+                kind = "var" if name[0] == "var" else "output"
+                owner = module if kind == "var" else module.children[first[1]]
+                label = first[1] if kind == "var" else _ATTRIBUTE.match(text, first.end())[1]   # type: ignore[index]
+                written = f"local.{self._as_local(owner, kind, label, value)[8:-1]}{rest}"
+            self._written += len(written)
+            return written, end
+        if not module.path:
+            return text[name.start():first.end()], first.end()
+        if name[0] in ("local", "module"):
+            return f"{name[0]}.{self._flat(module, name[0], first[1])}", first.end()
+        if name[0] == "data":
+            second = _ATTRIBUTE.match(text, first.end())
+            if second is None:
+                raise _NotExact("a data source in it is used in a way that is not known", module.path)
+            return f"data.{first[1]}.{self._flat(module, f'data.{first[1]}', second[1])}", second.end()
+        if "_" in name[0] and first[1] not in ("key", "value"):   # `rule_block.value` belongs to a dynamic block
+            return f"{name[0]}.{self._flat(module, name[0], first[1])}", first.end()
+        return text[name.start():first.end()], first.end()
+
+
+def _step_into(value: Any, rest: str) -> Any:
+    """`value` followed by `.name` and `[0]`, as far as it is written out."""
+    position = 0
+    while position < len(rest):
+        step = _STEP.match(rest, position)
+        assert step is not None
+        key = step[1] if step[1] is not None else step[3]
+        if isinstance(value, dict) and key is not None:
+            same = [item for name, item in value.items() if _unquote(name) == key]
+            if len(same) != 1 or any("${" in name for name in value):
+                break
+            value = same[0]
+        elif isinstance(value, list) and step[2] is not None and int(step[2]) < len(value):
+            value = value[int(step[2])]
+        else:
+            break
+        position = step.end()
+    if position == len(rest):
+        return value
+    written = _written(value)
+    if written is None:
+        return _MISSING
+    return "${" + written + rest[position:] + "}"
+
+
+def _written(value: Any) -> Optional[str]:
+    """A value as it is written inside an expression. None for one that cannot stand there."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        if value.startswith("${") and value.endswith("}"):
+            inner = value[2:-1].strip()
+            return inner if _PLAIN_PATH.fullmatch(inner) else f"({inner})"
+        return value if value.startswith('"') and value.endswith('"') and not value.startswith('"<<') else None
+    if isinstance(value, list):
+        items = [_written(item) for item in value]
+        return None if None in items else f"[{', '.join(items)}]"   # type: ignore[arg-type]
+    if isinstance(value, dict):
+        pairs = []
+        for key, item in value.items():
+            if key.startswith("__"):
+                continue
+            text = _written(item)
+            if text is None:
+                return None
+            pairs.append(f"{key[2:-1] if key.startswith('${') else key} = {text}")
+        return "{" + ", ".join(pairs) + "}"
+    return None
+
+
+def _next(text: str, position: int) -> int:
+    """Where the next `${` or `%{` starts that is not written as `$${` or `%%{`."""
+    while position < len(text):
+        if text[position:position + 3] in ("$${", "%%{"):
+            position += 3
+        elif text[position:position + 2] in ("${", "%{"):
+            return position
+        else:
+            position += 1
+    return -1
+
+
+def _closing(text: str, position: int) -> int:
+    """The `}` that ends an expression that starts at `position`."""
+    depth = 0
+    while position < len(text):
+        char = text[position]
+        if char == '"':
+            position = _end_of_string(text, position + 1)
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            if not depth:
+                return position
+            depth -= 1
+        position += 1
+    raise _NotExact("an expression in it could not be read")
+
+
+def _end_of_string(text: str, position: int) -> int:
+    while position < len(text):
+        if text[position] == "\\":
+            position += 2
+        elif text[position] == '"':
+            return position
+        elif text[position:position + 3] in ("$${", "%%{"):
+            position += 3
+        elif text[position:position + 2] in ("${", "%{"):
+            position = _closing(text, position + 2) + 1
+        else:
+            position += 1
+    raise _NotExact("an expression in it could not be read")

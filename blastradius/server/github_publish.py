@@ -40,8 +40,7 @@ FAILURE_DETAILS: dict[str, str] = {
         "No .tf files were found at the project's Terraform root. Check the Terraform root in the project settings."
     ),
     "github_unsupported_terraform": (
-        "The Terraform root contains .tf.json files or nested directories that BlastRadius cannot analyze from GitHub. "
-        "Only .tf files in one directory are supported."
+        "The Terraform root contains .tf.json files, or .tf files with a name that BlastRadius cannot analyze from GitHub."
     ),
     "github_unsafe_tree": (
         "The Terraform root contains symlinks, submodules or LFS objects, which BlastRadius does not fetch."

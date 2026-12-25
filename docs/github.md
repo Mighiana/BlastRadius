@@ -315,9 +315,11 @@ with REVIEW; there is no fallback that grants write tokens to fork code.
 
 Source is fetched by commit/tree/blob SHA, with a SHA-1 Git object integrity check
 on each blob. Truncated trees and invalid paths fail closed. The configured
-`terraform_root` must contain only supported simple `.tf` filenames for analysis.
-Nested Terraform, `.tf.json`, `.tfvars`, symlinks, submodules, Git LFS pointers,
-binary/NUL data, invalid UTF-8 and empty Terraform snapshots require review.
+`terraform_root` must contain only plain `.tf` files with simple names. The folders of
+[local modules](coverage.md#local-modules-in-source-files) that it calls are read too,
+within the same limits; other folders are not. A `.tf.json` file or symlinked `.tf` file in the root,
+Git LFS pointers, binary/NUL data, invalid UTF-8 and empty Terraform snapshots require review.
+`.tfvars` contents are never fetched, because they can hold secrets; a changed one is noticed.
 The engine also marks unsupported Terraform semantics incomplete.
 Scripts, workflows, Terraform, providers and modules are never executed.
 

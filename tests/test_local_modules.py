@@ -1,0 +1,345 @@
+"""Local modules are read as if their files stood in the root folder."""
+
+import re
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from blastradius.graph import analyze, build_graph, compare
+from blastradius.parser import parse_directory
+from blastradius.parser.local_modules import ABOVE
+from blastradius.security.decision import Decision, decide
+
+ROOT = Path(__file__).resolve().parent.parent
+FLAT = (ROOT / "examples/safe/main.tf").read_text(encoding="utf-8")
+
+
+def write(folder, files):
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(text), encoding="utf-8")
+    return folder
+
+
+def read(tmp_path, files, name="before"):
+    return analyze(build_graph(parse_directory(write(tmp_path / name, files))), name)
+
+
+def check(tmp_path, before, after):
+    diff = compare(read(tmp_path, before, "before"), read(tmp_path, after, "after"))
+    return diff, decide(diff)
+
+
+def gaps(result):
+    return [(d.code, d.message) for d in result.diagnostics if d.blocks_analysis]
+
+
+def blocks_of(text):
+    """The top-level blocks of the example by their header."""
+    starts = [m.start() for m in re.finditer(r"^(?:resource|provider)", text, re.MULTILINE)]
+    parts = [re.split(r"^#", text[start:end], maxsplit=1, flags=re.MULTILINE)[0]
+             for start, end in zip(starts, [*starts[1:], len(text)])]
+    return {part.partition("{")[0].strip(): part.rstrip() + "\n" for part in parts}
+
+
+def as_modules(cidr):
+    """The example project, split over three modules that pass values to one another."""
+    block = blocks_of(FLAT)
+    network = block['resource "aws_security_group" "web"']
+    old = re.search(r'from_port\s*=\s*22.*?cidr_blocks\s*=\s*(\[[^\]]*\])', network, re.DOTALL)[1]
+    network = network.replace(old, "var.ssh_ranges", 1)
+    server = "".join(text for header, text in block.items() if "aws_instance" in header or "aws_iam" in header)
+    server = server.replace("aws_security_group.web.id", "var.group_id")
+    server = re.sub(r"aws_s3_bucket\.customer_data\.arn", "var.bucket_arn", server)
+    data = "".join(text for header, text in block.items() if "aws_s3" in header)
+    return {
+        "main.tf": f"""
+            module "network" {{
+              source     = "./modules/network"
+              ssh_ranges = {cidr}
+            }}
+            module "server" {{
+              source     = "./modules/server"
+              group_id   = module.network.group_id
+              bucket_arn = module.data.arn
+            }}
+            module "data" {{
+              source = "./modules/data"
+            }}
+        """,
+        "modules/network/main.tf": network + 'variable "ssh_ranges" {\n  type = list(string)\n}\n'
+                                   'output "group_id" {\n  value = aws_security_group.web.id\n}\n',
+        "modules/server/main.tf": server + 'variable "group_id" {}\nvariable "bucket_arn" {}\n',
+        "modules/data/main.tf": data + 'output "arn" {\n  value = aws_s3_bucket.customer_data.arn\n}\n',
+    }
+
+
+def test_the_example_split_into_modules_gives_the_same_answers(tmp_path):
+    flat = (ROOT / "examples/vulnerable/main.tf").read_text(encoding="utf-8")
+    plain, plain_decision = check(tmp_path / "flat", {"main.tf": FLAT}, {"main.tf": flat})
+    diff, decision = check(tmp_path / "split", as_modules('["10.0.0.0/8"]'), as_modules('["0.0.0.0/0"]'))
+    assert gaps(diff.before) == gaps(diff.after) == []
+    assert decision.decision is plain_decision.decision is Decision.BLOCK
+    assert (diff.before.score, diff.after.score) == (plain.before.score, plain.after.score)
+    assert [path.nodes for path in diff.new_critical_paths] == [[
+        "INTERNET", "module.network.aws_security_group.web", "module.server.aws_instance.web_server",
+        "module.server.aws_iam_role.app", "module.data.aws_s3_bucket.customer_data",
+        "sensitive_data.module.data.aws_s3_bucket.customer_data"]]
+    edge = diff.new_critical_paths[0].edges[0]
+    assert edge.terraform_resource == "module.network.aws_security_group.web"
+    assert edge.source_file == "modules/network/main.tf"
+
+
+def test_the_same_modules_without_a_risky_change_are_safe(tmp_path):
+    before = as_modules('["10.0.0.0/8"]')
+    diff, decision = check(tmp_path, before, as_modules('["10.1.0.0/16"]'))
+    assert decision.decision is Decision.SAFE and diff.complete
+
+
+# --- values, names and references ------------------------------------------
+
+GROUP = """
+    variable "ranges" { default = ["10.0.0.0/8"] }
+    variable "port" { default = 22 }
+    variable "name" { default = "web" }
+    resource "aws_security_group" "g" {
+      name = "${var.name}-sg"
+      ingress {
+        from_port   = var.port
+        to_port     = var.port
+        protocol    = "tcp"
+        cidr_blocks = var.ranges
+      }
+    }
+    output "id" { value = aws_security_group.g.id }
+"""
+
+
+def attributes(tmp_path, files, address):
+    config = parse_directory(write(tmp_path / "read", files))
+    short = {real: name for name, real in config.aliases.items()}.get(address, address)
+    found = next(r for r in [*config.resources, *config.exposure_resources] if r.address == short)
+    return found.attributes, config
+
+
+def test_inputs_defaults_and_text_are_put_in_place(tmp_path):
+    files = {"main.tf": """
+        variable "office" { default = "192.0.2.0/24" }
+        module "a" {
+          source = "./m"
+          ranges = [var.office]
+          name   = "blue"
+        }
+        module "b" { source = "./m/" }
+    """, "m/main.tf": GROUP}
+    a, config = attributes(tmp_path, files, "module.a.aws_security_group.g")
+    assert a["name"] == "blue-sg" and a["ingress"][0]["cidr_blocks"] == ["192.0.2.0/24"]
+    assert a["ingress"][0]["from_port"] == 22
+    b, _ = attributes(tmp_path, files, "module.b.aws_security_group.g")
+    assert b["ingress"][0]["cidr_blocks"] == ["10.0.0.0/8"]
+    # The default of the root variable can be overridden, the default of a module cannot.
+    assert [(d.code, d.resource) for d in config.diagnostics if d.blocks_analysis] == [
+        ("VARIABLE_DEFAULT_ASSUMED", "module.a.aws_security_group.g")]
+
+
+@pytest.mark.parametrize(("given", "used", "result"), [
+    ('{ port = 22, open = ["0.0.0.0/0"] }', "var.x.open", ["0.0.0.0/0"]),
+    ('["10.0.0.0/8", "0.0.0.0/0"]', "[var.x[1]]", ["0.0.0.0/0"]),
+    ('"0.0.0.0/0"', "[var.x]", ["0.0.0.0/0"]),
+    ('"0.0.0.0"', '["${var.x}/0"]', ["0.0.0.0/0"]),
+    ("0", '["0.0.0.0/${var.x}"]', ["0.0.0.0/0"]),
+    ('"$${var.x}"', '["$${var.x}/${var.x}"]', ["$${var.x}/${\"$${var.x}\"}"]),
+])
+def test_how_an_input_is_used(tmp_path, given, used, result):
+    files = {"main.tf": f'module "a" {{\n  source = "./m"\n  x = {given}\n}}\n',
+             "m/main.tf": f"""
+                variable "x" {{}}
+                resource "aws_security_group" "g" {{
+                  description = "var.x and module.a.b stay text"
+                  ingress {{
+                    from_port = 22
+                    to_port = 22
+                    protocol = "tcp"
+                    cidr_blocks = {used}
+                  }}
+                }}
+             """}
+    found, _ = attributes(tmp_path, files, "module.a.aws_security_group.g")
+    assert found["ingress"][0]["cidr_blocks"] == result
+    assert found["description"] == "var.x and module.a.b stay text"
+
+
+def test_null_means_not_set(tmp_path):
+    files = {"main.tf": """
+        module "a" {
+          source = "./m"
+          profile = null
+          kept = null
+        }
+    """, "m/main.tf": """
+        variable "profile" {}
+        variable "kept" {
+          default  = "t3.micro"
+          nullable = false
+        }
+        resource "aws_instance" "i" {
+          iam_instance_profile = var.profile
+          instance_type = var.kept
+        }
+    """}
+    found, config = attributes(tmp_path, files, "module.a.aws_instance.i")
+    assert "iam_instance_profile" not in found and found["instance_type"] == "t3.micro"
+    assert not [d for d in config.diagnostics if d.blocks_analysis]
+
+
+def test_names_in_a_module_never_mean_something_in_the_root_folder(tmp_path):
+    """Terraform refuses such a module, so nothing may be read into it."""
+    files = {"main.tf": """
+        resource "aws_iam_role" "app" { assume_role_policy = "{}" }
+        module "a" { source = "./m" }
+    """, "m/main.tf": """
+        resource "aws_iam_instance_profile" "p" { role = aws_iam_role.app.name }
+        resource "aws_instance" "i" { iam_instance_profile = local.app }
+    """}
+    found, config = attributes(tmp_path, files, "module.a.aws_iam_instance_profile.p")
+    assert not found["role"].startswith("aws_iam_role.app")
+    assert ("UNRESOLVED_REFERENCE", "module.a.aws_iam_instance_profile.p") in [
+        (d.code, d.resource) for d in config.diagnostics]
+
+
+def test_nested_modules_above_and_below(tmp_path):
+    files = {
+        "main.tf": 'module "a" {\n  source = "../../modules/outer"\n  cidr = "0.0.0.0/0"\n}\n'
+                   'resource "aws_instance" "i" {\n  vpc_security_group_ids = [module.a.id]\n}\n',
+        f"{ABOVE}/2/modules/outer/main.tf": 'variable "cidr" {}\nmodule "inner" {\n  source = "../inner"\n  ranges = [var.cidr]\n}\n'
+                                            'output "id" {\n  value = module.inner.id\n}\n',
+        f"{ABOVE}/2/modules/inner/main.tf": GROUP,
+    }
+    result = read(tmp_path, files)
+    assert gaps(result) == []
+    assert result.graph.has_edge("INTERNET", "module.a.module.inner.aws_security_group.g")
+    assert result.graph.has_edge("module.a.module.inner.aws_security_group.g", "aws_instance.i")
+    edge = result.graph.edges["INTERNET", "module.a.module.inner.aws_security_group.g"]["edge"]
+    assert edge.source_file == "../../modules/inner/main.tf"
+
+
+# --- calls that are not replaced ---------------------------------------------
+
+@pytest.mark.parametrize(("call", "module", "reason"), [
+    ("count = 2", GROUP, "it uses count or for_each"),
+    ('for_each = toset(["a"])', GROUP, "it uses count or for_each"),
+    ("typo = 1", GROUP, "it has no variable typo"),
+    ("", 'variable "x" {}', "its variable x is not set"),
+    ("", 'variable "x" { default = 1 }\nvariable "x" { default = 2 }', "its variable x is defined more than once"),
+    ("", 'module "again" { source = "./" }', "it calls itself"),
+])
+def test_a_call_that_cannot_be_replaced_stays_unread(tmp_path, call, module, reason):
+    files = {"main.tf": f'module "a" {{\n  source = "./m"\n  {call}\n}}\n', "m/main.tf": module}
+    result = read(tmp_path, files)
+    assert any(code == "UNEXPANDED_MODULE" and reason in message for code, message in gaps(result)), gaps(result)
+
+
+@pytest.mark.parametrize(("extra", "reason"), [
+    ({}, "its folder is not part of this input"),
+    ({"m/README.md": "x"}, "its folder has no .tf files"),
+    ({"m/main.tf": GROUP, "m/more.tf.json": "{}"}, "it has .tf.json files"),
+    ({"m/main.tf": GROUP, "m/override.tf": GROUP.replace("22", "443")}, "it has an override file"),
+])
+def test_a_folder_that_cannot_be_read_in_full_stays_unread(tmp_path, extra, reason):
+    result = read(tmp_path, {"main.tf": 'module "a" {\n  source = "./m"\n}\n', **extra})
+    assert gaps(result) == [("UNEXPANDED_MODULE", f"The content of module.a was not read: {reason}.")]
+
+
+@pytest.mark.parametrize("use", ["module.a", "module.a[0].id", "module.a.missing", "values(module.a)"])
+def test_a_module_that_is_used_as_a_whole_stays_unread_and_others_are_read(tmp_path, use):
+    files = {"main.tf": f"""
+        module "a" {{ source = "./m" }}
+        module "b" {{ source = "./m" }}
+        output "x" {{ value = {use} }}
+    """, "m/main.tf": GROUP}
+    config = parse_directory(write(tmp_path, files))
+    assert set(config.inventory) == {"module.a", "module.b.aws_security_group.g"}
+    assert not config.complete
+
+
+def test_modules_that_depend_on_one_another_in_a_circle_stay_unread(tmp_path):
+    files = {"main.tf": """
+        module "a" {
+          source = "./m"
+          name   = module.b.name
+        }
+        module "b" {
+          source = "./m"
+          name   = module.a.name
+        }
+    """, "m/main.tf": GROUP + '\noutput "name" { value = var.name }\n'}
+    assert not parse_directory(write(tmp_path, files)).complete
+
+
+def test_nothing_outside_the_folder_is_read(tmp_path):
+    write(tmp_path / "secret", {"main.tf": GROUP})
+    root = write(tmp_path / "root", {"main.tf": 'module "a" { source = "../secret" }\nmodule "b" { source = "./link" }\n'})
+    (root / "link").symlink_to(tmp_path / "secret")
+    config = parse_directory(root)
+    assert set(config.inventory) == {"module.a", "module.b"} and not config.complete
+
+
+def test_many_nested_calls_stop_at_a_limit(tmp_path):
+    files = {"main.tf": "".join(f'module "a{i}" {{ source = "./m0" }}\n' for i in range(5))}
+    for depth in range(8):
+        files[f"m{depth}/main.tf"] = "".join(f'module "a{i}" {{ source = "../m{depth + 1}" }}\n' for i in range(5))
+    files["m8/main.tf"] = GROUP
+    config = parse_directory(write(tmp_path, files))
+    assert not config.complete
+    assert any("too many module calls" in d.message for d in config.diagnostics)
+
+
+# --- changes -----------------------------------------------------------------
+
+SERVER = """
+    variable "tags" { default = {} }
+    resource "aws_security_group" "g" { name = "g" }
+    resource "aws_ecs_service" "s" { name = "s" }
+    resource "aws_instance" "i" {
+      vpc_security_group_ids = [aws_security_group.g.id]
+      tags = var.tags
+    }
+"""
+
+
+@pytest.mark.parametrize(("before", "after", "module", "decision"), [
+    ('tags = { Name = "a" }', 'tags = { Name = "b" }', SERVER, Decision.SAFE),   # the gap is an old one
+    ('tags = { Name = "a" }', 'tags = { Name = "a" }', SERVER.replace('name = "s"', 'name = "t"'), Decision.REVIEW),
+    ("", "", SERVER.replace('name = "g"', 'ingress {\n from_port = 22\n to_port = 22\n protocol = "tcp"\n'
+                            ' cidr_blocks = ["0.0.0.0/0"]\n }'), Decision.REVIEW),
+])
+def test_a_change_inside_a_module_is_seen(tmp_path, before, after, module, decision):
+    def files(call, text):
+        return {"main.tf": f'module "a" {{\n  source = "./m"\n  {call}\n}}\n', "m/main.tf": text}
+    diff, result = check(tmp_path, files(before, SERVER), files(after, module))
+    assert result.decision is decision, result.headline
+
+
+@pytest.mark.parametrize("change", [
+    ('terraform { required_version = ">= 1.5" }', 'terraform { required_version = ">= 1.6" }'),
+    ('output "o" { value = 1 }', 'output "o" { value = 2 }'),
+    ('provider "aws" { region = "eu-west-1" }', 'provider "aws" { region = "us-east-1" }'),
+])
+def test_other_settings_of_a_module_are_not_lost(tmp_path, change):
+    """With an old gap in the project, only a change that is understood in full may be SAFE."""
+    tags = [('tags = { Name = "a" }', 'tags = { Name = "a" }')[side] for side in (0, 1)]
+    sides = [{"main.tf": f'module "a" {{\n  source = "./m"\n  {tags[side]}\n}}\n', "m/main.tf": SERVER + change[side]}
+             for side in (0, 1)]
+    _, result = check(tmp_path, *sides)
+    assert result.decision is Decision.REVIEW
+
+
+def test_moving_a_server_into_a_module_with_a_moved_block(tmp_path):
+    flat = 'resource "aws_security_group" "g" {\n  name = "g"\n}\n'
+    split = {"main.tf": 'module "a" { source = "./m" }\nmoved {\n  from = aws_security_group.g\n  to = module.a.aws_security_group.g\n}\n',
+             "m/main.tf": flat}
+    diff, result = check(tmp_path, {"main.tf": flat}, split)
+    assert diff.after.graph.graph["moved"] == {"aws_security_group.g": "module.a.aws_security_group.g"}
+    assert result.decision is Decision.SAFE
