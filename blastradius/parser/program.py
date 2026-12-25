@@ -1,0 +1,122 @@
+"""New versions of a program and of the AWS provider: everyday changes that open nothing themselves.
+
+The network and the permissions stay as they are. What the new program does with them is not
+checked, and the report says so.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Collection, Mapping, Optional
+
+from blastradius.parser.blocks import Block
+from blastradius.parser.traced import from_inputs, reached
+
+_FUNCTION = "aws_lambda_function"
+_CODE = frozenset({"runtime", "filename", "source_code_hash", "s3_key", "s3_object_version"})
+_IMAGE = re.compile(r'(?<![\w.\\-])("?image"?\s*[=:]\s*)"((?:[^"\\$]|\$\{[^{}"]*\})*)"')
+_TAG = re.compile(r"(?:\$\{\s*((?:var|local)\s*\.\s*[A-Za-z_][\w-]*)\s*\}|[\w.-]{1,128})")
+_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}\Z")
+# A name that says that the value opens something.
+SECRET = re.compile(r"secret|passw|pwd|token|credential|private|api_?key|access_?key|auth|connection_?string|dsn|nonsensitive", re.IGNORECASE)
+_AWS = '"hashicorp/aws"'
+_LIMIT = re.compile(r"(~>|>=|<=|!=|<|>|=)?\s*(\d+)((?:\.\d+)*)")
+
+_LOCKED = re.compile(r'^provider "([^"\n]+)" \{\n(.*?)^\}', re.DOTALL | re.MULTILINE)
+_LOCKED_VERSION = re.compile(r'^\s*version\s*=\s*"(\d+\.\d+\.\d+)"\s*$', re.MULTILINE)
+
+
+def _repository(image: str) -> str:
+    """The image without its version."""
+    image = _DIGEST.sub("", image)
+    name, colon, tag = image.rpartition(":")
+    return name if colon and name and "/" not in tag and _TAG.fullmatch(tag) else image
+
+
+def _images(value: Any) -> Optional[str]:
+    """A text with every `image` in it cut down to its repository."""
+    return _IMAGE.sub(lambda found: f'{found[1]}"{_repository(found[2])}"', value) if isinstance(value, str) else None
+
+
+def _environment(value: Any) -> Optional[dict[str, Any]]:
+    if value is None:
+        return {}
+    if not isinstance(value, list) or len(value) != 1 or not isinstance(value[0], dict) or value[0].keys() - {"variables", "__is_block__"}:
+        return None
+    found = value[0].get("variables", {})
+    return {str(name).strip('"'): item for name, item in found.items()} if isinstance(found, dict) else None
+
+
+def _literal(value: Any) -> bool:
+    return value is None or isinstance(value, (int, float)) or isinstance(value, str) and value[:1] == '"' and not re.search(r"[$%]\{", value)
+
+
+def new_program(kind: str, name: str, was: Any, now: Any, before: Mapping[str, Block], after: Mapping[str, Block],
+                sources: Collection[str]) -> bool:
+    """Whether this setting only says which version of a program runs, or gives it an ordinary value."""
+    if kind == "aws_ecs_task_definition" and name == "container_definitions" or kind == _FUNCTION and name == "image_uri":
+        old, new = (_images(value if name != "image_uri" else f"image = {value}") for value in (was, now))
+        return old is not None and old == new and not reached(new, sources)
+    if kind != _FUNCTION:
+        return False
+    if name == "environment":
+        sides = _environment(was), _environment(now)
+        if sides[0] is None or sides[1] is None:
+            return False
+        for key in sides[0].keys() | sides[1].keys():
+            old, new = sides[0].get(key), sides[1].get(key)
+            if old == new and not reached(new, sources):
+                continue
+            if SECRET.search(key) or not (_literal(old) and _literal(new)):
+                return False
+        return True
+    # A runtime can come from a variable. What the others name is the program, wherever it lies.
+    return name in _CODE and (name != "runtime" or from_inputs(was, before) and from_inputs(now, after))
+
+
+def _limits(version: Any) -> Optional[list[tuple[str, ...]]]:
+    """What a version constraint says, without the minor version. None when it cannot be read."""
+    if not isinstance(version, str) or version[:1] != '"':
+        return None
+    limits: list[tuple[str, ...]] = []
+    for part in version.strip('"').split(","):
+        found = _LIMIT.fullmatch(part.strip())
+        if found is None:
+            return None
+        how = found[1] or "="
+        # `~> 5` allows version 6, and `~> 5.0` does not. An upper limit has to stay as it is.
+        limits.append((how, found[2], str(bool(found[3]))) if how in ("~>", ">=", ">", "=") else (how, found[2], found[3]))
+    return limits
+
+
+def newer_provider(was: Any, now: Any) -> bool:
+    """Whether the `terraform` settings differ only in the version of the AWS provider, within one major version."""
+    sides = []
+    for body in (was, now):
+        listed = body.get("required_providers") if isinstance(body, dict) else None
+        if not isinstance(listed, list) or len(listed) != 1 or not isinstance(listed[0], dict):
+            return False
+        aws = listed[0].get("aws")
+        if not isinstance(aws, dict) or aws.get("source") != _AWS:
+            return False
+        limits = _limits(aws.get("version"))
+        if limits is None:
+            return False
+        sides.append((limits, {**body, "required_providers": [{**listed[0], "aws": {**aws, "version": None}}]}))
+    return sides[0] == sides[1]
+
+
+def locked_versions(text: str) -> Optional[str]:
+    """What `.terraform.lock.hcl` says, with only the major version of the AWS provider. None when it cannot be read."""
+    found = []
+    for name, body in _LOCKED.findall(text):
+        version = _LOCKED_VERSION.search(body)
+        if version is None:
+            return None
+        found.append(f"{name} {version[1].split('.')[0] if name.endswith('/hashicorp/aws') else body}")
+    return "\n".join(sorted(found)) if found and len(found) == text.count("provider ") else None
+
+
+def harmless_output(block: Block) -> bool:
+    """A new output of the root folder: nobody reads it yet. Not one that shows a secret."""
+    return block.kind == "other" and block.type == "output" and not SECRET.search(str(block.body))

@@ -245,6 +245,14 @@ def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] =
         entry for entry in _run(repo, args).split("\0")
         if entry and not _analyzed(entry.partition("\t")[2], entry[:6], directory, modules)
     ]
+    lock = posixpath.normpath(posixpath.join(directory, ".terraform.lock.hcl"))
+    for number, entry in enumerate(entries):
+        about, _, path = entry.partition("\t")
+        if path == lock and about.startswith("100"):
+            from blastradius.parser.program import locked_versions
+
+            # A newer AWS provider within one major version is no change to what is analyzed.
+            entries[number] = f"{locked_versions(_run(repo, ['cat-file', 'blob', about.split()[2]])) or about}\t{path}"
     return hashlib.sha256("\0".join(sorted(entries)).encode()).hexdigest()
 
 

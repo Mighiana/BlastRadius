@@ -209,7 +209,9 @@ def test_a_habit_beside_a_change_of_tags(tmp_path, habit):
     ('resource "aws_iam_role" "b" {\n  assume_role_policy = module.other.trust\n}\n', Decision.REVIEW),
     (ROLE.replace('"app"', '"b"').replace("{\n", '{\n  permissions_boundary = "arn:aws:iam::111122223333:policy/b"\n', 1), Decision.REVIEW),
     ('resource "aws_instance" "s" {\n  ami = "x"\n  iam_instance_profile = module.other.profile\n}\n', Decision.REVIEW),
-], ids=["own-policy", "looked-up", "aws-with-tags", "aws-ssm", "aws-lambda", "split-key", "module-policy", "trust", "boundary", "profile"])
+    ('resource "aws_iam_user_policy_attachment" "u" {\n  user = "ann"\n  policy_arn = "arn:aws:iam::111122223333:policy/abac"\n}\n', Decision.REVIEW),
+    ('resource "aws_iam_group" "g" {\n  name = "g"\n}\n', Decision.SAFE),
+], ids=["own-policy", "looked-up", "aws-with-tags", "aws-ssm", "aws-lambda", "split-key", "module-policy", "trust", "boundary", "profile", "user-policy", "group"])
 def test_a_policy_that_nobody_sees_can_choose_by_tag(tmp_path, hidden, beside_tags):
     server = 'resource "aws_instance" "size" {\n  ami = "x"\n  instance_type = "%s"\n}\n'
     assert answer(tmp_path / "tag", ROLE + hidden + TAGGED % "a", ROLE + hidden + TAGGED % "b") is beside_tags
