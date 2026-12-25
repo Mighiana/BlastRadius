@@ -118,3 +118,37 @@ def test_merged_tags_count_like_one_map(tmp_path, tags, sensitive):
 def test_tags_that_are_not_known_need_review(tmp_path, tags):
     before, after = (BASE % (value, "10.0.0.0/8") for value in ('{ Team = "a" }', tags))
     assert answer(tmp_path, before, after) is Decision.REVIEW
+
+
+def _headline(folder, before: str, after: str, in_module: bool = False) -> str:
+    results = []
+    for side, text in (("before", before), ("after", after)):
+        place = folder / side / ("m" if in_module else "")
+        place.mkdir(parents=True)
+        (place / "main.tf").write_text(text, encoding="utf-8")
+        if in_module:
+            (folder / side / "main.tf").write_text('module "a" {\n  source = "./m"\n}\n', encoding="utf-8")
+        results.append(analyze(build_graph(parse_directory(folder / side))))
+    decision = decide(compare(*results))
+    assert decision.decision is Decision.REVIEW
+    return decision.headline
+
+
+@pytest.mark.parametrize("resource", [OBJECTS, ARN, f"{ARN}, {OBJECTS}"])
+def test_every_action_on_a_bucket_is_every_s3_action(tmp_path, resource):
+    texts = {actions: BASE % (SENSITIVE, "0.0.0.0/0") + (
+        'resource "aws_iam_role_policy" "x" {\n  role = aws_iam_role.r.id\n  policy = jsonencode({ Statement = [{ Effect = "Allow", '
+        f'Action = "{actions}", Resource = [{resource}] }}] }})\n}}\n') for actions in ("s3:GetObject", "s3:*", "*")}
+    named = _headline(tmp_path / "all", texts["s3:GetObject"], texts["*"])
+    assert named == _headline(tmp_path / "s3", texts["s3:GetObject"], texts["s3:*"])
+    assert "aws_iam_role.r is allowed to use s3:*" in named
+    assert answer(tmp_path / "same", texts["s3:*"], texts["*"]) is Decision.SAFE
+
+
+@pytest.mark.parametrize(("in_module", "name"), [(False, "aws_instance.i"), (True, "module.a.aws_instance.i")])
+def test_a_review_names_what_became_reachable(tmp_path, in_module, name):
+    text = ('resource "aws_security_group" "g" {\n  ingress {\n    from_port = 443\n    to_port = 443\n    protocol = "tcp"\n'
+            '    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\nresource "aws_security_group" "h" {}\n'
+            'resource "aws_instance" "i" {\n  ami = "x"\n  vpc_security_group_ids = [aws_security_group.%s.id]\n}\n')
+    assert _headline(tmp_path, text % "h", text % "g", in_module) == (
+        f"{name} can now be reached from the internet. Review this before merging.")

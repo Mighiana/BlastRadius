@@ -115,6 +115,21 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
+def _what_got_worse(diff: "GraphDiff") -> str:
+    """The facts behind a review that no single finding names."""
+    facts = []
+    if diff.newly_exposed:
+        facts.append(f"{_some(sorted(diff.newly_exposed))} can now be reached from the internet")
+    elif diff.new_attack_paths:
+        facts.append(f"{_plural(len(diff.new_attack_paths), 'new attack path')} found")
+    before = {str(row["finding"]): row["count"] for row in diff.before.score_breakdown}
+    worse = [str(row["finding"]) for row in diff.after.score_breakdown
+             if int(str(row["count"])) > int(str(before.get(str(row["finding"]), 0)))]
+    if not facts and worse:
+        facts.append(f"New in this change: {'; '.join(worse)}")
+    return (". ".join(facts) or "The security score is lower than before") + ". Review this before merging."
+
+
 def _score_reason(delta: int) -> DecisionReason:
     if delta < 0:
         return DecisionReason(
@@ -367,7 +382,7 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         headline = f"New public ingress: {_some(review_ranges)}. Review this before merging."
     elif new_paths or new_sensitive or new_exposed or diff.score_delta < 0:
         decision = Decision.REVIEW
-        headline = "This change introduces security findings requiring review; see the exposure and policy details."
+        headline = _what_got_worse(diff)
     else:
         decision = Decision.SAFE
         headline = "This change introduces no new internet-reachable resources or attack paths."
