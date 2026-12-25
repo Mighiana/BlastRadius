@@ -83,7 +83,8 @@ def merged(value: Any, matters: Optional[Callable[[str], bool]] = None) -> Any:
             found, problems = evaluate_expression(part)
         except (ExpressionError, InputLimitError):
             return value
-        if problems and matters and isinstance(found, dict) and not any(matters(str(key)) for key in found):
+        if (problems and matters and isinstance(found, dict) and not any(problem.in_key for problem in problems)
+                and not any(matters(str(key)) for key in found)):
             continue
         if problems or not isinstance(found, dict) or any(isinstance(v, (dict, list)) for v in found.values()):
             return value

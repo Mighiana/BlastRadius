@@ -88,11 +88,13 @@ DYNAMIC = 'provider "aws" {\n  dynamic "default_tags" {\n    for_each = [1]\n   
 
 
 @pytest.mark.parametrize("before, after", [
+    *((provider('merge({ B = "1" }, { C = "2" })'), provider('merge({ B = "1" }, { "%s" = %s })' % key) + 'variable "k" {}\nvariable "env" {}\n')
+      for key in (("${var.k}", "var.env"), ("Sens${var.k}", '"true"'))),
     (provider('{ Team = "a" }'), DYNAMIC % MARK), (DYNAMIC % MARK, provider('{ Team = "a" }')), (DYNAMIC % '{ Team = "a" }', DYNAMIC % MARK),
     (provider("var.a") + 'variable "a" {}\n', provider("var.b") + 'variable "a" {}\n'),
     (provider('{ Team = "a" }'), provider('{ (var.k) = "true" }') + 'variable "k" {}\n'),
     (provider('{ Team = "a" }'), provider('merge({ Team = "a" }, { Sensitive = var.s })') + 'variable "s" {}\n')],
-    ids=["dynamic added", "dynamic removed", "inside dynamic", "another variable", "a key from elsewhere", "a marker from elsewhere"])
+    ids=["whole key in a merge", "part of a key in a merge", "dynamic added", "dynamic removed", "inside dynamic", "another variable", "a key from elsewhere", "a marker from elsewhere"])
 def test_default_tags_that_nobody_can_read_are_never_safe(tmp_path, before, after):
     text = BUCKET % "" + OPEN % "public-read"
     assert answer(tmp_path, before + text, after + text)[0] is not Decision.SAFE

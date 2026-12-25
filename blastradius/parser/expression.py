@@ -33,6 +33,8 @@ class Unresolved:
     """A short, safe description of one unresolvable sub-expression."""
 
     reason: str
+    # It is part of the name of a map key, so nobody knows which key this is.
+    in_key: bool = False
 
     def __post_init__(self) -> None:
         if len(self.reason) > MAX_REASON_LENGTH:
@@ -146,7 +148,10 @@ class _Reader:
                 return result
             key: str
             if self._peek() == '"':
+                known = len(self.problems)
                 key = self._read_string()
+                for problem in self.problems[known:]:
+                    problem.in_key = True
             else:
                 match = _IDENTIFIER.match(self.text)
                 if not match:
