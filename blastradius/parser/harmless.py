@@ -9,6 +9,8 @@ listed, such as a new or removed resource, needs review as before.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 from typing import Any, Iterator, Mapping
 
@@ -57,6 +59,8 @@ _PLAIN_KEY = re.compile(r"[A-Za-z0-9 _-]+")
 # A setting or a text that selects by tag. Not `staging` or `etag`.
 _READS_TAGS = re.compile(r"(?<![a-z])tag|Tag|TAG|(?i:(?:resource|request|principal|object)tag)")
 
+_ENCODED = re.compile(r"[A-Za-z0-9+/\s]{16,}={0,2}\s*")
+START_SCRIPTS = frozenset({"user_data", "user_data_base64"})
 # These hold the word, but do not select anything by the tags of a resource.
 _ONLY_COPIES = frozenset({"copy_tags_to_snapshot", "propagate_tags", "image_tag_mutability"})
 
@@ -70,7 +74,9 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
 
 def _sensitive_key(key: str) -> bool:
     name = key.strip().lower()
-    return name in SENSITIVE_TAG_KEYS or name == "sensitivity" or "dataclass" in name
+    # AWS Systems Manager chooses the servers to update by the tag "Patch Group".
+    return (name in SENSITIVE_TAG_KEYS or name == "sensitivity" or "dataclass" in name
+            or re.sub(r"[ _-]", "", name) == "patchgroup")
 
 
 def neutral_tags(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
@@ -96,6 +102,10 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
             not isinstance(output, dict) or output.get("actions") != ["no-op"] for output in outputs.values()):
         return False
     entries = data.get("resource_changes") or []
+    # Terraform names the provider of every resource. A plan that was reduced by an earlier version
+    # does not have it, and does not show which settings were left out.
+    if not reduced and not all(entry.get("provider_name") for entry in entries):
+        return False
     changed = retagged = False
     for entry in entries:
         change = entry.get("change") or {}
@@ -189,8 +199,26 @@ def _lookups(module: Any) -> Iterator[Any]:
 
 def _reads_tags(value: Any) -> bool:
     if isinstance(value, dict):
-        return any(key not in _ONLY_COPIES and (key, item) != ("instance_metadata_tags", "disabled") and item not in (None, "", [], {}, False) and (_READS_TAGS.search(str(key)) or _reads_tags(item))
+        return any(key not in _ONLY_COPIES and (key, item) != ("instance_metadata_tags", "disabled")
+                   and item not in (None, "", [], {}, False)
+                   and (_READS_TAGS.search(str(key)) or _reads_tags(item) or key in START_SCRIPTS and not readable(item))
                    for key, item in value.items())
     if isinstance(value, list):
         return any(map(_reads_tags, value))
-    return isinstance(value, str) and _READS_TAGS.search(value) is not None
+    return isinstance(value, str) and any(_READS_TAGS.search(text) for text in (value, decoded(value)))
+
+
+def decoded(text: str) -> str:
+    """The text behind base64, or nothing."""
+    if not _ENCODED.fullmatch(text):
+        return ""
+    try:
+        return base64.b64decode("".join(text.split()), validate=True).decode("utf-8")
+    except (binascii.Error, ValueError):
+        return ""
+
+
+def readable(script: Any) -> bool:
+    """Whether a start script can be read. A plan can hold only its hash, and it can be compressed."""
+    return isinstance(script, str) and (bool(decoded(script)) or not re.fullmatch(r"[0-9a-f]{40}", script)
+                                        and not _ENCODED.fullmatch(script))

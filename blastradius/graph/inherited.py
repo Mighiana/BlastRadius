@@ -13,10 +13,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Iterable, Iterator, Mapping, Optional
 
 from blastradius.parser.blocks import Block
-from blastradius.parser.harmless import TAG_ATTRIBUTES, harmless_setting, neutral_tags
+from blastradius.parser.harmless import START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_setting, neutral_tags, readable
 from blastradius.parser.models import Diagnostic
 
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
@@ -29,6 +29,9 @@ _READ_IN_PLAN = frozenset({
     "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
     "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
 _TAG_WORD = re.compile(r"tag", re.IGNORECASE)
+_FROM_A_FILE = re.compile(r"file\w*\s*\(")
+# What may follow a resource name in an expression: an index or a splat, then one setting.
+_SETTING = re.compile(r"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*([A-Za-z_]\w*)")
 
 
 def _literal(value: Any) -> bool:
@@ -67,6 +70,45 @@ def _mentions(blocks: Mapping[str, Block], pattern: re.Pattern, skip: tuple[str,
     return False
 
 
+def _reads(blocks: Mapping[str, Block], changed: Mapping[str, set[str]]) -> bool:
+    """Whether any expression uses a changed setting, or a changed resource in a way that does not name one setting."""
+    for block in blocks.values():
+        body = {k: v for k, v in block.body.items() if k != "depends_on"} if isinstance(block.body, dict) else block.body
+        for text in _strings(body):
+            for address, settings in changed.items():
+                name = r"\s*\.\s*".join(map(re.escape, address.split(".", 1)))
+                for found in re.finditer(rf"(?<![\w.-]){name}(?![\w-])", text):
+                    setting = _SETTING.match(text, found.end())
+                    if setting is None or setting[1] in settings:
+                        return True
+    return False
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield str(key)
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def _hidden_tag_reader(blocks: Mapping[str, Block]) -> bool:
+    """Whether a start script or an encoded text reads tags, or could do so out of sight."""
+    for block in blocks.values():
+        for text in _strings(block.body):
+            if _TAG_WORD.search(decoded(text[1:-1] if text[:1] == text[-1:] == '"' else text)):
+                return True
+        for name in START_SCRIPTS & (block.body.keys() if isinstance(block.body, dict) else set()):
+            script = block.body[name]
+            if not isinstance(script, str) or _FROM_A_FILE.search(script) or not readable(script.strip('"')):
+                return True
+    return False
+
+
 def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]]) -> bool:
     """Stage A: the same blocks on both sides, differing only in allowlisted literal attributes."""
     if before is None or after is None or before.keys() != after.keys():
@@ -75,6 +117,7 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
         return False   # an address defined twice, or an override file: which definition applies is not modeled
     tags_changed = False
     settings: set[str] = set()
+    changed: dict[str, set[str]] = {}
     for address, new in after.items():
         old = before[address]
         if old.fingerprint == new.fingerprint:
@@ -87,6 +130,7 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
             was, now = old.body.get(name), new.body.get(name)
             if was == now:
                 continue
+            changed.setdefault(address, set()).add(name)
             if name in TAG_ATTRIBUTES and _tags_neutral(was, now):
                 tags_changed = True
             elif harmless_setting(new.type, name, was, now) and all(v is None or _literal(v) for v in (was, now)):
@@ -97,7 +141,9 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
         return False   # nothing changed: this is an analysis of one configuration, and its gaps stand
     # A tag that anything else reads (a policy condition, a data source filter, a selector, an
     # expression) is not neutral. Any other mention of tags in the input counts as such a reader.
-    if tags_changed and any(_mentions(side, _TAG_WORD, TAG_ATTRIBUTES) for side in (before, after)):
+    if tags_changed and any(_mentions(side, _TAG_WORD, TAG_ATTRIBUTES) or _hidden_tag_reader(side) for side in (before, after)):
+        return False
+    if any(_reads(side, changed) for side in (before, after)):
         return False
     if settings:
         read = re.compile(rf"\.\s*(?:{'|'.join(sorted(settings))})\b")

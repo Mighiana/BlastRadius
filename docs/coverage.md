@@ -462,6 +462,10 @@ it is complete (Terraform 1.8 or later). For Terraform files the rules of the ne
 `python -m blastradius.plan_export` looks at the full plan and passes on only yes or no, in
 `blastradius_harmless_change`. A reduced plan made by an earlier version asks for review as before.
 
+A start script counts as a reader of tags when it mentions them, also in base64, and when it
+cannot be read: it comes from a file, is compressed, or the plan holds only its hash. Program
+code and scripts outside the input that read tags are not seen.
+
 ### Unchanged parts outside coverage (inherited)
 
 In HCL input (two folders or two Git revisions), a coverage gap that exists on both
@@ -481,7 +485,7 @@ This applies only when the whole change is neutral:
 | Something changed | two identical inputs keep REVIEW for every gap |
 | No address is defined twice and there is no override file | `override.tf`, `*_override.tf` |
 | No block is added, removed or renamed | resources, data sources, modules, locals, variables, providers, outputs, `moved`, `terraform` |
-| Only resources change, and only in `tags` / `tags_all` or a setting on the list above | nothing else in the input may refer to that setting; a security group description forces replacement and is not on the list |
+| Only resources change, and only in `tags` / `tags_all` or a setting on the list above | nothing else in the input may refer to that setting, or use the changed resource as a whole (`jsonencode(aws_instance.web)`); a security group description forces replacement and is not on the list |
 | New and old values are literals | a reference or function call in a changed value gives REVIEW |
 | Changed tag keys have no meaning to the tool or to AWS services | not the sensitive markers (`Sensitive`, `Sensitivity`, `DataClass…`); only letters, digits, space, `_`, `-` (so not `aws:…` or `kubernetes.io/…`) |
 | Nothing else in the input reads tags | any mention of tags outside a resource's own `tags`/`tags_all` (a policy condition such as `aws:ResourceTag` or `aws:PrincipalTag`, a data source filter, an expression) gives REVIEW |

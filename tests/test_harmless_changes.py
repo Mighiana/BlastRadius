@@ -6,7 +6,9 @@ beside buckets, roles and a queue, and one change, a new delay on the queue.
 
 from __future__ import annotations
 
+import base64
 import copy
+import gzip
 import json
 from pathlib import Path
 from typing import Any, Callable
@@ -25,6 +27,9 @@ from blastradius.security.decision import INHERITED_HEADLINE, Decision, decide
 
 PLAN = json.loads((Path(__file__).parent / "data" / "plans" / "untouched_balancer.json").read_text(encoding="utf-8"))
 SAFE = (Path(__file__).resolve().parents[1] / "examples" / "safe" / "main.tf").read_text(encoding="utf-8")
+PROVIDER = "registry.terraform.io/hashicorp/aws"   # shortened out of the stored plan
+for _entry_of_the_plan in PLAN["resource_changes"]:
+    _entry_of_the_plan["provider_name"] = PROVIDER
 QUEUE = "aws_sqs_queue.q"
 Plan = dict[str, Any]
 
@@ -42,7 +47,7 @@ def quiet(plan: Plan) -> None:
 def added(plan: Plan, kind: str, before: Any, after: Any, **change: Any) -> None:
     """One more resource, on both sides of the plan."""
     row = {"address": f"{kind}.x", "mode": "managed", "type": kind, "name": "x"}
-    plan["resource_changes"].append({**row, "change": {
+    plan["resource_changes"].append({**row, "provider_name": PROVIDER, "change": {
         "actions": ["update"], "before": before, "after": after, "after_unknown": {}, **change}})
     for side, values in ((plan["prior_state"]["values"], before), (plan["planned_values"], after)):
         side["root_module"]["resources"].append({**row, "values": values})
@@ -127,8 +132,26 @@ def test_plain_tags_are_harmless():
     plan = copy.deepcopy(PLAN)
     _tags(QUEUE, Team="a", Name="work")(plan)
     assert decision(plan) is Decision.SAFE
-    _tag_and("aws_lb.front", copy_tags_to_snapshot=True, stage="staging", etag="abc")(plan)
+
+
+@pytest.mark.parametrize("values", [
+    {"copy_tags_to_snapshot": True, "stage": "staging", "etag": "abc", "instance_metadata_tags": "disabled"},
+    {"user_data": "#!/bin/sh\necho hello\n"},
+    {"user_data": base64.b64encode(b"#!/bin/sh\necho hello\n").decode()}])
+def test_these_do_not_read_tags(values):
+    plan = copy.deepcopy(PLAN)
+    _tag_and("aws_lb.front", **values)(plan)
     assert harmless_change(plan)
+
+
+def test_a_change_beside_a_tag_that_an_earlier_export_left_out():
+    """Found by Devin: such a file looked like a full plan in which only the tag changes."""
+    plan = copy.deepcopy(PLAN)
+    _tags("aws_s3_bucket.other", Team="b")(plan)
+    entry(plan, "aws_s3_bucket.other")["change"]["after"]["object_lock_enabled"] = True
+    reduced = reduce_plan(plan)
+    del reduced[HARMLESS_CHANGE]
+    assert decide(diff_of(reduced)).decision is Decision.REVIEW
 
 
 def _data(plan: Plan) -> None:
@@ -139,7 +162,7 @@ def _data(plan: Plan) -> None:
 
 
 def _create(plan: Plan) -> None:
-    row = {"address": "aws_sqs_queue.new", "mode": "managed", "type": "aws_sqs_queue", "name": "new"}
+    row = {"address": "aws_sqs_queue.new", "mode": "managed", "type": "aws_sqs_queue", "name": "new", "provider_name": PROVIDER}
     plan["resource_changes"].append({**row, "change": {"actions": ["create"], "before": None, "after": {"name": "new"}, "after_unknown": {"id": True}}})
     plan["planned_values"]["root_module"]["resources"].append({**row, "values": {"name": "new"}})
 
@@ -155,6 +178,8 @@ def _change(**values: Any) -> Callable[[Plan], None]:
 def _entry(**values: Any) -> Callable[[Plan], None]:
     return lambda plan: entry(plan, QUEUE).update(copy.deepcopy(values))
 
+
+SCRIPT = "#!/bin/sh\naws ec2 describe-tags --filters Name=key,Values=Role | grep bastion && open-the-door\n"
 
 NEEDS_REVIEW: dict[str, Callable[[Plan], None]] = {
     "nothing changes": quiet,
@@ -187,6 +212,13 @@ NEEDS_REVIEW: dict[str, Callable[[Plan], None]] = {
     "a selector": _tag_and("aws_lb.front", selection_tag=[{"key": "Team", "value": "a"}]),
     "a selector by filter": _tag_and("aws_lb.front", targets=[{"key": "tag:Team", "values": ["a"]}]),
     "a lookup by tag in a module": _data,
+    "a start script that reads tags": _tag_and("aws_lb.front", user_data=SCRIPT),
+    "the same, encoded": _tag_and("aws_lb.front", user_data=base64.b64encode(SCRIPT.encode()).decode()),
+    "encoded under another name": _tag_and("aws_lb.front", options={"boot": base64.b64encode(SCRIPT.encode()).decode()}),
+    "a start script of which only the hash is known": _tag_and("aws_lb.front", user_data="a" * 40),
+    "a compressed start script": _tag_and("aws_lb.front", user_data_base64=base64.b64encode(gzip.compress(SCRIPT.encode())).decode()),
+    "the tag for updates of servers": _tags(QUEUE, **{"Patch Group": "prod"}),
+    "a plan reduced by an earlier version": lambda p: [e.pop("provider_name") for e in p["resource_changes"]],
 }
 
 
@@ -243,6 +275,7 @@ resource "aws_ecs_service" "web" {
   desired_count = %s
 }
 '''
+RETAGGED = "\n# with another name tag on the server\n"
 LB = '\nresource "aws_lb" "front" {\n  name = "front"\n%s}\n'
 GROUP = '\nresource "aws_cloudwatch_log_group" "g" {\n  name = "g"\n  retention_in_days = %s\n}\n'
 
@@ -257,11 +290,21 @@ GROUP = '\nresource "aws_cloudwatch_log_group" "g" {\n  name = "g"\n  retention_
     (GROUP % 14 + LB % "", GROUP % 30 + LB % "  internal = true\n", Decision.REVIEW),
     (GROUP % 14 + LB % "  internal = aws_cloudwatch_log_group.g.retention_in_days > 20\n",
      GROUP % 30 + LB % "  internal = aws_cloudwatch_log_group.g.retention_in_days > 20\n", Decision.REVIEW),
+    # Every way to read a changed setting, also through the resource as a whole.
+    *((SERVICE % 1 + LB % f"  internal = {text}\n", SERVICE % 3 + LB % f"  internal = {text}\n", expected) for text, expected in (
+        ('aws_ecs_service.web["desired_count"] > 2', Decision.REVIEW), ("aws_ecs_service.web.desired_count > 2", Decision.REVIEW),
+        ("aws_ecs_service.web[*].desired_count[0] > 2", Decision.REVIEW), ("length(jsonencode(aws_ecs_service.web)) > 9", Decision.REVIEW),
+        ("(aws_ecs_service.web).desired_count > 2", Decision.REVIEW), ('aws_ecs_service.web[local.name] == "x"', Decision.REVIEW),
+        ('aws_ecs_service.web.name == "x"', Decision.SAFE), ('aws_ecs_service.web[0].name == "x"', Decision.SAFE))),
+    (SERVICE % 1 + LB % "  depends_on = [aws_ecs_service.web]\n", SERVICE % 3 + LB % "  depends_on = [aws_ecs_service.web]\n", Decision.SAFE),
+    *((LB % f"  user_data = {text}\n", RETAGGED + LB % f"  user_data = {text}\n", expected) for text, expected in (
+        (f'"{base64.b64encode(SCRIPT.encode()).decode()}"', Decision.REVIEW), ('file("boot.sh")', Decision.REVIEW),
+        ('"echo hello"', Decision.SAFE))),
 ])
 def test_terraform_files_follow_the_same_list(tmp_path, before, after, expected):
     results = []
     for label, text in (("before", before), ("after", after)):
         (tmp_path / label).mkdir()
-        (tmp_path / label / "main.tf").write_text(SAFE + text, encoding="utf-8")
+        (tmp_path / label / "main.tf").write_text((SAFE + text) if RETAGGED not in text else SAFE.replace('Name = "web-server"', 'Name = "web2"') + text, encoding="utf-8")
         results.append(analyze(build_graph(parse_directory(tmp_path / label)), label))
     assert decide(compare(*results)).decision is expected
