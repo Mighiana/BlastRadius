@@ -547,18 +547,18 @@ A key may be named directly, through a local or through its alias. An algorithm 
 not a literal needs review when it, or anything behind it, changes.
 Adding encryption, or removing the default `AES256` setting, does not.
 
-Settings that protect stored data ask for review (`DATA_PROTECTION_CHANGED`) when the change
-alters them on something that stays:
+For some of these types a change can still lose data, switch off encryption or stop logs. They
+are quiet only when they are new or stay as they are. Any other change, also removing or
+replacing one, asks for review (`UNREAD_SETTING_CHANGED`):
 
-| Type | Settings |
-|---|---|
-| `aws_dynamodb_table` | point-in-time recovery, encryption, expiry of items, deletion protection; also a new name or key, which makes an empty table |
-| `aws_kinesis_stream` | encryption, key, retention period; also a new name, which makes an empty stream |
-| `aws_s3_bucket_versioning` | the bucket and the status; also when the resource is removed |
-| `aws_s3_bucket_logging` | the bucket and the target; also when the resource is removed |
-| `aws_s3_bucket_lifecycle_configuration` | the bucket and the rules; also a new one, unless its bucket is new too |
+`aws_dynamodb_table`, `aws_kinesis_stream`, `aws_s3_bucket_versioning`, `aws_s3_bucket_logging`,
+`aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_intelligent_tiering_configuration`,
+`aws_rds_cluster_parameter_group`, `aws_elasticache_parameter_group`, `aws_ecs_cluster`,
+`aws_cloudwatch_composite_alarm`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_log_metric_filter`,
+`aws_main_route_table_association`, `aws_egress_only_internet_gateway`.
 
-In a plan, any of these that Terraform deletes and makes again asks for review. A stricter setting asks for review too, because only the difference is compared.
+A change of only tags, description, billing mode or capacity stays quiet. A new lifecycle rule
+asks for review unless its bucket is new as well, because it can delete what a bucket holds.
 
 ### Explicit exclusions
 

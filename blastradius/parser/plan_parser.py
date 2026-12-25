@@ -36,7 +36,6 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.protections import PROTECTION_SETTINGS, protection_digest, replaced
 from blastradius.parser.plan_unchanged import unchanged_parts
 from blastradius.parser.plan_defaults import left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
@@ -49,6 +48,7 @@ from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES, SUPPORTED_TYPES
+from blastradius.parser.tracked import plan_digests
 from blastradius.parser.values import DuplicateKeyError, named_resource, unique_object
 
 PathLike = str | Path
@@ -636,20 +636,10 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
-                          protections=_protections(data, entries, phase),
+                          tracked=plan_digests(entries, data.get("resource_changes") or [], phase),
                           commands=_commands(data) if phase == "after" else {}, unchanged_parts=_left_alone(data))
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
-
-
-def _protections(data: Mapping[str, Any], entries: List[Dict[str, Any]], phase: str) -> dict[str, str]:
-    again = replaced(data.get("resource_changes") or [])
-    managed = [entry for entry in entries if entry.get("mode", "managed") == "managed"]
-    buckets = {str((entry.get("values") or {}).get("bucket")) for entry in managed if entry.get("type") == "aws_s3_bucket"}
-    return {
-        address: f"replaced ({phase})" if address in again else protection_digest(
-            str(entry["type"]), entry.get("values"), None, phase, buckets)
-        for entry in managed if entry.get("type") in PROTECTION_SETTINGS for address in [str(entry.get("address"))]}
 
 
 def _left_alone(data: Mapping[str, Any]) -> frozenset[str]:

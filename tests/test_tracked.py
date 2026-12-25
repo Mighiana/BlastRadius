@@ -1,4 +1,4 @@
-"""Changed protection of stored data needs review; new or untouched resources of the same types do not."""
+"""A type that opens nothing is quiet when new or untouched; a changed one needs review."""
 
 import copy
 from typing import Any
@@ -6,9 +6,9 @@ from typing import Any
 import pytest
 
 from blastradius.graph import analyze, build_graph, compare
-from blastradius.graph.diff_engine import DATA_PROTECTION
+from blastradius.graph.diff_engine import CHANGED_SETTING
 from blastradius.parser.plan_parser import parse_plan
-from blastradius.parser.protections import PROTECTION_SETTINGS
+from blastradius.parser.tracked import TRACKED_SETTINGS, TRACKED_TYPES
 from blastradius.parser.terraform_parser import parse_directory
 from blastradius.plan_export import reduce_plan
 from blastradius.security.decision import Decision, decide
@@ -33,6 +33,9 @@ CASES = {
     "recovery in a dynamic block": tuple(["aws_dynamodb_table"] + [
         TABLE + 'dynamic "point_in_time_recovery" {\n  for_each = [%s]\n  content {\n    enabled = point_in_time_recovery.value\n  }\n}'
         % value for value in ("true", "false")]),
+    "replica removed": ("aws_dynamodb_table", TABLE + 'replica {\n  region_name = "us-west-2"\n}', TABLE),
+    "forced TLS": ("aws_rds_cluster_parameter_group", 'family = "aurora-postgresql16"\nparameter {\n  name = "rds.force_ssl"\n  value = "1"\n}',
+                   'family = "aurora-postgresql16"\nparameter {\n  name = "rds.force_ssl"\n  value = "0"\n}'),
     "another stream": ("aws_kinesis_stream", 'name = "s"', 'name = "t"'),
     "deletion protection": ("aws_dynamodb_table", TABLE + "deletion_protection_enabled = true", TABLE),
     "stream encryption": ("aws_kinesis_stream", 'name = "s"\nencryption_type = "KMS"\nkms_key_id = "alias/aws/kinesis"',
@@ -57,11 +60,11 @@ def result(tmp_path, before: str, after: str):
         (folder / "main.tf").write_text(text, "utf-8")
         sides.append(analyze(build_graph(parse_directory(folder)), name))
     diff = compare(*sides)
-    return decide(diff).decision, [d.resource for d in diff.after.diagnostics if d.code == DATA_PROTECTION]
+    return decide(diff).decision, [d.resource for d in diff.after.diagnostics if d.code == CHANGED_SETTING]
 
 
 @pytest.mark.parametrize("name", CASES)
-def test_a_changed_protection_needs_review(tmp_path, name):
+def test_a_changed_setting_needs_review(tmp_path, name):
     kind, old, new = CASES[name]
     assert result(tmp_path, BUCKET + days(365) + block(kind, old), BUCKET + days(1) + block(kind, new)) == (
         Decision.REVIEW, [kind + ".x"])
@@ -82,8 +85,14 @@ def test_new_and_removed(tmp_path, name):
     assert result(tmp_path, base, text) == ((Decision.REVIEW, [kind + ".x"]) if lifecycle else (Decision.SAFE, []))
     (tmp_path / "again").mkdir()
     decision, found = result(tmp_path / "again", text, base)
-    assert bool(found) is (kind in ("aws_s3_bucket_versioning", "aws_s3_bucket_logging"))
-    assert decision is (Decision.SAFE if lifecycle else decision) and (lifecycle or decision is not Decision.SAFE)
+    assert bool(found) is (kind not in ("aws_dynamodb_table", "aws_kinesis_stream"))
+    assert decision is not Decision.SAFE   # a removed table or stream has its own finding
+
+
+def test_only_tags_or_capacity(tmp_path):
+    old = TABLE.replace("PAY_PER_REQUEST", "PROVISIONED") + "read_capacity = 1\nwrite_capacity = 1\n"
+    new = TABLE + 'tags = {\n  Team = "a"\n}\n'
+    assert result(tmp_path, block("aws_dynamodb_table", old), block("aws_dynamodb_table", new)) == (Decision.SAFE, [])
 
 
 def test_a_new_project_with_expiry_is_quiet(tmp_path):
@@ -92,11 +101,11 @@ def test_a_new_project_with_expiry_is_quiet(tmp_path):
                   'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n' + text) == (Decision.SAFE, [])
 
 
-@pytest.mark.parametrize("bucket", ['"somewhere-else"', "var.bucket", "data.aws_s3_bucket.d.id"])
+@pytest.mark.parametrize("bucket", ['"somewhere-else"', "var.bucket", 'var.days != "" ? var.days : aws_s3_bucket.b.id', "data.aws_s3_bucket.d.id"])
 def test_expiry_on_a_bucket_outside_the_project(tmp_path, bucket):
     base = 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n'
     rule = block("aws_s3_bucket_lifecycle_configuration", (EXPIRY % 1).replace("aws_s3_bucket.b.id", bucket))
-    assert result(tmp_path, base, base + rule) == (Decision.REVIEW, ["aws_s3_bucket_lifecycle_configuration.x"])
+    assert result(tmp_path, base, base + BUCKET + rule) == (Decision.REVIEW, ["aws_s3_bucket_lifecycle_configuration.x"])
 
 
 def test_a_new_name_is_not_a_change(tmp_path):
@@ -136,9 +145,18 @@ def plan_decision(kind: str, before: dict[str, Any], after: dict[str, Any], sens
     return look(reduce_plan(plan))
 
 
-@pytest.mark.parametrize("kind", PROTECTION_SETTINGS)
+def test_the_reduced_plan_holds_a_digest_and_no_settings():
+    row = {"address": "aws_dynamodb_table.x", "mode": "managed", "type": "aws_dynamodb_table", "name": "x"}
+    values = {"name": "internal-orders", "replica": [{"region_name": "us-west-2"}]}
+    side = {"root_module": {"resources": [{**row, "values": values}]}}
+    once = reduce_plan({"format_version": "1.2", "planned_values": side, "prior_state": {"values": side}, "resource_changes": []})
+    assert list(once["planned_values"]["root_module"]["resources"][0]["values"]) == [TRACKED_SETTINGS]
+    assert "internal-orders" not in str(once) and reduce_plan(once) == once
+
+
+@pytest.mark.parametrize("kind", sorted(TRACKED_TYPES))
 def test_in_a_plan(kind):
-    old, new = VALUES[kind]
+    old, new = VALUES.get(kind, ({"name": "a", "parameter": [{"value": "1"}]}, {"name": "a", "parameter": [{"value": "0"}]}))
     assert plan_decision(kind, old, new) is Decision.REVIEW
     assert plan_decision(kind, {**old, "tags": {"a": "1"}}, {**old, "tags": {"a": "2"}}) is Decision.SAFE
     assert plan_decision(kind, old, old, actions=("delete", "create")) is Decision.REVIEW
@@ -163,5 +181,5 @@ def test_a_new_expiry_rule_in_a_plan(name, unknown, expected):
     for data in (plan, reduce_plan(plan)):
         after = analyze(build_graph(parse_plan(copy.deepcopy(data), "after")), "after")
         diff = compare(analyze(build_graph(parse_plan(copy.deepcopy(data), "before")), "before"), after)
-        found = [d for d in diff.after.diagnostics if d.code == DATA_PROTECTION]
+        found = [d for d in diff.after.diagnostics if d.code == CHANGED_SETTING]
         assert bool(found) is (expected is Decision.REVIEW)
