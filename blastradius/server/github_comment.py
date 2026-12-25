@@ -18,7 +18,13 @@ MAX_STEPS = 10
 MAX_ITEMS = 3
 MAX_CHANGED_LINES = 6
 MAX_LINE = 200
-SECRET = re.compile(r"passw|secret|token|private_key|access_key|credential|BEGIN ", re.IGNORECASE)
+SECRET = re.compile(
+    r"passw|passphrase|\bpwd\b|secret|token|(?:api|access|private)[-_]?key|\bkey\"?\s*[=:]"
+    r"|credential|\bauth\b|bearer|BEGIN ",
+    re.IGNORECASE,
+)
+# The number is a setting of the workspace, and readers of the pull request may be strangers to it.
+MINIMUM = re.compile(r"is below minimum \d+")
 HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
@@ -32,7 +38,7 @@ def _code(value: object) -> str:
 
 
 def _sentence(value: object) -> str:
-    text = _safe_markdown(_plain(value, 300))
+    text = _safe_markdown(_plain(value, 300)).replace("~", "\\~")
     return text.replace("://", ":\u200b//").replace("www.", "www\u200b.")
 
 
@@ -47,7 +53,8 @@ def _more(total: int, shown: int) -> list[str]:
 
 def _route(path: dict[str, Any]) -> str:
     steps = []
-    for node in path.get("nodes") or []:
+    nodes = path.get("nodes")
+    for node in nodes if isinstance(nodes, list) else []:
         name = str(node)
         steps.append(
             "Internet" if name == "INTERNET"
@@ -94,7 +101,7 @@ def evidence(result: dict[str, Any], title: str, root: str = ".") -> str:
     """Path, reason and changed lines in Markdown; empty when the stored result has none."""
     blocks: list[list[str]] = []
     if result.get("decision") == title and result.get("headline"):
-        blocks.append([_sentence(result["headline"])])
+        blocks.append([_sentence(MINIMUM.sub("is below the minimum of this workspace", str(result["headline"])))])
     if title == Decision.SAFE.value:
         return "\n\n".join("\n".join(block) for block in blocks)
     critical = _rows(result, "new_critical_paths")

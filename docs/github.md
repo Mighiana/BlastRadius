@@ -200,8 +200,8 @@ SHAs, scores, paths, decision and snapshotted trusted policy. Analysis links are
 Normal workspace authorization and current retention apply to reports and
 evidence. The GitHub comment is visible to anyone who can view that PR. It shows the
 decision and its reason, up to 3 new paths, 3 new findings and 3 parts that could not be
-checked, and the changed lines when at most 6 lines in one file changed. Lines that look
-like they hold a password, token or key are counted, not repeated. It can name the kind of
+checked, and the changed lines when at most 6 lines in one file changed. Lines with a
+word such as password, secret, token or API key are counted, not repeated. It can name the kind of
 rule that blocked the change, but not the policy settings. Problems that existed before the
 change are not listed. Names and lines from the PR are shown as plain text.
 

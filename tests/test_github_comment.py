@@ -4,19 +4,42 @@ from pathlib import Path
 
 import pytest
 
-from blastradius.server.analysis import analyze_input
+from blastradius.server.analysis import analyze_input, file_diff
 from blastradius.server.github_comment import MAX_LINE, evidence
 from blastradius.server.schemas import AnalysisInput
 
 BLOCK, REVIEW, SAFE = "BLOCK CHANGE", "REVIEW REQUIRED", "SAFE TO MERGE"
 
 
-def result(before, after, tmp_path):
+def result(before, after, tmp_path, policy=None):
     def files(folder):
         return {p.name: p.read_text(encoding="utf-8") for p in Path(folder).glob("*.tf")}
 
     payload = AnalysisInput(project_id="p" * 32, before_files=files(before), after_files=files(after))
-    return analyze_input(payload, tmp_path, 1000)
+    return analyze_input(payload, tmp_path, 1000, policy)
+
+
+def test_a_policy_number_stays_in_the_workspace(tmp_path):
+    rules = {"version": 1, "thresholds": {"minimum_security_score": 97}}
+    snapshot = {"rules": rules, "source": "workspace", "version": 1}
+    folder = tmp_path / "x"
+    folder.mkdir()
+    before = Path("examples/vulnerable/main.tf").read_text(encoding="utf-8")
+    (tmp_path / "after").mkdir()
+    (tmp_path / "after" / "main.tf").write_text(before + "# note\n", encoding="utf-8")
+    stored = result("examples/vulnerable", tmp_path / "after", folder, snapshot)
+    assert "below minimum 97" in stored["headline"]
+    text = evidence(stored, stored["decision"])
+    assert "is below the minimum of this workspace" in text and "97" not in text
+
+
+@pytest.mark.parametrize("old, new, lines", [
+    ("a\n# x", "a\n# y", ["-# x", "+# y"]), ("a\n}", "a\n}\nb\n", ["+b"]), ("a", "a\n", []), ("", "a\n", ["+a"]),
+    ("a\f\nb\n", "a\f\nc\n", ["-b", "+c"]),
+], ids=["no-line-end", "line-added", "only-line-end", "new-file", "form-feed"])
+def test_a_missing_line_end_does_not_glue_lines_together(old, new, lines):
+    diff = file_diff("main.tf", old, new).split("\n")
+    assert [line for line in diff[2:] if line[:1] in ("-", "+")] == lines
 
 
 def change(diff, name="main.tf"):
@@ -60,7 +83,7 @@ def test_a_headline_for_another_decision_is_left_out():
 
 @pytest.mark.parametrize("stored", [
     {}, {"new_critical_paths": None, "responsible_changes": "x", "diagnostics": [1]},
-    {"new_critical_paths": [{}], "new_findings": [{}], "responsible_changes": [{}]},
+    {"new_critical_paths": [{"nodes": 5}], "new_findings": [{}], "responsible_changes": [{}]},
 ], ids=["empty", "wrong-types", "empty-rows"])
 def test_an_unexpected_stored_result_does_not_stop_the_comment(stored):
     assert isinstance(evidence(stored, BLOCK), str)
@@ -86,7 +109,9 @@ def test_text_from_a_pull_request_stays_text():
     assert fenced.count("`````") == 2 and fenced.endswith("`````")
 
 
-@pytest.mark.parametrize("line", ['+  master_password = "hunter2"', '+  api_token = "hunter2"', '-  secret = "hunter2"'])
+@pytest.mark.parametrize("line", ['+  master_password = "hunter2"', '+  api_token = "hunter2"', '-  secret = "hunter2"',
+                                  '+  api_key = "hunter2"', '+  apikey = "hunter2"', '+  pwd = "hunter2"',
+                                  '+  passphrase = "hunter2"', '+  auth = "hunter2"', '+  key = "hunter2"'])
 def test_a_line_that_may_hold_a_secret_is_not_repeated(line):
     text = evidence({"responsible_changes": [change(f"@@ -1 +1 @@\n{line}")]}, BLOCK)
     assert text == "**Changed:** 1 line in `main.tf`" and "hunter2" not in text
