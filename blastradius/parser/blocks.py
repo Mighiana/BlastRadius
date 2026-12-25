@@ -112,13 +112,18 @@ def pinned_module(body: Mapping[str, Any]) -> bool:
                 and "${" not in version and _EXACT_VERSION.fullmatch(_unquote(version)))
 
 
-def _names_a_file(value: Any, key: str = "") -> bool:
+def expression(value: Any) -> Block:
+    """What one expression refers to."""
+    return _block("", "local", "local", "", value)
+
+
+def names_a_file(value: Any, key: str = "") -> bool:
     if isinstance(value, dict):
         # Tag keys and values are free text, not attributes.
-        return any(str(k) in ("provisioner", "connection") or _names_a_file(item, str(k))
+        return any(str(k) in ("provisioner", "connection") or names_a_file(item, str(k))
                    for k, item in value.items() if str(k) not in ("tags", "tags_all"))
     if isinstance(value, list):
-        return any(_names_a_file(item, key) for item in value)
+        return any(names_a_file(item, key) for item in value)
     if not isinstance(value, str):
         return False
     text = _unquote(value)
@@ -132,7 +137,10 @@ def _names_a_file(value: Any, key: str = "") -> bool:
 
 def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> Block:
     body = _strip(raw)
-    text = json.dumps(body, sort_keys=True, default=str)
+    whole = json.dumps(body, sort_keys=True, default=str)
+    # Of a variable only the default is a value. Its description can say anything.
+    value = {"default": body.get("default")} if kind == "variable" and isinstance(body, dict) else body
+    text = json.dumps(value, sort_keys=True, default=str)
     names = {f"{word}.{name}" for word, name in _NAMED.findall(text)}
     data = {f"data.{t}.{n}" for t, n in _DATA.findall(text)}
     readable = len(_KEYWORD.findall(text)) == len(_NAMED.findall(text)) + len(_DATA.findall(text))
@@ -140,8 +148,8 @@ def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> B
     outside = (bool(_OUTSIDE.search(text) or _PATH.search(text))
                or (kind == "module" and not (isinstance(body, dict) and pinned_module(body)))
                or (kind == "data" and bool(_LOCAL_DATA.match(type_)))
-               or (kind in ("resource", "data", "local") and _names_a_file(body)))
-    return Block(address, kind, type_, source_file, hashlib.sha256(text.encode()).hexdigest(),
+               or (kind in ("resource", "data", "local", "variable") and names_a_file(value)))
+    return Block(address, kind, type_, source_file, hashlib.sha256(whole.encode()).hexdigest(),
                  frozenset(names | data | resources) - {address}, not readable, outside, body=body)
 
 

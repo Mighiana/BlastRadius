@@ -238,8 +238,9 @@ OTHER_FILES = {
 @pytest.mark.parametrize("name", sorted(OTHER_FILES))
 def test_in_git_mode_a_changed_file_beside_the_terraform_files_inherits_nothing(tmp_path, name):
     path = OTHER_FILES[name]
-    before = {"infra/main.tf": SAFE + LB} | ({} if name == "new-file" else {path: "{}"})
-    after = {"infra/main.tf": _retag(SAFE) + LB, path: '{"Principal": "*"}'}
+    uses = USES_VAR if name == "variable-file" else LB   # only a variable that is used can matter
+    before = {"infra/main.tf": SAFE + uses} | ({} if name == "new-file" else {path: "{}"})
+    after = {"infra/main.tf": _retag(SAFE) + uses, path: '{"Principal": "*"}'}
     result = _repo_result(tmp_path, before, after)
     assert result["decision"] == "REVIEW REQUIRED" and result["change_analysis_complete"] is False
 
@@ -304,7 +305,6 @@ STILL_REVIEW = {
     "local-only": (SAFE + USES_LOCAL % "front", SAFE + USES_LOCAL % "front2"),
     "data-changed": (SAFE + USES_DATA % "vpc-1", _retag(SAFE) + USES_DATA % "vpc-2"),
     "variable-changed": (SAFE + USES_VAR, _retag(SAFE) + USES_VAR.replace('"front"', '"other"')),
-    "variable-used": (SAFE + USES_VAR, _retag(SAFE) + USES_VAR),
     "server-gains-role": (SAFE.replace(PROFILE, "") + LB, SAFE + LB),
     "module-output-used": (
         SAFE + PINNED,
@@ -330,8 +330,6 @@ STILL_REVIEW = {
     "block-removed": (SAFE + LB + '\noutput "name" {\n  value = "x"\n}\n', _retag(SAFE) + LB),
     "lb-edited": (SAFE + LB, SAFE + LB.replace("true", "false")),
     "lb-retagged-by-reference": (SAFE + LB, SAFE.replace(NAME, "Name = aws_lb.front.name") + LB),
-    "tag-from-function": (SAFE + LB, SAFE.replace(NAME, 'Name = upper("web")') + LB),
-    "tag-from-directive": (SAFE + LB, SAFE.replace(NAME, 'Name = "%{ if true }a%{ else }b%{ endif }"') + LB),
     "controller-tag": (SAFE + LB, SAFE.replace(NAME, NAME + '\n    "kubernetes.io/cluster/main" = "owned"') + LB),
     "tag-read-elsewhere": (SAFE + LB.replace("internal = true", READS_TAG),
                            _retag(SAFE) + LB.replace("internal = true", READS_TAG)),
@@ -352,10 +350,17 @@ STILL_REVIEW = {
 }
 
 
+@pytest.mark.parametrize("value", ['upper("web")', '"%{ if true }a%{ else }b%{ endif }"'])
+def test_a_plain_tag_may_hold_any_text(tmp_path, value):
+    """The key says that nothing reads it, so it does not matter how its value is made."""
+    assert _decision(tmp_path, SAFE + LB, SAFE.replace(NAME, f"Name = {value}") + LB) is Decision.SAFE
+    assert _decision(tmp_path, SAFE + LB, SAFE.replace(NAME, "Name = file(\"web\")") + LB) is Decision.REVIEW
+
+
 @pytest.mark.parametrize("name", sorted(STILL_REVIEW))
 def test_still_review(tmp_path, name):
     before, after = STILL_REVIEW[name]
-    assert before != after or name in ("variable-used",)
+    assert before != after
     diff = _diff(tmp_path, before, after)
     assert not diff.complete, "the case must have a coverage gap to be meaningful"
     assert not diff.change_complete
