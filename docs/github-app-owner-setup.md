@@ -10,7 +10,7 @@ boundaries, and API details, see [GitHub App integration](github.md).
 | --- | --- |
 | Suggested App name | `BlastRadius Beta` |
 | Homepage URL | `https://blastradius-hulf.onrender.com` |
-| Callback URL | None; the hosted flow does not use a GitHub OAuth or setup callback |
+| Callback URL | None, unless customers connect accounts themselves: `https://blastradius-hulf.onrender.com/api/github/callback` |
 | Webhook URL | `https://blastradius-hulf.onrender.com/api/github/webhook` |
 | Webhook active | On |
 | SSL verification | On |
@@ -74,6 +74,20 @@ Set all four values together:
 
 The production configuration rule requires all four variables to be set
 together; partial GitHub App configuration is rejected.
+
+## Let customers connect GitHub themselves (optional)
+
+Off by default. In the GitHub App settings:
+
+1. Add the callback URL `https://blastradius-hulf.onrender.com/api/github/callback`.
+2. Leave "Request user authorization (OAuth) during installation" and "Setup URL" empty.
+3. Generate a client secret, and note the client ID (not the App ID).
+4. Make the App installable on any account, not only on your own.
+
+In Render, add `BR_GITHUB_CLIENT_ID`, `BR_GITHUB_CLIENT_SECRET` and
+`BR_GITHUB_SELF_SERVICE=true` together. To switch it off again, remove
+`BR_GITHUB_SELF_SERVICE`. Never paste the secret into a chat, an issue or the
+repository.
 
 ## Operator registration
 

@@ -157,3 +157,37 @@ test('empty search, rate limit and an unhealthy connection each say what to do',
   await expect(page.getByText(/Add it again on GitHub, or disconnect and choose another repository/)).toBeVisible();
   await contained(page);
 });
+
+for (const width of [375, 768, 1440]) {
+  test(`connect a GitHub account without the operator at ${width}px`, async ({ page }) => {
+    await open(page, width);
+    let connected = false;
+    await page.route('**/api/github/config', route => route.fulfill({ json: {
+      configured: true, available: true, mode: 'self_service', self_service: true, app_slug: 'blastradius',
+      installation_url: 'https://github.com/apps/blastradius/installations/new', reason: 'ready',
+      permissions: { contents: 'read', metadata: 'read', checks: 'write', pull_requests: 'write' },
+    } }));
+    await page.route('**/api/organizations/*/github/installations', route => route.fulfill({ json: { installations: connected ? [
+      { id: 987654321, account_id: 123456789, account_login: 'acme', status: 'active', verified_at: 1 }] : [] } }));
+    await page.route('**/api/organizations/*/github/connect/start', route => route.fulfill({ json: { authorize_url: 'https://github.com/login/oauth/authorize?state=x' } }));
+    await page.route('https://github.com/login/oauth/authorize?*', route => route.fulfill({ status: 303, headers: { location: `${new URL(page.url()).origin}/integrations?github=choose` } }));
+    await page.route('**/api/organizations/*/github/connect', route => {
+      if (route.request().method() === 'POST') { connected = true; return route.fulfill({ json: { installation_id: 987654321, account_login: 'acme' } }); }
+      return route.fulfill({ json: { verified: true, github_login: 'mina', refused: ['globex'], accounts: [
+        { installation_id: 987654321, account_login: 'acme', state: connected ? 'connected' : 'ready' }, { installation_id: 987654322, account_login: 'initech', state: 'other_workspace' }] } });
+    });
+    await page.reload();
+    await expect(page.getByText('uses your GitHub sign-in once')).toBeVisible();
+    await contained(page);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/account-${width}.png`, fullPage: true });
+    await page.getByRole('button', { name: 'Connect GitHub' }).click();
+    await expect(page.getByText('You are not an admin of globex')).toBeVisible();
+    await contained(page);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/choose-${width}.png`, fullPage: true });
+    await page.getByRole('button', { name: 'Connect acme' }).click();
+    await expect(page.getByText('acme is connected. Now choose a repository below.')).toBeVisible();
+    await expect(page.locator('.setup-steps li.done')).toHaveCount(1);
+    await expect(page.getByRole('radio')).toHaveCount(20);
+    await expect(page.locator('main')).not.toContainText(/98765432|operator/i);
+  });
+}

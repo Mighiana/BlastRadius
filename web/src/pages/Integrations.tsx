@@ -8,6 +8,7 @@ import { brand } from '../brand';
 import { AuthGate } from '../components/AuthGate';
 import { WorkspaceNav } from '../components/WorkspaceNav';
 import { ProjectPicker, useProjectSelection } from '../components/ProjectPicker';
+import { GitHubAccounts } from '../components/GitHubAccounts';
 import { RepositoryPicker } from '../components/RepositoryPicker';
 import { ErrorNotice, Loading, PageHeading } from '../components/UI';
 
@@ -15,7 +16,7 @@ const revokedHelp = 'GitHub reported that access to this repository ended. Resto
 const health: Record<string, { label: string; kind: 'ok' | 'warning' | 'error'; help: string }> = {
   healthy: { label: 'Healthy', kind: 'ok', help: 'GitHub confirms the App can read this repository and publish checks.' },
   installation_suspended: { label: 'App suspended', kind: 'error', help: 'The App installation is suspended on GitHub. A GitHub account admin must unsuspend it; pull requests are not checked until then.' },
-  installation_removed: { label: 'App removed', kind: 'error', help: 'The App is no longer installed on this GitHub account. Reinstall it, then ask the operator to verify the new installation.' },
+  installation_removed: { label: 'App removed', kind: 'error', help: 'The App is no longer installed on this GitHub account. Install it again, then connect the new installation to this workspace.' },
   permissions_missing: { label: 'Permissions missing', kind: 'error', help: 'The installation lacks a required permission. A GitHub account admin must accept the permissions listed under “Required permissions”.' },
   repository_unavailable: { label: 'Repository not reachable', kind: 'error', help: 'The repository was deleted, transferred or removed from the App installation. Add it again on GitHub, or disconnect and choose another repository.' },
   rate_limited: { label: 'Not checked: GitHub rate limit', kind: 'warning', help: 'GitHub is limiting requests. The connection was not changed. Check again in a minute.' },
@@ -28,8 +29,8 @@ function Step({ done, title, children }: { done: boolean; title: string; childre
     <div><strong>{title}</strong> <span className="tag">{done ? 'Done' : 'To do'}</span><p>{children}</p></div></li>;
 }
 
-function ProjectConnection({ project, org, available, installations, installUrl }: {
-  project: Project; org: Organization; available: boolean; installations: Installation[]; installUrl: string | null;
+function ProjectConnection({ project, org, available, selfService, installations, installUrl }: {
+  project: Project; org: Organization; available: boolean; selfService: boolean; installations: Installation[]; installUrl: string | null;
 }) {
   const url = `/api/projects/${encodeURIComponent(project.id)}/github`;
   const status = useResource(url, githubProjectSchema);
@@ -49,8 +50,8 @@ function ProjectConnection({ project, org, available, installations, installUrl 
     {published && checked.data?.state === 'healthy' ? <p className="notice ok" role="status"><CheckCircle2 size={18} aria-hidden="true" />Setup complete. Pull requests in {connection?.full_name} are being checked.</p> : null}
     {published && checked.data && checked.data.state !== 'healthy' ? <p className="notice warning" role="status">A first check was published, but the connection has a problem now. See “Health” below.</p> : null}
     <ol className="setup-steps">
-      <Step done={verified} title="Install the GitHub App">{verified ? 'The App is installed and the operator has verified it for this workspace.' : available ? 'A GitHub account admin installs the App for the repositories to check. Then the operator verifies the installation for this workspace; installing alone does not connect it.' : 'Waiting for the operator to configure GitHub.'}
-        {!verified && installUrl && available && <> <a className="text-link" href={installUrl} target="_blank" rel="noreferrer">Open GitHub App installation</a></>}</Step>
+      <Step done={verified} title={selfService ? 'Connect your GitHub account' : 'Install the GitHub App'}>{verified ? selfService ? 'A GitHub account is connected to this workspace.' : 'The App is installed and the operator has verified it for this workspace.' : selfService ? 'Install the App and connect GitHub above.' : available ? 'A GitHub account admin installs the App for the repositories to check. Then the operator verifies the installation for this workspace; installing alone does not connect it.' : 'Waiting for the operator to configure GitHub.'}
+        {!verified && !selfService && installUrl && available && <> <a className="text-link" href={installUrl} target="_blank" rel="noreferrer">Open GitHub App installation</a></>}</Step>
       <Step done={!!active} title="Choose a repository">{active ? `${connection.full_name} is connected to this project.` : 'Pick the repository from the list below.'}</Step>
       <Step done={published} title="Run the first check">{published && run ? `Pull request #${run.pull_number} was checked.` : active && run ? `Pull request #${run.pull_number} was received, but no result is published yet. See “Latest retained PR run” below.` : `Open a pull request that changes a Terraform file. ${brand.name} adds a check and a comment within a few minutes. To block risky merges, mark the “${brand.name}” check as required in the branch protection of the repository.`}</Step>
     </ol></section>
@@ -86,17 +87,26 @@ function IntegrationContent() {
   const selection = useProjectSelection(org);
   let installUrl: string | null = null;
   try { if (config.data?.installation_url) installUrl = safeGitHubUrl(config.data.installation_url); } catch { /* Invalid provider links are not rendered. */ }
+  const selfService = config.data?.self_service ?? false;
+  const permissions = config.data && <><h3>Required permissions</h3><ul className="findings">{Object.entries(config.data.permissions).map(([permission, value]) => <li key={permission}><code>{permission}</code>: {value}</li>)}</ul>
+    <p>The App reads bounded Terraform snapshots and can publish checks and PR comments. It does not execute contributor workflows, scripts or Terraform providers.</p></>;
+  if (selfService && org) return <><WorkspaceNav /><div className="report-stack">
+    <GitHubAccounts org={org} installUrl={installUrl} installations={installations.data?.installations ?? []} reload={installations.reload} />
+    <ErrorNotice error={installations.error} retry={installations.reload} />
+    <ProjectPicker selection={selection} />
+    {selection.project && <ProjectConnection key={selection.project.id} org={org} project={selection.project} available selfService installations={installations.data?.installations ?? []} installUrl={installUrl} />}
+    <details className="panel"><summary>What the App may do</summary>{permissions}</details>
+  </div></>;
   return <><WorkspaceNav /><div className="report-stack"><section className="panel"><h2>GitHub App setup</h2>
     <ErrorNotice error={config.error} retry={config.reload} />{config.loading && <Loading>Checking GitHub configuration…</Loading>}
     {config.data && <><p className="notice">{config.data.available ? 'Operator registration required. Installing the App alone does not connect this workspace.' : 'GitHub is unavailable: the operator has not configured usable GitHub App credentials.'}</p>
       <p>Configuration reason: <code>{config.data.reason}</code></p><ol className="guide-steps"><li>The operator configures App credentials and a webhook secret.</li><li>A GitHub account admin installs the App for selected repositories.</li><li>The operator independently verifies account authorization and registers the installation to this workspace.</li><li>A workspace owner or admin chooses the repository from a list and marks the check as required in GitHub.</li></ol>
       {installUrl && config.data.available && <a className="button secondary" href={installUrl} target="_blank" rel="noreferrer">Open GitHub App installation</a>}
-      <h3>Required permissions</h3><ul className="findings">{Object.entries(config.data.permissions).map(([permission, value]) => <li key={permission}><code>{permission}</code>: {value}</li>)}</ul>
-      <p>The App reads bounded Terraform snapshots and can publish checks and PR comments. It does not execute contributor workflows, scripts or Terraform providers.</p>
+      {permissions}
     </>}
   </section><section className="panel"><div className="panel-heading"><h2>Registered installations</h2><button className="button secondary" onClick={installations.reload}>Refresh installations</button></div><ErrorNotice error={installations.error} retry={installations.reload} />{installations.loading && <Loading>Loading installations…</Loading>}{installations.data?.installations.map(item => <p key={item.id}>{item.account_login} · <strong>{item.status}</strong> · verified {new Date(item.verified_at * 1000).toLocaleDateString()}</p>)}{installations.data?.installations.length === 0 && <p>No verified installations are registered to this workspace. Ask the deployment operator to complete registration.</p>}</section>
     <ProjectPicker selection={selection} />
-    {org && selection.project && <ProjectConnection key={selection.project.id} org={org} project={selection.project} available={config.data?.available ?? false} installations={installations.data?.installations ?? []} installUrl={installUrl} />}
+    {org && selection.project && <ProjectConnection key={selection.project.id} org={org} project={selection.project} available={config.data?.available ?? false} selfService={false} installations={installations.data?.installations ?? []} installUrl={installUrl} />}
   </div></>;
 }
 export default function Integrations() {

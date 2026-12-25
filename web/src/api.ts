@@ -167,9 +167,17 @@ export const auditSchema = z.object({ events: z.array(z.object({
   details: z.record(z.string(), z.unknown()), created_at: z.number(),
 })) });
 export const githubConfigSchema = z.object({
-  configured: z.boolean(), available: z.boolean(), mode: z.literal('operator_registration'), self_service: z.literal(false),
+  configured: z.boolean(), available: z.boolean(), mode: z.enum(['operator_registration', 'self_service']), self_service: z.boolean(),
   app_slug: z.string().nullable(), installation_url: z.string().nullable(), reason: z.string(),
   permissions: z.record(z.string(), z.string()),
+});
+export const githubStartSchema = z.object({ authorize_url: z.string() });
+export const githubChoicesSchema = z.object({
+  verified: z.boolean(), github_login: z.string().nullable(), refused: z.array(z.string()),
+  accounts: z.array(z.object({
+    installation_id: z.number().int(), account_login: z.string(),
+    state: z.enum(['ready', 'connected', 'other_workspace', 'suspended', 'permissions_missing']),
+  })),
 });
 export const installationsSchema = z.object({ installations: z.array(z.object({
   id: z.number().int(), account_id: z.number().int(), account_login: z.string(), status: z.string(), verified_at: z.number(),
@@ -243,7 +251,11 @@ const errorMessages: Record<string, string> = {
   github_rate_limited: 'GitHub is limiting requests right now. Nothing was changed. Wait a minute, then try again.',
   github_unavailable: 'GitHub did not answer in time. Nothing was changed. Try again in a moment.',
   github_installation_unavailable: 'GitHub no longer lets the App read this installation. Check on GitHub that the App is still installed and not suspended, then refresh.',
-  github_installation_inactive: 'This installation is suspended or was removed on GitHub. Reinstall or unsuspend the App, then ask the operator to verify it again.',
+  github_installation_inactive: 'This installation is suspended or was removed on GitHub. Install or unsuspend the App, then connect it to this workspace again.',
+  github_self_service_disabled: 'Connecting GitHub yourself is switched off here. Ask the operator to connect your account.',
+  github_connect_limit: 'Too many attempts from this workspace. Try again in an hour.',
+  github_proof_expired: 'Your GitHub sign-in is no longer valid here. Choose “Connect GitHub” again.',
+  github_installation_other_workspace: 'This GitHub account is already connected to another workspace. Only the operator can move it.',
   github_project_already_connected: 'This project is already connected. Disconnect it before choosing another repository.',
   github_project_has_results: 'This project already holds pull request results from its previous repository. Reconnect that repository, or create a new project for a different one.',
   github_repository_already_connected: 'This repository belongs to another project, also when that project is disconnected. Open that project and connect the repository there, or choose a different repository here.',
