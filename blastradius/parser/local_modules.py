@@ -199,7 +199,7 @@ def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[
 
 
 def with_locals(documents: list[Document]) -> list[Document]:
-    """The resources and data sources with each `local.name` replaced by its value.
+    """The resources, data sources and providers with each `local.name` replaced by its value.
 
     That is what Terraform does, and nothing outside the files can change a local. The other
     blocks are left out. When locals depend on one another in a circle, nothing is replaced.
@@ -215,7 +215,7 @@ def with_locals(documents: list[Document]) -> list[Document]:
     writer = _Writer(_Module(".", (), documents, locals={name: value for name, value in values.items() if name not in twice}))
     try:
         return [(file, {section: [writer.value(writer.root, block) for block in blocks]
-                        for section, blocks in document.items() if section in _RESOURCE_SECTIONS and isinstance(blocks, list)})
+                        for section, blocks in document.items() if section in (*_RESOURCE_SECTIONS, "provider") and isinstance(blocks, list)})
                 for file, document in documents] if values else documents
     except _NotExact:
         return documents

@@ -19,6 +19,7 @@ from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.blocks import command_blocks, read_blocks
+from blastradius.parser.provider_tags import default_tags, marks_data, provider_name, readable, with_defaults
 from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.local_modules import expand, module_path, with_locals
@@ -234,7 +235,9 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
     documents = [(path.name, reader.read(path, path.name)) for path in files]
     documents, aliases, diagnostics = expand(documents, reader.folder)
     defaults = variable_defaults([document for _, document in documents])
-    for (file_name, document), (_, filled_in) in zip(documents, with_locals(documents)):
+    with_values = with_locals(documents)
+    provided = _default_tags([document for _, document in with_values], defaults)
+    for (file_name, document), (_, filled_in) in zip(documents, with_values):
         _record_definitions(document, definitions)
         for block in document.get("module", []):
             inventory.update({real(f"module.{_unquote(name)}"): "module" for name in block})
@@ -271,6 +274,13 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                         attributes=_normalize(filled),
                         source_file=file_name,
                     )
+                    if resource_type == "aws_s3_bucket":
+                        given, assumption = provided.get(provider_name(body.get("provider")), (None, {}))
+                        tags = with_defaults(resource.attributes.get("tags"), given)
+                        if tags != resource.attributes.get("tags"):
+                            resource.attributes["tags"] = tags
+                            if assumption:
+                                used["tags"] = {**used.get("tags", {}), **assumption}
                     target.append(resource)
                     assumed.update({(resource.address, name): names for name, names in used.items()})
         for block in filled_in.get("data", []):
@@ -311,6 +321,21 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
     fill_in_documents(config)
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
+
+
+def _default_tags(documents: list[dict], defaults: dict) -> dict[str, tuple[object, dict[str, str]]]:
+    """The default tags of each provider, and what a variable in them assumed."""
+    found: dict[str, tuple[object, dict[str, str]]] = {}
+    for document in documents:
+        for block in document.get("provider", []):
+            for kind, body in block.items():
+                tags = default_tags(body)
+                if tags is not None:
+                    alias = _unquote(body.get("alias") or "")
+                    filled, used = apply_defaults({"tags": tags}, defaults)
+                    found[_unquote(kind) + (f".{alias}" if alias else "")] = (
+                        readable(_normalize(merged(filled["tags"], marks_data))), used.get("tags", {}))
+    return found
 
 
 def _record_definitions(document: dict, definitions: dict[str, str]) -> None:

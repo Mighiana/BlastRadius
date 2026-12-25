@@ -22,6 +22,7 @@ from typing import Any, Container, Iterable, Mapping, Optional
 from blastradius.parser.coverage import POLICY_CHECKED_TYPES
 from blastradius.parser.models import Diagnostic, ParsedConfig
 from blastradius.parser.plan_addresses import without_keys
+from blastradius.parser.provider_tags import with_all_tags
 from blastradius.parser.tracked import own_by_files
 from blastradius.parser.values import as_list, flat, named_resource, nested
 
@@ -216,6 +217,8 @@ def _settle_bucket(values: dict, managed: list[Entry]) -> None:
         del values["acl"]
     if "tags" in values and values["tags"] is None:
         values["tags"] = {}
+    if "tags" in values:
+        values["tags"] = with_all_tags(values["tags"], values.get("tags_all"))
     policy = values.get("policy")
     names = [n for n in (values.get("id"), values.get("bucket")) if n]
     if "policy" in values and (policy == "" or any(

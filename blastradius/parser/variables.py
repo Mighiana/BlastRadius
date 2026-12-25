@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Callable, Optional
 
 from blastradius.parser.expression import ExpressionError, evaluate_expression
 from blastradius.parser.limits import InputLimitError
@@ -68,8 +68,11 @@ def apply_defaults(body: dict, defaults: dict[str, Any]) -> tuple[dict, dict[str
     return result, used
 
 
-def merged(value: Any) -> Any:
-    """`merge({...}, {...})` as one map, when every map in it is written out. Later keys win."""
+def merged(value: Any, matters: Optional[Callable[[str], bool]] = None) -> Any:
+    """`merge({...}, {...})` as one map, when every map in it is written out. Later keys win.
+
+    With `matters`, a map may hold values that cannot be read, as long as none of its keys matters.
+    """
     inner = re.fullmatch(r"\$\{\s*merge\((.*)\)\s*\}", value, re.DOTALL) if isinstance(value, str) else None
     parts = split_arguments(inner[1]) if inner else None
     if not parts:
@@ -80,6 +83,9 @@ def merged(value: Any) -> Any:
             found, problems = evaluate_expression(part)
         except (ExpressionError, InputLimitError):
             return value
+        if (problems and matters and isinstance(found, dict) and not any(problem.in_key for problem in problems)
+                and not any(matters(str(key)) for key in found)):
+            continue
         if problems or not isinstance(found, dict) or any(isinstance(v, (dict, list)) for v in found.values()):
             return value
         result.update({str(key): f'"{item}"' if isinstance(item, str) else item for key, item in found.items()})
