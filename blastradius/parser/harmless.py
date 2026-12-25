@@ -16,6 +16,7 @@ import re
 from typing import Any, Iterable, Iterator, Mapping
 
 from blastradius.parser.plan_addresses import parse_address
+from blastradius.parser.tracked import TRACKED_SETTINGS
 from blastradius.security.rules import SENSITIVE_TAG_KEYS
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
@@ -51,10 +52,7 @@ COUNTS: Mapping[str, frozenset[str]] = {
 }
 # Settings that a new resource may have. One that gives access or takes over existing data is
 # not listed, so a new resource that uses it needs review.
-_ALARM = frozenset({
-    "alarm_name", "alarm_description", "comparison_operator", "evaluation_periods", "datapoints_to_alarm", "metric_name",
-    "namespace", "period", "statistic", "extended_statistic", "threshold", "unit", "dimensions", "treat_missing_data",
-    "alarm_actions", "ok_actions", "insufficient_data_actions", "actions_enabled", "tags"})
+ALARM = "aws_cloudwatch_metric_alarm"
 NEW_RESOURCES: Mapping[str, frozenset[str]] = {
     "aws_s3_bucket": frozenset({"bucket", "bucket_prefix", "force_destroy", "tags"}),
     "aws_s3_bucket_public_access_block": frozenset({
@@ -68,10 +66,29 @@ NEW_RESOURCES: Mapping[str, frozenset[str]] = {
     "aws_dynamodb_table": frozenset({"name", "billing_mode", "hash_key", "range_key", "attribute", "read_capacity",
                                      "write_capacity", "point_in_time_recovery", "server_side_encryption", "ttl", "tags"}),
     "aws_cloudwatch_log_group": frozenset({"name", "name_prefix", "retention_in_days", "kms_key_id", "tags"}),
-    "aws_cloudwatch_metric_alarm": _ALARM,
+    ALARM: frozenset({
+        "alarm_name", "alarm_description", "comparison_operator", "evaluation_periods", "datapoints_to_alarm", "metric_name",
+        "namespace", "period", "statistic", "extended_statistic", "threshold", "unit", "dimensions", "treat_missing_data",
+        "alarm_actions", "ok_actions", "insufficient_data_actions", "actions_enabled", "tags"}),
     **dict.fromkeys(("random_id", "random_string", "random_pet", "random_integer"), frozenset({
-        "byte_length", "prefix", "length", "special", "upper", "lower", "numeric", "separator", "min", "max"})),
+        "byte_length", "prefix", "length", "special", "upper", "lower", "numeric", "number", "separator", "min", "max",
+        "min_lower", "min_upper", "min_numeric", "min_special", "override_special"})),
 }
+# What the provider fills in itself. A plan of a new resource calls these unknown when the project does not set them.
+_FILLED_IN = {
+    "aws_s3_bucket": {
+        "acceleration_status", "acl", "bucket_domain_name", "bucket_regional_domain_name", "cors_rule", "grant", "hosted_zone_id",
+        "lifecycle_rule", "logging", "object_lock_configuration", "object_lock_enabled", "policy", "replication_configuration",
+        "request_payer", "server_side_encryption_configuration", "versioning", "website", "website_domain", "website_endpoint"},
+    "aws_sqs_queue": {"deduplication_scope", "fifo_throughput_limit", "kms_data_key_reuse_period_seconds", "policy",
+                      "redrive_allow_policy", "redrive_policy", "url"},
+    "aws_sns_topic": {"beginning_archive_time", "fifo_throughput_scope", "owner", "policy", "signature_version", "tracing_config"},
+    "aws_dynamodb_table": {"stream_arn", "stream_label", "stream_view_type"},
+    "aws_cloudwatch_log_group": {"log_group_class"},
+    ALARM: {"evaluate_low_sample_count_percentiles"},
+    **dict.fromkeys(("random_id", "random_string", "random_pet", "random_integer"), {"b64_std", "b64_url", "dec", "hex", "result"}),
+}
+_ALWAYS_FILLED_IN = {"id", "arn", "region", "tags_all"}
 _BLOCK = "aws_s3_bucket_public_access_block"
 _TOPIC = re.compile(r"arn:[\w-]+:sns:|\$\{aws_sns_topic\.[\w-]+\.arn\}\Z")
 # `description` is free text on these types. A security group is not listed: Terraform
@@ -114,7 +131,7 @@ def harmless_new(kind: str, settings: Iterable[str], values: Mapping[str, Any], 
         blocks = blocks if isinstance(blocks, list) else [blocks]
         return len(blocks) == 1 and isinstance(blocks[0], dict) and all(
             value == "Enabled" if name == "status" else not value for name, value in blocks[0].items()) and "status" in blocks[0]
-    if kind == "aws_cloudwatch_metric_alarm":
+    if kind == ALARM:
         # An alarm can stop a server or start a function. A message to a topic is fine.
         for name in ("alarm_actions", "ok_actions", "insufficient_data_actions"):
             actions = values.get(name)
@@ -204,14 +221,19 @@ def _harmless_creation(data: Mapping[str, Any], entry: Mapping[str, Any], change
         none = name == "tags_all" and unknown.get(name) is True and not after.get("tags") and not defaults
         if _marked(unknown.get(name)) and not none or not isinstance(tags, dict) or not neutral_tags({}, tags):
             return False
-    # The plan lists every setting. Only the configuration says which ones the project chose.
-    written = _written(data, str(entry.get("address")))
+    # The configuration says which settings the project wrote, except those in a `dynamic` block. They show in the values.
+    kind, written = str(entry.get("type")), _written(data, str(entry.get("address")))
+    listed = NEW_RESOURCES.get(kind, frozenset()) | _ALWAYS_FILLED_IN | {TRACKED_SETTINGS}
+    if any(name not in listed and value not in (None, False, "", 0) and value != [] and value != {} for name, value in after.items()):
+        return False
+    if any(_marked(mark) for name, mark in unknown.items() if name not in listed | _FILLED_IN.get(kind, set())):
+        return False
     if written is None or any(_marked(unknown.get(name)) for name in written if name.endswith("_actions")):
         return False
     status = "versioning_configuration"
     if reduced and status not in after:
         after = {**after, status: [{"status": "Enabled"}]}   # left out; the full plan was looked at when it was made
-    return harmless_new(str(entry.get("type")), written, after, _own_bucket(data, after.get("bucket")))
+    return harmless_new(kind, written, after, _own_bucket(data, after.get("bucket")))
 
 
 def _own_bucket(data: Mapping[str, Any], name: Any) -> bool:

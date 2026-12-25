@@ -115,6 +115,28 @@ def test_new_but_not_harmless(plan, kind, settings):
     assert decision(plan) is not Decision.SAFE
 
 
+@pytest.mark.parametrize("kind, settings, values, unknown", [
+    ("aws_dynamodb_table", {"name": "t"}, {"import_table": [{"input_format": "DYNAMODB_JSON"}]}, {}),
+    ("aws_dynamodb_table", {"name": "t"}, {"replica": [{"region_name": "eu-west-1"}]}, {}),
+    ("aws_dynamodb_table", {"name": "t"}, {}, {"replica": True}),
+    (BUCKET, {"bucket": "b"}, {"logging": [{"target_bucket": "a-bucket-that-exists"}]}, {}),
+    (BUCKET, {"bucket": "b"}, {"website": [{"index_document": "i"}]}, {}),
+    (BUCKET, {"bucket": "b"}, {"logging": [{"target_prefix": None}]}, {"logging": [{"target_bucket": True}]}),
+    (ALARM, {"alarm_name": "a"}, {"metric_query": [{"id": "m"}]}, {}),
+])
+def test_a_dynamic_block_is_not_in_the_configuration(plan, kind, settings, values, unknown):
+    create(plan, kind, written(**settings), unknown=unknown, **values)
+    assert decision(plan) is Decision.REVIEW
+
+
+def test_values_that_the_provider_fills_in(plan):
+    create(plan, BUCKET, written(bucket="b"), unknown={"logging": True, "website": True, "policy": True, "acl": True},
+           force_destroy=False, timeouts=None, region="eu-central-1")
+    create(plan, "aws_dynamodb_table", written(name="t"), unknown={"stream_arn": True, "replica": []}, replica=[], import_table=[],
+           stream_enabled=None, deletion_protection_enabled=False)
+    assert decision(plan) is Decision.SAFE
+
+
 def test_encryption_for_a_name_that_is_not_known(plan):
     """`aws_s3_bucket.fresh.id` and a name made from it look the same in a plan."""
     create(plan, BUCKET, written(bucket="b"))

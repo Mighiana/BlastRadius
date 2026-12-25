@@ -460,6 +460,9 @@ A **new** resource is also fine when it is empty and gives nobody access:
 | `aws_cloudwatch_metric_alarm` | an action that is not an SNS topic, or in a plan is not known yet |
 | `random_id`, `random_string`, `random_pet`, `random_integer` | `keepers` |
 
+In a plan, a setting written in a `dynamic` block is found through its values. One case cannot be
+seen: a `dynamic` block of a new bucket whose *number* is known only after apply. Terraform files show it.
+
 One change outside these lists and every gap asks for review again: another new resource, a
 removed, replaced, moved or imported one, another setting, a value not known until apply, or a changed
 output. New program code, environment values, backups and protection against deletion are not
