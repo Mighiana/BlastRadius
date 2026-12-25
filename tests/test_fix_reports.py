@@ -183,7 +183,7 @@ def test_review_exit_unchanged(tmp_path, monkeypatch, flags, expected):
 
 
 def test_long_comment_keeps_patch_fence_closed(tmp_path, monkeypatch):
-    monkeypatch.setattr(reports, "coverage_lines", lambda _: ["x" * 60000])
+    monkeypatch.setattr(reports, "_coverage", lambda _: ("state", [], ["x" * 60000]))
     comment = tmp_path / "comment"
     run(*DEMO, "--comment-file", str(comment))
     text = comment.read_text(encoding="utf-8")

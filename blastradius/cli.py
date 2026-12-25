@@ -32,7 +32,7 @@ from blastradius.parser.coverage import safe_source
 from blastradius.parser.plan_defaults import settled_by_files
 from blastradius.parser.plan_parser import PlanParseError, load_plan, parse_plan, parse_plan_pair
 from blastradius.parser.terraform_parser import TerraformSyntaxError
-from blastradius.report import build_report, build_pr_comment, coverage_lines, fix_summary
+from blastradius.report import build_report, build_pr_comment, coverage_lines, fix_summary, policy_lines
 from blastradius.actions_output import deliver_error, deliver_success, step_outputs
 from blastradius.github_context import GitHubContextError, PullRequestContext
 from blastradius.plan_gate import PlanMismatchError, check_same_code, combine, without_plan
@@ -118,7 +118,7 @@ def _summary_lines(diff: GraphDiff, decision: DeploymentDecision) -> List[str]:
         for path in diff.removed_critical_paths:
             lines.append("  " + " -> ".join(diff.display_path(path, "before")))
 
-    lines.extend(f"Policy: {note}" for note in decision.policy_notes)
+    lines.extend(f"Policy: {note}" for note in policy_lines(decision))
     lines.extend(coverage_lines(diff))
     return lines
 
