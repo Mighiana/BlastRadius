@@ -16,13 +16,13 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
-from blastradius.parser.coverage import INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
+from blastradius.parser.coverage import INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.plan_parser import (
     ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNCHANGED_PARTS, PlanParseError, _left_alone, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
-from blastradius.parser.tracked import SECRET_TYPES, TRACKED_TYPES, exported_settings
+from blastradius.parser.tracked import SECRET_TYPES, exported_settings
 from blastradius.parser.values import DuplicateKeyError, unique_object
 
 MAX_FULL_PLAN_BYTES = 64 * 1024 * 1024
@@ -93,9 +93,9 @@ def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidde
         return None
     if entry.get("mode") == "data" or entry.get("type") not in KNOWN_TYPES:
         return {}
-    if entry.get("type") in INERT_TYPES and entry.get("type") not in EXPOSURE_TYPES:
+    if entry.get("type") in INERT_TYPES | PLAN_INERT_TYPES and entry.get("type") not in EXPOSURE_TYPES:
         read: dict[str, Any] = {"policy": None} if "policy" in values else {}  # Only its presence is read.
-        if entry.get("type") in TRACKED_TYPES and sensitive is not True and not _marked(sensitive):
+        if entry.get("type") in PLAN_INERT_TYPES and sensitive is not True and not _marked(sensitive):
             read.update(exported_settings(str(entry["type"]), values))
         elif entry.get("type") in SECRET_TYPES:
             read.update(exported_settings(str(entry["type"]), values))   # holds only which secret it is
@@ -164,7 +164,7 @@ def _configured_module(module: Mapping[str, Any]) -> dict[str, Any]:
         "resources": [
             {**_identity(r), "expressions": {
                 name: _references(expression) for name, expression in sorted((r.get("expressions") or {}).items())
-                if name in KEPT_ATTRIBUTES or name == "secret_id"},
+                if name in KEPT_ATTRIBUTES},
              **({"provisioners": [{}]} if r.get("provisioners") else {})}   # its presence only, never the command
             for r in module.get("resources") or []],
         "module_calls": {

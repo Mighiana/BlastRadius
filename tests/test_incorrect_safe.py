@@ -27,7 +27,7 @@ import pytest
 from blastradius.cli import run as cli_run
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
-from blastradius.parser.coverage import INERT_TYPES
+from blastradius.parser.coverage import INERT_TYPES, PLAN_INERT_TYPES
 from blastradius.parser.plan_parser import parse_plan_pair
 from blastradius.security.decision import decide
 
@@ -687,7 +687,7 @@ INERT_REASONS = {
 
 def test_inert_listed():
     """Adding an inert type needs a written reason here."""
-    assert set(INERT_REASONS) == set(INERT_TYPES)
+    assert set(INERT_REASONS) == INERT_TYPES | PLAN_INERT_TYPES
     assert all(reason.strip() and "\n" not in reason for reason in INERT_REASONS.values())
 
 

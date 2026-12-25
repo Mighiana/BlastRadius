@@ -17,12 +17,13 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 
 from blastradius.parser.coverage import POLICY_CHECKED_TYPES
 from blastradius.parser.models import Diagnostic, ParsedConfig
 from blastradius.parser.plan_addresses import without_keys
-from blastradius.parser.values import as_list
+from blastradius.parser.tracked import own_by_files
+from blastradius.parser.values import as_list, named_resource
 
 Entry = dict[str, Any]
 
@@ -43,6 +44,26 @@ _HARMLESS_DEFAULTS = {
 _RULE_CIDRS = {
     "aws_security_group_rule": (("cidr_blocks", "cidr_blocks"), ("ipv6_cidr_blocks", "ipv6_cidr_blocks")),
     "aws_vpc_security_group_ingress_rule": (("cidr_ipv4", "cidr_blocks"), ("cidr_ipv6", "ipv6_cidr_blocks")),
+}
+
+# Attributes that hold a reference to another resource, and the attribute of
+# the target that the HCL parser would have produced (`aws_x.y.<suffix>`).
+REFERENCE_ATTRS: dict[tuple[str, str], tuple[tuple[str, ...], str]] = {
+    ("aws_instance", "vpc_security_group_ids"): (("aws_security_group",), "id"),
+    ("aws_instance", "security_groups"): (("aws_security_group",), "name"),
+    ("aws_instance", "iam_instance_profile"): (("aws_iam_instance_profile",), "name"),
+    ("aws_iam_instance_profile", "role"): (("aws_iam_role",), "name"),
+    ("aws_iam_role_policy", "role"): (("aws_iam_role",), "id"),
+    ("aws_iam_role_policy_attachment", "role"): (("aws_iam_role",), "id"),
+    ("aws_iam_role_policy_attachment", "policy_arn"): (("aws_iam_policy",), "arn"),
+    ("aws_s3_bucket_acl", "bucket"): (("aws_s3_bucket",), "id"),
+    ("aws_s3_bucket_policy", "bucket"): (("aws_s3_bucket",), "id"),
+    ("aws_s3_bucket_public_access_block", "bucket"): (("aws_s3_bucket",), "id"),
+    ("aws_s3_bucket_server_side_encryption_configuration", "bucket"): (("aws_s3_bucket",), "id"),
+    ("aws_security_group_rule", "security_group_id"): (("aws_security_group",), "id"),
+    ("aws_vpc_security_group_ingress_rule", "security_group_id"): (("aws_security_group",), "id"),
+    ("aws_db_instance", "vpc_security_group_ids"): (("aws_security_group",), "id"),
+    ("aws_redshift_cluster", "vpc_security_group_ids"): (("aws_security_group",), "id"),
 }
 
 
@@ -89,11 +110,6 @@ def settle(
     return settled, owned
 
 
-# Lists in which an ID from outside the project can stand beside groups of the project.
-GROUP_LISTS = frozenset({"vpc_security_group_ids", "security_groups"})
-_GROUP = re.compile(r"\$\{aws_security_group\.[\w-]+(?:\[[^\]]*\])?\.(?:id|name)\}")
-
-
 def left_to_aws(change: Mapping[str, Any], attribute: str, configured: Optional[Mapping[str, Any]]) -> bool:
     """Whether an unknown setting of a new resource is only a harmless default.
 
@@ -129,21 +145,34 @@ def starts_empty(data: Mapping[str, Any]) -> bool:
 def settled_by_files(plan: ParsedConfig, files: ParsedConfig) -> ParsedConfig:
     """The plan without notes that the Terraform files answer.
 
-    They show that an inline policy is not set, and that a list of security groups holds only groups of this
-    project: a plan does not mention an ID that is written out beside them. Only for the root module: the
-    files of other modules are not read.
+    They show that an inline policy is not set, and that a link which is unknown until apply is the plain
+    address of a resource: a plan lists only what an expression refers to, not what it makes of that, and
+    not an ID that is written out beside it.
+    Only for the root module: the files of other modules are not read.
     """
+    blocks = files.blocks or {}
+    resolved = {(plan.aliases.get(r.address, r.address), attribute): kinds
+                for r in [*plan.resources, *plan.exposure_resources] for (kind, attribute), (kinds, _) in REFERENCE_ATTRS.items()
+                if kind == r.type and _all(r.get(attribute), named_resource)}
+
     def settled(note: Diagnostic) -> bool:
-        block = (files.blocks or {}).get(without_keys(note.resource))
+        block = blocks.get(without_keys(note.resource))
         if note.code != "UNKNOWN_PLAN_VALUE" or block is None or block.duplicate or not isinstance(block.body, dict):
             return False
         if note.attribute == "inline_policy":
             return block.type == "aws_iam_role" and not {"dynamic", "inline_policy"} & block.body.keys()
-        groups = block.body.get(note.attribute)
-        return (note.attribute in GROUP_LISTS and "dynamic" not in block.body and isinstance(groups, list) and bool(groups)
-                and all(isinstance(group, str) and _GROUP.fullmatch(group) for group in groups))
+        kinds = resolved.get((note.resource, note.attribute))
+        plain = re.compile(rf"\$\{{(?:{'|'.join(kinds or ())})\.[\w-]+(?:\[[^\]]*\])?\.(?:id|name|arn|bucket)\}}")
+        return bool(kinds) and "dynamic" not in block.body and _all(
+            block.body.get(note.attribute), lambda value: isinstance(value, str) and plain.fullmatch(value))
 
-    return replace(plan, diagnostics=[d for d in plan.diagnostics if not settled(d)])
+    return replace(plan, diagnostics=[d for d in plan.diagnostics if not settled(d)],
+                   tracked=own_by_files(plan.tracked, blocks))
+
+
+def _all(value: object, test: Callable[[Any], object]) -> bool:
+    parts = value if isinstance(value, list) else [value]
+    return bool(parts) and all(test(part) for part in parts)
 
 
 def _values(entry: Mapping[str, Any]) -> Mapping[str, Any]:

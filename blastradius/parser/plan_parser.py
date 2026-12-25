@@ -37,10 +37,10 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.plan_unchanged import unchanged_parts
-from blastradius.parser.plan_defaults import GROUP_LISTS, left_to_aws, settle, starts_empty
+from blastradius.parser.plan_defaults import REFERENCE_ATTRS, left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
-    ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
+    ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
     RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source,
 )
 from blastradius.parser.ingress_rules import RULE_TYPES
@@ -56,32 +56,12 @@ PathLike = str | Path
 ENCRYPTION = "aws_s3_bucket_server_side_encryption_configuration"
 DEFAULT_ENCRYPTION = "apply_server_side_encryption_by_default"
 
-# Attributes that hold a reference to another resource, and the attribute of
-# the target that the HCL parser would have produced (`aws_x.y.<suffix>`).
-_REFERENCE_ATTRS: Dict[Tuple[str, str], Tuple[Tuple[str, ...], str]] = {
-    ("aws_instance", "vpc_security_group_ids"): (("aws_security_group",), "id"),
-    ("aws_instance", "security_groups"): (("aws_security_group",), "name"),
-    ("aws_instance", "iam_instance_profile"): (("aws_iam_instance_profile",), "name"),
-    ("aws_iam_instance_profile", "role"): (("aws_iam_role",), "name"),
-    ("aws_iam_role_policy", "role"): (("aws_iam_role",), "id"),
-    ("aws_iam_role_policy_attachment", "role"): (("aws_iam_role",), "id"),
-    ("aws_iam_role_policy_attachment", "policy_arn"): (("aws_iam_policy",), "arn"),
-    ("aws_s3_bucket_acl", "bucket"): (("aws_s3_bucket",), "id"),
-    ("aws_s3_bucket_policy", "bucket"): (("aws_s3_bucket",), "id"),
-    ("aws_s3_bucket_public_access_block", "bucket"): (("aws_s3_bucket",), "id"),
-    (ENCRYPTION, "bucket"): (("aws_s3_bucket",), "id"),
-    ("aws_security_group_rule", "security_group_id"): (("aws_security_group",), "id"),
-    ("aws_vpc_security_group_ingress_rule", "security_group_id"): (("aws_security_group",), "id"),
-    ("aws_db_instance", "vpc_security_group_ids"): (("aws_security_group",), "id"),
-    ("aws_redshift_cluster", "vpc_security_group_ids"): (("aws_security_group",), "id"),
-}
-
 # Identifying attribute values used to match a resolved value back to a resource.
 _IDENTITY_ATTRS = ("id", "arn", "name", "bucket")
 
 
 # Resource types whose settings the engine reads.
-KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYPES
+KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYPES | PLAN_INERT_TYPES
 
 # Addresses with settings that `plan_export` left out because Terraform marks them as sensitive.
 HIDDEN_VALUES = "blastradius_hidden_values"
@@ -456,12 +436,6 @@ def _link_policy_documents(
     resource.attributes["policy"] = policy
 
 
-def _linked(value: object) -> bool:
-    """Whether every part of a link names a resource of this plan. Its id is unknown, its target is not."""
-    parts = value if isinstance(value, list) else [value]
-    return bool(parts) and all(named_resource(part) for part in parts)
-
-
 def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource],
                         configuration: Optional[PlanReferences]) -> None:
     """Fill in encryption settings that a plan leaves out because they are not known yet.
@@ -515,7 +489,7 @@ def _relink(
                    {real: short for short, real in aliases.items()}, frozenset(aliases.get(r.address, r.address) for r in resources))
     buckets = [r for r in resources if r.type == "aws_s3_bucket"]
     for resource in resources:
-        for (resource_type, attribute), (targets, suffix) in _REFERENCE_ATTRS.items():
+        for (resource_type, attribute), (targets, suffix) in REFERENCE_ATTRS.items():
             if resource.type == resource_type:
                 _link_attribute(resource, attribute, targets, suffix, links)
         if resource.type in ("aws_iam_role_policy", "aws_iam_policy", "aws_s3_bucket_policy"):
@@ -589,7 +563,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             if resource_type in ACCESS_ATTRIBUTES and entry.get("values") is None:
                 diagnostics.append(Diagnostic("UNKNOWN_PLAN_VALUE", "Resource values are missing.",
                                               resource=str(entry.get("address") or ""), source_file=source))
-            if resource_type in INERT_TYPES and "policy" in (entry.get("values") or {}):
+            if resource_type in INERT_TYPES | PLAN_INERT_TYPES and "policy" in (entry.get("values") or {}):
                 diagnostics.append(Diagnostic(
                     "UNSUPPORTED_CONTROL", f"A policy on {resource_type} is not evaluated.",
                     resource=str(entry.get("address") or ""), attribute="policy", source_file=source))
@@ -626,19 +600,13 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     configuration = PlanReferences(
         (data.get("configuration") or {}).get("root_module") or {}, inventory) if phase == "after" else None
     _relink([*resources, *exposure_resources], configuration, aliases)
-    linked = {(aliases.get(r.address, r.address), attribute) for r in [*resources, *exposure_resources]
-              for (kind, attribute) in _REFERENCE_ATTRS
-              if kind == r.type and attribute not in GROUP_LISTS and _linked(r.get(attribute))}
-    diagnostics = [d for d in diagnostics
-                   if d.code != "UNKNOWN_PLAN_VALUE" or (d.resource, d.attribute) not in linked]
     if phase == "after":
         _unknown_encryption(data, exposure_resources, configuration)
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
-                          tracked=plan_digests(entries, data.get("resource_changes") or [], phase, PlanReferences(
-                              (data.get("configuration") or {}).get("root_module") or {}, inventory)),
+                          tracked=plan_digests(entries, data.get("resource_changes") or [], phase),
                           commands=_commands(data) if phase == "after" else {}, unchanged_parts=_left_alone(data))
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config

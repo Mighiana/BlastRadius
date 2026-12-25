@@ -325,8 +325,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
     changed = changed_settings(
-        before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed,
-        {kind for address, kind in old.items() if renamed.get(address, address) in new})
+        before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed)
     if not changed:
         return after
     return replace(after, diagnostics=[*after.diagnostics, *(Diagnostic(

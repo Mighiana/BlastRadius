@@ -70,6 +70,21 @@ INERT_TYPES = frozenset({
     "aws_ecr_repository",
     "aws_ssm_parameter",
     "aws_s3_bucket_server_side_encryption_configuration",
+    "aws_acm_certificate",
+    "aws_acm_certificate_validation",
+    "aws_route53_zone",
+    "aws_route53_record",
+    "random_string",
+    "random_id",
+    "random_password",
+    "random_pet",
+    "null_resource",
+    "time_sleep",
+    "local_file",
+    "tls_private_key",
+})
+"""Inert types have no edge in the reachability model, so ignoring them cannot change a result."""
+PLAN_INERT_TYPES = frozenset({
     "aws_s3_bucket_versioning",
     "aws_s3_bucket_lifecycle_configuration",
     "aws_s3_bucket_logging",
@@ -103,20 +118,8 @@ INERT_TYPES = frozenset({
     "time_static",
     "time_offset",
     "time_rotating",
-    "aws_acm_certificate",
-    "aws_acm_certificate_validation",
-    "aws_route53_zone",
-    "aws_route53_record",
-    "random_string",
-    "random_id",
-    "random_password",
-    "random_pet",
-    "null_resource",
-    "time_sleep",
-    "local_file",
-    "tls_private_key",
 })
-"""Inert types have no edge in the reachability model, so ignoring them cannot change a result."""
+"""Also quiet in a plan, which says what happens to each one (parser.tracked). Terraform files do not say that."""
 # Policies of AWS that only write logs and traces. Contents read in the AWS Managed Policy Reference
 # on 2026-12-24. The value is the services on which they do more than write logs or traces.
 STARTUP_POLICIES: dict[str, frozenset[str]] = {
@@ -360,10 +363,11 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
 
 def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = list(config.diagnostics)
+    inert = INERT_TYPES if config.blocks is not None else INERT_TYPES | PLAN_INERT_TYPES   # files or a plan
     addresses = Counter(r.address for r in config.resources)
     checked_databases = _checked_database_types(config)
     for unsupported in config.unsupported:
-        if unsupported in INERT_TYPES:
+        if unsupported in inert:
             message = f"Outside modeled coverage (no reachability effect): {unsupported}"
         elif unsupported in POLICY_CHECKED_TYPES:
             message = f"Checked for who its policy lets in only: {unsupported}"
@@ -374,7 +378,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         findings.append(Diagnostic(
             "UNSUPPORTED_RESOURCE",
             message,
-            blocks_analysis=unsupported not in INERT_TYPES | POLICY_CHECKED_TYPES and unsupported not in checked_databases,
+            blocks_analysis=unsupported not in inert | POLICY_CHECKED_TYPES and unsupported not in checked_databases,
         ))
     groups = config.of_type("aws_security_group")
     for rule in config.exposure_resources:

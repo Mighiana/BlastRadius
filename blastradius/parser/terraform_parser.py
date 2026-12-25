@@ -25,7 +25,6 @@ from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
     check_structure, check_text_depth, read_bounded,
 )
-from blastradius.parser.tracked import TRACKED_TYPES, file_digest
 from blastradius.parser.values import (
     as_list as as_list, parse_policy_document as parse_policy_document,
     policy_statements as policy_statements, references as references,
@@ -248,9 +247,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     exposure_resources.append(policy_document)
                     assumed.update({(policy_document.address, name): names for name, names in used.items()})
     blocks = read_blocks((path.name, document) for path, document in documents)
-    compared = any(_unquote(kind) in TRACKED_TYPES for _, document in documents
-                   for block in document.get("resource", []) for kind in block)
-    if variable_files is not None and (assumed or compared or any(b.kind == "provider" and b.references for b in blocks.values())):
+    if variable_files is not None and (assumed or any(b.kind == "provider" and b.references for b in blocks.values())):
         overrides = variable_file_values(variable_files, defaults)
         for block in blocks.values():
             if block.kind == "variable":
@@ -261,17 +258,13 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                 found = {**overrides.get(name, {}), **overrides.get(ANY_VARIABLE, {})}
                 if found:
                     names[name] += f" set by {json.dumps(found, sort_keys=True)}"
-    tracked = {
-        f"{_unquote(kind)}.{_unquote(name)}": file_digest(_unquote(kind), _unquote(name), body, blocks, inventory)
-        for _, document in documents for block in document.get("resource", []) for kind, bodies in block.items()
-        if _unquote(kind) in TRACKED_TYPES for name, body in bodies.items()}
     # Deterministic ordering keeps graphs and screenshots stable across runs.
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=source_dir,
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, assumed_defaults=assumed,
                           inventory=inventory, moved=moved, definitions=definitions,
-                          blocks=blocks, commands=command_blocks(blocks), tracked=tracked)
+                          blocks=blocks, commands=command_blocks(blocks))
     config.diagnostics = config_diagnostics(config)
     return config
 

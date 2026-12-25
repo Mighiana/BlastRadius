@@ -95,7 +95,8 @@ given access.
 
 Before a resource exists, its plan marks many settings as unknown. Three kinds need no review:
 
-* **A link to another resource of the plan**, when the plan names exactly one target.
+* **A link to another resource of the plan**, when the plan names exactly one target and the
+  Terraform files show its plain address, such as `aws_iam_policy.app.arn`.
 * **A setting that the code does not set.** A plan lists every argument that is set, so this
   is certain. AWS then uses a private default: a bucket without policy, ACL or grants, a
   key, topic, queue or secret with access for its own account only, a role without managed
@@ -103,12 +104,14 @@ Before a resource exists, its plan marks many settings as unknown. Three kinds n
 * **A missing prior state**, when the plan only creates resources.
 
 A bucket's `grant` is included although it is a block: ACLs are off for every new bucket, so
-AWS refuses a grant while it creates one. `inline_policy` is not included. A plan does not
-show a `dynamic` block whose number of copies is unknown. The files show it, so the check
-of files and plan together (`--repo` with `--plan`) settles this for roles of the root
-module. The same holds for the security groups of a server or database: a plan with a new group
-in the list does not mention an ID that is written out beside it, and the files do. A new role or such a list inside a module, or a check of the plan alone, still needs review. So
-does a server without a security group, because it gets the default group of its network.
+AWS refuses a grant while it creates one. `inline_policy` is not included.
+
+A plan does not show everything: not a `dynamic` block whose number of copies is unknown, not what
+an expression makes of the address it refers to, and not an ID that is written out beside a new
+security group. The files show it, so the check of files and plan together (`--repo` with `--plan`)
+settles the links and the roles of the root module. A new role or link inside a module, or a
+check of the plan alone, still needs review. So does a server without a security group, because it
+gets the default group of its network.
 
 ## Supported resources
 
@@ -525,19 +528,7 @@ as `UNSUPPORTED_RESOURCE` diagnostics without making the analysis incomplete:
 `aws_cloudwatch_metric_alarm`, `aws_kms_alias`, `aws_key_pair`, `aws_ebs_volume`,
 `aws_ebs_snapshot`, `aws_volume_attachment`, `aws_placement_group`, `aws_db_subnet_group`,
 `aws_db_parameter_group`, `aws_db_option_group`, `aws_ecr_repository`, `aws_ssm_parameter`,
-`aws_s3_bucket_server_side_encryption_configuration`, `aws_s3_bucket_versioning`,
-`aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_logging`, `aws_s3_bucket_metric`,
-`aws_s3_bucket_intelligent_tiering_configuration`, `aws_cloudwatch_composite_alarm`,
-`aws_cloudwatch_dashboard`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_log_metric_filter`,
-`aws_cloudwatch_log_stream`, `aws_dynamodb_table`, `aws_kinesis_stream`, `aws_ecs_cluster`,
-`aws_elasticache_subnet_group`, `aws_elasticache_parameter_group`,
-`aws_rds_cluster_parameter_group`, `aws_redshift_subnet_group`,
-`aws_secretsmanager_secret_version`, `aws_autoscaling_policy`, `aws_autoscaling_schedule`,
-`aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`,
-`aws_egress_only_internet_gateway`, `aws_main_route_table_association`, `aws_budgets_budget`,
-`aws_resourcegroups_group`, `random_integer`, `random_uuid`, `random_bytes`, `random_shuffle`,
-`time_static`, `time_offset`, `time_rotating`,
-`aws_acm_certificate`,
+`aws_s3_bucket_server_side_encryption_configuration`, `aws_acm_certificate`,
 `aws_acm_certificate_validation`, `aws_route53_zone`, `aws_route53_record`, `random_string`,
 `random_id`, `random_password`, `random_pet`, `null_resource`, `time_sleep`, `local_file`,
 `tls_private_key`.
@@ -548,9 +539,11 @@ A key may be named directly, through a local or through its alias. An algorithm 
 not a literal needs review when it, or anything behind it, changes.
 Adding encryption, or removing the default `AES256` setting, does not.
 
-For some of these types a change can still lose data, switch off encryption or stop logs. They
-are quiet only when they are new or stay as they are. Any other change, also removing or
-replacing one, asks for review (`UNREAD_SETTING_CHANGED`):
+Some more types open nothing, but a change of them can lose data, switch off encryption or stop
+logs. Terraform files do not say what happens to a resource, so there these types need review like
+any other that is not read. A plan does say it. There they are quiet when they are new or stay as
+they are, and any other change, also removing or replacing one, asks for review
+(`UNREAD_SETTING_CHANGED`):
 
 `aws_dynamodb_table`, `aws_kinesis_stream`, `aws_s3_bucket_versioning`, `aws_s3_bucket_logging`,
 `aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_intelligent_tiering_configuration`,
@@ -560,18 +553,18 @@ replacing one, asks for review (`UNREAD_SETTING_CHANGED`):
 `aws_cloudwatch_dashboard`, `aws_cloudwatch_log_stream`, `aws_elasticache_subnet_group`,
 `aws_redshift_subnet_group`, `aws_autoscaling_policy`, `aws_autoscaling_schedule`,
 `aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`, `aws_budgets_budget`,
-`aws_resourcegroups_group`.
+`aws_resourcegroups_group`, `aws_secretsmanager_secret_version`, `random_integer`, `random_uuid`,
+`random_bytes`, `random_shuffle`, `time_static`, `time_offset`, `time_rotating`.
 
-A setting may come from a variable, a local, a `.tfvars` file or another resource; a change there
-counts too. One that comes from another file, such as a template, always asks for review.
-A reduced plan holds a digest of these settings, and for a secret version only whether the plan
-changes it. `aws_secretsmanager_secret_version` is on this list; a new version of a secret that
-exists asks for review.
+A reduced plan holds a digest of these settings. For a secret version, a random value and a time it
+holds only whether the plan changes it.
 
 A change of only tags, description, billing mode or capacity stays quiet. A new lifecycle rule,
-versioning or logging setting asks for review unless its bucket is new as well. So does an
-imported resource, because it exists already. A new scaling policy or schedule, a new main route
-table and a new tiering rule always ask for review, because they act on something that can exist.
+versioning, logging setting or secret version asks for review unless every bucket or secret of the
+plan is new and the setting certainly belongs to one of them. While its name is not known yet, only
+the Terraform files can show that (`--repo` with `--plan`). An imported resource asks for review,
+because it exists already. A new scaling policy or schedule, a new main route table and a new
+tiering rule always do, because they act on something that can exist.
 
 ### Explicit exclusions
 
