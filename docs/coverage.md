@@ -568,7 +568,7 @@ the Terraform files can show that (`--repo` with `--plan`). An imported resource
 because it exists already, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
 route table, outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new
 event rule, composite alarm, dashboard, metric filter or bucket metric, because AWS writes over one
-with the same name.
+with the same name, and a new budget, because it writes to the addresses that it names.
 
 ### Explicit exclusions
 

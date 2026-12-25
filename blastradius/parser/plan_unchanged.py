@@ -22,9 +22,9 @@ import re
 from fnmatch import fnmatchcase
 from typing import Any, Iterable, Iterator, Mapping, NamedTuple, Optional
 
-from blastradius.parser.coverage import AWS_POLICY, STARTUP_POLICIES
 from blastradius.parser.plan_addresses import _references, _segments, parse_address, without_keys
 
+AWS_POLICY = re.compile(r"arn:aws[\w-]*:iam::aws:policy/([\w+=,.@/-]+)")
 MAX_RESOURCES = 5000
 _MAX_PIECES = 400   # per text; a longer one gives up
 _MAX_PARTS = 8      # of a name in the middle of a text, such as a.fifo in sqs://a.fifo/first
@@ -47,7 +47,8 @@ _RANGES = ("cidr_blocks", "ipv6_cidr_blocks", "cidr_ipv4", "cidr_ipv6", "prefix_
 _ALL = frozenset({"*"})
 # Policies of AWS that reach only these services. Any other one can reach everything.
 _AWS_POLICIES = {
-    **STARTUP_POLICIES,
+    "service-role/AWSLambdaBasicExecutionRole": frozenset(),
+    "AWSXRayDaemonWriteAccess": frozenset(),
     "service-role/AmazonECSTaskExecutionRolePolicy": frozenset({"ecr", "logs"}),
     "service-role/AWSLambdaVPCAccessExecutionRole": frozenset({"ec2"}),
     "AmazonEC2ContainerRegistryReadOnly": frozenset({"ecr"}),

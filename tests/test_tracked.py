@@ -294,4 +294,4 @@ def test_which_new_types_are_quiet():
     assert {kind for kind in quiet if kind.startswith("aws_")} == {
         "aws_dynamodb_table", "aws_kinesis_stream", "aws_ecs_cluster", "aws_cloudwatch_log_stream",
         "aws_elasticache_subnet_group", "aws_elasticache_parameter_group", "aws_rds_cluster_parameter_group",
-        "aws_redshift_subnet_group", "aws_budgets_budget", "aws_resourcegroups_group"}
+        "aws_redshift_subnet_group", "aws_resourcegroups_group"}

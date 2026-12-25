@@ -8,9 +8,7 @@ import re
 
 from blastradius.parser.ingress_rules import RULE_TYPES, linked_groups, standalone_ingress
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.values import (
-    as_list, broad_public_ranges, evaluate_policy_document, named_resource, parse_policy_document, policy_statements, references,
-)
+from blastradius.parser.values import as_list, broad_public_ranges, evaluate_policy_document, parse_policy_document, references
 
 SECURITY_ATTRIBUTES = {
     "aws_security_group": ("ingress",),
@@ -122,14 +120,6 @@ PLAN_INERT_TYPES = frozenset({
     "time_rotating",
 })
 """Also quiet in a plan, which says what happens to each one (parser.tracked). Terraform files do not say that."""
-# Policies of AWS that only write logs and traces. Contents read in the AWS Managed Policy Reference
-# on 2026-12-24. The value is the services on which they do more than that;
-# the one for traces also reads which requests to trace.
-STARTUP_POLICIES: dict[str, frozenset[str]] = {
-    "service-role/AWSLambdaBasicExecutionRole": frozenset(),
-    "AWSXRayDaemonWriteAccess": frozenset(),
-}
-AWS_POLICY = re.compile(r"arn:aws[\w-]*:iam::aws:policy/([\w+=,.@/-]+)")
 DATABASE_TYPES = ("aws_db_instance", "aws_rds_cluster_instance", "aws_redshift_cluster")
 DATABASE_ENGINE_PORTS = (
     ("postgres", 5432), ("mysql", 3306), ("mariadb", 3306), ("oracle", 1521), ("sqlserver", 1433),
@@ -364,14 +354,6 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     return findings
 
 
-def _only_for_lambda(role: TerraformResource) -> bool:
-    """Whether nothing but Lambda functions can use a role; on another role a log policy is a new permission."""
-    document, unresolved = evaluate_policy_document(role.get("assume_role_policy"))
-    statements = policy_statements(document or {})
-    return bool(statements) and not unresolved and all(
-        s.get("Principal") in ({"Service": "lambda.amazonaws.com"}, {"Service": ["lambda.amazonaws.com"]}) for s in statements)
-
-
 def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = list(config.diagnostics)
     inert = INERT_TYPES if config.blocks is not None else INERT_TYPES | PLAN_INERT_TYPES   # files or a plan
@@ -446,14 +428,8 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         if resource.type == "aws_s3_bucket" and resource.get("policy"):
             findings.append(diagnostic(resource, "UNSUPPORTED_CONTROL",
                 "Inline bucket policy is not modeled; use aws_s3_bucket_policy.", "policy"))
-        attached = AWS_POLICY.fullmatch(str(resource.get("policy_arn")))
-        startup_policy = attached is not None and attached[1] in STARTUP_POLICIES and any(
-            role.type == "aws_iam_role" and _only_for_lambda(role) for role in config.resources
-            if (role.module_address or role.address) == named_resource(resource.get("role")))
         for name in _LINK_ATTRIBUTES.get(resource.type, ()):
             value = resource.get(name)
-            if name == "policy_arn" and startup_policy:
-                continue
             optional = resource.type == "aws_instance"
             if (value or not optional) and (
                 not references(value) or any(not references(v) for v in as_list(value))
@@ -467,11 +443,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
                 findings.append(diagnostic(resource, "AMBIGUOUS_CONTROL",
                     "Multiple public access blocks target the same bucket; suppression is disabled."))
         if resource.type == "aws_iam_role_policy_attachment" and not references(resource.get("policy_arn")):
-            findings.append(Diagnostic(
-                "EXTERNAL_POLICY", "Attached policy of AWS that is only for writing logs or traces.",
-                severity="info", resource=resource.address, attribute="policy_arn", source_file=safe_source(resource.source_file),
-                blocks_analysis=False) if startup_policy else
-                diagnostic(resource, "EXTERNAL_POLICY", "Attached policy content is unavailable.", "policy_arn"))
+            findings.append(diagnostic(resource, "EXTERNAL_POLICY", "Attached policy content is unavailable.", "policy_arn"))
         if resource.type in ("aws_s3_bucket", "aws_s3_bucket_acl") and resource.get("acl") == "authenticated-read":
             findings.append(diagnostic(resource, "AUTHENTICATED_S3_ACL",
                 "ACL grants AWS authenticated users access; this is not anonymous internet access.", "acl"))
