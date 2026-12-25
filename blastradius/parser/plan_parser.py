@@ -77,6 +77,8 @@ UNCHANGED_PARTS_SETTING = "BR_UNCHANGED_PARTS"
 _FREE_FIELDS = ("after_unknown", "before_sensitive", "after_sensitive", "sensitive_values",
                 "before_identity", "after_identity", "identity", "identity_values")
 
+_READ_SECTIONS = frozenset({"planned_values", "prior_state", "proposed_unknown", "resource_changes", "configuration"})
+
 
 class PlanParseError(ValueError):
     """The supplied file is not usable Terraform plan JSON."""
@@ -124,7 +126,8 @@ def validate_shape(data: Mapping[str, Any], *, bounded: bool = True) -> None:
                      "configuration", "expressions", "module_calls", "module", "change",
                      "proposed_unknown", "before", "after"}
     list_fields = {"resources", "resource_changes", "child_modules", "references"}
-    pending: list[Mapping[str, Any]] = [data]
+    # Changes of outputs, variables and drift are not read, and can hold any name and value.
+    pending: list[Mapping[str, Any]] = [{key: value for key, value in data.items() if key in _READ_SECTIONS}]
     entries = 0
     while pending:
         item = pending.pop()
@@ -148,13 +151,15 @@ def validate_shape(data: Mapping[str, Any], *, bounded: bool = True) -> None:
                 continue
             if key in ("values", "before", "after", *_FREE_FIELDS):
                 continue
-            if key == "constant_value":
+            if key in ("constant_value", "expressions", "variables", "provider_config"):
                 continue
-            if key == "expressions":
-                continue
-            if key == "module_calls" and isinstance(value, dict) and not all(isinstance(v, dict) for v in value.values()):
-                raise PlanParseError("Module calls must be objects")
-            if isinstance(value, dict):
+            if key == "outputs" and isinstance(value, dict):   # the keys are names of the project's own choice
+                pending.extend({"expression": v.get("expression")} for v in value.values() if isinstance(v, dict))
+            elif key == "module_calls" and isinstance(value, dict):   # here too: a module can be called "resources"
+                if not all(isinstance(v, dict) for v in value.values()):
+                    raise PlanParseError("Module calls must be objects")
+                pending.extend(value.values())
+            elif isinstance(value, dict):
                 pending.append(value)
             elif isinstance(value, list):
                 if key in list_fields - {"references"} and not all(isinstance(v, dict) for v in value):

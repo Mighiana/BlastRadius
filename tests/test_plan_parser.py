@@ -16,6 +16,7 @@ from blastradius.parser.plan_parser import (
     parse_plan_file,
     parse_plan_pair,
 )
+from blastradius.plan_export import reduce_plan
 from blastradius.security.decision import Decision, decide
 
 from tests.conftest import EXAMPLES, SAFE_DIR, VULNERABLE_DIR
@@ -218,3 +219,35 @@ def test_plan_with_no_regression_exits_zero(tmp_path):
     stream = io.StringIO()
     assert run(["--plan", str(path)], stream=stream) == 0
     assert "SAFE TO MERGE" in stream.getvalue()
+
+
+@pytest.mark.parametrize("value", ["a text", 90, True, None, ["a"], {"resources": "x", "before": 1}])
+@pytest.mark.parametrize("reduced", [False, True])
+def test_outputs_and_variables_can_hold_anything(value, reduced):
+    """Terraform lists every output with its value, also when nothing about it changes."""
+    plain = json.loads(PLAN.read_text(encoding="utf-8"))
+    plan = copy.deepcopy(plain)
+    names = ("server_address", "resources", "values", "after", "module", "references")
+    kind = ["object", {"resources": "string"}]
+    plan["output_changes"] = {name: {"actions": ["no-op"], "before": value, "after": value, "after_unknown": False,
+                                     "before_sensitive": False, "after_sensitive": False} for name in names}
+    plan["variables"] = {name: {"value": value} for name in names}
+    plan["planned_values"]["outputs"] = {name: {"sensitive": False, "type": kind, "value": value} for name in names}
+    root = plan["configuration"]["root_module"]
+    root["outputs"] = {name: {"expression": {"references": ["aws_vpc.main.id", "aws_vpc.main"]}} for name in names}
+    root["variables"] = {name: {"default": value} for name in names}
+    root.setdefault("module_calls", {})["resources"] = {
+        "source": "./m", "module": {"outputs": {"resources": {"expression": {"constant_value": value}}}}}
+    if reduced:
+        plain, plan = reduce_plan(plain), reduce_plan(plan)
+    for phase in ("before", "after"):
+        assert parse_plan(plan, phase).resources == parse_plan(plain, phase).resources
+
+
+@pytest.mark.parametrize("place", ["outputs", "module_calls"])
+def test_the_parts_of_outputs_and_modules_that_are_read_are_still_checked(place):
+    plan = json.loads(PLAN.read_text(encoding="utf-8"))
+    bad = {"references": [1]}
+    plan["configuration"]["root_module"][place] = {"x": {"expression": bad} if place == "outputs" else {"module": {"resources": {}}}}
+    with pytest.raises(PlanParseError):
+        parse_plan(plan)
