@@ -308,3 +308,28 @@ def test_terraform_files_follow_the_same_list(tmp_path, before, after, expected)
         (tmp_path / label / "main.tf").write_text((SAFE + text) if RETAGGED not in text else SAFE.replace('Name = "web-server"', 'Name = "web2"') + text, encoding="utf-8")
         results.append(analyze(build_graph(parse_directory(tmp_path / label)), label))
     assert decide(compare(*results)).decision is expected
+
+
+def _attached(plan: Plan, policy: str) -> None:
+    """A role with a policy whose content is not in the plan; both stay as they are."""
+    trust = json.dumps({"Statement": [{"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]})
+    added(plan, "aws_iam_role", *[{"name": "r", "id": "r", "arn": "arn:aws:iam::111122223333:role/r", "assume_role_policy": trust}] * 2,
+          actions=["no-op"])
+    added(plan, "aws_iam_role_policy_attachment", *[{"id": "r-1", "role": "r", "policy_arn": policy}] * 2, actions=["no-op"])
+
+
+@pytest.mark.parametrize(("policy", "beside_tags"), [
+    ("arn:aws:iam::111122223333:policy/project-abac", Decision.REVIEW),
+    ("arn:aws:iam::aws:policy/AmazonSageMakerFullAccess", Decision.REVIEW),
+    ("arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore", Decision.SAFE),
+])
+def test_a_policy_that_is_not_in_the_plan_can_choose_by_tag(policy, beside_tags):
+    plan = copy.deepcopy(PLAN)
+    _tags(QUEUE, Team="a")(plan)
+    _attached(plan, policy)
+    assert decision(plan) is beside_tags
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    edited(plan, QUEUE, delay_seconds=77)
+    _attached(plan, policy)
+    assert decision(plan) is Decision.SAFE

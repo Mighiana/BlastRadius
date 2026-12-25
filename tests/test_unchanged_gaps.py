@@ -151,3 +151,39 @@ def test_the_same_in_a_module(tmp_path):
     assert answer(tmp_path, call % "t3.small", call % "t3.large", ("", "")) is Decision.SAFE
     (tmp_path / "after" / "m" / "main.tf").write_text(text.replace("203.0.113.0/24", "0.0.0.0/0"), encoding="utf-8")
     assert answer(tmp_path, call % "t3.small", call % "t3.large", ("", "")) is not Decision.SAFE
+
+
+REVIEW_BESIDE_TAGS = {"policy with region", "role policy document", "user data file", "user data template"}
+TAGGED = 'resource "aws_dynamodb_table" "t" {\n  name     = "t"\n  hash_key = "id"\n  tags     = { project = "%s" }\n}\n'
+ROLE = ('resource "aws_iam_role" "app" {\n  assume_role_policy = jsonencode({ Statement = [{ Effect = "Allow", '
+        'Principal = { Service = "ec2.amazonaws.com" }, Action = "sts:AssumeRole" }] })\n}\n')
+ATTACHED = 'resource "aws_iam_role_policy_attachment" "a" {\n  role = aws_iam_role.app.name\n  policy_arn = %s\n}\n'
+HIDDEN = 'resource "aws_iam_role_policy" "p" {\n  role = aws_iam_role.app.id\n  policy = %s\n}\n'
+AWS = '"arn:aws:iam::aws:policy/%s"'
+
+
+@pytest.mark.parametrize("habit", sorted(HABITS))
+def test_a_habit_beside_a_change_of_tags(tmp_path, habit):
+    """Most stay SAFE. What hides a policy does not, and a start script from a file could read tags."""
+    expected = Decision.REVIEW if habit in REVIEW_BESIDE_TAGS else Decision.SAFE
+    assert answer(tmp_path, HABITS[habit] + TAGGED % "a", HABITS[habit] + TAGGED % "b") is expected
+
+
+@pytest.mark.parametrize(("hidden", "beside_tags"), [
+    (ATTACHED % '"arn:aws:iam::111122223333:policy/project-abac"', Decision.REVIEW),
+    (ATTACHED % "data.aws_iam_policy.abac.arn", Decision.REVIEW),
+    (ATTACHED % (AWS % "AmazonSageMakerFullAccess"), Decision.REVIEW),
+    (ATTACHED % (AWS % "AmazonSSMManagedInstanceCore"), Decision.SAFE),
+    (ATTACHED % (AWS % "service-role/AWSLambdaBasicExecutionRole"), Decision.SAFE),
+    (HIDDEN % ('jsonencode({ Statement = [{ Effect = "Allow", Action = "s3:*", Resource = "*", Condition = { StringEquals = '
+               '{ (join("", ["aws:ResourceT", "ag/project"])) = "web" } } }] })'), Decision.REVIEW),
+    (HIDDEN % "module.other.policy", Decision.REVIEW),
+    ('resource "aws_iam_role" "b" {\n  assume_role_policy = module.other.trust\n}\n', Decision.REVIEW),
+    (ROLE.replace('"app"', '"b"').replace("{\n", '{\n  permissions_boundary = "arn:aws:iam::111122223333:policy/b"\n', 1), Decision.REVIEW),
+    ('resource "aws_instance" "s" {\n  ami = "x"\n  iam_instance_profile = module.other.profile\n}\n', Decision.REVIEW),
+], ids=["own-policy", "looked-up", "aws-with-tags", "aws-ssm", "aws-lambda", "split-key", "module-policy", "trust", "boundary", "profile"])
+def test_a_policy_that_nobody_sees_can_choose_by_tag(tmp_path, hidden, beside_tags):
+    server = 'resource "aws_instance" "size" {\n  ami = "x"\n  instance_type = "%s"\n}\n'
+    assert answer(tmp_path / "tag", ROLE + hidden + TAGGED % "a", ROLE + hidden + TAGGED % "b") is beside_tags
+    if "module.other" not in hidden:   # a module that is not there is another gap
+        assert answer(tmp_path / "size", ROLE + hidden + server % "t3.small", ROLE + hidden + server % "t3.large") is Decision.SAFE

@@ -587,7 +587,14 @@ other files are not compared, so the rules above are the only protection there.
 A part that is not read as a whole can be inherited (`UNSUPPORTED_RESOURCE`,
 `UNEXPANDED_MODULE`), and so can a single value of a resource that could not be read: an address
 range, a name, a policy, a trust policy, a link to another resource, `count` or a `dynamic` block.
-What it allows is not known, but it allows the same before and after. A gap that concerns the
+What it allows is not known, but it allows the same before and after.
+
+A change of tags is different, because a policy can give access to everything with a certain tag.
+Beside such a change a policy that could not be read, or that is attached by its ARN, keeps REVIEW.
+Nine common AWS policies that say nothing about tags, such as `AmazonSSMManagedInstanceCore`, are
+the exception. This also holds for plans.
+
+A gap that concerns the
 whole analysis, such as a truncated path search or a `.tf.json` file, keeps REVIEW.
 
 Not covered: a tag read by a policy, controller or automation that is not in the

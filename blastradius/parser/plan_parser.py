@@ -41,7 +41,7 @@ from blastradius.parser.coverage import (
     ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
     RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source,
 )
-from blastradius.parser.harmless import harmless_change
+from blastradius.parser.harmless import changes_tags, harmless_change
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
@@ -605,7 +605,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
                           tracked=plan_digests(entries, data.get("resource_changes") or [], phase),
-                          commands=_commands(data) if phase == "after" else {}, harmless_change=harmless_change(data))
+                          commands=_commands(data) if phase == "after" else {}, harmless_change=harmless_change(data),
+                          tags_change=changes_tags(data))
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
 

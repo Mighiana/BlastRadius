@@ -399,7 +399,9 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     if inherit:
         old_notes, new_notes = mark_inherited(
             before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics,
-            _harmless_plan(before, after), _short_names(before, after))
+            _harmless_plan(before, after), _short_names(before, after),
+            plan_tags=any(side.graph.graph.get("tags_change", True) for side in (before, after)),
+            no_tags=set(before.graph.graph.get("policies_without_tags") or ()) & set(after.graph.graph.get("policies_without_tags") or ()))
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
     after = _with_changed_settings(before, after)

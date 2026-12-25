@@ -10,7 +10,9 @@ Two identical inputs are not a change, so nothing is inherited there. This is
 the only place that can turn REVIEW into SAFE, so every doubt answers "not inherited".
 
 A policy or rule that could not be read counts too. What it allows is not known, but it allows
-the same before and after, and nothing it refers to has changed.
+the same before and after, and nothing it refers to has changed. The exception is a change of tags:
+a policy can give access to everything with a certain tag, so beside such a change a policy that
+nobody can see is not inherited.
 """
 
 from __future__ import annotations
@@ -39,6 +41,11 @@ _ONE_RESOURCE = frozenset({
     "UNMODELED_SG_HOP", "UNEXPANDED_RESOURCE", "INVALID_POLICY", "IAM_POLICY_EXPRESSION_UNRESOLVED",
     "RESOURCE_POLICY_UNRESOLVED", "TRUST_POLICY_UNRESOLVED", "UNSUPPORTED_CONTROL", "UNSUPPORTED_IAM_SEMANTICS",
     "IAM_DENY_NOT_EVALUATED"})
+# What such a gap can hide: a policy whose content nobody sees, or a link to one.
+_HIDDEN_POLICY = frozenset({
+    "EXTERNAL_POLICY", "INVALID_POLICY", "IAM_POLICY_EXPRESSION_UNRESOLVED", "RESOURCE_POLICY_UNRESOLVED", "TRUST_POLICY_UNRESOLVED"})
+_MAY_HIDE_A_POLICY = frozenset({
+    "UNRESOLVED_EXPRESSION", "UNRESOLVED_RELATIONSHIP", "UNRESOLVED_REFERENCE", "UNEXPANDED_RESOURCE", "UNSUPPORTED_CONTROL"})
 # In a plan also these: the setting was read in full, only what lies behind it is not modeled.
 _READ_IN_PLAN = frozenset({
     "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
@@ -189,18 +196,23 @@ def _default_tags(block: Block) -> tuple[Any, Any]:
 
 def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]]) -> bool:
     """Stage A: the same blocks, differing only in allowlisted attributes, and new ones that open nothing."""
+    return _tags_of_a_neutral_change(before, after) is not None
+
+
+def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]]) -> Optional[bool]:
+    """Whether a neutral change touches tags. None when the change is not neutral."""
     if before is None or after is None:
-        return False
+        return None
     if any(block.duplicate for side in (before, after) for block in side.values()):
-        return False   # an address defined twice, or an override file: which definition applies is not modeled
+        return None   # an address defined twice, or an override file: which definition applies is not modeled
     if any(before[address].kind not in SOURCES for address in before.keys() - after.keys()):
-        return False
+        return None
     settings: set[str] = set()
     changed: dict[str, set[str]] = {}
     sources = changed_sources(before, after)
     created = after.keys() - before.keys()
     if not all(_harmless_block(after[address], after, created) for address in created):
-        return False
+        return None
     added = [after[address] for address in created if after[address].kind == "resource"]
     edited = bool(before.keys() - after.keys() or created - {block.address for block in added})
     tags_changed = any(set(block.body) & set(TAG_ATTRIBUTES) for block in added)
@@ -212,7 +224,7 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
         if old.kind in SOURCES:
             # Where it is used is looked at below. Here only what it is made of.
             if not same and old.kind == "local" and not (from_inputs(old.body, before) and from_inputs(new.body, after)):
-                return False
+                return None
             edited = edited or not same
             continue
         if same and not new.everything and sources.isdisjoint(new.references) or same and not sources:
@@ -221,13 +233,13 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
             (was, rest_before), (now, rest_after) = _default_tags(old), _default_tags(new)
             moved = retagged(was, now, before, after, sources)
             if rest_before != rest_after or reached(rest_after, sources) or moved is None:
-                return False
+                return None
             tags_changed |= moved
             continue
         if new.kind != "resource" or old.kind != "resource":
-            return False
+            return None
         if not isinstance(old.body, dict) or not isinstance(new.body, dict):
-            return False
+            return None
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
             if was == now and not reached(now, sources):
@@ -236,24 +248,25 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
             if name in TAG_ATTRIBUTES:
                 moved = retagged(was, now, before, after, sources)
                 if moved is None:
-                    return False
+                    return None
                 tags_changed |= moved
             elif _harmless_value(new.type, name, was, now, before, after):
                 settings.add(name)
             else:
-                return False
+                return None
     if not (tags_changed or settings or added or edited or changed):
-        return False   # nothing changed: this is an analysis of one configuration, and its gaps stand
+        return None   # nothing changed: this is an analysis of one configuration, and its gaps stand
     # A tag that anything else reads (a policy condition, a data source filter, a selector, an
     # expression) is not neutral. Any other mention of tags in the input counts as such a reader.
     if tags_changed and any(_mentions(side, _TAG_WORD, TAG_ATTRIBUTES) or _hidden_tag_reader(side) for side in (before, after)):
-        return False
+        return None
     if any(_reads(side, changed) for side in (before, after)):
-        return False
+        return None
     if settings:
         read = re.compile(rf"\.\s*(?:{'|'.join(sorted(settings))})\b")
-        return not any(_mentions(side, read, ()) for side in (before, after))
-    return True
+        if any(_mentions(side, read, ()) for side in (before, after)):
+            return None
+    return tags_changed
 
 
 def _closure(blocks: Mapping[str, Block], start: Iterable[str]) -> Optional[set[str]]:
@@ -286,6 +299,17 @@ def _owners(diagnostic: Diagnostic, blocks: Mapping[str, Block], short: Mapping[
     return []
 
 
+def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str]) -> bool:
+    """Whether the gap hides a policy, which could give access to everything with a certain tag."""
+    if diagnostic.code in _HIDDEN_POLICY:
+        return diagnostic.resource not in no_tags
+    names = re.sub(r"\[[^\]]*\]", "", diagnostic.resource).split(".")
+    kind = names[-2] if len(names) > 1 else ""
+    return (diagnostic.code in _MAY_HIDE_A_POLICY and diagnostic.resource not in no_tags
+            and (kind.startswith("aws_iam_") or any(word in name for word in ("policy", "profile", "boundary")
+                                                    for name in (kind, diagnostic.attribute))))
+
+
 def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
     return diagnostic.code, diagnostic.resource, diagnostic.attribute, diagnostic.message
 
@@ -293,19 +317,23 @@ def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
 def mark_inherited(
     before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
     before_diagnostics: list[Diagnostic], after_diagnostics: list[Diagnostic],
-    harmless_plan: bool = False, short: Mapping[str, str] = {},
+    harmless_plan: bool = False, short: Mapping[str, str] = {}, plan_tags: bool = True, no_tags: Container[str] = (),
 ) -> tuple[list[Diagnostic], list[Diagnostic]]:
     """Both diagnostic lists, with `inherited=True` on the blocking gaps this change did not touch.
 
-    `short` gives the name that a resource of a local module has in the blocks.
+    `short` gives the name that a resource of a local module has in the blocks. `plan_tags` says whether
+    a plan changes tags, and `no_tags` which attached policies are known to choose nothing by tag.
     """
     plan = before is None and after is None and harmless_plan
-    if not plan and not neutral_change(before, after):
+    tags = plan_tags if plan else _tags_of_a_neutral_change(before, after)
+    if tags is None:
         return before_diagnostics, after_diagnostics
 
     behind: set[str] = set()
 
     def unchanged(diagnostic: Diagnostic) -> bool:
+        if tags and _may_choose_by_tag(diagnostic, no_tags):
+            return False
         if plan:
             return diagnostic.code in INHERITABLE | _READ_IN_PLAN
         if diagnostic.code not in INHERITABLE | _ONE_RESOURCE or before is None or after is None:

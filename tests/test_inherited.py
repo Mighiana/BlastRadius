@@ -114,14 +114,16 @@ def test_identical_inputs_inherit_nothing(tmp_path):
     assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
 
 
-def test_an_unreadable_policy_that_the_change_does_not_touch_is_inherited(tmp_path):
+def test_an_unreadable_policy_is_inherited_beside_a_new_size_but_not_beside_a_new_tag(tmp_path):
     policy = ('\nresource "aws_iam_role_policy" "extra" {\n  name   = "extra"\n  role   = aws_iam_role.app.id\n'
               '  policy = jsonencode({ Version = "2012-10-17", Statement = concat([], []) })\n}\n')
     diff = _diff(tmp_path, SAFE + policy, _retag(SAFE) + policy)
-    assert any(d.blocks_analysis and d.inherited for d in diff.after.diagnostics)
-    assert diff.change_complete and decide(diff).decision is Decision.SAFE
+    assert any(d.blocks_analysis and not d.inherited for d in diff.after.diagnostics)
+    assert not diff.change_complete and decide(diff).decision is Decision.REVIEW   # it could choose by tag
+    size = SAFE.replace("t3.micro", "t3.small")
+    assert size != SAFE and _decision(tmp_path, SAFE + policy, size + policy) is Decision.SAFE
     changed = policy.replace("concat([], [])", "concat([], [1])")
-    assert _decision(tmp_path, SAFE + policy, _retag(SAFE) + changed) is Decision.REVIEW
+    assert _decision(tmp_path, SAFE + policy, size + changed) is Decision.REVIEW
 
 
 def test_terraform_settings_split_over_two_blocks(tmp_path):
