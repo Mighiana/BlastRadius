@@ -18,6 +18,7 @@ import httpx
 from authlib.jose import jwt
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
+from blastradius.parser.variable_files import MENTIONS_VALUES, may_set_values
 from blastradius.server.config import Settings
 from blastradius.server.github_types import (
     Blob,
@@ -43,6 +44,9 @@ WRITE_PERMISSIONS = {
 LIST_PERMISSIONS = {"metadata": "read"}
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_LISTED_REPOSITORIES = 2000
+# Changed files outside the Terraform files that are read to see whether they can set variables.
+MAX_CHECKED_FILES = 40
+MAX_CHECKED_BYTES = 256 * 1024
 
 
 class GitHubError(Exception):
@@ -327,7 +331,7 @@ class GitHubAPI:
             raise GitHubError("github_pull_mismatch")
         return pull
 
-    def snapshot(self, token: str, repository: Repository, sha: str, root: str) -> dict[str, str]:
+    def _tree(self, token: str, repository: Repository, sha: str) -> Tree:
         prefix = f"/repos/{repository.full_name}/git"
         commit = self.model(GitCommit, "GET", f"{prefix}/commits/{sha}", token)
         if commit.sha != sha:
@@ -335,6 +339,44 @@ class GitHubAPI:
         tree = self.model(Tree, "GET", f"{prefix}/trees/{commit.tree.sha}?recursive=1", token)
         if tree.truncated or tree.sha != commit.tree.sha:
             raise GitHubError("github_tree_incomplete")
+        return tree
+
+    def values_can_differ(
+        self, token: str, repository: Repository, base_sha: str, head_sha: str
+    ) -> bool:
+        """Whether a changed file that is not analyzed can give Terraform's variables other values."""
+        before, after = (
+            {entry.path: entry for entry in self._tree(token, repository, sha).tree if entry.type != "tree"}
+            for sha in (base_sha, head_sha)
+        )
+        unsure = []
+        for path in sorted(before.keys() | after.keys()):
+            entries = [entry for entry in (before.get(path), after.get(path)) if entry]
+            if len(entries) == 2 and (entries[0].sha, entries[0].mode) == (entries[1].sha, entries[1].mode):
+                continue
+            by_name = may_set_values(path)
+            if by_name or any(entry.mode not in {"100644", "100755"} for entry in entries):
+                return True
+            if by_name is None:
+                unsure.extend(entries)
+        if len(unsure) > MAX_CHECKED_FILES or any((entry.size or 0) > MAX_CHECKED_BYTES for entry in unsure):
+            return True   # too much to read: not known
+        blobs = f"/repos/{repository.full_name}/git/blobs"
+        for sha in sorted({entry.sha for entry in unsure}):
+            blob = self.model(Blob, "GET", f"{blobs}/{sha}", token)
+            try:
+                content = base64.b64decode("".join(blob.content.split()), validate=True)
+            except (UnicodeError, binascii.Error):
+                raise GitHubError("github_blob_invalid") from None
+            if blob.sha != sha:
+                raise GitHubError("github_blob_mismatch")
+            if re.search(MENTIONS_VALUES.encode(), content, re.IGNORECASE):
+                return True
+        return False
+
+    def snapshot(self, token: str, repository: Repository, sha: str, root: str) -> dict[str, str]:
+        prefix = f"/repos/{repository.full_name}/git"
+        tree = self._tree(token, repository, sha)
         root_prefix = "" if root == "." else root.rstrip("/") + "/"
         files: dict[str, str] = {}
         total = 0

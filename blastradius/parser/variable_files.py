@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import hcl2
 
@@ -21,7 +21,10 @@ from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, InputLimitErro
 SUFFIXES = (".tfvars", ".tfvars.json")
 NAMES_A_FILE = "file "   # before the hash of a value such as "./policy.json", whose content is not seen
 ANY_VARIABLE = "*"   # a file that cannot be read as variables may set any of them
-_SKIPPED_FOLDERS = ("node_modules",)
+_SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")   # nobody keeps their own values there
+# What a file mentions that runs Terraform or gives it values, such as a workflow or a script.
+# Written so that Python and `git grep -E` read it in the same way.
+MENTIONS_VALUES = "TF_VAR_|TF_CLI_ARGS|TF_WORKSPACE|tfvars|terraform|terragrunt|tofu|-var"
 
 
 def _hash(value: Any) -> str:
@@ -29,7 +32,15 @@ def _hash(value: Any) -> str:
 
 
 def skipped_folder(name: str) -> bool:
-    return name.startswith(".") or name in _SKIPPED_FOLDERS
+    return name in _SKIPPED_FOLDERS
+
+
+def may_set_values(path: str) -> Optional[bool]:
+    """Whether a file anywhere in the repository can give variables their values; None when its content decides."""
+    name = path.rsplit("/", 1)[-1].lower()
+    if name.endswith((*SUFFIXES, ".env")) or name.startswith(".env") or name.endswith(".hcl") and name != ".terraform.lock.hcl":
+        return True
+    return False if name.endswith((".tf", ".md", ".terraform.lock.hcl")) else None
 
 
 def variable_file_paths(directory: Path) -> list[Path]:

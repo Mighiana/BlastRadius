@@ -188,8 +188,8 @@ or the whole change is neutral as described under
 [Unchanged parts](#unchanged-parts-outside-coverage-inherited).
 
 A change to what `.tfvars` or `.tfvars.json` files set for such a variable also needs
-review, unless every place that uses the variable is harmless. Directory and Git input read these files in the Terraform folder and below it
-(`env/prod.tfvars`), but not in folders that start with a dot. The analysis still uses the
+review. The exception is a variable that is only used in harmless places. Directory and Git input read these files in the Terraform folder and below it
+(`env/prod.tfvars`), but not in `.git`, `.terraform`, `.terragrunt-cache` and `node_modules`. The analysis still uses the
 default, because the command line can decide which file applies. `TF_VAR_` settings, `-var`
 flags and variable files elsewhere are not seen. Use plan JSON to check the real values.
 
@@ -536,9 +536,19 @@ both sides apart from the listed settings. It is **not** inherited when that cha
 | Local path (`./modules/x`) | no: module contents are not compared in this version |
 
 **Values set outside the files.** `-var`, `TF_VAR_` settings and workspace variables are not
-seen. They are taken to be the same before and after the change. When an inherited part uses
+seen. They are taken to be the same before and after the change, because a pull request cannot
+change what is outside the repository. When an inherited part uses
 variables, the report says so and names them (`VARIABLE_VALUES_TAKEN_AS_UNCHANGED`). Use plan
 JSON, or `gate.strict_coverage: true`, when they can differ.
+
+**Files elsewhere in the repository.** With `--repo` and in the GitHub App, a project with
+variables keeps REVIEW, and no default counts as unchanged, when the same change also touches a
+file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`): a `.tfvars`, `.hcl`
+or `.env` file, a link or a submodule, or any other file that mentions `TF_VAR_`, `-var`,
+`tfvars`, `terraform`, `tofu` or `terragrunt` before or after the change, such as a workflow or a
+script. `.tf` and `.md` files do not count. A file that such a script reads without naming
+Terraform (`config/prod.json`) is not noticed. With `--before`/`--after` folders and uploads,
+only the given files are seen.
 
 With `--repo`, nothing is inherited when any file under the Terraform folder other than its
 own `.tf` and `.tfvars` files differs between the two commits (a policy document, an

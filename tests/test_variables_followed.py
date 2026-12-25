@@ -17,6 +17,8 @@ from blastradius.parser.harmless import neutral_tags
 from blastradius.parser.terraform_parser import parse_directory
 from blastradius.parser.traced import _split, changed_sources, retagged
 from blastradius.security.decision import Decision, decide
+from blastradius.server.analysis import analyze_input
+from blastradius.server.schemas import AnalysisInput
 from tests.test_inherited import _repo_result
 
 # A usual project: a server and its rule, and a load balancer and a scaling policy that are not read.
@@ -334,3 +336,122 @@ def test_a_changed_source_is_followed_through_locals():
 
     assert changed_sources(side(1), side(2)) == {"var.a", "local.one", "local.two"}
     assert changed_sources(side(1), side(1, "b")) == set()
+
+
+# --- files elsewhere in the repository that can give the variables other values
+
+_VALUES = '''variable "internal" {
+  type    = bool
+  default = true
+}
+variable "team" {
+  default = "a"
+}
+resource "aws_lb" "web" {
+  name     = "web"
+  internal = var.internal
+  subnets  = ["subnet-1", "subnet-2"]
+  tags     = { Team = var.team }
+}
+resource "aws_s3_bucket" "data" {
+  bucket = "acme-data"
+  tags   = { Team = var.team }
+}
+'''
+_WORKFLOW = "steps:\n  - run: ./apply.sh -var internal=true\n"
+OUTSIDE = {
+    "variable-file": ("env/prod.tfvars", "internal = true\n", "internal = false\n"),
+    "variable-file-json": ("env/prod.tfvars.json", '{"internal": true}', '{"internal": false}'),
+    "new-variable-file": ("env/prod.tfvars", None, "internal = false\n"),
+    "removed-variable-file": ("env/prod.tfvars", "internal = true\n", None),
+    "workflow-flag": (".github/workflows/deploy.yml", _WORKFLOW, _WORKFLOW.replace("true", "false")),
+    "flag-is-new": (".github/workflows/deploy.yml", "steps:\n  - run: ./apply.sh\n", _WORKFLOW.replace("true", "false")),
+    "flag-is-gone": (".github/workflows/deploy.yml", _WORKFLOW, "steps:\n  - run: ./apply.sh\n"),
+    "environment": ("deploy.sh", "export TF_VAR_internal=true", "export TF_VAR_internal=false"),
+    "environment-file": (".env.production", "A=1", "A=2"),
+    "workspace": ("Makefile", "a:\n\tterraform workspace select prod", "a:\n\tterraform workspace select dev"),
+    "terragrunt": ("live/terragrunt.hcl", "inputs = {}", "inputs = { internal = false }"),
+    "name-with-a-newline": ("env/a\nb.tfvars", "internal = true\n", "internal = false\n"),
+}
+
+
+def _outside(path, old, new, terraform=_VALUES):
+    return ({"infra/main.tf": terraform} | ({} if old is None else {path: old}),
+            {"infra/main.tf": terraform.replace('default = "a"', 'default = "b"')} | ({} if new is None else {path: new}))
+
+
+@pytest.mark.parametrize("name", sorted(OUTSIDE))
+def test_a_changed_file_elsewhere_that_can_set_variables_keeps_the_review(tmp_path, name):
+    result = _repo_result(tmp_path, *_outside(*OUTSIDE[name]))
+    assert result["decision"] == "REVIEW REQUIRED" and not result["change_analysis_complete"]
+    assert "VARIABLE_VALUES_CAN_DIFFER" in json.dumps(result)
+
+
+@pytest.mark.parametrize("path, old, new", [
+    ("src/app.py", "print(1)", "print(2)"), ("README.md", "a", "terraform apply -var x=1"),
+    ("package.json", "{}", '{"name": "x"}'), ("other/main.tf", "", 'variable "internal" {}'),
+    ("env/prod.tfvars", "internal = true\n", "internal = true\n"),
+], ids=["code", "readme", "json", "other-terraform", "same-variable-file"])
+def test_other_changed_files_do_not_matter(tmp_path, path, old, new):
+    result = _repo_result(tmp_path, *_outside(path, old, new))
+    assert result["decision"] == "SAFE TO MERGE"
+    assert "VARIABLE_VALUES_CAN_DIFFER" not in json.dumps(result)
+
+
+def test_without_variables_a_variable_file_elsewhere_does_not_matter(tmp_path):
+    plain = 'resource "aws_lb" "web" {\n  internal = true\n}\nresource "aws_s3_bucket" "data" {\n  bucket = "acme-data"\n  tags = { Team = "TEAM" }\n}\n'
+    result = _repo_result(tmp_path, {"infra/main.tf": plain, "env/prod.tfvars": "a = 1\n"},
+                          {"infra/main.tf": plain.replace("TEAM", "b"), "env/prod.tfvars": "a = 2\n"})
+    assert result["decision"] == "SAFE TO MERGE"
+
+
+def test_a_default_that_another_file_can_override_is_not_settled(tmp_path):
+    """The rule itself uses the variable, and there is no part outside coverage."""
+    rule = '''variable "cidr" {
+  default = "10.0.0.0/8"
+}
+resource "aws_security_group" "w" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [var.cidr]
+  }
+}
+resource "aws_s3_bucket" "data" {
+  bucket = "acme-data"
+  tags   = { Team = "TEAM" }
+}
+'''
+    before = {"infra/main.tf": rule, "env/prod.tfvars": 'cidr = "10.0.0.0/8"\n'}
+    changed = rule.replace("TEAM", "b")
+    for name, value, decision in (("same", "10.0.0.0/8", "SAFE TO MERGE"), ("open", "0.0.0.0/0", "REVIEW REQUIRED")):
+        folder = tmp_path / name
+        folder.mkdir()
+        result = _repo_result(folder, before, {"infra/main.tf": changed, "env/prod.tfvars": f'cidr = "{value}"\n'})
+        assert result["decision"] == decision, name
+
+
+def test_variable_files_in_folders_that_start_with_a_dot_count_in_both_modes(tmp_path):
+    changed = _VALUES.replace('default = "a"', 'default = "b"')
+    before, after = {"main.tf": _VALUES}, {"main.tf": changed, ".env/prod.tfvars": "internal = false\n"}
+    sides = []
+    for name, files in (("before", before), ("after", after)):
+        for path, text in files.items():
+            file = tmp_path / name / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+        sides.append(analyze(build_graph(parse_directory(tmp_path / name)), name))
+    assert decide(compare(*sides)).decision is Decision.REVIEW
+    result = _repo_result(tmp_path / "before", *({f"infra/{path}": text for path, text in files.items()} for files in (before, after)))
+    assert result["decision"] == "REVIEW REQUIRED"
+
+
+def test_the_hosted_service_uses_the_same_rule(tmp_path):
+    before, after = (files["infra/main.tf"] for files in _outside("x", None, None))
+    for can_differ, decision in ((False, "SAFE TO MERGE"), (True, "REVIEW REQUIRED")):
+        folder = tmp_path / str(can_differ)
+        folder.mkdir()
+        payload = AnalysisInput(project_id="p", before_files={"main.tf": before}, after_files={"main.tf": after},
+                                values_can_differ=can_differ)
+        assert analyze_input(payload, folder, 1000)["decision"] == decision

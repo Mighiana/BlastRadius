@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -727,6 +728,9 @@ class GitHubService:
                         after_files=after,
                         base_label=pull.base.ref,
                         candidate_label=pull.head.ref,
+                        values_can_differ=any(re.search(r"^\s*variable\b", text, re.MULTILINE)
+                                              for files in (before, after) for text in files.values())
+                        and api.values_can_differ(token, repository, pull.base.sha, pull.head.sha),
                     )
                     if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:
                         raise GitHubError("github_source_limit")

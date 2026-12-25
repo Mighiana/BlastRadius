@@ -1787,3 +1787,33 @@ def test_failed_webhook_requests_count_against_the_sender_only(harness):
     assert [count for _, count in middleware.webhook_failures.values()] == [1]
     assert send(harness).status_code == 202
     assert [count for _, count in middleware.webhook_failures.values()] == [1]
+
+
+@pytest.mark.parametrize("path, old, new, expected", [
+    ("env/prod.tfvars", b"a = 1", b"a = 2", True),
+    ("live/terragrunt.hcl", b"a", b"b", True),
+    (".github/workflows/deploy.yml", b"run: x -var a=1", b"run: x", True),
+    (".github/workflows/deploy.yml", b"run: x", b"run: TF_VAR_a=1 x", True),
+    (".github/workflows/test.yml", b"run: x", b"run: y", False),
+    ("src/app.py", b"a", b"b", False),
+    ("README.md", b"a", b"terraform -var a=1", False),
+    ("other/main.tf", b"a", b"b", False),
+    ("env/prod.tfvars", b"same", b"same", False),
+    ("data.bin", b"a", b"\0" * 300_000, True),
+], ids=["tfvars", "terragrunt", "flag-gone", "flag-new", "workflow", "code", "readme", "terraform", "same", "too-large"])
+def test_a_changed_file_that_can_set_variables_is_noticed(settings, path, old, new, expected):
+    provider = Provider()
+    provider.entry_path = path
+    provider.files = {BASE: old, HEAD: new}
+    repository = Repository.model_validate(provider.repository)
+    with GitHubAPI(settings, httpx.MockTransport(provider)) as api:
+        assert api.values_can_differ(TOKEN, repository, BASE, HEAD) is expected
+
+
+def test_a_changed_link_or_submodule_can_set_variables(settings):
+    provider = Provider()
+    provider.entry_path, provider.entry_mode = "deploy", "160000"
+    provider.files = {BASE: b"a", HEAD: b"b"}
+    repository = Repository.model_validate(provider.repository)
+    with GitHubAPI(settings, httpx.MockTransport(provider)) as api:
+        assert api.values_can_differ(TOKEN, repository, BASE, HEAD) is True

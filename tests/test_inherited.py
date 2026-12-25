@@ -209,6 +209,8 @@ def _repository(tmp_path, before: dict[str, str], after: dict[str, str]) -> Path
 
     git("init", "-q", "-b", "main", ".")
     for message, files in (("before", before), ("after", after)):
+        for name in before.keys() - files.keys():
+            (tmp_path / name).unlink()
         for name, text in files.items():
             (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / name).write_text(text, encoding="utf-8")
@@ -248,7 +250,7 @@ def test_in_git_mode_a_changed_file_beside_the_terraform_files_inherits_nothing(
 def test_in_git_mode_a_file_outside_the_terraform_folder_does_not_matter(tmp_path):
     result = _repo_result(tmp_path,
                           {"infra/main.tf": SAFE + LB, "infra/p.json": "{}", "README.md": "a"},
-                          {"infra/main.tf": _retag(SAFE) + LB, "README.md": "b"})
+                          {"infra/main.tf": _retag(SAFE) + LB, "infra/p.json": "{}", "README.md": "b"})
     assert result["decision"] == "SAFE TO MERGE" and result["change_analysis_complete"] is True
 
 

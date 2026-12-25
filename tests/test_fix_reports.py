@@ -103,7 +103,12 @@ def test_git_snapshot_rules(tmp_path, monkeypatch, changed, strict, decision):
 
     def git(repo, args, binary=False):
         if args[0] == "rev-parse":
-            return "true" if "--is-inside-work-tree" in args else args[-1].split("^")[0]
+            known = {"--is-inside-work-tree": "true", "--show-toplevel": str(tmp_path), "--show-prefix": ""}
+            return known.get(args[-1], args[-1].split("^")[0])
+        if args[0] == "diff-tree":
+            return ":000000 100644 0 abc A\0infra/policy.json\0" if changed else ""
+        if args[0] == "grep":
+            return ""
         if args[0] == "show":
             ref, path = args[1].split(":")
             assert path == "infra/main.tf" and binary

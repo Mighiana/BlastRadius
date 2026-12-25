@@ -45,6 +45,7 @@ from blastradius.security.exposures import (
 NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
 EMPTY_BASELINE = "EMPTY_BASELINE"
 CHANGED_SETTING = "UNREAD_SETTING_CHANGED"
+VALUES_CAN_DIFFER = "VARIABLE_VALUES_CAN_DIFFER"
 _ABOUT_A_NEW_RESOURCE = ("UNKNOWN_PLAN_VALUE", "UNRESOLVED_RELATIONSHIP", CHANGED_SETTING)
 
 
@@ -357,11 +358,25 @@ def _harmless_plan(before: AnalysisResult, after: AnalysisResult) -> bool:
     return bool(before.graph.graph.get("harmless_change") and after.graph.graph.get("harmless_change"))
 
 
-def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True) -> GraphDiff:
+def _has_variables(result: AnalysisResult) -> bool:
+    return any(block.kind == "variable" for block in (result.graph.graph.get("blocks") or {}).values())
+
+
+def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True, same_values: bool = True) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
     `inherit=False` leaves every coverage gap as it is, whether or not the change touched it.
+    `same_values=False` says that the change touches a file that was not read and that can give the
+    variables other values. A default, or a part that uses a variable, then counts as changed.
     """
+    if not same_values and (_has_variables(before) or _has_variables(after)):
+        inherit = False
+        after = _with_diagnostic(
+            after, VALUES_CAN_DIFFER,
+            "This change also touches a file outside the analyzed Terraform files that can give the variables other values, "
+            "such as a variable file, a workflow or a script.", False)
+    else:
+        same_values = True
     old, new = _managed(before), _managed(after)
     if old is not None and new is not None and not old:
         if new:
@@ -394,7 +409,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
     diff.new_edges = [after_edges[k] for k in sorted(set(after_edges) - set(before_edges))]
     diff.removed_edges = [before_edges[k] for k in sorted(set(before_edges) - set(after_edges))]
 
-    if not diff.new_nodes and not diff.new_edges:
+    if same_values and not diff.new_nodes and not diff.new_edges:
         diff.before, diff.after = _settle_unchanged_defaults(before, after)
 
     # A resource that only got a new name was already reachable.
@@ -452,7 +467,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
         before.graph.graph.get("ingress_groups", {}), after.ingress_facts, renamed,
         unreaching=set(before.graph.graph.get("ingress_groups", {})) - before.reaching_groups)
 
-    _settle_unchanged_trust(diff)
+    if same_values:
+        _settle_unchanged_trust(diff)
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(
         diff.new_attack_paths,
