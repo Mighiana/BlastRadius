@@ -311,7 +311,7 @@ def test_policies_without_a_network_section_load_unchanged():
         "block_public_ipv4_prefix": 8, "review_public_ipv4_prefix": 23, "block_public_ipv6_prefix": 16,
         "review_public_ipv6_prefix": 47, "trusted_cidrs": []}
     assert load_policy_data({**stored, "network": None}).network_limits() == Policy().network_limits()
-    saved = PolicyInput.model_validate(stored).model_dump()
+    saved = PolicyInput.model_validate(stored).stored()
     assert saved["network"] == Policy().network_limits()
     assert load_policy_data(saved).network_limits() == Policy().network_limits()
 

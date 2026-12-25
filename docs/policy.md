@@ -11,7 +11,8 @@ organization default. The API rejects unknown fields and unsupported rules:
     "block_new_critical_paths": true,
     "block_new_sensitive_exposure": true,
     "block_public_admin_ports": true,
-    "strict_coverage": false
+    "strict_coverage": false,
+    "review_passes_check": false
   },
   "allowed": {"public_https": true},
   "thresholds": {"minimum_security_score": null},
@@ -20,6 +21,13 @@ organization default. The API rejects unknown fields and unsupported rules:
               "block_public_ipv6_prefix": 16, "review_public_ipv6_prefix": 47, "trusted_cidrs": []}
 }
 ```
+
+`review_passes_check` matters only for the check of the GitHub App. When it is true, a
+finished analysis with REVIEW gives the check the result `neutral`, which GitHub accepts
+where branch protection requires the check. The comment still says REVIEW REQUIRED and names
+this rule. These always fail the check: BLOCK, an analysis that could not run (for example when
+the monthly checks are used up) and one that found nothing to analyze. The rule belongs to the
+App: a `blastradius.yml` file does not accept it, and the command line has `--fail-on-review`.
 
 `trust` is optional. Accounts are quoted 12-digit strings and organizations are
 `o-` IDs; wildcards and anything else are rejected. `own_accounts` and

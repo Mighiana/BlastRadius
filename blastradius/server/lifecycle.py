@@ -381,7 +381,7 @@ def lifecycle_router(db: Database, settings: Settings) -> APIRouter:
                 raise HTTPException(404, "not_found")
             org = authorized_org(session, user, project.organization_id, MANAGERS)
             require_feature(org, "advanced_policy")
-            project.policy, project.policy_version = body.model_dump(), project.policy_version + 1
+            project.policy, project.policy_version = body.stored(), project.policy_version + 1
             audit(
                 session,
                 org.id,
@@ -418,7 +418,7 @@ def lifecycle_router(db: Database, settings: Settings) -> APIRouter:
             user = require_user(request, session, settings, True)
             org = authorized_org(session, user, organization_id, MANAGERS)
             require_feature(org, "organization_policy")
-            org.policy, org.policy_version = body.model_dump(), org.policy_version + 1
+            org.policy, org.policy_version = body.stored(), org.policy_version + 1
             audit(
                 session,
                 org.id,

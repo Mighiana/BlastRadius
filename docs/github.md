@@ -202,7 +202,8 @@ evidence. The GitHub comment is visible to anyone who can view that PR. It shows
 decision and its reason, up to 3 new paths, 3 new findings and 3 parts that could not be
 checked, and the changed lines when at most 6 lines in one file changed. Lines with a
 word such as password, secret, token or API key are counted, not repeated. It can name the kind of
-rule that blocked the change, but not the policy settings. Problems that existed before the
+rule that blocked the change, but not the policy settings. One setting is visible: when
+`review_passes_check` lets a REVIEW pass the check, the comment says so. Problems that existed before the
 change are not listed. Names and lines from the PR are shown as plain text.
 
 The repository list is read with an installation token limited to
@@ -339,6 +340,9 @@ serialized by the single GitHub control worker.
 
 Only a complete `SAFE TO MERGE` result produces a successful check. BLOCK,
 REVIEW, fetch/parser/worker failures and quota failures produce a failing check.
+The rule [`review_passes_check`](policy.md) lets a finished REVIEW give a neutral
+check instead; it changes nothing for BLOCK, for an analysis that could not run or
+for one that found nothing to analyze. The App does not report on a merge queue yet.
 When identity or authorization cannot be trusted, no check/comment is written;
 configure the GitHub check as required to keep a missing result from authorizing
 a merge. Checks/comments cannot atomically prevent a head change on GitHub.
