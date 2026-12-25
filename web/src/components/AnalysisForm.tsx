@@ -8,7 +8,7 @@ import { ErrorNotice } from './UI';
 export function validateFiles(files: Record<string, string>) {
   const entries = Object.entries(files);
   if (!entries.length) throw new Error('Select at least one Terraform file for each snapshot.');
-  if (entries.length > 30) throw new Error('Each snapshot supports up to 30 Terraform files.');
+  if (entries.length > 60) throw new Error('Each snapshot supports up to 60 Terraform files.');
   for (const [name, text] of entries) {
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.tf$/.test(name) || name.includes('..')) {
       throw new Error('Use simple ASCII .tf filenames without directories or consecutive dots.');
@@ -47,7 +47,7 @@ function FileEditor({ title, files, setFiles, disabled }: {
     if (!list.length) return;
     setError(null); setReading(true);
     try {
-      if (list.length > 30 || list.reduce((total, file) => total + file.size, 0) > 1_048_576) throw new Error('Choose up to 30 files totaling less than 1 MiB.');
+      if (list.length > 60 || list.reduce((total, file) => total + file.size, 0) > 1_048_576) throw new Error('Choose up to 60 files totaling less than 1 MiB.');
       if (new Set(list.map(file => file.name)).size !== list.length) throw new Error('Duplicate filenames are not supported.');
       const uploaded = Object.fromEntries(await Promise.all(list.map(async file => [file.name, await file.text()] as const)));
       validateFiles(uploaded);
@@ -56,7 +56,7 @@ function FileEditor({ title, files, setFiles, disabled }: {
     finally { setReading(false); }
   }
   return <fieldset className="file-editor" disabled={disabled || reading}><legend>{title}</legend>
-    <label className="upload"><FileUp size={20} aria-hidden="true" /><span>{reading ? 'Reading files…' : 'Choose .tf files'}<small>Up to 30 files</small></span>
+    <label className="upload"><FileUp size={20} aria-hidden="true" /><span>{reading ? 'Reading files…' : 'Choose .tf files'}<small>Up to 60 files</small></span>
       <input aria-label={`${title} Terraform files`} type="file" multiple accept=".tf" onChange={event => { void upload(event); }} /></label>
     {current && <><div className="file-toolbar"><label>{title} file<select value={current} onChange={e => setSelected(e.target.value)}>{names.map(name => <option key={name}>{name}</option>)}</select></label>
       <button type="button" className="icon-button" aria-label={`Remove ${current} from ${title}`} onClick={() => { const next = { ...files }; delete next[current]; setFiles(next); }}><X size={16} aria-hidden="true" /></button></div>

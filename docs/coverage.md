@@ -69,7 +69,28 @@ the link is exact. Locals are not followed either, because a plan does not conta
 A resource that the plan moves to a new address (`previous_address`) is compared
 with itself, so moving code into a module does not look like a new path.
 
-In source files, modules, `count` and `for_each` are still not expanded.
+In source files, `count` and `for_each` are not expanded. Local modules are read, as described next.
+
+### Local modules in source files
+
+A call with a local source (`source = "./modules/web"` or `"../modules/web"`) is read
+together with the root folder. Its resources appear under their Terraform address, for
+example `module.web.aws_instance.app`. Inputs, defaults and outputs are put in place, also
+through several levels of modules.
+
+A call is **not** read, and the result needs review (`UNEXPANDED_MODULE`), when:
+
+* the source is a registry, Git or other remote address
+* the call uses `count` or `for_each`
+* the module calls itself, or modules depend on one another in a circle
+* its folder is missing, is a symlink, or holds a `.tf.json` or override file
+* an input is missing, or the module has no variable with that name
+* the code uses the module as a whole (`module.web`) or an output that does not exist
+* the project has more than 200 module calls, or becomes too large
+
+The diagnostic names the reason. Directory input reads modules inside the given folder only.
+Git input and the GitHub App also read modules elsewhere in the same repository.
+A generated fix is offered for files in the root folder only.
 
 ### Defaults in plans of applied infrastructure
 
@@ -174,7 +195,7 @@ public access only: paths to a private database through a server are not modeled
 Standalone rules linked to a root security group also join its graph edges, so
 they can complete an attack path. With plan JSON these checks also cover
 resources inside modules and `count`/`for_each`. Values from variables or module
-inputs are resolved only in plan JSON, not in source files.
+inputs are resolved in plan JSON. In source files only literal defaults and the inputs of [local modules](#local-modules-in-source-files) are.
 
 ### Variable defaults
 
@@ -533,7 +554,7 @@ both sides apart from the listed settings. It is **not** inherited when that cha
 | Git with a full 40-character commit (`?ref=<sha>`) | yes |
 | Registry with no version or a range (`~> 5.1`, `>= 5.1.0`) | no |
 | Git with a tag, a branch or no ref | no |
-| Local path (`./modules/x`) | no: module contents are not compared in this version |
+| Local path (`./modules/x`) | no, if the call [could not be read](#local-modules-in-source-files). A module that is read is compared like the root folder |
 
 **Values set outside the files.** `-var`, `TF_VAR_` settings and workspace variables are not
 seen. They are taken to be the same before and after the change, because a pull request cannot

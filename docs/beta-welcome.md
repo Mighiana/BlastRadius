@@ -65,7 +65,7 @@ Results, projects and workspaces are still there when you sign out and back in.
 - Azure, GCP, Kubernetes
 - Live AWS account scanning, drift detection or effective-IAM evaluation
 - Full VPC routing, cross-account paths, or the whole AWS resource catalogue
-- Terraform modules that are not expanded, unresolved expressions, unknown plan
+- Remote modules and modules with `count`/`for_each`, unresolved expressions, unknown plan
   values — these produce **REVIEW REQUIRED**, by design
 - SARIF download in the web app (CLI SARIF works; web SARIF needs an entitlement)
 - Payments, SAML, mobile apps
@@ -76,7 +76,7 @@ Most real repositories return **REVIEW REQUIRED** on the first analysis. That is
 
 | Cause | What you will see | What helps |
 | --- | --- | --- |
-| `module` blocks | `UNEXPANDED_MODULE` | Upload a `terraform show -json` plan, or point the project's Terraform root at the directory that *declares* the `aws_*` resources |
+| `module` blocks with a remote source, `count` or `for_each` | `UNEXPANDED_MODULE` | Upload a `terraform show -json` plan. Local modules (`./modules/x`) are read when you use the GitHub App or the command line |
 | `count` / `for_each` / `dynamic` | `UNEXPANDED_RESOURCE` | Upload a `terraform show -json` plan instead of HCL |
 | Tags or CIDRs built from `var.` / `local.` / `merge()` | `UNRESOLVED_EXPRESSION` | Upload a `terraform show -json` plan instead of HCL |
 | Resource types outside the model (Lambda, RDS, EKS…) | `UNSUPPORTED_RESOURCE` | Nothing yet — the list of types is the most useful thing you can send us |

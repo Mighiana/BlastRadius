@@ -167,7 +167,7 @@ describe('upload guardrails', () => {
   });
   it('rejects empty maps, oversized file counts and binary contents', () => {
     expect(() => validateFiles({})).toThrow('at least one');
-    expect(() => validateFiles(Object.fromEntries(Array.from({ length: 31 }, (_, i) => [`file${i}.tf`, ''])))).toThrow('30');
+    expect(() => validateFiles(Object.fromEntries(Array.from({ length: 61 }, (_, i) => [`file${i}.tf`, ''])))).toThrow('60');
     expect(() => validateFiles({ 'main.tf': '\0' })).toThrow('NUL');
   });
   it('accepts flat Terraform text as data', () => {

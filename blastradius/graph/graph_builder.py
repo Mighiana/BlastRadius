@@ -79,7 +79,7 @@ def _add_edge(graph: nx.DiGraph, edge: GraphEdge) -> None:
 
 
 def sensitive_node_id(bucket_address: str) -> str:
-    return f"sensitive_data.{bucket_address.split('.', 1)[1]}"
+    return f"sensitive_data.{bucket_address.removeprefix('aws_s3_bucket.')}"
 
 
 @dataclass(frozen=True)
@@ -151,7 +151,11 @@ def build_graph(config: ParsedConfig) -> nx.DiGraph:
 
 def _with_real_addresses(graph: nx.DiGraph, aliases: Dict[str, str]) -> nx.DiGraph:
     """The same graph after the short names of module and indexed plan resources are replaced."""
-    real = nx.DiGraph(**restore(graph.graph, aliases))
+    # The blocks are compared with one another by their short names, which are the same on both sides.
+    blocks = graph.graph.pop("blocks", None)
+    real = nx.DiGraph(**restore(graph.graph, aliases), blocks=blocks)
+    if blocks is not None:   # not a plan
+        real.graph["aliases"] = aliases
     for node_id, data in graph.nodes(data=True):
         real.add_node(restore(node_id, aliases), **restore(data, aliases))
     for source, target, data in graph.edges(data=True):

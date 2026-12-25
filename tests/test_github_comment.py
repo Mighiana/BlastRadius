@@ -134,3 +134,12 @@ def test_large_changes_are_counted_and_lists_are_short():
 def test_the_place_is_the_edited_line_and_not_the_start_of_the_context():
     diff = "@@ -10,5 +10,5 @@\n a\n b\n-old\n+new\n c\n@@ -40,2 +40,3 @@\n d\n+more\n e"
     assert "`main.tf:12`" in evidence({"responsible_changes": [change(diff)]}, BLOCK)
+
+
+@pytest.mark.parametrize(("root", "name", "place"), [
+    ("live/prod", "../../modules/net/main.tf", "modules/net/main.tf"), ("live/prod", "net/main.tf", "live/prod/net/main.tf"),
+    (".", "net/main.tf", "net/main.tf"), ("", "main.tf", "main.tf"),
+])
+def test_a_module_file_is_named_from_the_repository(root, name, place):
+    text = evidence({"responsible_changes": [change("@@ -1 +1 @@\n-a = 1\n+a = 2", name)]}, BLOCK, root)
+    assert f"**Changed:** `{place}:1`" in text

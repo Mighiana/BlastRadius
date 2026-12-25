@@ -148,7 +148,9 @@ def safe_source(source: str | None) -> str:
     if not source:
         return ""
     path = PurePosixPath(source.replace("\\", "/"))
-    if path.is_absolute() or ".." in path.parts or re.match(r"^[A-Za-z]:", str(path)):
+    steps = [part for part in path.parts if part != ".."]
+    above = path.suffix == ".tf" and path.parts[len(path.parts) - len(steps):] == tuple(steps)   # ../modules/web/main.tf
+    if path.is_absolute() or len(steps) < len(path.parts) and not above or re.match(r"^[A-Za-z]:", str(path)):
         return path.name
     return path.as_posix()
 

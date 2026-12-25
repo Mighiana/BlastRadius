@@ -35,9 +35,19 @@ class Combined:
 
 def check_same_code(plan: Mapping[str, Any], declared: Collection[str]) -> None:
     """Raise unless the plan configures exactly the resources and modules in `declared`."""
-    root = (plan.get("configuration") or {}).get("root_module") or {}
-    planned = {str(r.get("address")) for r in root.get("resources") or [] if r.get("mode", "managed") == "managed"}
-    planned |= {f"module.{name}" for name in root.get("module_calls") or {}}
+    planned: set[str] = set()
+
+    def visit(module: Mapping[str, Any], prefix: str) -> None:
+        planned.update(f"{prefix}{r.get('address')}" for r in module.get("resources") or []
+                       if r.get("mode", "managed") == "managed")
+        for name, call in (module.get("module_calls") or {}).items():
+            address = f"{prefix}module.{name}"
+            if address in declared:   # the files do not show what is in it
+                planned.add(address)
+            else:
+                visit(call.get("module") or {}, f"{address}.")
+
+    visit((plan.get("configuration") or {}).get("root_module") or {}, "")
     missing, extra = set(declared) - planned, planned - set(declared)
     if missing or extra:
         listed = sorted(missing or extra)

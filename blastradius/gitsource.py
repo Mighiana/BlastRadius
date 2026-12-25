@@ -14,9 +14,10 @@ import posixpath
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Literal, Optional, Sequence, overload
+from typing import Collection, List, Literal, Optional, Sequence, overload
 
-from blastradius.parser.limits import check_text_depth
+from blastradius.parser.limits import MAX_FILES, check_text_depth
+from blastradius.parser.local_modules import called_folders, stored_path
 
 GIT_TIMEOUT_SECONDS = 30
 
@@ -148,8 +149,47 @@ def materialize(repo: Path, ref: str, directory: str, target: Path) -> List[str]
             raise GitAnalysisError(f"Unsafe snapshot filename: {path!r}")
         (target / name).write_bytes(content)
         written.append(name)
+    for path, content in _module_files(repo, ref, directory).items():
+        file = target / stored_path(posixpath.relpath(path, directory))
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
     _materialize_variable_files(repo, ref, directory, target)
     return sorted(written)
+
+
+def _module_files(repo: Path, ref: str, directory: str) -> dict[str, bytes]:
+    """The `.tf` files of the local modules that `directory` calls at `ref`, by their path in the repository.
+
+    A folder with a link or a `.tf.json` file, or with too many files, is left out, so that its call stays unread.
+    """
+    folders: dict[str, dict[str, str]] = {}
+    for entry in _run(repo, ["ls-tree", "-rz", ref]).split("\0"):
+        details, _, path = entry.partition("\t")
+        if path.endswith((".tf", ".tf.json")):
+            folders.setdefault(posixpath.dirname(path) or ".", {})[posixpath.basename(path)] = details[:6]
+    contents: dict[str, bytes] = {}
+
+    def read(folder: str) -> dict[str, str]:
+        files = folders.get(folder, {})
+        if folder != directory and any(
+                not mode.startswith("100") or not name.endswith(".tf") or "\\" in name or ":" in name
+                for name, mode in files.items()) or "\\" in folder or ":" in folder:
+            return {}
+        if folder != directory and len(contents) + len(files) > MAX_FILES:
+            return {}
+        texts = {}
+        for name in files:
+            path = name if folder == "." else f"{folder}/{name}"
+            contents[path] = _run(repo, ["show", f"{ref}:{path}"], binary=True)
+            texts[name] = contents[path].decode("utf-8", "replace")
+        return texts
+
+    called = called_folders(directory, read)
+    return {path: content for path, content in contents.items() if (posixpath.dirname(path) or ".") in called}
+
+
+def module_folders(repo: Path, ref: str, directory: str) -> set[str]:
+    return {posixpath.dirname(path) or "." for path in _module_files(repo, ref, directory)}
 
 
 def _materialize_variable_files(repo: Path, ref: str, directory: str, target: Path) -> None:
@@ -195,25 +235,25 @@ def _blocks(value: object) -> List[dict]:
     return [item for item in (value if isinstance(value, list) else [value]) if isinstance(item, dict)]
 
 
-def other_files(repo: Path, ref: str, directory: str) -> str:
-    """A digest of everything under `directory` at `ref` except the files that the analysis reads itself.
+def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] = ()) -> str:
+    """A digest of everything under `directory` and `modules` at `ref` except the files that the analysis reads itself.
 
-    Those are its own `.tf` files, and variable files where `variable_file_paths` finds them.
+    Those are the `.tf` files directly in these folders, and variable files where `variable_file_paths` finds them.
     """
-    args = ["ls-tree", "-rz", ref] + ([] if directory == "." else ["--", directory])
+    args = ["ls-tree", "-rz", ref] + ([] if "." in (directory, *modules) else ["--", directory, *sorted(modules)])
     entries = [
         entry for entry in _run(repo, args).split("\0")
-        if entry and not _analyzed(entry.partition("\t")[2], entry[:6], directory)
+        if entry and not _analyzed(entry.partition("\t")[2], entry[:6], directory, modules)
     ]
     return hashlib.sha256("\0".join(sorted(entries)).encode()).hexdigest()
 
 
-def _analyzed(path: str, mode: str, directory: str) -> bool:
+def _analyzed(path: str, mode: str, directory: str, modules: Collection[str] = ()) -> bool:
     """Whether the analysis reads this file of the repository itself."""
     from blastradius.parser.variable_files import SUFFIXES, skipped_folder
 
     if path.endswith(".tf"):
-        return (posixpath.dirname(path) or ".") == directory
+        return (posixpath.dirname(path) or ".") in (directory, *modules)
     folders = posixpath.dirname(posixpath.relpath(path, directory)).split("/")
     return (path.endswith(SUFFIXES) and mode.startswith("100") and ".." not in folders
             and not any(map(skipped_folder, folders)))
@@ -367,6 +407,7 @@ def prepare_comparison(
             f"All .tf files in '{directory}' were removed in {head_ref} - nothing to analyze"
         )
 
+    modules = module_folders(repository, base_sha, directory) | module_folders(repository, head_sha, directory)
     return GitComparison(
         repo=repository,
         base_ref=base_ref,
@@ -378,7 +419,7 @@ def prepare_comparison(
         after_dir=after_dir,
         base_files=base_files,
         head_files=head_files,
-        other_files_changed=(other_files(repository, base_sha, directory)
-                             != other_files(repository, head_sha, directory)),
+        other_files_changed=(other_files(repository, base_sha, directory, modules)
+                             != other_files(repository, head_sha, directory, modules)),
         values_can_differ=values_can_differ(repository, base_sha, head_sha, directory),
     )

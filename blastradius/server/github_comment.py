@@ -6,6 +6,7 @@ are cleaned, shortened and shown in code spans, a fenced block or escaped Markdo
 
 from __future__ import annotations
 
+import posixpath
 import re
 import unicodedata
 from typing import Any
@@ -85,16 +86,16 @@ def _changed_lines(result: dict[str, Any], root: str) -> list[str]:
                 old, new = old + 1, new + 1
     if not rows:
         return []
-    names = list(dict.fromkeys(name for name, _, _ in rows))
-    prefix = "" if root in ("", ".") else root.strip("/") + "/"
+    folder = root.strip("/") or "."
+    names = [posixpath.normpath(posixpath.join(folder, name)) for name in dict.fromkeys(name for name, _, _ in rows)]
     if len(names) > 1 or len(rows) > MAX_CHANGED_LINES or any(SECRET.search(line) for _, _, line in rows):
-        shown = ", ".join(_code(prefix + name) for name in names[:MAX_ITEMS])
+        shown = ", ".join(_code(name) for name in names[:MAX_ITEMS])
         extra = f" and {len(names) - MAX_ITEMS} more files" if len(names) > MAX_ITEMS else ""
         return [f"**Changed:** {len(rows)} line{"" if len(rows) == 1 else "s"} in {shown}{extra}"]
     place = next((number for _, number, line in rows if line.startswith("+")), rows[0][1])
     lines = [line[0] + " " + _plain(line[1:], MAX_LINE) for _, _, line in rows]
     fence = "`" * max(3, 1 + max((len(run) for line in lines for run in re.findall("`+", line)), default=0))
-    return [f"**Changed:** {_code(f'{prefix}{names[0]}:{place}')}", "", f"{fence}diff", *lines, fence]
+    return [f"**Changed:** {_code(f'{names[0]}:{place}')}", "", f"{fence}diff", *lines, fence]
 
 
 def evidence(result: dict[str, Any], title: str, root: str = ".") -> str:
