@@ -17,7 +17,7 @@ organization's developer settings). Complete this worksheet before installation:
 | Homepage | Actual owned public product URL, or `https://app.example.com` if using the integrated site; replace example domains |
 | App slug / ID | Record the actual GitHub-generated slug and numeric App ID, not the OAuth client ID |
 | Webhook | Active, SSL verification enabled; `https://app.example.com/api/github/webhook`; same 32+ character random secret as the server |
-| Callback / setup URL | Leave unused for this operator-managed flow; no GitHub-user OAuth or installation-claim callback is implemented |
+| Callback / setup URL | Leave unused while the operator registers installations. For [self-service](#self-service-connection): callback `https://app.example.com/api/github/callback`, no setup URL |
 | Installation availability | Choose only the intended pilot audience; install on selected repositories |
 | Private key | Generate/download an RSA PEM via the App settings; store it in the secret manager, mount as a private regular file readable by the service UID |
 
@@ -53,7 +53,7 @@ and relevant base-retarget `edited` PR actions.
 All four `BR_GITHUB_*` values are required to configure the integration. A missing
 or unreadable PEM makes configuration status unavailable. Configuration status
 only checks local setup; connection and job processing verify provider access.
-There is no GitHub OAuth client ID/secret requirement for this operator-managed
+There is no GitHub OAuth client ID/secret requirement for the operator-managed
 flow. GitHub credentials are never returned in JSON, persisted in the database,
 passed to the analysis subprocess, or included in comments.
 
@@ -107,9 +107,34 @@ project of the same workspace. An active connection must be disconnected first. 
 repository name is descriptive; editing it does not change the authorized
 connection.
 
-How customers could later prove ownership of an installation themselves is
-described, without code, in
+### Self-service connection
+
+Off by default. With it, an owner or admin of a workspace connects a GitHub account without the
+operator. The person signs in on GitHub, and BlastRadius asks GitHub which accounts with the App
+that person administers: their own account, or an organization in which they are an active `admin`.
+Only those can be chosen. The reasons and rules are in
 [github-installation-ownership-proposal.md](github-installation-ownership-proposal.md).
+
+| Variable | Value |
+| --- | --- |
+| `BR_GITHUB_SELF_SERVICE` | `true` switches it on; it then needs the two values below |
+| `BR_GITHUB_CLIENT_ID` | Client ID of the GitHub App (not the numeric App ID) |
+| `BR_GITHUB_CLIENT_SECRET` | A client secret of the GitHub App; keep it in the secret store |
+
+In the GitHub App settings, add the callback URL `<BR_PUBLIC_URL>/api/github/callback`. Leave
+"Request user authorization (OAuth) during installation" off. The App must be installable on any
+account when customers of other accounts use it. No other permission is needed.
+
+* `POST /api/organizations/{id}/github/connect/start` returns the GitHub address to open. At most
+  10 starts an hour per workspace.
+* `GET /api/github/callback` receives the answer and returns to the GitHub page of the workspace.
+* `GET /api/organizations/{id}/github/connect` lists the accounts that were proved, for 10 minutes.
+* `POST /api/organizations/{id}/github/connect` with `installation_id` connects one of them.
+
+An installation that belongs to another workspace is refused; moving it stays with the operator.
+Operator registration keeps working. Only fake GitHub answers have tested this so far. Before
+customers use it, connect one personal account and one organization on the deployed service, and
+check that a member who is not an admin is refused.
 
 After suspension/deletion, connections remain revoked even if an old event is
 replayed or an `unsuspend` event arrives. A verified operator must re-register
@@ -394,8 +419,9 @@ hosted acceptance of this stricter gate
 remains a release-owner action.
 
 The integration currently supports GitHub.com, one explicit Terraform root,
-one repository per project and an operator-managed installation process.
-GitHub Enterprise, self-service GitHub-user OAuth verification, distributed
+one repository per project and installations that the operator registers or, when switched
+on, that customers connect themselves.
+GitHub Enterprise, distributed
 queues, automatic redelivery and production provider acceptance remain future
 work. A new engine release must advance the package/model version before
 re-analyzing identical inputs. Source-provider and publication budgets are

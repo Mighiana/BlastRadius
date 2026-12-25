@@ -38,7 +38,7 @@ const START: Guide[] = [
     <p>Do you use modules? Then the check often asks for a review, because it cannot see inside them. A second workflow file also makes a Terraform plan, so the check sees what the modules create. It needs a read-only AWS role. <External href={`${doc('github-actions.md')}#checking-a-saved-plan`}>How to add a plan</External></p>
     <External href={doc('github-action.yml')}>Workflow file</External> <External href={doc('github-actions.md')}>Full instructions</External></> },
   { id: 'app', title: 'GitHub App', body: <>
-    <p>The App also saves each result in a workspace, so a team can look back. During the beta it needs a manual step: after you install it, the operator of this service confirms that the GitHub account belongs to you.</p>
+    <p>The App also saves each result in a workspace, so a team can look back. The GitHub page in your workspace shows the steps. During the beta, the operator of this service may still have to confirm that the GitHub account belongs to you.</p>
     <p>An owner or admin then connects a repository to a project. <Link className="inline-link" to="/integrations">Open the GitHub page</Link></p></> },
   { id: 'cli', title: 'Command line', body: <>
     <p>Besides folders and branches you can check a saved plan. Create it where you normally run Terraform:</p>

@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from blastradius.server.auth import membership, require_user
@@ -19,7 +20,12 @@ from blastradius.server.db import Database
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_repos import search
 from blastradius.server.github_service import GitHubService
-from blastradius.server.github_types import ConnectionInput, LifecycleEvent, PullEvent
+from blastradius.server.github_types import (
+    ConnectionInput,
+    Installation,
+    LifecycleEvent,
+    PullEvent,
+)
 from blastradius.server.lifecycle import authorized_org
 from blastradius.server.models import (
     Analysis,
@@ -32,6 +38,40 @@ from blastradius.server.models import (
 )
 from blastradius.server.persistence import audit, cutoff
 from blastradius.server.quotas import lock_org
+
+
+class InstallationTaken(ValueError):
+    """The installation belongs to another workspace; only the operator can move it."""
+
+
+def save_installation(
+    session: Session, organization_id: str, record: Installation, actor: str, details: dict
+) -> None:
+    """Map a verified installation to one workspace. The caller has proved who owns the account."""
+    installation = session.get(GitHubInstallation, record.id)
+    if installation and (
+        installation.organization_id != organization_id
+        or installation.account_id != record.account.id
+    ):
+        raise InstallationTaken("installation already registered to another workspace/account")
+    if not installation:
+        installation = GitHubInstallation(
+            id=record.id,
+            organization_id=organization_id,
+            account_id=record.account.id,
+            account_login=record.account.login,
+        )
+        session.add(installation)
+        session.flush()
+    installation.status, installation.verified_at = InstallationStatus.ACTIVE, time.time()
+    audit(
+        session,
+        organization_id,
+        actor,
+        "github.installation_registered",
+        str(record.id),
+        details,
+    )
 
 
 def register_installation(
@@ -54,26 +94,11 @@ def register_installation(
         record = api.installation(installation_id, account_id)
     with db.session(write=True) as session:
         org = lock_org(session, organization_id)
-        installation = session.get(GitHubInstallation, installation_id)
-        if installation and (
-            installation.organization_id != org.id or installation.account_id != account_id
-        ):
-            raise ValueError("installation already registered to another workspace/account")
-        if not installation:
-            installation = GitHubInstallation(
-                id=record.id,
-                organization_id=org.id,
-                account_id=record.account.id,
-                account_login=record.account.login,
-            )
-            session.add(installation)
-        installation.status, installation.verified_at = InstallationStatus.ACTIVE, time.time()
-        audit(
+        save_installation(
             session,
             org.id,
+            record,
             "operator",
-            "github.installation_registered",
-            str(record.id),
             {"verification_reference": verification_reference, "account_id": account_id},
         )
     return {
@@ -121,18 +146,25 @@ def github_router(db: Database, settings: Settings, service: GitHubService) -> A
                 available = True
             except GitHubError:
                 pass
+        self_service = available and settings.github_self_service_enabled
         return {
             "configured": settings.github_enabled,
             "available": available,
-            "mode": "operator_registration",
-            "self_service": False,
+            "mode": "self_service" if self_service else "operator_registration",
+            "self_service": self_service,
             "app_slug": settings.github_app_slug or None,
             "installation_url": (
                 f"https://github.com/apps/{settings.github_app_slug}/installations/new"
                 if available
                 else None
             ),
-            "reason": "operator_registration_required" if available else "github_not_configured",
+            "reason": (
+                "github_not_configured"
+                if not available
+                else "ready"
+                if self_service
+                else "operator_registration_required"
+            ),
             "permissions": {
                 "contents": "read",
                 "pull_requests": "write",

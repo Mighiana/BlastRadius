@@ -28,6 +28,10 @@ class Settings:
     github_app_slug: str = ""
     github_private_key_file: Path | None = field(default=None, repr=False)
     github_webhook_secret: str = field(default="", repr=False)
+    # Lets a workspace admin connect a GitHub account by signing in there. Off unless set.
+    github_self_service: bool = False
+    github_client_id: str = ""
+    github_client_secret: str = field(default="", repr=False)
     max_body_bytes: int = 1_048_576
     max_files: int = 30
     max_resources: int = 300
@@ -79,6 +83,15 @@ class Settings:
             and self.github_webhook_secret
         )
 
+    @property
+    def github_self_service_enabled(self) -> bool:
+        return bool(
+            self.github_self_service
+            and self.github_enabled
+            and self.github_client_id
+            and self.github_client_secret
+        )
+
     def validate(self) -> None:
         if len(self.web_admin_user_ids) > 50 or any(
             str(UUID(value)) != value for value in self.web_admin_user_ids
@@ -92,6 +105,13 @@ class Settings:
             raise ValueError("BR_CLIENT_ADDRESS_HEADER must be a header name")
         if self.github_webhook_secret and len(self.github_webhook_secret) < 32:
             raise ValueError("GitHub webhook secret must contain at least 32 characters")
+        if self.github_client_id and not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", self.github_client_id):
+            raise ValueError("Invalid GitHub client ID")
+        if self.github_self_service and not self.github_self_service_enabled:
+            raise ValueError(
+                "BR_GITHUB_SELF_SERVICE requires the GitHub App, BR_GITHUB_CLIENT_ID "
+                "and BR_GITHUB_CLIENT_SECRET"
+            )
         if self.github_app_slug and (
             len(self.github_app_slug) > 100
             or not all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in self.github_app_slug)
@@ -147,6 +167,7 @@ class Settings:
             if len(set(self.session_secret)) < 10 or self.session_secret in {
                 self.oidc_client_secret,
                 self.github_webhook_secret,
+                self.github_client_secret,
             }:
                 raise ValueError("Production session secret must not be a low-entropy or placeholder value")
             if self.log_level == "DEBUG":
@@ -261,6 +282,9 @@ class Settings:
                 else None
             ),
             github_webhook_secret=env.get("BR_GITHUB_WEBHOOK_SECRET", ""),
+            github_self_service=env.get("BR_GITHUB_SELF_SERVICE") == "true",
+            github_client_id=env.get("BR_GITHUB_CLIENT_ID", "").strip(),
+            github_client_secret=env.get("BR_GITHUB_CLIENT_SECRET", "").strip(),
             max_body_bytes=int(env.get("BR_MAX_BODY_BYTES", "1048576")),
             max_files=int(env.get("BR_MAX_FILES", "30")),
             max_resources=int(env.get("BR_MAX_RESOURCES", "300")),

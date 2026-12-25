@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 Id = Annotated[int, Field(gt=0, le=9223372036854775807, strict=True)]
 Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
@@ -19,6 +19,47 @@ class Identity(ProviderModel):
 
 class Account(Identity):
     login: str = Field(min_length=1, max_length=100)
+
+
+class OwnerAccount(Account):
+    type: str = Field(max_length=40)
+
+
+class UserInstallation(Identity):
+    """An installation as GitHub lists it for a signed-in user."""
+
+    app_id: Id
+    account: OwnerAccount
+    permissions: dict[str, str]
+    suspended_at: str | None
+
+
+class OrganizationMembership(ProviderModel):
+    state: str
+    role: str
+    organization: Identity
+
+
+class InstallationList(ProviderModel):
+    # Entries are read one by one: an enterprise account has another shape.
+    installations: list[JsonValue] = Field(max_length=100)
+
+
+class UserToken(ProviderModel):
+    access_token: str = Field(min_length=1, max_length=1024, pattern=r"^[A-Za-z0-9_]+$", repr=False)
+    token_type: str = Field(pattern=r"^[Bb]earer$")
+
+
+class AccountChoice(BaseModel):
+    installation_id: int
+    account_id: int
+    account_login: str
+    problem: str
+
+
+class InstallationInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    installation_id: Id
 
 
 class Installation(Identity):

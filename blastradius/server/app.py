@@ -38,6 +38,7 @@ from blastradius.server.demos import DEMO_COUNT, build_demos, demo_stages, load_
 from blastradius.server.failures import failure_code, failure_location
 from blastradius.server.fixtures import FIXTURES
 from blastradius.server.events import record_event
+from blastradius.server.github_connect import github_connect_router
 from blastradius.server.github_routes import github_router
 from blastradius.server.github_service import GitHubService
 from blastradius.server.jobs import JobManager
@@ -361,6 +362,7 @@ def create_app(
     app.add_middleware(GuardMiddleware, settings=settings)
     app.include_router(lifecycle_router(db, settings))
     app.include_router(github_router(db, settings, github))
+    app.include_router(github_connect_router(db, settings, github))
     app.include_router(beta_router(db, settings))
     app.include_router(operator_router(db, settings))
     app.include_router(status_router(db, settings))

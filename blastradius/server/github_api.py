@@ -28,10 +28,13 @@ from blastradius.parser.variable_files import (
 )
 from blastradius.server.config import Settings
 from blastradius.server.github_types import (
+    Account,
     Blob,
     GitCommit,
     Installation,
+    InstallationList,
     ListedRepository,
+    OrganizationMembership,
     Pull,
     Repositories,
     Repository,
@@ -39,6 +42,8 @@ from blastradius.server.github_types import (
     Token,
     Tree,
     TreeEntry,
+    UserInstallation,
+    UserToken,
 )
 
 Model = TypeVar("Model", bound=BaseModel)
@@ -52,6 +57,8 @@ WRITE_PERMISSIONS = {
 LIST_PERMISSIONS = {"metadata": "read"}
 MAX_RESPONSE = 2 * 1024 * 1024
 MAX_LISTED_REPOSITORIES = 2000
+# Pages of 100 accounts read for one person who connects GitHub.
+MAX_USER_PAGES = 5
 # Changed files outside the Terraform files that are read to see whether they can set variables.
 MAX_CHECKED_FILES = 40
 MAX_CHECKED_BYTES = 256 * 1024
@@ -259,6 +266,80 @@ class GitHubAPI:
         if any(record.permissions.get(k) != v for k, v in WRITE_PERMISSIONS.items()):
             return "permissions_missing"
         return None
+
+    def user_token(self, code: str, verifier: str, redirect_uri: str) -> str:
+        """Exchange the one-time code of a GitHub sign-in for a token of that user."""
+        try:
+            response = self.client.post(
+                "https://github.com/login/oauth/access_token",
+                headers={"Accept": "application/json"},
+                data={
+                    "client_id": self.settings.github_client_id,
+                    "client_secret": self.settings.github_client_secret,
+                    "code": code,
+                    "redirect_uri": redirect_uri,
+                    "code_verifier": verifier,
+                },
+            )
+        except httpx.HTTPError:
+            raise GitHubError("github_unavailable", retryable=True) from None
+        if response.status_code >= 500 or response.status_code == 429:
+            raise GitHubError("github_unavailable", retryable=True)
+        try:
+            # A refused code is answered with status 200 and an error in place of the token.
+            return UserToken.model_validate_json(response.content[:65536]).access_token
+        except ValidationError:
+            raise GitHubError("github_sign_in_refused") from None
+
+    def revoke_user_token(self, token: str) -> None:
+        """Best effort: the token also ends by itself, and nobody holds it after this request."""
+        try:
+            self.client.request(
+                "DELETE",
+                f"/applications/{self.settings.github_client_id}/token",
+                auth=(self.settings.github_client_id, self.settings.github_client_secret),
+                headers={"Accept": "application/vnd.github+json"},
+                json={"access_token": token},
+            )
+        except httpx.HTTPError:
+            pass
+
+    def user(self, token: str) -> Account:
+        return self.model(Account, "GET", "/user", token)
+
+    def user_installations(self, token: str) -> list[UserInstallation]:
+        """Installations of this App that the signed-in user can access."""
+        found = []
+        for page in range(1, MAX_USER_PAGES + 1):
+            listed = self.model(
+                InstallationList, "GET", f"/user/installations?per_page=100&page={page}", token
+            ).installations
+            for entry in listed:
+                try:
+                    found.append(UserInstallation.model_validate(entry))
+                except ValidationError:
+                    continue
+            if len(listed) < 100:
+                break
+        return found
+
+    def administered_organizations(self, token: str) -> set[int]:
+        """Organizations in which the signed-in user is an active administrator."""
+        found: set[int] = set()
+        for page in range(1, MAX_USER_PAGES + 1):
+            path = f"/user/memberships/orgs?state=active&per_page=100&page={page}"
+            try:
+                listed: list[OrganizationMembership] = TypeAdapter(
+                    list[OrganizationMembership]
+                ).validate_python(self.request("GET", path, token))
+            except ValidationError:
+                raise GitHubError("github_response_invalid") from None
+            found.update(
+                item.organization.id for item in listed if item.state == "active" and item.role == "admin"
+            )
+            if len(listed) < 100:
+                break
+        return found
 
     def listing_token(self, installation_id: int) -> str:
         """A token that can only read repository metadata of this installation."""

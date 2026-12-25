@@ -1,8 +1,21 @@
-# Proposal: customers prove ownership of a GitHub installation themselves
+# How customers prove ownership of a GitHub installation themselves
 
-Status: proposal only. Nothing here is built. Today an operator verifies each
-installation by hand and registers it ([github.md](github.md)); that stays the
-rule until the owner approves a change.
+Status: built on 25 December 2026 with the owner's word, switched off by default
+([github.md](github.md#self-service-connection)). Operator registration stays available.
+
+## What was built differently
+
+* **The number from the redirect is not used at all.** The person signs in on GitHub and chooses
+  from the accounts GitHub names. The App settings need a callback URL, but not "OAuth during
+  installation", so installing and connecting are two separate steps.
+* **No new permission.** Reading one organization membership needs the "Members" permission. The
+  list of the signed-in person's own memberships (`GET /user/memberships/orgs`) needs none and
+  also gives the role.
+* **No new table.** The one-time `state`, a PKCE verifier and the proved accounts are kept for 10
+  minutes in the signed, HTTP-only cookie of that browser. They count only for the same user,
+  browser session and workspace.
+* The user token is also revoked at GitHub after the check, as far as GitHub answers.
+* Organization administrators are enough, and every plan can use it. The owner can change both.
 
 ## The problem
 
