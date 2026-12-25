@@ -23,11 +23,12 @@ _OUTSIDE = re.compile(r"(?<![\w.])(?:file\w*|templatefile)\s*\(|(?<![\w.-])terra
 # a provisioner, an attribute that names a local file, or a literal that looks like a file name.
 _PATH = re.compile(r"(?<![\w.-])path\s*\.\s*(?:module|root|cwd)\b")
 _FILE_KEY = re.compile(r"(?:^|_)(?:source|filename|file|path|script|template|archive|zip|package|command)(?:_|$)")
-# In AWS resources these are an address on a web server, an ARN or a kind, whatever their value is.
+# In AWS resources these are an address on a web server, a name in a bucket, an ARN or a kind, whatever their value is.
 _NOT_A_FILE = frozenset({"path", "path_part", "path_pattern", "source_arn", "source_account", "source_security_group_id",
-                         "referenced_security_group_id", "package_type"})
+                         "referenced_security_group_id", "package_type", "default_root_object", "index_document", "error_document",
+                         "suffix", "key", "response_page_path"})
 # The program that a function runs. It is not read, and it does not decide who may reach what.
-_PROGRAM = {"aws_lambda_function": ("filename", "source_code_hash"), "aws_lambda_layer_version": ("filename", "source_code_hash")}
+_PROGRAM = {"aws_lambda_function": ("filename", "source_code_hash", "s3_key"), "aws_lambda_layer_version": ("filename", "source_code_hash")}
 _FILE_NAME = re.compile(r"\.(?:json|ya?ml|zip|jar|tar|t?gz|tpl|tmpl|tftpl|sh|bash|ps1|py|js|rb|txt|pem|crt|cer|key|pub|sql|xml|html?|conf|cfg|ini|toml|env|csv)$",
                         re.IGNORECASE)
 _MANAGED = re.compile(r'\$\{[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:[.\[][\w\[\]*."-]+)?\}')
@@ -142,10 +143,12 @@ def names_a_file(value: Any, key: str = "", aws: bool = False) -> bool:
     if not isinstance(value, str):
         return False
     text = _unquote(value)
-    if _FILE_NAME.search(text) or text.startswith(("./", "../", "~/", ".\\", "..\\")):
-        return True   # a file extension, or a relative path under any attribute name
-    if aws and key in _NOT_A_FILE:
+    if text.startswith(("./", "../", "~/", ".\\", "..\\")):
+        return True   # a relative path under any attribute name
+    if aws and _unquote(key) in _NOT_A_FILE:
         return False
+    if _FILE_NAME.search(text):
+        return True
     # In a file attribute only a reference to a managed resource, an ARN or an IAM-style path
     # (`/`, `/team/`) is known not to be a file: a local, a variable or a module output may hold a path.
     return bool(_FILE_KEY.search(_unquote(key).lower()) and text and not text.startswith("arn:")

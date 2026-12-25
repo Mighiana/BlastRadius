@@ -89,12 +89,12 @@
           "ruleIndex": 3,
           "level": "warning",
           "message": {
-            "text": "after: UNEXPANDED_MODULE: HCL modules are not downloaded or expanded."
+            "text": "after: UNEXPANDED_MODULE: The content of module.outside_model was not read: its folder is not part of this input."
           },
           "properties": {
             "phase": "after",
             "code": "UNEXPANDED_MODULE",
-            "message": "HCL modules are not downloaded or expanded.",
+            "message": "The content of module.outside_model was not read: its folder is not part of this input.",
             "severity": "warning",
             "resource": "",
             "attribute": "",

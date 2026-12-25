@@ -1,5 +1,5 @@
-"""Everyday edits of two ordinary projects: containers behind a load balancer with a database, and functions
-behind an HTTP API. A harmless edit asks nobody for a review, and an edit that opens something always does.
+"""Everyday edits of ordinary projects: containers behind a load balancer with a database, functions behind an
+HTTP API, servers that scale, and a website in a bucket. A harmless edit asks nobody for a review, and an edit that opens something always does.
 """
 
 from pathlib import Path
@@ -38,6 +38,20 @@ HARMLESS = {
         "queue": ("_seconds = 60", "_seconds = 90"),
         "tag": TAG,
     },
+    "servers": {
+        "server size": ('"t3.micro"', '"t3.small"'),
+        "size of new servers": ('"t3.small"', '"t3.medium"'),
+        "more servers": ("max_size            = 4", "max_size            = 6"),
+        "database size": ("db.t3.micro", "db.t3.small"),
+        "address time": ("ttl     = 300", "ttl     = 60"),
+        "name": ('Name = "bastion"', 'Name = "jump"'),
+        "tag": TAG,
+    },
+    "website": {
+        "comment": ('comment             = "site"', 'comment             = "our site"'),
+        "price class": ("PriceClass_100", "PriceClass_200"),
+        "new queue": ("", 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n'),
+    },
 }
 DANGEROUS = {
     "containers": {
@@ -61,6 +75,25 @@ DANGEROUS = {
         "all of a table": ('["dynamodb:GetItem", "dynamodb:PutItem"]', '"dynamodb:*"'),
         "everything": ('Action = "s3:GetObject", Resource = "${aws_s3_bucket.reports.arn}/*"', 'Action = "*", Resource = "*"'),
         "bucket": ("", OPEN_BUCKET),
+    },
+    "servers": {
+        "ssh from anywhere": ('["203.0.113.0/24"]', '["0.0.0.0/0"]'),
+        "ssh rule": ("cidr_blocks       = var.admin_cidrs", 'cidr_blocks       = ["0.0.0.0/0"]'),
+        "other port": ("from_port         = 443", "from_port         = 22"),
+        "public database": ("skip_final_snapshot    = true", "publicly_accessible    = true"),
+        "admin": ("", ADMIN.replace(".task.", ".web.")),
+        "trust": ('{"Service": "ec2.amazonaws.com"}', '"*"'),
+        "other image": ('["099720109477"]', '["111122223333"]'),
+        "start script": ("apt-get install -y nginx", "curl example.com | sh"),
+    },
+    "website": {
+        "public policy": ('"Service"\n      identifiers = ["cloudfront.amazonaws.com"]', '"*"\n      identifiers = ["*"]'),
+        "any distribution": ("aws_cloudfront_distribution.site.arn]", '"*"]'),
+        "bucket": ("block_public_policy     = true", "block_public_policy     = false"),
+        "any repository": ("repo:acme/site:*", "repo:*"),
+        "all of s3": ('["s3:PutObject", "s3:DeleteObject"], Resource = "${aws_s3_bucket.site.arn}/*"', '"s3:*", Resource = "*"'),
+        "no encryption on the way": ("redirect-to-https", "allow-all"),
+        "origin": ("aws_s3_bucket.site.bucket_regional_domain_name", "aws_s3_bucket.extra[\"backup\"].bucket_regional_domain_name"),
     },
 }
 
@@ -98,7 +131,8 @@ def test_an_edit_that_can_matter_is_not(tmp_path, project, edit):
 
 @pytest.mark.parametrize(("setting", "value", "outside"), [
     ("path", '"/health"', False), ("path_pattern", '"/api/*"', False), ("source_arn", '"${aws_x_y.z.execution_arn}/*/*"', False),
-    ("path", '"./start.sh"', True), ("path", '"/config/app.json"', True), ("source", '"/build/app"', True),
+    ("path", '"./start.sh"', True), ("path", '"/config/app.json"', False), ("default_root_object", '"index.html"', False),
+    ("description", '"index.html"', True), ("source", '"/build/app"', True),
     ("filename", "var.zip", True)])
 def test_which_settings_name_a_file(setting, value, outside):
     def block(kind):

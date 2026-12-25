@@ -30,6 +30,8 @@ HARMLESS_SETTINGS: Mapping[str, frozenset[str]] = {
     "aws_lambda_function": frozenset({"memory_size", "timeout"}),
     "aws_lambda_event_source_mapping": frozenset({"batch_size", "maximum_batching_window_in_seconds"}),
     "aws_instance": frozenset({"instance_type"}),
+    "aws_launch_template": frozenset({"instance_type"}),
+    "aws_route53_record": frozenset({"ttl"}),
     "aws_ebs_volume": frozenset({"size", "iops", "throughput"}),
     "aws_db_instance": frozenset({"instance_class", "allocated_storage", "max_allocated_storage", "iops",
                                   "backup_window", "maintenance_window"}),
