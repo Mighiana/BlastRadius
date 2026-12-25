@@ -35,6 +35,12 @@ from blastradius.server.github_api import (
     READ_PERMISSIONS,
     WRITE_PERMISSIONS,
 )
+from blastradius.server.github_redelivery import (
+    MAX_PAGES,
+    MAX_PER_ROUND,
+    MAX_REDELIVERIES,
+    MissedDeliveries,
+)
 from blastradius.server.github_service import MAX_ATTEMPTS
 from blastradius.server.github_publish import MARKER, publish, summary
 from blastradius.server.github_routes import register_installation
@@ -98,6 +104,29 @@ class Provider:
         self.pull_reads = 0
         self.expiry = 3600
         self.denied_prefix = ""
+        self.delivery_pages = [[]]
+        self.listings = 0
+        self.redelivery_status = 202
+        self.redelivery_headers = {}
+
+    def attempt(self, guid, status_code=502, minutes=5, redelivery=False, **changes):
+        """One line of GitHub's delivery list; the test puts the newest first."""
+        at = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+        self.next_attempt = getattr(self, "next_attempt", 1000) + 1
+        return {
+            "id": self.next_attempt,
+            "guid": guid,
+            "delivered_at": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "redelivery": redelivery,
+            "duration": 0.3,
+            "status": "OK" if status_code < 400 else "Bad Gateway",
+            "status_code": status_code,
+            "event": "pull_request",
+            "action": "opened",
+            "installation_id": 10,
+            "repository_id": 20,
+            **changes,
+        }
 
     def event(self, action="opened"):
         return {
@@ -121,6 +150,21 @@ class Provider:
         if method == "GET" and self.transient_reads:
             self.transient_reads -= 1
             return httpx.Response(503, json={"message": TOKEN})
+        if path == "/app/hook/deliveries":
+            assert request.url.params["per_page"] == "100"
+            self.listings += 1
+            page = int(request.url.params.get("cursor", "v1_0")[3:])
+            following = (
+                {"link": f'<https://api.github.com{path}?per_page=100&cursor=v1_{page + 1}>; rel="next"'}
+                if page + 1 < len(self.delivery_pages)
+                else {}
+            )
+            return httpx.Response(200, json=self.delivery_pages[page], headers=following)
+        if path.startswith("/app/hook/deliveries/"):
+            assert method == "POST" and path.endswith("/attempts")
+            return httpx.Response(
+                self.redelivery_status, json={}, headers=self.redelivery_headers
+            )
         if path == "/app/installations/10":
             return httpx.Response(
                 200,
@@ -1991,3 +2035,157 @@ def test_a_comment_before_a_variable_does_not_switch_the_rule_off(harness, monke
     send(harness)
     drain(app)
     assert len(asked) == 1
+
+
+@pytest.fixture
+def redelivery_round():
+    """Naming this fixture lets the service ask GitHub for missed deliveries (see conftest)."""
+
+
+def redelivered(provider):
+    return [path.split("/")[4] for method, path in provider.requests if method == "POST"]
+
+
+def test_a_missed_delivery_is_asked_for_again_and_runs_once(harness, redelivery_round):
+    app, _, provider, project, _ = harness
+    missed = app.state.github.missed
+    assert send(harness, delivery="stored-1").status_code == 202
+    drain(app)
+    lost = provider.attempt("lost-1")
+    provider.delivery_pages = [[
+        provider.attempt("push-1", event="push", action=None),
+        provider.attempt("closed-1", action="closed"),
+        provider.attempt("arrived-1", 202),
+        provider.attempt("stored-1", 504),
+        lost,
+        provider.attempt("old-1", minutes=600),
+    ]]
+    provider.requests.clear()
+    lines: list[str] = []
+    keep = logging.Handler()
+    keep.emit = lambda record: lines.append(record.getMessage())
+    logger = logging.getLogger("blastradius.server.github_redelivery")
+    logger.addHandler(keep)
+    try:
+        assert missed.run() == {
+            "listed": 5, "missed": 1, "requested": 1, "given_up": 0, "stopped": "",
+        }
+    finally:
+        logger.removeHandler(keep)
+    assert redelivered(provider) == [str(lost["id"])]
+    assert [json.loads(line) for line in lines] == [{
+        "event": "github.redelivery_round",
+        "listed": 5, "missed": 1, "requested": 1, "given_up": 0, "stopped": "",
+    }]
+
+    # GitHub sends it again under the same GUID, with another head than the stored one.
+    provider.pull["head"]["sha"] = "c" * 40
+    provider.files["c" * 40] = provider.files[HEAD]
+    assert send(harness, delivery="lost-1").json()["status"] != "duplicate"
+    drain(app)
+    assert send(harness, delivery="lost-1").json()["status"] == "duplicate"
+    drain(app)
+    with app.state.db.session() as session:
+        assert session.scalar(select(func.count()).select_from(GitHubRun)) == 2
+        assert session.get(Usage, (project["organization_id"], period())).analyses == 2
+
+    provider.delivery_pages[0].insert(0, provider.attempt("lost-1", 202, 1, redelivery=True))
+    provider.requests.clear()
+    assert missed.run()["requested"] == 0 and redelivered(provider) == []
+
+
+def test_an_old_installation_message_is_not_asked_for_again(harness, redelivery_round):
+    """Removed while the service slept, then added again: "removed" must not arrive last."""
+    app, _, provider, _, _ = harness
+    life = {"event": "installation_repositories"}
+    removed = provider.attempt("removed-1", minutes=9, action="removed", **life)
+    other = provider.attempt("other-1", minutes=8, action="removed", **life, installation_id=11)
+    pull = provider.attempt("pull-1", minutes=7)
+    provider.delivery_pages = [[
+        provider.attempt("suspend-1", 202, 3, event="installation", action="suspend"),
+        provider.attempt("unknown-1", minutes=6, action="added", **life, installation_id=None),
+        pull, other, removed,
+    ]]
+    provider.requests.clear()
+    assert app.state.github.missed.run()["requested"] == 2
+    assert redelivered(provider) == [str(other["id"]), str(pull["id"])]
+
+    provider.delivery_pages = [[removed]]
+    provider.requests.clear()
+    assert app.state.github.missed.run()["requested"] == 1
+
+
+def test_redelivery_keeps_its_limits(harness, redelivery_round):
+    app, _, provider, _, _ = harness
+    missed = app.state.github.missed
+    tried = [
+        provider.attempt("tried-1", 502, 4 - n, redelivery=True) for n in range(MAX_REDELIVERIES)
+    ] + [provider.attempt("tried-1", minutes=9)]
+    cut = [provider.attempt("cut-1", 502, 4, redelivery=True)]  # its first attempt is too old
+    many = [provider.attempt(f"many-{n}", minutes=10 + n) for n in range(MAX_PER_ROUND + 2)]
+    provider.delivery_pages = [tried + cut + many]
+    provider.requests.clear()
+    assert missed.run() == {
+        "listed": len(tried + cut + many),
+        "missed": 1 + len(many),
+        "requested": MAX_PER_ROUND,
+        "given_up": 1,
+        "stopped": "round_limit",
+    }
+    oldest_first = [str(attempt["id"]) for attempt in reversed(many)]
+    assert redelivered(provider) == oldest_first[:MAX_PER_ROUND]
+
+    # GitHub's list does not show the new attempts yet: the process counts its own requests.
+    provider.delivery_pages = [[provider.attempt("silent-1")]]
+    provider.requests.clear()
+    for _ in range(MAX_REDELIVERIES + 2):
+        missed.run()
+    assert len(redelivered(provider)) == MAX_REDELIVERIES
+
+    provider.delivery_pages = [[provider.attempt(f"page-{n}", 202)] for n in range(MAX_PAGES + 2)]
+    provider.listings = 0
+    assert missed.run()["listed"] == MAX_PAGES and provider.listings == MAX_PAGES
+
+
+@pytest.mark.parametrize(("status", "headers", "stopped"), [
+    (403, {"retry-after": "60"}, "rate_limited"),
+    (429, {}, "rate_limited"),
+    (422, {}, "rate_limited"),
+    (500, {}, "github_unavailable"),
+])
+def test_redelivery_stops_when_github_refuses(harness, redelivery_round, status, headers, stopped):
+    app, _, provider, _, _ = harness
+    provider.delivery_pages = [[provider.attempt(f"lost-{n}") for n in range(3)]]
+    provider.redelivery_status, provider.redelivery_headers = status, headers
+    provider.requests.clear()
+    counts = app.state.github.missed.run()
+    assert counts["stopped"] == stopped and counts["requested"] == 0
+    assert len(redelivered(provider)) == 1
+
+
+def test_a_failing_redelivery_round_never_stops_the_service(harness, redelivery_round, caplog):
+    app, _, provider, _, _ = harness
+    missed = app.state.github.missed
+    provider.transient_reads = 5
+    assert missed.run()["stopped"] == "github_unavailable"
+    provider.delivery_pages = [[{"id": "x"}]]
+    assert missed.run()["stopped"] == "github_response_invalid"
+    provider.delivery_pages = [[provider.attempt("gone-1"), provider.attempt("lost-1", minutes=8)]]
+    provider.redelivery_status = 404
+    assert missed.run() == {
+        "listed": 2, "missed": 2, "requested": 0, "given_up": 0, "stopped": "",
+    }
+    app.state.github.missed = MissedDeliveries(app.state.db, lambda: 1 / 0)
+    assert app.state.github.missed.run()["stopped"] == "ZeroDivisionError"
+    assert TOKEN not in caplog.text
+    assert send(harness).status_code == 202
+    drain(app)
+    assert run_record(app).status == "published"
+
+
+def test_the_service_asks_for_missed_deliveries_when_it_starts(redelivery_round, harness):
+    provider = harness[2]
+    deadline = time.monotonic() + 10
+    while not provider.listings and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert provider.listings == 1

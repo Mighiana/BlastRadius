@@ -139,6 +139,19 @@ class LifecycleEvent(ProviderModel):
     repositories_removed: list[Identity] = Field(default_factory=list, max_length=10000)
 
 
+class HookDelivery(ProviderModel):
+    """One attempt in GitHub's list of webhook deliveries; a redelivery keeps the GUID."""
+
+    id: Id
+    guid: Annotated[str, Field(pattern=r"^[A-Za-z0-9-]{1,100}$")]
+    delivered_at: Annotated[str, Field(max_length=40)]
+    redelivery: bool
+    status_code: int
+    event: str
+    action: str | None = None
+    installation_id: int | None = None
+
+
 class Token(ProviderModel):
     token: str = Field(min_length=1, max_length=16384, repr=False)
     expires_at: str
