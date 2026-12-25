@@ -1,6 +1,6 @@
 {
   "analyzer_version": "0.1.0",
-  "engine_source_sha256": "0341fb9fcb2c23c5b1abc77f51d06497850602fad84245392c654b28891ab55a",
+  "engine_source_sha256": "504f6ef567261436f6ef5bd96cf0e695ddd7216bb630892aff39d3889c1bbe5c",
   "invocation": "python -I -m blastradius.cli",
   "working_directory": "examples/customer",
   "runs": [
