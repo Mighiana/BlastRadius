@@ -83,6 +83,8 @@ Off by default. In the GitHub App settings:
 2. Leave "Request user authorization (OAuth) during installation" and "Setup URL" empty.
 3. Generate a client secret, and note the client ID (not the App ID).
 4. Make the App installable on any account, not only on your own.
+5. Under "Permissions & events", set the organization permission "Members" to "Read-only".
+   An organization that installed the App earlier must accept this once.
 
 In Render, add `BR_GITHUB_CLIENT_ID`, `BR_GITHUB_CLIENT_SECRET` and
 `BR_GITHUB_SELF_SERVICE=true` together. To switch it off again, remove
@@ -104,16 +106,16 @@ workspace flow.
 
 ## Live acceptance checklist
 
-- [ ] Install the App on one test repository.
-- [ ] Open a pull request.
-- [ ] Expect one comment, one check, and a link to the hosted analysis.
-- [ ] Push a new commit and confirm the existing comment is updated rather than
+- [x] Install the App on one test repository.
+- [x] Open a pull request.
+- [x] Expect one comment, one check, and a link to the hosted analysis.
+- [x] Push a new commit and confirm the existing comment is updated rather than
       duplicated.
 - [ ] Send a forged webhook signature and expect `401` or `403`.
 - [ ] Uninstall the App and confirm the installation is revoked.
 
-Live acceptance has **not yet been performed**. Current status: **implemented
-and mock-tested**. The mock regression coverage includes:
+The marked steps passed on 25 December 2026 on the deployed service, in pull request #133.
+The two open steps have only been tested with fake GitHub answers. The mock regression coverage includes:
 
 - `test_forged_signatures_do_not_queue` — signature validation;
 - `test_product_milestones_and_replay_are_exactly_once` — installation mapping

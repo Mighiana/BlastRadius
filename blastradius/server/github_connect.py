@@ -54,9 +54,13 @@ def _challenge(verifier: str) -> str:
 
 def administered(
     user_id: int, organizations: set[int], installations: list[UserInstallation], app_id: int
-) -> tuple[list[AccountChoice], list[str]]:
-    """The installations of accounts this GitHub user administers, and the names of the others."""
-    allowed, refused = [], []
+) -> tuple[list[AccountChoice], list[str], list[str]]:
+    """The installations this GitHub user administers, the names of the others, and the unclear ones.
+
+    GitHub leaves an organization out of the person's memberships, without an error, as long as
+    the App may not read its members. Then nobody can be confirmed, not even the owner.
+    """
+    allowed, refused, unconfirmed = [], [], []
     for item in installations:
         if item.app_id != app_id:
             continue
@@ -79,9 +83,11 @@ def administered(
                     problem=problem,
                 )
             )
+        elif owner == "Organization" and item.permissions.get("members") not in ("read", "write"):
+            unconfirmed.append(item.account.login)
         else:
             refused.append(item.account.login)
-    return allowed, refused
+    return allowed, refused, unconfirmed
 
 
 def github_connect_router(db: Database, settings: Settings, service: GitHubService) -> APIRouter:
@@ -203,7 +209,9 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
             LOGGER, logging.INFO, "github.connect_answered",
             installations=len(installations), administered_organizations=len(organizations),
         )
-        allowed, refused = administered(github_user.id, organizations, installations, settings.github_app_id)
+        allowed, refused, unconfirmed = administered(
+            github_user.id, organizations, installations, settings.github_app_id
+        )
         with db.session(write=True) as session:
             # The role may have changed while the user was on GitHub.
             login = current_session(request, session)
@@ -217,7 +225,14 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
             if not allowed:
                 audit(
                     session, organization_id, user.id, "github.connect_refused", str(github_user.id),
-                    {"github_login": github_user.login, "reason": "not_an_admin" if refused else "not_installed"},
+                    {
+                        "github_login": github_user.login,
+                        "reason": "members_permission_missing"
+                        if unconfirmed
+                        else "not_an_admin"
+                        if refused
+                        else "not_installed",
+                    },
                 )
             request.session[_PROVED] = {
                 "user": step["user"],
@@ -230,6 +245,7 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
                     for item in allowed[:MAX_CHOICES]
                 ],
                 "refused": refused[:5],
+                "unconfirmed": unconfirmed[:5],
             }
         return finished(organization_id, "choose")
 
@@ -240,7 +256,9 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
             membership(session, user, organization_id, MANAGERS)
             step = valid(request, session, _PROVED, organization_id)
             if not settings.github_self_service_enabled or step is None:
-                return {"verified": False, "github_login": None, "accounts": [], "refused": []}
+                return {
+                    "verified": False, "github_login": None, "accounts": [], "refused": [], "unconfirmed": [],
+                }
             ids = [account[0] for account in step["accounts"]]
             connected = {
                 item.id: item.organization_id == organization_id
@@ -260,6 +278,7 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
                 for installation_id, _, login, problem in step["accounts"]
             ],
             "refused": step["refused"],
+            "unconfirmed": step.get("unconfirmed", []),
         }
 
     @router.post("/api/organizations/{organization_id}/github/connect")

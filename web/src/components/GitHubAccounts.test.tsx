@@ -8,12 +8,12 @@ const org = { id: 'org', name: 'Platform', role: 'owner', plan: 'free' } as neve
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 type Choice = { installation_id: number; account_login: string; state: string };
 
-function mount(query = '', options: { accounts?: Choice[]; refused?: string[]; verified?: boolean; url?: string; role?: string; post?: Response; connected?: boolean } = {}) {
+function mount(query = '', options: { accounts?: Choice[]; refused?: string[]; unconfirmed?: string[]; verified?: boolean; url?: string; role?: string; post?: Response; connected?: boolean } = {}) {
   const go = vi.fn(), reload = vi.fn();
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     if (url.endsWith('/start')) return new Response(JSON.stringify({ authorize_url: options.url ?? 'https://github.com/login/oauth/authorize?client_id=x' }));
     if (init?.method === 'POST') return options.post ?? new Response(JSON.stringify({ installation_id: 987654, account_login: 'acme' }));
-    return new Response(JSON.stringify({ verified: options.verified ?? true, github_login: 'mina', accounts: options.accounts ?? [], refused: options.refused ?? [] }));
+    return new Response(JSON.stringify({ verified: options.verified ?? true, github_login: 'mina', accounts: options.accounts ?? [], refused: options.refused ?? [], unconfirmed: options.unconfirmed ?? [] }));
   });
   vi.stubGlobal('fetch', fetcher);
   render(<MemoryRouter initialEntries={[`/integrations${query}`]}><GitHubAccounts org={{ ...(org as object), role: options.role ?? 'owner' } as never} installUrl="https://github.com/apps/x/installations/new" installations={options.connected ? [{ id: 987654, account_login: 'acme', status: 'active' } as never] : []} reload={reload} go={go} /></MemoryRouter>);
@@ -52,6 +52,17 @@ describe('connecting a GitHub account', () => {
     expect(await screen.findByText(/acme is connected/)).toBeInTheDocument();
     expect(fetcher).toHaveBeenCalledWith('/api/organizations/org/github/connect', expect.objectContaining({ method: 'POST', body: JSON.stringify({ installation_id: 987654 }) }));
     expect(reload).toHaveBeenCalled();
+  });
+  it('names the missing permission instead of calling an owner a stranger', async () => {
+    mount('?github=choose', { unconfirmed: ['acme'] });
+    expect(await screen.findByText(/could not confirm your role in acme/)).toBeInTheDocument();
+    expect(screen.queryByText(/not an admin|is not installed/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+  });
+  it('lists a connected account once', async () => {
+    mount('?github=choose', { connected: true, accounts: [{ installation_id: 987654, account_login: 'acme', state: 'connected' }, { installation_id: 987655, account_login: 'mina', state: 'ready' }] });
+    expect(await screen.findByRole('button', { name: 'Connect mina' })).toBeInTheDocument();
+    expect(screen.getAllByText('acme')).toHaveLength(1);
   });
   it('says what to do when there is no account, and when the sign-in is old', async () => {
     mount('?github=choose');

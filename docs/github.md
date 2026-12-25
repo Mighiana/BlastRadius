@@ -29,6 +29,7 @@ actions, contents-write or account permissions are needed:
 | Contents | Read | Read immutable commit/tree/blob source for comparison |
 | Pull requests | Read and write | Revalidate current PR identity/head and create/update the App's result comment (the issue-comment API accepts pull-request write permission) |
 | Checks | Read and write | Discover/create/update the App's head-specific check run |
+| Members (organization) | Read-only | Self-service connection only: confirm that the person administers the organization |
 | Metadata | Read | Identify the selected repository and installation mapping |
 
 Subscribe to pull request events. Installation and installation-repositories
@@ -123,7 +124,10 @@ Only those can be chosen. The reasons and rules are in
 
 In the GitHub App settings, add the callback URL `<BR_PUBLIC_URL>/api/github/callback`. Leave
 "Request user authorization (OAuth) during installation" off. The App must be installable on any
-account when customers of other accounts use it. No other permission is needed.
+account when customers of other accounts use it, and it needs the organization permission
+"Members: read-only". Without it GitHub leaves the organization out of the person's memberships,
+without an error, and even its owner cannot connect it. An organization that installed the App
+earlier must accept the new permission once, under Settings, GitHub Apps.
 
 * `POST /api/organizations/{id}/github/connect/start` returns the GitHub address to open. At most
   10 starts and 10 answers from GitHub count per workspace and hour.
@@ -132,9 +136,9 @@ account when customers of other accounts use it. No other permission is needed.
 * `POST /api/organizations/{id}/github/connect` with `installation_id` connects one of them.
 
 An installation that belongs to another workspace is refused; moving it stays with the operator.
-Operator registration keeps working. Only fake GitHub answers have tested this so far. Before
-customers use it, connect one personal account and one organization on the deployed service, and
-check that a member who is not an admin is refused.
+Operator registration keeps working. On 25 December 2026 a personal account and an organization
+were connected on the deployed service. A member who is not an admin was tested only with fake
+GitHub answers.
 
 After suspension/deletion, connections remain revoked even if an old event is
 replayed or an `unsuspend` event arrives. A verified operator must re-register
