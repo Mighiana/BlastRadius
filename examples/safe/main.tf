@@ -25,7 +25,7 @@ resource "aws_security_group" "web" {
     from_port   = 22
     to_port     = 22
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"] # test of the GitHub App, never merge
+    cidr_blocks = ["10.0.0.0/24"] # test of the GitHub App, never merge
   }
 
   ingress {
