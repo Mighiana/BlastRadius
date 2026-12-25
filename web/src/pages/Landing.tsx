@@ -6,6 +6,7 @@ import { StageAction, StageStatus, StageSwitch, useDemo } from '../components/De
 import { PathWorkbench } from '../components/PathWorkbench';
 import { Decision, ErrorNotice, Loading } from '../components/UI';
 import { demoLink, shownChange, useScenarios } from '../scenarios';
+import projects from '../typicalProjects.json';
 
 type Demo = ReturnType<typeof useDemo>;
 
@@ -40,6 +41,18 @@ function Answers() {
     })}</ul>
     <ErrorNotice error={error} retry={reload} />
     <Link className="text-link" to="/demo">{scenarios.length ? `See all ${scenarios.length} examples` : 'See the examples'}</Link>
+  </section>;
+}
+
+/** The numbers are checked against the engine by tests/test_typical_projects.py. */
+function TypicalProjects() {
+  return <section className="container landing-section typical" id="typical-projects">
+    <div className="section-intro"><h2>Tested on typical projects.</h2>
+      <p>We wrote four AWS projects and made everyday edits to them.</p></div>
+    <table><thead><tr><th scope="col">Project</th><th scope="col">Harmless edits marked safe</th><th scope="col">Risky edits caught</th></tr></thead>
+      <tbody>{projects.map(item => <tr key={item.id}><th scope="row">{item.name}<small>{item.parts}</small></th>
+        <td>{item.passed} of {item.harmless}</td><td>{item.risky} of {item.risky}</td></tr>)}</tbody></table>
+    <p className="typical-note">Caught means BLOCK CHANGE or REVIEW REQUIRED. Your project can give other results.</p>
   </section>;
 }
 
@@ -79,6 +92,7 @@ export default function Landing() {
       <LandingDemo demo={demo} />
     </section>
     <Answers />
+    <TypicalProjects />
     <PullRequest report={demo.risky} />
     <section className="trust-band"><div className="container"><div><h2>Your cloud stays untouched.</h2>
       <p>Some parts of AWS are not checked yet. <Link className="inline-link" to="/guide#model">See what is covered</Link></p></div>

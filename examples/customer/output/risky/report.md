@@ -3,6 +3,8 @@
 
 **Decision: 🚫 BLOCK CHANGE**
 
+This change opens a new path from the public internet to data marked sensitive.
+
 **Security score:** 100 → 20
 **New critical attack paths:** 1
 **Newly reachable sensitive resources:** 1
