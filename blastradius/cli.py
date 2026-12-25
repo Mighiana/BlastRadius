@@ -313,10 +313,10 @@ def _read_plan(args, comparison, head_config):
     source = safe_source(args.plan)
     sides = [(parse_plan(data, phase, source), f"{source} ({label})")
              for phase, label in (("before", "prior state"), ("after", "planned"))]
-    check_same_code(data, set(head_config.inventory or {}) | gitsource.json_declarations(
-        comparison.repo, comparison.head_sha, comparison.terraform_dir))
+    in_json = gitsource.json_declarations(comparison.repo, comparison.head_sha, comparison.terraform_dir)
+    check_same_code(data, set(head_config.inventory or {}) | in_json)
     (before, was), (after, planned) = sides
-    after = settled_by_files(after, head_config)
+    after = settled_by_files(after, head_config, in_json)
     return [analyze(build_graph(before), was), analyze(build_graph(after), planned)]
 
 

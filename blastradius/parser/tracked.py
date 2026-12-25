@@ -30,10 +30,14 @@ _HARMLESS = frozenset({"tags", "tags_all", "timeouts", "description", "read_capa
 _OWN = "own "                     # belongs to a bucket or secret that the plan makes
 _PERHAPS_OWN = "perhaps own "     # the same, if the Terraform files say so
 _IMPORTED = "imported "           # new here, but it exists in AWS; never quiet
+_COPY = "copy of other data "     # new, but filled with data that exists
+_FROM_OTHER_DATA = re.compile(r"restore_|import_table|snapshot")
 
 
 def settings_digest(values: Mapping[str, Any]) -> str:
-    return value_digest({name: value for name, value in values.items() if name not in _HARMLESS}, {})
+    copies = any(_FROM_OTHER_DATA.match(name) and value for name, value in values.items())
+    return (_COPY if copies else "") + value_digest(
+        {name: value for name, value in values.items() if name not in _HARMLESS}, {})
 
 
 def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping[str, Any]], phase: str) -> dict[str, str]:
@@ -60,13 +64,16 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
             prefix = _PERHAPS_OWN if values.get(setting) is None else _OWN if (parent, values[setting]) in names else ""
         if detail.get("importing"):
             prefix = _IMPORTED
+        reduced = values.get(TRACKED_SETTINGS)
+        settings = reduced if isinstance(reduced, str) else settings_digest(values)
+        if "create" in done and settings.startswith(_COPY):
+            prefix = _COPY
         if kind in SECRET_TYPES:
             digest = "untouched" if done == ["no-op"] else f"not comparable ({phase})"
         elif {"create", "delete"} & set(done) or not values:
             digest = f"not comparable ({phase})"
         else:
-            reduced = values.get(TRACKED_SETTINGS)
-            digest = reduced if isinstance(reduced, str) else settings_digest(values)
+            digest = settings
         found[address] = prefix + digest
     return found
 
@@ -103,6 +110,6 @@ def changed_settings(before: Mapping[str, str], after: Mapping[str, str], types:
     found = {address for address, digest in now.items() if after.get(address) != digest
              and (address in after or types.get(address) not in ("aws_dynamodb_table", "aws_kinesis_stream"))}
     found |= {address for address, digest in after.items() if address not in now and (
-        types.get(address) in _ACTS_ON_OTHERS
+        types.get(address) in _ACTS_ON_OTHERS or digest.startswith(_COPY)
         or types.get(address) in _PART_OF and not digest.startswith(_OWN))}
     return sorted(found | {address for address, digest in after.items() if digest.startswith(_IMPORTED)})

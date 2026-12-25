@@ -121,7 +121,8 @@ PLAN_INERT_TYPES = frozenset({
 })
 """Also quiet in a plan, which says what happens to each one (parser.tracked). Terraform files do not say that."""
 # Policies of AWS that only write logs and traces. Contents read in the AWS Managed Policy Reference
-# on 2026-12-24. The value is the services on which they do more than write logs or traces.
+# on 2026-12-24. The value is the services on which they do more than that;
+# the one for traces also reads which requests to trace.
 STARTUP_POLICIES: dict[str, frozenset[str]] = {
     "service-role/AWSLambdaBasicExecutionRole": frozenset(),
     "AWSXRayDaemonWriteAccess": frozenset(),
@@ -455,7 +456,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
                     "Multiple public access blocks target the same bucket; suppression is disabled."))
         if resource.type == "aws_iam_role_policy_attachment" and not references(resource.get("policy_arn")):
             findings.append(Diagnostic(
-                "EXTERNAL_POLICY", "Attached policy of AWS that only writes logs or traces.",
+                "EXTERNAL_POLICY", "Attached policy of AWS that is only for writing logs or traces.",
                 severity="info", resource=resource.address, attribute="policy_arn", source_file=safe_source(resource.source_file),
                 blocks_analysis=False) if startup_policy else
                 diagnostic(resource, "EXTERNAL_POLICY", "Attached policy content is unavailable.", "policy_arn"))

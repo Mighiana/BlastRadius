@@ -63,6 +63,12 @@ def test_a_group_from_outside_beside_a_new_one(tmp_path, groups, expected):
     assert groups in text and decision(load(), tmp_path, text) == expected
 
 
+def test_a_json_file_can_override_the_files(tmp_path):
+    (tmp_path / "main.tf").write_text(FILES, "utf-8")
+    after = settled_by_files(parse_plan(load(), "after"), parse_directory(tmp_path), {"aws_instance.app"})
+    assert {d.resource for d in after.diagnostics if d.blocks_analysis} == {"aws_instance.app"}
+
+
 @pytest.mark.parametrize("address, attribute", [
     ("aws_kms_key.data", "policy"), ("aws_sqs_queue.jobs", "policy"), ("aws_sns_topic.alerts", "policy"),
     ("aws_s3_bucket.data", "policy"), ("aws_s3_bucket.data", "acl"), ("aws_s3_bucket.data", "grant"),

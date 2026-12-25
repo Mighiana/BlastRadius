@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Container, Iterable, Mapping, Optional
 
 from blastradius.parser.coverage import POLICY_CHECKED_TYPES
 from blastradius.parser.models import Diagnostic, ParsedConfig
@@ -146,15 +146,16 @@ _PLAIN_ADDRESS = re.compile(r"\$\{(aws_\w+\.[\w-]+)(\[[^\]]*\])?\.(?:id|name|arn
 _WRITTEN_INDEX = re.compile(r"\[(?:\d+|\"[^\"]*\")\]")
 
 
-def settled_by_files(plan: ParsedConfig, files: ParsedConfig) -> ParsedConfig:
+def settled_by_files(plan: ParsedConfig, files: ParsedConfig, in_json: Container[str] = ()) -> ParsedConfig:
     """The plan without notes that the Terraform files answer.
 
     They show that an inline policy is not set, and that a link which is unknown until apply is the plain
     address of a resource: a plan lists only what an expression refers to, not what it makes of that, and
     not an ID that is written out beside it.
-    Only for the root module: the files of other modules are not read.
+    Only for the root module: the files of other modules are not read. `in_json` names what `.tf.json` files
+    declare; they are not read either, and can override a setting.
     """
-    blocks = files.blocks or {}
+    blocks = {address: block for address, block in (files.blocks or {}).items() if address not in in_json}
     # {(resource, attribute): the targets that the plan proves, by their full address}
     resolved = {(plan.aliases.get(r.address, r.address), attribute): sorted(
                     plan.aliases.get(target, target) for target in map(named_resource, as_list(r.get(attribute))))

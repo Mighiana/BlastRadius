@@ -256,3 +256,17 @@ def test_a_rule_for_a_group_that_the_plan_does_not_show_in_full(tmp_path, kind, 
     for data in (plan, reduce_plan(plan)):
         after = analyze(build_graph(settled_by_files(parse_plan(copy.deepcopy(data), "after"), parse_directory(tmp_path))))
         assert [d.attribute for d in after.diagnostics if d.blocks_analysis] == expected
+
+
+@pytest.mark.parametrize("source, expected", [
+    ({"restore_source_name": None, "import_table": []}, False), ({"restore_source_name": "prod", "restore_to_latest_time": True}, True),
+    ({"import_table": [{"input_format": "CSV"}]}, True)])
+def test_a_new_table_with_data_that_exists(source, expected):
+    row = {"address": "aws_dynamodb_table.x", "mode": "managed", "type": "aws_dynamodb_table", "name": "x"}
+    values = {"name": "t", **source}
+    plan = {"format_version": "1.2", "complete": True, "prior_state": {"values": {"root_module": {"resources": []}}},
+            "planned_values": {"root_module": {"resources": [{**row, "values": values}]}},
+            "resource_changes": [{**row, "change": {"actions": ["create"], "before": None, "after": values, "after_unknown": {}}}]}
+    for data in (plan, reduce_plan(plan)):
+        diff = compare(*(analyze(build_graph(parse_plan(copy.deepcopy(data), s)), s) for s in ("before", "after")))
+        assert any(d.code == CHANGED_SETTING for d in diff.after.diagnostics) is expected
