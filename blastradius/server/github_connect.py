@@ -28,6 +28,7 @@ from blastradius.server.db import Database
 from blastradius.server.github_api import WRITE_PERMISSIONS, GitHubError
 from blastradius.server.github_routes import InstallationTaken, provider_failure, save_installation
 from blastradius.server.github_service import GitHubService
+from blastradius.server.github_sign_in import github_sign_in_router, sign_in_answer
 from blastradius.server.github_types import AccountChoice, InstallationInput, UserInstallation
 from blastradius.server.lifecycle import authorized_org
 from blastradius.server.models import AuditEvent, GitHubInstallation, InstallationStatus, LoginSession
@@ -130,6 +131,8 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
             return None
         return step
 
+    router.include_router(github_sign_in_router(db, settings, redirect_uri, _challenge))
+
     @router.post("/api/organizations/{organization_id}/github/connect/start")
     def start(organization_id: str, request: Request):
         if not settings.github_self_service_enabled:
@@ -166,6 +169,10 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
 
     @router.get("/api/github/callback", include_in_schema=False)
     def callback(request: Request, state: str = "", code: str = ""):
+        # GitHub has one address for both flows. A state belongs to the flow that made it.
+        signed_in = sign_in_answer(request, db, settings, service, redirect_uri, state, code)
+        if signed_in is not None:
+            return signed_in
         if not settings.github_self_service_enabled:
             return finished(None, "disabled")
         with db.session() as session:

@@ -15,6 +15,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     catch (err) { setLoginError(err instanceof Error ? err : new Error('Sign-in failed.')); }
     finally { setBusy(false); }
   }
+  const result = new URLSearchParams(window.location.search).get('sign_in');
+  const signInProblem = !result ? null : result === 'unavailable' ? 'GitHub did not answer. Try again in a moment.'
+    : result === 'cancelled' ? 'The sign-in with GitHub was cancelled.' : 'The sign-in with GitHub did not work. Start it again.';
   if (!session && loading) return <Loading>Loading your session…</Loading>;
   if (error) return <ErrorNotice error={error} retry={() => { void refresh(); }} />;
   if (originMismatch) return <section className="auth-card panel">
@@ -28,6 +31,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return <section className="auth-card panel"><LockKeyhole size={32} aria-hidden="true" /><h2>Sign in to your workspace</h2>
     <p>Check your own Terraform and keep every result.</p>
     {session?.auth.mode === 'oidc' && session.auth.enabled && <a className="button primary" href="/api/auth/login">{signInLabel(session.auth)}<ArrowRight size={16} aria-hidden="true" /></a>}
+    {session?.auth.mode === 'oidc' && session.auth.enabled && session.auth.github_login_url && <><a className="button secondary" href={session.auth.github_login_url}>Sign in with GitHub<ArrowRight size={16} aria-hidden="true" /></a>
+      <p className="muted">Each sign-in has its own workspace. Use the one you used before.</p></>}
+    {signInProblem && <div className="notice" role="alert">{signInProblem}</div>}
     {session?.auth.mode === 'demo' && <><button className="button primary" disabled={busy} onClick={() => { void login(); }}>{busy ? 'Creating workspace…' : 'Create local demo workspace'}<ArrowRight size={16} aria-hidden="true" /></button>
       <p className="muted">Development mode. Each login creates a new isolated workspace; logging out loses access to this demo identity. Do not use sensitive data.</p></>}
     {session?.auth.mode === 'disabled' && <div className="notice">Workspace sign-in is not configured on this server. Public demos remain available. The operator can configure OIDC or enable local demo mode.</div>}

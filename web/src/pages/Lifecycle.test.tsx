@@ -300,11 +300,13 @@ describe('invitation acceptance', () => {
     ['malformed token', oidc, 'bad'],
     ['demo identity', account, 'x'.repeat(43)],
     ['unverified email', { ...oidc, user: { ...account.user!, email_verified: false } }, 'x'.repeat(43)],
+    ['GitHub sign-in', { ...oidc, auth: { ...oidc.auth, provider_name: 'Google' }, user: { ...account.user!, email: '', email_verified: false, github: true } }, 'x'.repeat(43)],
   ])('rejects %s without a POST', async (_label, identity, token) => {
     window.history.replaceState(null, '', `/invitations/accept#token=${token}`);
     const fetcher = mockApi(identity, () => ({}));
     mount(<Invitation />, '/invitations/accept');
     expect(await screen.findByRole('button', { name: 'Accept invitation' })).toBeDisabled();
+    if (_label === 'GitHub sign-in') expect(screen.getByText(/has no verified email.*sign in with Google using the email/)).toBeVisible();
     expect(window.location.hash).toBe('');
     expect(fetcher.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
   });

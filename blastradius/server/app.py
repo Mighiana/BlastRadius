@@ -39,6 +39,8 @@ from blastradius.server.failures import failure_code, failure_location
 from blastradius.server.fixtures import FIXTURES
 from blastradius.server.events import record_event
 from blastradius.server.github_connect import github_connect_router
+from blastradius.server.github_sign_in import LOGIN_PATH as GITHUB_LOGIN_PATH
+from blastradius.server.config import GITHUB_ISSUER
 from blastradius.server.github_routes import github_router
 from blastradius.server.github_service import GitHubService
 from blastradius.server.jobs import JobManager
@@ -431,6 +433,7 @@ def create_app(
                     "name": user.name,
                     "email": user.email,
                     "email_verified": user.email_verified,
+                    "github": user.issuer == GITHUB_ISSUER,
                     "created_at": user.created_at,
                 }
                 if user
@@ -443,6 +446,7 @@ def create_app(
                     "public_url": settings.public_url.rstrip("/"),
                     "login_url": "/api/auth/login" if settings.auth_mode == "oidc" else None,
                     "provider_name": provider_name(settings) if settings.auth_mode == "oidc" else None,
+                    "github_login_url": GITHUB_LOGIN_PATH if settings.github_sign_in else None,
                 },
                 "billing": {"enabled": False, "mode": "commercial_beta"},
                 "capabilities": {"platform_admin": is_platform_admin(user, login, settings)},

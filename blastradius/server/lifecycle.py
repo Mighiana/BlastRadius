@@ -15,7 +15,7 @@ from blastradius.server.auth import (
     require_user,
     token_hash,
 )
-from blastradius.server.config import Settings
+from blastradius.server.config import GITHUB_ISSUER, Settings
 from blastradius.server.events import record_event
 from blastradius.server.db import Database
 from blastradius.server.models import (
@@ -307,6 +307,9 @@ def lifecycle_router(db: Database, settings: Settings) -> APIRouter:
     def accept_invite(body: AcceptInvitation, request: Request):
         with db.session(write=True) as session:
             user = require_user(request, session, settings, True)
+            if user.issuer == GITHUB_ISSUER:
+                # Said before the invitation is looked up, so it tells nothing about any link.
+                raise HTTPException(409, "invitation_needs_verified_email")
             invite = session.scalar(
                 select(Invitation).where(Invitation.token_hash == token_hash(body.token))
             )

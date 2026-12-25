@@ -86,9 +86,9 @@ const organization = z.object({
 export const sessionSchema = z.object({
   authenticated: z.boolean(),
   capabilities: z.object({ platform_admin: z.boolean() }).optional(),
-  user: z.object({ id: z.string(), name: z.string(), email: z.string(), email_verified: z.boolean(), created_at: z.number() }).nullable(),
+  user: z.object({ id: z.string(), name: z.string(), email: z.string(), email_verified: z.boolean(), github: z.boolean().optional(), created_at: z.number() }).nullable(),
   organizations: z.array(organization), csrf_token: z.string(),
-  auth: z.object({ enabled: z.boolean(), mode: z.enum(['disabled', 'demo', 'oidc']), public_url: z.string().url(), login_url: z.string().nullable(), provider_name: z.string().nullable().optional() }),
+  auth: z.object({ enabled: z.boolean(), mode: z.enum(['disabled', 'demo', 'oidc']), public_url: z.string().url(), login_url: z.string().nullable(), provider_name: z.string().nullable().optional(), github_login_url: z.string().nullable().optional() }),
   billing: z.object({ enabled: z.literal(false), mode: z.literal('commercial_beta') }),
 });
 export const projectSchema = z.object({
@@ -237,6 +237,7 @@ const errorMessages: Record<string, string> = {
   invalid_origin: 'This address does not match the server’s trusted origin. Ask the operator to set BR_PUBLIC_URL to this site’s exact origin, including scheme and port, then restart the service.',
   insufficient_role: 'Your workspace role does not allow this action. Ask a workspace owner for access.',
   organization_limit_exceeded: 'You already own the maximum of five workspaces. Use an existing workspace.',
+  invitation_needs_verified_email: 'An account that signs in with GitHub has no verified email, so it cannot accept an invitation. Sign out, sign in with Google or the other sign-in of this site using the email the invitation was sent to, then open the invitation link again.',
   invitation_unavailable: 'This invitation is unavailable. Sign in with the verified email it was sent to, or ask a workspace manager for a new link.',
   last_owner: 'The last owner cannot be removed or demoted. Promote another member first.',
   sarif_not_entitled: 'SARIF export of a saved report needs the Pro, Team or Enterprise plan. Public demo exports remain available.',

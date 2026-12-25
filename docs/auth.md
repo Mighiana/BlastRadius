@@ -98,6 +98,38 @@ See the [OpenID Connect Core specification](https://openid.net/specs/openid-conn
 for issuer/ID-token requirements; the implementation's settings and route contracts
 above are the supported integration surface.
 
+## Sign-in with GitHub
+
+Off by default; `BR_GITHUB_SIGN_IN=true` switches it on (see [github.md](github.md#sign-in-with-github)).
+The person signs in on GitHub with the user login of the GitHub App.
+
+* **Read:** the number and the login name of the GitHub user (`GET /user`). No e-mail address,
+  no organizations, no installations. The App needs no new permission.
+* **Stored:** a user with issuer `https://github.com`, the number as subject, the login name as
+  name, an empty e-mail and `email_verified = false`. The GitHub token is used for this one
+  request, is not stored or logged, and is revoked at once. No database change was needed.
+* **Never joined:** such an account is always its own account with its own workspace, also when
+  the same person has an account from the OIDC provider with the same e-mail address. A person
+  who uses both sign-ins has two accounts and two workspaces. The sign-in page says: "Each
+  sign-in has its own workspace. Use the one you used before."
+* **Reserved issuer:** the service refuses to start when `BR_OIDC_ISSUER` is `https://github.com`.
+* **Limits of such an account:** it has no verified e-mail. It cannot accept an invitation (the
+  answer is `invitation_needs_verified_email`, and the page names the other sign-in), and it can
+  never be a platform operator.
+* **Free checks** are counted per workspace, not per person. A person with both sign-ins has two
+  workspaces and so the free checks twice. The same is already true for two accounts of the
+  OIDC provider.
+* **Session:** a sign-in always makes a new session. A person who is already signed in is not
+  changed into another user; they sign out first.
+* **Not mixed with "Connect GitHub":** GitHub sends both flows back to `/api/github/callback`.
+  Each flow keeps its own step and accepts only the state it made itself, so an answer to a
+  sign-in never connects an installation and an answer to a connect never signs anybody in.
+* **Deleting such an account:** the same as for every account. There is no in-app user
+  deletion. An owner can delete the workspace (`DELETE /api/organizations/{id}`), which removes
+  its projects, results and connections. The user row (GitHub number and login name) stays until
+  the operator removes it in the database on request. On GitHub the person can revoke the App
+  under Settings → Applications → Authorized GitHub Apps.
+
 ## Application sessions and CSRF
 
 The `br_session` application cookie is an opaque random 256-bit token. Only its
