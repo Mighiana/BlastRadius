@@ -17,6 +17,7 @@ from blastradius.graph.graph_builder import node_of, sensitive_node_id
 from blastradius.graph.inherited import mark_inherited
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
+from blastradius.parser.protections import changed_protections
 from blastradius.security import explain
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
 from blastradius.security.exposures import (
@@ -40,6 +41,7 @@ from blastradius.security.exposures import (
 
 NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
 EMPTY_BASELINE = "EMPTY_BASELINE"
+DATA_PROTECTION = "DATA_PROTECTION_CHANGED"
 
 
 class Verdict(str, Enum):
@@ -319,6 +321,19 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     return findings
 
 
+def _with_changed_protections(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:
+    old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
+    types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
+    changed = changed_protections(
+        before.graph.graph.get("protections", {}), after.graph.graph.get("protections", {}), types, renamed,
+        any(kind == "aws_s3_bucket" and renamed.get(address, address) in new for address, kind in old.items()))
+    if not changed:
+        return after
+    return replace(after, diagnostics=[*after.diagnostics, *(Diagnostic(
+        DATA_PROTECTION, "This change alters how stored data is encrypted, logged, kept or deleted. Check that it is intended.",
+        resource=address) for address in changed)])
+
+
 def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
@@ -340,6 +355,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
             before.graph.graph.get("unchanged_parts", frozenset()) & after.graph.graph.get("unchanged_parts", frozenset()))
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
+    after = _with_changed_protections(before, after)
     diff = GraphDiff(before=before, after=after)
 
     before_nodes, after_nodes = set(before.graph.nodes), set(after.graph.nodes)

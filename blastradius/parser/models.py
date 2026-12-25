@@ -127,6 +127,8 @@ class ParsedConfig:
     blocks: Optional[dict[str, Any]] = None
     # {address: fingerprint} of blocks that make Terraform run a command or program.
     commands: dict[str, str] = field(default_factory=dict)
+    # {address: digest} of the settings that protect stored data (parser.protections).
+    protections: dict[str, str] = field(default_factory=dict)
     # Types and addresses that a plan leaves alone and that the change is not connected to (parser.plan_unchanged).
     unchanged_parts: frozenset[str] = frozenset()
 

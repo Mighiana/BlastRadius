@@ -19,6 +19,7 @@ from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.blocks import command_blocks, read_blocks
+from blastradius.parser.protections import PROTECTION_SETTINGS, protection_digest
 from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
@@ -258,13 +259,17 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                 found = {**overrides.get(name, {}), **overrides.get(ANY_VARIABLE, {})}
                 if found:
                     names[name] += f" set by {json.dumps(found, sort_keys=True)}"
+    protections = {
+        f"{_unquote(kind)}.{_unquote(name)}": protection_digest(_unquote(kind), body, blocks)
+        for _, document in documents for block in document.get("resource", []) for kind, bodies in block.items()
+        if _unquote(kind) in PROTECTION_SETTINGS for name, body in bodies.items()}
     # Deterministic ordering keeps graphs and screenshots stable across runs.
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name))
     config = ParsedConfig(resources=resources, source_dir=source_dir,
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, assumed_defaults=assumed,
                           inventory=inventory, moved=moved, definitions=definitions,
-                          blocks=blocks, commands=command_blocks(blocks))
+                          blocks=blocks, commands=command_blocks(blocks), protections=protections)
     config.diagnostics = config_diagnostics(config)
     return config
 

@@ -22,6 +22,7 @@ from blastradius.parser.plan_parser import (
     ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNCHANGED_PARTS, PlanParseError, _left_alone, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
+from blastradius.parser.protections import PROTECTION_SETTINGS
 from blastradius.parser.values import DuplicateKeyError, unique_object
 
 MAX_FULL_PLAN_BYTES = 64 * 1024 * 1024
@@ -93,7 +94,10 @@ def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidde
     if entry.get("mode") == "data" or entry.get("type") not in KNOWN_TYPES:
         return {}
     if entry.get("type") in INERT_TYPES and entry.get("type") not in EXPOSURE_TYPES:
-        return {"policy": None} if "policy" in values else {}  # Only its presence is read.
+        protecting = {name: values[name] for name in PROTECTION_SETTINGS.get(str(entry.get("type")), ())
+                      if name in values and sensitive is not True
+                      and not (isinstance(sensitive, dict) and _marked(sensitive.get(name)))}
+        return {**protecting, **({"policy": None} if "policy" in values else {})}  # Only its presence is read.
     kept = {}
     for name in KEPT_ATTRIBUTES & values.keys():
         if sensitive is True or isinstance(sensitive, dict) and _marked(sensitive.get(name)):

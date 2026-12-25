@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
+from blastradius.parser.protections import PROTECTION_SETTINGS, protection_digest
 from blastradius.parser.plan_unchanged import unchanged_parts
 from blastradius.parser.plan_defaults import left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
@@ -635,6 +636,9 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
+                          protections={str(e.get("address")): protection_digest(str(e["type"]), e.get("values"), None, phase)
+                                       for e in entries if e.get("mode", "managed") == "managed"
+                                       and e.get("type") in PROTECTION_SETTINGS},
                           commands=_commands(data) if phase == "after" else {}, unchanged_parts=_left_alone(data))
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config

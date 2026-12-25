@@ -547,6 +547,19 @@ A key may be named directly, through a local or through its alias. An algorithm 
 not a literal needs review when it, or anything behind it, changes.
 Adding encryption, or removing the default `AES256` setting, does not.
 
+Settings that protect stored data ask for review (`DATA_PROTECTION_CHANGED`) when the change
+alters them on something that stays:
+
+| Type | Settings |
+|---|---|
+| `aws_dynamodb_table` | point-in-time recovery, encryption, expiry of items, deletion protection |
+| `aws_kinesis_stream` | encryption, key, retention period |
+| `aws_s3_bucket_versioning` | the bucket and the status; also when the resource is removed |
+| `aws_s3_bucket_logging` | the bucket and the target; also when the resource is removed |
+| `aws_s3_bucket_lifecycle_configuration` | the bucket and the rules; also a new one in a project that keeps a bucket |
+
+A stricter setting asks for review too, because only the difference is compared.
+
 ### Explicit exclusions
 
 No VPC routing, public-IP prerequisite, NAT, NACL, peering, transit gateway,
