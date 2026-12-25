@@ -258,15 +258,34 @@ def test_a_rule_for_a_group_that_the_plan_does_not_show_in_full(tmp_path, kind, 
         assert [d.attribute for d in after.diagnostics if d.blocks_analysis] == expected
 
 
+def new_resource(kind, values, sensitive=None) -> list[bool]:
+    """Whether a new resource asks for review, with a full and a reduced plan."""
+    row = {"address": f"{kind}.x", "mode": "managed", "type": kind, "name": "x"}
+    marked = sensitive or {}
+    plan = {"format_version": "1.2", "complete": True, "prior_state": {"values": {"root_module": {"resources": []}}},
+            "planned_values": {"root_module": {"resources": [{**row, "values": values, "sensitive_values": marked}]}},
+            "resource_changes": [{**row, "change": {"actions": ["create"], "before": None, "after": values, "after_unknown": {},
+                                                    "after_sensitive": marked}}]}
+    found = []
+    for data in (plan, reduce_plan(plan)):
+        diff = compare(*(analyze(build_graph(parse_plan(copy.deepcopy(data), s)), s) for s in ("before", "after")))
+        found.append(any(d.code == CHANGED_SETTING for d in diff.after.diagnostics))
+    return found
+
+
 @pytest.mark.parametrize("source, expected", [
     ({"restore_source_name": None, "import_table": []}, False), ({"restore_source_name": "prod", "restore_to_latest_time": True}, True),
     ({"import_table": [{"input_format": "CSV"}]}, True)])
 def test_a_new_table_with_data_that_exists(source, expected):
-    row = {"address": "aws_dynamodb_table.x", "mode": "managed", "type": "aws_dynamodb_table", "name": "x"}
-    values = {"name": "t", **source}
-    plan = {"format_version": "1.2", "complete": True, "prior_state": {"values": {"root_module": {"resources": []}}},
-            "planned_values": {"root_module": {"resources": [{**row, "values": values}]}},
-            "resource_changes": [{**row, "change": {"actions": ["create"], "before": None, "after": values, "after_unknown": {}}}]}
-    for data in (plan, reduce_plan(plan)):
-        diff = compare(*(analyze(build_graph(parse_plan(copy.deepcopy(data), s)), s) for s in ("before", "after")))
-        assert any(d.code == CHANGED_SETTING for d in diff.after.diagnostics) is expected
+    assert new_resource("aws_dynamodb_table", {"name": "t", **source}) == [expected, expected]
+    if expected:   # the reduced plan leaves a hidden setting out, and may not call the table empty then
+        assert new_resource("aws_dynamodb_table", {"name": "t", **source}, dict.fromkeys(source, True)) == [True, True]
+
+
+def test_which_new_types_are_quiet():
+    """The others act on what exists, belong to something, or write over one with the same name."""
+    quiet = {kind for kind in PLAN_INERT_TYPES if new_resource(kind, {"name": "t"}) == [False, False]}
+    assert {kind for kind in quiet if kind.startswith("aws_")} == {
+        "aws_dynamodb_table", "aws_kinesis_stream", "aws_ecs_cluster", "aws_cloudwatch_log_stream",
+        "aws_elasticache_subnet_group", "aws_elasticache_parameter_group", "aws_rds_cluster_parameter_group",
+        "aws_redshift_subnet_group", "aws_egress_only_internet_gateway", "aws_budgets_budget", "aws_resourcegroups_group"}

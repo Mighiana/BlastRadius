@@ -563,8 +563,10 @@ A change of only tags, description, billing mode or capacity stays quiet. A new 
 versioning, logging setting or secret version asks for review unless every bucket or secret of the
 plan is new and the setting certainly belongs to one of them. While its name is not known yet, only
 the Terraform files can show that (`--repo` with `--plan`). An imported resource asks for review,
-because it exists already, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, a new main route table and a new
-tiering rule always do, because they act on something that can exist.
+because it exists already, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
+route table or tiering rule always does, because it acts on something that can exist. So does a new
+event rule, composite alarm, dashboard, metric filter or bucket metric, because AWS writes over one
+with the same name.
 
 ### Explicit exclusions
 

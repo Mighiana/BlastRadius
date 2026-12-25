@@ -21,10 +21,13 @@ SECRET_TYPES = frozenset({_VERSION, *(kind for kind in PLAN_INERT_TYPES if not k
 # A new one of these changes how the other keeps what it holds: the setting that names it, and its type.
 _PART_OF = {**dict.fromkeys((f"{_BUCKET}_lifecycle_configuration", f"{_BUCKET}_versioning", f"{_BUCKET}_logging"),
                             ("bucket", _BUCKET)), _VERSION: ("secret_id", _SECRET)}
-# A new one acts on something that can exist already, such as servers or a network.
+# A new one acts on something that can exist already, such as servers or a network, or AWS writes over
+# an existing one with the same name instead of refusing it.
 _ACTS_ON_OTHERS = frozenset({
     "aws_autoscaling_policy", "aws_autoscaling_schedule", "aws_appautoscaling_policy", "aws_appautoscaling_scheduled_action",
-    "aws_main_route_table_association", "aws_s3_bucket_intelligent_tiering_configuration"})
+    "aws_main_route_table_association", "aws_s3_bucket_intelligent_tiering_configuration",
+    "aws_cloudwatch_event_rule", "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
+    "aws_cloudwatch_log_metric_filter", "aws_s3_bucket_metric"})
 TRACKED_SETTINGS = "blastradius_settings"   # in a reduced plan: the digest in place of the settings
 _HARMLESS = frozenset({"tags", "tags_all", "timeouts", "description", "read_capacity", "write_capacity", "billing_mode"})
 _OWN = "own "                     # belongs to a bucket or secret that the plan makes
@@ -66,8 +69,8 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
             prefix = _IMPORTED
         reduced = values.get(TRACKED_SETTINGS)
         settings = reduced if isinstance(reduced, str) else settings_digest(values)
-        if "create" in done and settings.startswith(_COPY):
-            prefix = _COPY
+        if "create" in done and kind not in SECRET_TYPES and (settings.startswith(_COPY) or not values):
+            prefix = _COPY   # or a reduced plan that had to leave the settings out
         if kind in SECRET_TYPES:
             digest = "untouched" if done == ["no-op"] else f"not comparable ({phase})"
         elif {"create", "delete"} & set(done) or not values:
