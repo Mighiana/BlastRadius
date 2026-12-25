@@ -129,8 +129,8 @@ class ParsedConfig:
     commands: dict[str, str] = field(default_factory=dict)
     # {address: digest} of resources whose settings are not evaluated (parser.tracked).
     tracked: dict[str, str] = field(default_factory=dict)
-    # Types and addresses that a plan leaves alone and that the change is not connected to (parser.plan_unchanged).
-    unchanged_parts: frozenset[str] = frozenset()
+    # A plan in which nothing but settings without any effect on reachability changes (parser.harmless).
+    harmless_change: bool = False
 
     @property
     def managed(self) -> dict[str, str]:

@@ -370,7 +370,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True)
     if inherit:
         old_notes, new_notes = mark_inherited(
             before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics,
-            before.graph.graph.get("unchanged_parts", frozenset()) & after.graph.graph.get("unchanged_parts", frozenset()))
+            bool(before.graph.graph.get("harmless_change") and after.graph.graph.get("harmless_change")))
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
     after = _with_changed_settings(before, after)
