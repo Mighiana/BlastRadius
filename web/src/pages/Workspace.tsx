@@ -185,7 +185,7 @@ function WorkspaceContent() {
   </>;
 }
 export function UsageSummary({ organization }: { organization: Organization }) {
-  return <div className="usage-meter"><div><strong>{organization.usage.analyses} / {organization.usage.limits.analyses_per_month}</strong><span>analyses this month</span></div><progress max={organization.usage.limits.analyses_per_month} value={organization.usage.analyses} aria-label="Monthly analysis usage" /><small>Resets monthly in UTC. Accepted jobs count even if they fail.</small></div>;
+  return <div className="usage-meter"><div><strong>{organization.usage.analyses} / {organization.usage.limits.analyses_per_month}</strong><span>checks this month</span></div><progress max={organization.usage.limits.analyses_per_month} value={organization.usage.analyses} aria-label="Monthly analysis usage" /><small>Resets monthly in UTC. Accepted jobs count even if they fail.</small></div>;
 }
 export default function Workspace() {
   const { pathname } = useLocation();

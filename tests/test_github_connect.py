@@ -402,3 +402,11 @@ def test_a_saved_start_cookie_does_not_go_around_the_limit(flow):
         results.append(come_back(flow, state)["github"])
     assert results == ["choose"] * 10 + ["limited"] * 2
     assert github.requests.count(("POST", "github.com", "/login/oauth/access_token")) == 10
+
+
+def test_the_log_shows_counts_but_no_names(flow, caplog):
+    with caplog.at_level("INFO", logger="blastradius.github"):
+        come_back(flow, begin(flow))
+    lines = [record.getMessage() for record in caplog.records if "connect_answered" in record.getMessage()]
+    assert len(lines) == 1
+    assert set(json.loads(lines[0])) == {"event", "installations", "administered_organizations"}

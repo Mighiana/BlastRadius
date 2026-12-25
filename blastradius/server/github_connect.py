@@ -198,6 +198,11 @@ def github_connect_router(db: Database, settings: Settings, service: GitHubServi
         except GitHubError as exc:
             log_event(LOGGER, logging.WARNING, "github.connect_failed", code=exc.code)
             return finished(organization_id, "unavailable" if exc.retryable or exc.rate_limited else "failed")
+        # Counts only: they show whether GitHub named the organizations at all.
+        log_event(
+            LOGGER, logging.INFO, "github.connect_answered",
+            installations=len(installations), administered_organizations=len(organizations),
+        )
         allowed, refused = administered(github_user.id, organizations, installations, settings.github_app_id)
         with db.session(write=True) as session:
             # The role may have changed while the user was on GitHub.
