@@ -454,3 +454,38 @@ def test_an_escape_is_not_moved_from_quotes_into_a_heredoc(tmp_path):
              "m/main.tf": 'variable "x" {}\nresource "aws_iam_role" "r" {\n  description = <<EOT\n${var.x}\nEOT\n  path = "${var.x}/"\n}\n'}
     found, _ = attributes(tmp_path, files, "module.a.aws_iam_role.r")
     assert '${"a\\"b"}' in found["description"] and found["path"] == 'a\\"b/'
+
+
+@pytest.mark.parametrize("name", ["key", "value", "open"])
+@pytest.mark.parametrize("beside", [True, False])
+def test_a_resource_of_a_module_is_never_the_one_with_the_same_name_in_the_root(tmp_path, name, beside):
+    """`.key` and `.value` also belong to dynamic blocks, but here they are names of resources."""
+    module = f"""
+resource "aws_security_group" "{name}" {{
+  ingress {{
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }}
+}}
+resource "aws_security_group" "internal" {{}}
+resource "aws_instance" "db" {{
+  ami                    = "ami-1"
+  vpc_security_group_ids = [aws_security_group.%s.id]
+}}
+"""
+    root = 'module "app" {\n  source = "./app"\n}\n' + (f'resource "aws_security_group" "{name}" {{}}\n' if beside else "")
+    diff, decision = check(tmp_path, *({"main.tf": root, "app/main.tf": module % used} for used in ("internal", name)))
+    assert not gaps(diff.after) and decision.decision is Decision.REVIEW
+    assert "module.app.aws_instance.db" in diff.newly_exposed
+
+
+@pytest.mark.parametrize("loop", ["sg_rule", "rule", "aws_rule"])
+def test_a_loop_variable_is_not_a_resource(tmp_path, loop):
+    module = ('variable "rules" {}\nresource "aws_sns_topic" "t" {\n'
+              f'  name = join(",", [for {loop} in var.rules : {loop}.cidr])\n}}\n')
+    found, _ = attributes(tmp_path, {
+        "main.tf": 'module "app" {\n  source = "./app"\n  rules = [{ cidr = "10.0.0.0/8" }]\n}\n', "app/main.tf": module},
+        "module.app.aws_sns_topic.t")
+    assert (f": {loop}.cidr" in found["name"]) is (loop != "aws_rule")

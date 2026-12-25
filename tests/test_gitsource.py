@@ -347,3 +347,28 @@ def test_paths_in_a_module_are_named_from_the_repository(modules):
     out = io.StringIO()
     run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "sarif"], out)
     assert '"uri": "modules/net/main.tf"' in out.getvalue() and ".blastradius-above" not in out.getvalue()
+
+
+def test_a_repository_cannot_bring_its_own_copy_of_a_module(modules, tmp_path):
+    """A folder with the name of our helper folder is not read in place of the real module."""
+    root, commit = modules
+    planted = root / "live/prod/.blastradius-above/2/modules/net"
+    planted.mkdir(parents=True)
+    (planted / "main.tf").write_text(MODULE)
+    main = (root / "live/prod/main.tf").read_text()
+    commit("live/prod/main.tf", main + '# source = "./.blastradius-above/2/modules/net"\n')
+    rule = '  ingress {\n    from_port = 22\n    to_port = 22\n    protocol = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n'
+    commit("modules/net/main.tf", MODULE.removesuffix("}\n") + rule)
+    comparison = gitsource.prepare_comparison(root, "HEAD~1", "HEAD", tmp_path / "work", "live/prod")
+    diff = compare(_analyze(comparison.before_dir), _analyze(comparison.after_dir))
+    assert [finding.kind for finding in diff.new_findings] == ["public_admin_port"]
+
+
+def test_a_folder_that_is_analyzed_directly_cannot_do_it_either(tmp_path):
+    planted = tmp_path / ".blastradius-above/1/net"
+    planted.mkdir(parents=True)
+    (planted / "main.tf").write_text(MODULE)
+    (tmp_path / "main.tf").write_text('module "net" {\n  source = "../net"\n  ranges = []\n}\n')
+    config = parse_directory(tmp_path)
+    assert not config.of_type("aws_security_group")
+    assert [d.code for d in config.diagnostics if d.blocks_analysis] == ["UNEXPANDED_MODULE"]

@@ -15,7 +15,9 @@ import hashlib
 import json
 import posixpath
 import re
+import secrets
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Optional
 
@@ -28,7 +30,9 @@ Load = Callable[[str], "list[Document] | str"]    # the files of a folder, or wh
 
 MAX_MODULE_CALLS = 200
 MAX_ATTEMPTS = 30              # calls that turn out not to work; after that none is put in place
-ABOVE = ".blastradius-above"   # holds the module folders above the analyzed one
+# Holds the module folders above the analyzed one. The name is different in every run: with a name
+# that is known, a repository could contain that folder, and its files would be read in place of the module.
+ABOVE = f".blastradius-above-{secrets.token_hex(8)}"
 NOT_READ = "UNEXPANDED_MODULE"
 _RESOURCE_SECTIONS = ("resource", "data")
 _CALL_SETTINGS = ("source", "version", "count", "for_each", "providers", "depends_on")
@@ -63,6 +67,12 @@ class _Module:
     children: dict[str, "_Module"] = field(default_factory=dict)
     variables: dict[str, dict] = field(default_factory=dict)
     outputs: dict[str, Any] = field(default_factory=dict)
+
+    @cached_property
+    def resources(self) -> frozenset[tuple[str, str]]:
+        return frozenset((_unquote(kind), _unquote(name)) for _, document in self.documents
+                         for block in document.get("resource", []) for kind, bodies in block.items()
+                         if isinstance(bodies, dict) for name in bodies)
 
     def address(self, name: str) -> str:
         return "".join(f"module.{step}." for step in self.path) + name
@@ -621,7 +631,8 @@ class _Writer:
             if second is None:
                 raise _NotExact("a data source in it is used in a way that is not known", module.path)
             return f"data.{first[1]}.{self._flat(module, f'data.{first[1]}', second[1])}", second.end()
-        if "_" in name[0] and first[1] not in ("key", "value"):   # `rule_block.value` belongs to a dynamic block
+        # Another name with a dot is a loop variable, such as `for sg_rule in` or the name of a dynamic block.
+        if (name[0], first[1]) in module.resources or name[0].startswith("aws_") and first[1] not in ("key", "value"):
             return f"{name[0]}.{self._flat(module, name[0], first[1])}", first.end()
         return text[name.start():first.end()], first.end()
 
