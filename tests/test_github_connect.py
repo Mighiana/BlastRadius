@@ -388,3 +388,17 @@ def test_nothing_is_started_in_the_database(flow):
     come_back(flow, begin(flow))
     with flow[0].state.db.session() as session:
         assert session.scalar(select(func.count()).select_from(GitHubInstallation)) == 0
+
+
+def test_a_saved_start_cookie_does_not_go_around_the_limit(flow):
+    _, client, github, _ = flow
+    state = begin(flow)
+    saved = client.cookies["br_oidc"]
+    results = []
+    for _ in range(12):
+        client.cookies.delete("br_oidc")
+        client.cookies.set("br_oidc", saved)
+        github.code_used = False
+        results.append(come_back(flow, state)["github"])
+    assert results == ["choose"] * 10 + ["limited"] * 2
+    assert github.requests.count(("POST", "github.com", "/login/oauth/access_token")) == 10
