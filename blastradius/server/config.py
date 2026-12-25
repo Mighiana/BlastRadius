@@ -53,6 +53,8 @@ class Settings:
     retention_sweep_seconds: int = 0
     demo_cache: Path | None = None
     log_level: str = "INFO"
+    # The commit that runs, when the host says it. Only shown.
+    revision: str = ""
     # Off unless set. The address may contain a secret, so it is never logged.
     error_webhook_url: str = field(default="", repr=False)
 
@@ -226,9 +228,11 @@ class Settings:
             if database_url.startswith(prefix):
                 database_url = "postgresql+psycopg://" + database_url[len(prefix) :]
                 break
+        commit = env.get("RENDER_GIT_COMMIT", "")
         settings = cls(
             environment=env.get("BR_ENV", "development"),
             database_url=database_url,
+            revision=commit if re.fullmatch(r"[0-9a-f]{40}", commit) else "",
             data_dir=Path(env.get("BR_DATA_DIR", ".blastradius")),
             static_dir=Path(env.get("BR_STATIC_DIR", "web/dist")),
             public_url=env.get(

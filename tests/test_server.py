@@ -1184,6 +1184,18 @@ def test_request_logging_redacts_credentials_and_payload(client, settings, caplo
     )
 
 
+@pytest.mark.parametrize("commit, answer", [
+    ("0bde9f50f3767326cd4c05212dcaa3744f1ade6d", {"status": "ready", "version": "0bde9f5"}),
+    ("", {"status": "ready"}), ("main; echo", {"status": "ready"}), ("0bde9f5", {"status": "ready"})])
+def test_ready_says_which_version_runs(settings, demo_results, monkeypatch, commit, answer):
+    monkeypatch.setattr("blastradius.server.app.build_demos", lambda _: demo_results)
+    monkeypatch.setenv("BR_ENV", "test")
+    monkeypatch.setenv("RENDER_GIT_COMMIT", commit)
+    with TestClient(create_app(replace(settings, revision=Settings.from_env().revision))) as client:
+        assert client.get("/health/ready").json() == answer
+        assert client.get("/health/live").json() == {"status": "ok"}
+
+
 def test_rate_limits_separate_demo_auth_and_general(settings, demo_results, monkeypatch):
     monkeypatch.setattr("blastradius.server.app.build_demos", lambda _: demo_results)
     with TestClient(

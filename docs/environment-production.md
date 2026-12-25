@@ -159,7 +159,9 @@ curl --fail --silent --show-error https://app.example.com/health/live
 curl --fail --silent --show-error https://app.example.com/health/ready
 ```
 
-Expected JSON is `{"status":"ok"}` and `{"status":"ready"}`. Do not use `-k`,
+Expected JSON is `{"status":"ok"}` and `{"status":"ready"}`. On Render the second
+one also has a `version`, the first seven characters of the commit that runs. After a
+merge, compare it with `main`: a deployment that succeeded is not proof of the version. Do not use `-k`,
 dump auth headers, or include callback queries in diagnostics. These commands
 are owner acceptance steps, not claims that a real domain was tested here.
 Complete the [owner checklist](owner-setup.md) and retain redacted evidence for
