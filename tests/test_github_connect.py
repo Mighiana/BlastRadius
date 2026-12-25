@@ -404,9 +404,16 @@ def test_a_saved_start_cookie_does_not_go_around_the_limit(flow):
     assert github.requests.count(("POST", "github.com", "/login/oauth/access_token")) == 10
 
 
-def test_the_log_shows_counts_but_no_names(flow, caplog):
-    with caplog.at_level("INFO", logger="blastradius.github"):
+def test_the_log_shows_counts_but_no_names(flow):
+    lines: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda record: lines.append(record.getMessage())  # type: ignore[method-assign]
+    logger = logging.getLogger("blastradius.github")
+    logger.addHandler(handler)
+    try:
         come_back(flow, begin(flow))
-    lines = [record.getMessage() for record in caplog.records if "connect_answered" in record.getMessage()]
-    assert len(lines) == 1
-    assert set(json.loads(lines[0])) == {"event", "installations", "administered_organizations"}
+    finally:
+        logger.removeHandler(handler)
+    answered = [json.loads(line) for line in lines if "github.connect_answered" in line]
+    assert [set(line) for line in answered] == [{"event", "installations", "administered_organizations"}]
+    assert all(type(value) is int for key, value in answered[0].items() if key != "event")
