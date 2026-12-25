@@ -158,8 +158,9 @@ def test_the_reduced_plan_holds_a_digest_and_no_settings():
 def test_in_a_plan(kind):
     old, new = VALUES.get(kind, ({"name": "a", "parameter": [{"value": "1"}]}, {"name": "a", "parameter": [{"value": "0"}]}))
     assert plan_decision(kind, old, new) is Decision.REVIEW
-    only_tags = plan_decision(kind, {**old, "tags": {"a": "1"}}, {**old, "tags": {"a": "2"}})
-    assert only_tags is (Decision.REVIEW if kind in SECRET_TYPES else Decision.SAFE)
+    assert plan_decision(kind, {**old, "tags": {"a": "1"}}, {**old, "tags": {"a": "2"}}) is Decision.REVIEW
+    only_capacity = plan_decision(kind, {**old, "read_capacity": 1}, {**old, "read_capacity": 2})
+    assert only_capacity is (Decision.REVIEW if kind in SECRET_TYPES else Decision.SAFE)
     assert plan_decision(kind, old, old, actions=("no-op",)) is Decision.SAFE
     assert plan_decision(kind, old, old, actions=("delete", "create")) is Decision.REVIEW
     assert plan_decision(kind, old, old, actions=("create", "delete")) is Decision.REVIEW

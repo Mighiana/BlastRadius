@@ -29,7 +29,7 @@ _ACTS_ON_OTHERS = frozenset({
     "aws_cloudwatch_event_rule", "aws_cloudwatch_composite_alarm", "aws_cloudwatch_dashboard",
     "aws_cloudwatch_log_metric_filter", "aws_s3_bucket_metric"})
 TRACKED_SETTINGS = "blastradius_settings"   # in a reduced plan: the digest in place of the settings
-_HARMLESS = frozenset({"tags", "tags_all", "timeouts", "description", "read_capacity", "write_capacity", "billing_mode"})
+_HARMLESS = frozenset({"timeouts", "description", "read_capacity", "write_capacity", "billing_mode"})
 _OWN = "own "                     # belongs to a bucket or secret that the plan makes
 _PERHAPS_OWN = "perhaps own "     # the same, if the Terraform files say so
 _IMPORTED = "imported "           # new here, but it exists in AWS; never quiet

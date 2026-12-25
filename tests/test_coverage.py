@@ -250,9 +250,15 @@ def test_permissions_boundary_and_external_attachment_are_explicit():
     ("AWSXRayDaemonWriteAccess", False), ("service-role/AmazonECSTaskExecutionRolePolicy", True),
     ("AWSLambdaBasicExecutionRole", True), ("AmazonS3ReadOnlyAccess", True), ("service-role/AWSLambdaRole", True)])
 def test_an_attached_policy_that_only_starts_a_function(name, needs_review):
-    config = ParsedConfig(resources=[TerraformResource("aws_iam_role", "role", {}), TerraformResource(
-        "aws_iam_role_policy_attachment", "a", {"role": "aws_iam_role.role.name", "policy_arn": f"arn:aws:iam::aws:policy/{name}"})])
-    assert analyze(build_graph(config)).complete is not needs_review
+    def notes(services):
+        trust = json.dumps({"Statement": [{"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": {"Service": s}} for s in services]})
+        config = ParsedConfig(resources=[TerraformResource("aws_iam_role", "role", {"assume_role_policy": trust}), TerraformResource(
+            "aws_iam_role_policy_attachment", "a", {"role": "aws_iam_role.role.name", "policy_arn": f"arn:aws:iam::aws:policy/{name}"})])
+        return [d.code for d in analyze(build_graph(config)).diagnostics if d.blocks_analysis]
+
+    assert ("EXTERNAL_POLICY" in notes(["lambda.amazonaws.com"])) is needs_review
+    assert "EXTERNAL_POLICY" in notes(["ec2.amazonaws.com"])
+    assert "EXTERNAL_POLICY" in notes(["lambda.amazonaws.com", "ec2.amazonaws.com"])
 
 
 def test_a_policy_of_the_same_name_in_the_own_account_is_not_known():

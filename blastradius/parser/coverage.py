@@ -8,7 +8,9 @@ import re
 
 from blastradius.parser.ingress_rules import RULE_TYPES, linked_groups, standalone_ingress
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.values import as_list, broad_public_ranges, evaluate_policy_document, parse_policy_document, references
+from blastradius.parser.values import (
+    as_list, broad_public_ranges, evaluate_policy_document, named_resource, parse_policy_document, policy_statements, references,
+)
 
 SECURITY_ATTRIBUTES = {
     "aws_security_group": ("ingress",),
@@ -362,6 +364,14 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     return findings
 
 
+def _only_for_lambda(role: TerraformResource) -> bool:
+    """Whether nothing but Lambda functions can use a role; on another role a log policy is a new permission."""
+    document, unresolved = evaluate_policy_document(role.get("assume_role_policy"))
+    statements = policy_statements(document or {})
+    return bool(statements) and not unresolved and all(
+        s.get("Principal") in ({"Service": "lambda.amazonaws.com"}, {"Service": ["lambda.amazonaws.com"]}) for s in statements)
+
+
 def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = list(config.diagnostics)
     inert = INERT_TYPES if config.blocks is not None else INERT_TYPES | PLAN_INERT_TYPES   # files or a plan
@@ -437,7 +447,9 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
             findings.append(diagnostic(resource, "UNSUPPORTED_CONTROL",
                 "Inline bucket policy is not modeled; use aws_s3_bucket_policy.", "policy"))
         attached = AWS_POLICY.fullmatch(str(resource.get("policy_arn")))
-        startup_policy = attached is not None and attached[1] in STARTUP_POLICIES
+        startup_policy = attached is not None and attached[1] in STARTUP_POLICIES and any(
+            role.type == "aws_iam_role" and _only_for_lambda(role) for role in config.resources
+            if (role.module_address or role.address) == named_resource(resource.get("role")))
         for name in _LINK_ATTRIBUTES.get(resource.type, ()):
             value = resource.get(name)
             if name == "policy_arn" and startup_policy:
