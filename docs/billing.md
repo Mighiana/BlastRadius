@@ -12,9 +12,9 @@ operator-configured Enterprise overrides.
 
 | Plan | Monthly USD | Active projects/repositories | Analyses / UTC month | History | Members including pending invitations |
 |---|---:|---:|---:|---:|---:|
-| Free | 0 | 1 | 25 | 7 days | 1 |
-| Pro | 49 proposed | 5 | 500 | 90 days | 1 |
-| Team | 149 proposed | 25 | 5000 | 365 days | 25 |
+| Free | 0 | 1 | 75 | 7 days | 1 |
+| Pro | 19 proposed | 5 | 500 | 90 days | 1 |
+| Team | 99 proposed | 25 | 5000 | 365 days | 25 |
 | Enterprise | Contact; no fixed price | Configurable | Configurable | Configurable | Configurable |
 
 Enterprise defaults use Team limits until explicitly configured by an operator.
@@ -48,7 +48,7 @@ when the month ends:
 {
   "period": "2026-12",
   "analyses": 20,
-  "limits": {"projects": 1, "analyses_per_month": 25, "retention_days": 7, "members": 1},
+  "limits": {"projects": 1, "analyses_per_month": 75, "retention_days": 7, "members": 1},
   "remaining": {"analyses_per_month": 5, "projects": 0, "members": 0},
   "resets_at": 1798761600.0
 }

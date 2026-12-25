@@ -7,7 +7,7 @@ export const session: Session = {
 export const organization: Organization = {
   id: 'org', name: 'Example', role: 'owner', plan: 'free', usage: {
     period: '2026-09', plan: 'free', analyses: 1, exports: 0, projects: 0, members: 1, pending_invitations: 0,
-    limits: { analyses_per_month: 25, projects: 1, members: 1, retention_days: 7 },
+    limits: { analyses_per_month: 75, projects: 1, members: 1, retention_days: 7 },
     features: { advanced_policy: false, sarif: false, team: false, organization_policy: false, audit: false, json: true, markdown: true, payments: false, priority_queue: false, saml: false },
   },
 };

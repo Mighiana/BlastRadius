@@ -78,8 +78,8 @@ need additional project-list pagination.
 ## Commercial beta and permissions
 
 `GET /api/plans` supplies prices, limits and feature flags; no prices or quota
-values are hardcoded in rendering. Current catalog defaults are Free $0, Pro $49
-proposed/month, Team $149 proposed/month and Enterprise configurable/contact.
+values are hardcoded in rendering. Current catalog defaults are Free $0, Pro $19
+proposed/month, Team $99 proposed/month and Enterprise configurable/contact.
 Free onboarding goes to the real configured sign-in/demo entry. Primary proposed
 paid-plan actions open the beta-interest form; checkout remains disabled.
 

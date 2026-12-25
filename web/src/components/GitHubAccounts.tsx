@@ -51,7 +51,7 @@ export function GitHubAccounts({ org, installUrl, installations, reload, go = ur
       : result === 'choose' ? <><ErrorNotice error={found.error} retry={found.reload} />{found.loading && <Loading>Reading your GitHub accounts…</Loading>}
         {found.data && !found.data.verified && <><p className="notice warning" role="status">{results.expired}</p>{signIn}</>}
         {found.data?.verified && <>
-          {found.data.accounts.length > 0 ? choices.length > 0 && <><p>Choose the account for the workspace <strong>{org.name}</strong>.</p>
+          {found.data.accounts.length > 0 ? choices.length === 0 ? <p>Every account you administer here is already connected.</p> : <><p>Choose the account for the workspace <strong>{org.name}</strong>.</p>
             <ul className="account-list">{choices.map(account => <li key={account.installation_id}><strong>{account.account_login}</strong>{' '}
               {account.state === 'ready' ? <button className="button primary" disabled={action.busy} onClick={() => choose(account.installation_id, account.account_login)}>Connect {account.account_login}</button>
                 : <span className="tag">{states[account.state]}</span>}</li>)}</ul></>

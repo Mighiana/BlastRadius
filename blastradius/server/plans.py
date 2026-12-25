@@ -48,9 +48,9 @@ class Plan:
 
 
 PLANS = {
-    "free": Plan("free", 0, 1, 25, 7, 1),
-    "pro": Plan("pro", 49, 5, 500, 90, 1, advanced_policy=True, sarif=True),
-    "team": Plan("team", 149, 25, 5000, 365, 25, True, True, True, True, True),
+    "free": Plan("free", 0, 1, 75, 7, 1),
+    "pro": Plan("pro", 19, 5, 500, 90, 1, advanced_policy=True, sarif=True),
+    "team": Plan("team", 99, 25, 5000, 365, 25, True, True, True, True, True),
     "enterprise": Plan("enterprise", None, 25, 5000, 365, 25, True, True, True, True, True),
 }
 

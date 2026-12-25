@@ -13,7 +13,7 @@ September and is kept as a record of the tests at that time.
 | Paid database. The free one is reported to end on 22 January 2027 | Owner | Open |
 | Daily encrypted backup outside the host, and a tested restore | Owner, then engineering | The tool is ready and a restore was tested on a disposable database. No place, key holder or schedule is chosen, so no backup runs yet |
 | Alerts to a mailbox that somebody reads | Owner, then engineering | The service can report problems, but no mailbox is chosen, so nobody is told |
-| GitHub App set up on the live site | Owner | Open. Until then customers use the website or the GitHub Action |
+| GitHub App set up on the live site | Owner | Done on 25 December 2026. A personal account and an organization were connected |
 | GitHub App and plan check tried in a real repository and AWS account by somebody outside the project | Owner | Open. Tested so far with real Terraform against a local AWS stand-in |
 | First interviews and pilot results | Owner | Open |
 

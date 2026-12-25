@@ -88,7 +88,7 @@ function IntegrationContent() {
   let installUrl: string | null = null;
   try { if (config.data?.installation_url) installUrl = safeGitHubUrl(config.data.installation_url); } catch { /* Invalid provider links are not rendered. */ }
   const selfService = config.data?.self_service ?? false;
-  const permissions = config.data && <><h3>Required permissions</h3><ul className="findings">{Object.entries(config.data.permissions).map(([permission, value]) => <li key={permission}><code>{permission}</code>: {value}</li>)}</ul>
+  const permissions = config.data && <><h3>Required permissions</h3><ul className="findings">{Object.entries(config.data.permissions).map(([permission, value]) => <li key={permission}><code>{permission}</code>: {value}{permission === 'members' && ' (organizations only)'}</li>)}</ul>
     <p>The App reads bounded Terraform snapshots and can publish checks and PR comments. It does not execute contributor workflows, scripts or Terraform providers.</p></>;
   if (selfService && org) return <><WorkspaceNav /><div className="report-stack">
     <GitHubAccounts org={org} installUrl={installUrl} installations={installations.data?.installations ?? []} reload={installations.reload} />

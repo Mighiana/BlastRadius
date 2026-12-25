@@ -44,7 +44,7 @@ describe('workspace overview', () => {
     const table = within(screen.getByRole('table'));
     expect(table.getByRole('link', { name: 'main → open-ssh' })).toHaveAttribute('href', '/history?organization=org&project=p1&analysis=c1');
     expect(table.getByText('No check in this period')).toBeVisible();
-    expect(screen.getByText(/checks left/)).toHaveTextContent('24 checks left');
+    expect(screen.getByText(/checks left/)).toHaveTextContent('74 checks left');
   });
   it('leads a new workspace to the first result and never shows an empty chart', async () => {
     mount(empty);
