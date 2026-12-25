@@ -396,8 +396,14 @@ test('examples that need no fix, a person or a policy fix show the engine answer
       await contained(page);
     }
     await page.goto('/#examples');
-    await expect(page.locator('.answers li')).toHaveCount(8);
-    await expect(page.locator('.proof').getByText('SAFE TO MERGE')).toBeVisible();
+    for (const [name, title] of [['BLOCK CHANGE', 'Public sensitive S3 bucket'], ['REVIEW REQUIRED', 'Database with a public address'], ['SAFE TO MERGE', 'Larger server']] as const) {
+      const card = page.locator('#examples li').filter({ hasText: name });
+      await expect(card.getByRole('link', { name: title })).toBeVisible();
+      // A narrow screen must not squeeze the three cards next to each other.
+      expect((await card.locator('strong').boundingBox())!.height).toBeLessThan(60);
+    }
+    await expect(page.getByRole('link', { name: 'See all 8 examples' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Checked fix' }).getByText('SAFE TO MERGE')).toBeVisible();
     await contained(page);
   }
 });
