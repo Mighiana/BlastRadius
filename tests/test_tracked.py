@@ -85,14 +85,18 @@ def test_a_command_that_runs_more_often(tmp_path):
     assert result(tmp_path, BUCKET + text('"staging"'), BUCKET + text('"staging", "production"'))[0] is not Decision.SAFE
 
 
+@pytest.mark.parametrize("empty", [False, True])
 @pytest.mark.parametrize("change", [{"actions": ["no-op"], "importing": {"id": "t"}}, {"actions": ["update"], "importing": {"id": "t"}}])
-def test_an_imported_table_in_a_plan(change):
+def test_an_imported_table_in_a_plan(change, empty):
     row = {"address": "aws_dynamodb_table.x", "mode": "managed", "type": "aws_dynamodb_table", "name": "x"}
     queue = {"address": "aws_sqs_queue.q", "mode": "managed", "type": "aws_sqs_queue", "name": "q", "values": {"name": "q"}}
     values = {"name": "t", "point_in_time_recovery": [{"enabled": False}]}
     plan = {"format_version": "1.2", "complete": True, "prior_state": {"values": {"root_module": {"resources": [queue]}}},
             "planned_values": {"root_module": {"resources": [queue, {**row, "values": values}]}},
             "resource_changes": [{**row, "change": {**change, "before": values, "after": values}}]}
+    if empty:   # nothing is managed yet, so there is no prior state
+        del plan["prior_state"]
+        plan["planned_values"]["root_module"]["resources"].pop(0)
     for data in (plan, reduce_plan(plan)):
         diff = compare(*(analyze(build_graph(parse_plan(copy.deepcopy(data), s)), s) for s in ("before", "after")))
         assert [d.resource for d in diff.after.diagnostics if d.code == CHANGED_SETTING] == ["aws_dynamodb_table.x"]

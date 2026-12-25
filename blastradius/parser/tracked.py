@@ -29,7 +29,7 @@ TRACKED_SETTINGS = "blastradius_settings"   # in a reduced plan: the digest in p
 _HARMLESS = frozenset({"tags", "tags_all", "timeouts", "description", "read_capacity", "write_capacity", "billing_mode"})
 _OWN = "own "                     # belongs to a bucket or secret that the plan makes
 _PERHAPS_OWN = "perhaps own "     # the same, if the Terraform files say so
-_IMPORTED = "imported "           # new here, but it exists in AWS
+_IMPORTED = "imported "           # new here, but it exists in AWS; never quiet
 
 
 def settings_digest(values: Mapping[str, Any]) -> str:
@@ -58,7 +58,7 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
         prefix = ""
         if parent and parent not in existing:
             prefix = _PERHAPS_OWN if values.get(setting) is None else _OWN if (parent, values[setting]) in names else ""
-        if detail.get("importing") or "update" in done:
+        if detail.get("importing"):
             prefix = _IMPORTED
         if kind in SECRET_TYPES:
             digest = "untouched" if done == ["no-op"] else f"not comparable ({phase})"
@@ -103,6 +103,6 @@ def changed_settings(before: Mapping[str, str], after: Mapping[str, str], types:
     found = {address for address, digest in now.items() if after.get(address) != digest
              and (address in after or types.get(address) not in ("aws_dynamodb_table", "aws_kinesis_stream"))}
     found |= {address for address, digest in after.items() if address not in now and (
-        types.get(address) in _ACTS_ON_OTHERS or digest.startswith(_IMPORTED)
+        types.get(address) in _ACTS_ON_OTHERS
         or types.get(address) in _PART_OF and not digest.startswith(_OWN))}
-    return sorted(found)
+    return sorted(found | {address for address, digest in after.items() if digest.startswith(_IMPORTED)})

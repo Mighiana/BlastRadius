@@ -405,8 +405,8 @@ def _link_attribute(
     unknown = any(value is None for value in values)
     referenced = links.references(real, attribute) if unknown or unresolved else []
     direct = links.direct(real, referenced, target_types)
-    if direct and (listed or len(direct) == 1):
-        addresses, unresolved = list(dict.fromkeys([*addresses, *direct])), []
+    if unknown and direct and (listed or len(direct) == 1):
+        addresses = list(dict.fromkeys([*addresses, *direct]))   # a known value that matches nothing stays unresolved
     elif unknown and referenced and links.configuration:
         targets = links.configuration.targets(real, referenced, target_types)
         if not targets or not (listed or len(targets) == 1):

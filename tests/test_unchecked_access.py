@@ -635,9 +635,8 @@ def test_bucket_encryption_in_a_plan(algorithm, key, expected, reduced):
 def test_unknown_encryption_in_a_plan(tmp_path, named, mask, expected, key, reduced):
     kind = "aws_s3_bucket_server_side_encryption_configuration"
     default = "apply_server_side_encryption_by_default"
-    bucket = {"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"}}
-    data = plan({**bucket, "aws_kms_key.k": {"enable_key_rotation": True},
-                 f"{kind}.e": {"bucket": "d", "rule": [{default: [{"sse_algorithm": "aws:kms"}]}]}}, bucket)
+    data = plan({"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"}, "aws_kms_key.k": {"enable_key_rotation": True},
+                 f"{kind}.e": {"bucket": "d", "rule": [{default: [{"sse_algorithm": "aws:kms"}]}]}})
     data["resource_changes"] = [
         {"address": f"{kind}.e", "type": kind, "name": "e", "change": {
             "actions": ["create"], "before": None, "after": {"bucket": "d"},
@@ -657,6 +656,25 @@ def test_unknown_encryption_in_a_plan(tmp_path, named, mask, expected, key, redu
         for other in ('sort([aws_kms_key.k.arn, "arn:aws:kms:eu-west-1:999988887777:key/1"])[0]', "aws_kms_key.other.arn"):
             (tmp_path / "main.tf").write_text(text % other, "utf-8")
             assert plan_decision(data, tmp_path).decision.value == "REVIEW REQUIRED"
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+def test_encryption_that_moves_to_a_bucket_with_a_similar_name(reduced):
+    kind = "aws_s3_bucket_server_side_encryption_configuration"
+    own = "arn:aws:kms:eu-west-1:111122223333:key/own"
+
+    def side(bucket):
+        return {"aws_s3_bucket.d": {"bucket": "d", "id": "d", "arn": "arn:aws:s3:::d"},
+                "aws_kms_key.k": {"arn": own, "id": "own", "key_id": "own"},
+                f"{kind}.e": {"bucket": bucket, "rule": [{"apply_server_side_encryption_by_default": [
+                    {"sse_algorithm": "aws:kms", "kms_master_key_id": own}]}]}}
+
+    data = plan(side("d-archive"))
+    data["prior_state"] = {"values": plan(side("d"))["planned_values"]}
+    data["configuration"] = {"root_module": {"resources": [   # bucket = "${aws_s3_bucket.d.id}-archive"
+        {"address": f"{kind}.e", "mode": "managed", "type": kind, "name": "e", "expressions": {
+            "bucket": {"references": ["aws_s3_bucket.d.id", "aws_s3_bucket.d"]}}}]}}
+    assert plan_decision(reduce_plan(data) if reduced else data).decision.value == "REVIEW REQUIRED"
 
 
 def _made(folder):
