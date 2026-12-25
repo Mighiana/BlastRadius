@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import re
 import json
-import os
 import copy
 from collections import Counter
 from dataclasses import dataclass
@@ -36,13 +35,13 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.plan_unchanged import unchanged_parts
 from blastradius.parser.plan_defaults import REFERENCE_ATTRS, left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
     ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
     RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source,
 )
+from blastradius.parser.harmless import harmless_change
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
@@ -65,13 +64,6 @@ KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYP
 
 # Addresses with settings that `plan_export` left out because Terraform marks them as sensitive.
 HIDDEN_VALUES = "blastradius_hidden_values"
-
-
-# What `parser.plan_unchanged` found in the full plan; the reduced one no longer holds the settings to see it.
-UNCHANGED_PARTS = "blastradius_unchanged_parts"
-# Off until it also follows links inside encoded text, such as the start script of a server.
-UNCHANGED_PARTS_SETTING = "BR_UNCHANGED_PARTS"
-
 
 # Parts of a plan whose field names are the setting names of a resource, such as `configuration`.
 _FREE_FIELDS = ("after_unknown", "before_sensitive", "after_sensitive", "sensitive_values",
@@ -611,24 +603,9 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
                           tracked=plan_digests(entries, data.get("resource_changes") or [], phase),
-                          commands=_commands(data) if phase == "after" else {}, unchanged_parts=_left_alone(data))
+                          commands=_commands(data) if phase == "after" else {}, harmless_change=harmless_change(data))
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
-
-
-def _left_alone(data: Mapping[str, Any]) -> frozenset[str]:
-    if os.environ.get(UNCHANGED_PARTS_SETTING) != "1":
-        return frozenset()
-    changes = [c for c in data.get("resource_changes") or [] if c.get("mode", "managed") == "managed"]
-    # A reduced plan has no settings of the types that are not read. With settings, look again.
-    full = any((c.get("change") or {}).get(side) for c in changes if c.get("type") not in KNOWN_TYPES
-               for side in ("before", "after"))
-    if UNCHANGED_PARTS not in data or full:
-        return unchanged_parts(data)
-    found = data[UNCHANGED_PARTS]
-    changed = {c.get(name) for c in changes for name in ("type", "address")
-               if (c.get("change") or {}).get("actions") != ["no-op"]}
-    return frozenset(t for t in (found if isinstance(found, list) else []) if isinstance(t, str)) - changed
 
 
 def _commands(data: Dict[str, Any]) -> Dict[str, str]:

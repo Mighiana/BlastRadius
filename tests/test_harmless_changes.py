@@ -1,0 +1,310 @@
+"""Parts that are not read ask for review, unless nothing in the change can affect what is reachable.
+
+The plan is a real one (Terraform with the AWS provider): a load balancer and an ECS task
+beside buckets, roles and a queue, and one change, a new delay on the queue.
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import gzip
+import json
+from pathlib import Path
+from typing import Any, Callable
+
+import pytest
+
+from blastradius.cli import json_payload
+from blastradius.graph.attack_paths import analyze
+from blastradius.graph.diff_engine import compare
+from blastradius.graph.graph_builder import build_graph
+from blastradius.parser.harmless import COUNTS, HARMLESS_CHANGE, HARMLESS_SETTINGS, harmless_change, harmless_setting
+from blastradius.parser.plan_parser import parse_plan
+from blastradius.parser.terraform_parser import parse_directory
+from blastradius.plan_export import reduce_plan
+from blastradius.security.decision import INHERITED_HEADLINE, Decision, decide
+
+PLAN = json.loads((Path(__file__).parent / "data" / "plans" / "untouched_balancer.json").read_text(encoding="utf-8"))
+SAFE = (Path(__file__).resolve().parents[1] / "examples" / "safe" / "main.tf").read_text(encoding="utf-8")
+PROVIDER = "registry.terraform.io/hashicorp/aws"   # shortened out of the stored plan
+for _entry_of_the_plan in PLAN["resource_changes"]:
+    _entry_of_the_plan["provider_name"] = PROVIDER
+QUEUE = "aws_sqs_queue.q"
+Plan = dict[str, Any]
+
+
+def entry(plan: Plan, address: str) -> dict[str, Any]:
+    return next(c for c in plan["resource_changes"] if c["address"] == address)
+
+
+def quiet(plan: Plan) -> None:
+    for item in plan["resource_changes"]:
+        change = item["change"]
+        change.update(actions=["no-op"], before=copy.deepcopy(change["after"]), after_unknown={})
+
+
+def added(plan: Plan, kind: str, before: Any, after: Any, **change: Any) -> None:
+    """One more resource, on both sides of the plan."""
+    row = {"address": f"{kind}.x", "mode": "managed", "type": kind, "name": "x"}
+    plan["resource_changes"].append({**row, "provider_name": PROVIDER, "change": {
+        "actions": ["update"], "before": before, "after": after, "after_unknown": {}, **change}})
+    for side, values in ((plan["prior_state"]["values"], before), (plan["planned_values"], after)):
+        side["root_module"]["resources"].append({**row, "values": values})
+
+
+def edited(plan: Plan, address: str, **values: Any) -> None:
+    change = entry(plan, address)["change"]
+    change["actions"] = ["update"]
+    planned = next(r for r in plan["planned_values"]["root_module"]["resources"] if r["address"] == address)
+    for row in (change["after"], planned["values"]):
+        row.update(copy.deepcopy(values))
+
+
+def diff_of(plan: Plan, inherit: bool = True):
+    return compare(*(analyze(build_graph(parse_plan(copy.deepcopy(plan), side)), side) for side in ("before", "after")), inherit=inherit)
+
+
+def decision(plan: Plan) -> Decision:
+    """The answer, which must be the same for the reduced plan."""
+    full, reduced = (decide(diff_of(p)).decision for p in (plan, reduce_plan(copy.deepcopy(plan))))
+    assert full is reduced
+    return full
+
+
+def test_a_harmless_change_beside_parts_that_are_not_read():
+    diff = diff_of(PLAN)
+    result = decide(diff)
+    assert result.decision is Decision.SAFE and INHERITED_HEADLINE in result.headline
+    gaps = [d for d in diff.after.diagnostics if d.blocks_analysis]
+    assert gaps and all(d.inherited for d in gaps)
+    assert decide(diff_of(PLAN, inherit=False)).decision is Decision.REVIEW
+    payload = json_payload(diff, result)
+    assert payload["analysis_complete"] is False and payload["change_analysis_complete"] is True
+
+
+def test_the_reduced_plan_holds_only_the_answer():
+    reduced = reduce_plan(copy.deepcopy(PLAN))
+    assert reduced[HARMLESS_CHANGE] is True and "delay_seconds" not in json.dumps(reduced)
+    assert reduce_plan(reduced) == reduced
+    assert decide(diff_of(reduced)).decision is Decision.SAFE
+    reduced[HARMLESS_CHANGE] = False
+    assert decide(diff_of(reduced)).decision is Decision.REVIEW
+    del reduced[HARMLESS_CHANGE]   # made by an earlier version
+    assert decide(diff_of(reduced)).decision is Decision.REVIEW
+
+
+@pytest.mark.parametrize("kind", sorted(HARMLESS_SETTINGS))
+def test_every_listed_setting(kind):
+    for name in HARMLESS_SETTINGS[kind]:
+        plan = copy.deepcopy(PLAN)
+        quiet(plan)
+        added(plan, kind, {"id": "x", name: 5}, {"id": "x", name: 9})
+        assert harmless_change(plan), name
+        plan["resource_changes"][-1]["change"]["after"]["something_else"] = "new"
+        assert not harmless_change(plan), name
+
+
+@pytest.mark.parametrize("kind", sorted(COUNTS))
+@pytest.mark.parametrize("old, new, harmless", [
+    (2, 5, True), (5, 1, True), (0, 1, False), (1, 0, False), (None, 3, False), (True, 3, False), ("2", "3", False)])
+def test_a_count_that_starts_or_stops_something(kind, old, new, harmless):
+    assert all(harmless_setting(kind, name, old, new) is harmless for name in COUNTS[kind])
+
+
+def _tags(address: str, **tags: str) -> Callable[[Plan], None]:
+    def change(plan: Plan) -> None:
+        quiet(plan)
+        edited(plan, address, tags=tags, tags_all=tags)
+    return change
+
+
+def _tag_and(address: str, **values: Any) -> Callable[[Plan], None]:
+    """A new plain tag, while an unchanged resource has these settings."""
+    def change(plan: Plan) -> None:
+        _tags(QUEUE, Team="a")(plan)
+        for side in ("before", "after"):
+            entry(plan, address)["change"][side].update(copy.deepcopy(values))
+    return change
+
+
+def test_plain_tags_are_harmless():
+    plan = copy.deepcopy(PLAN)
+    _tags(QUEUE, Team="a", Name="work")(plan)
+    assert decision(plan) is Decision.SAFE
+
+
+@pytest.mark.parametrize("values", [
+    {"copy_tags_to_snapshot": True, "stage": "staging", "etag": "abc", "instance_metadata_tags": "disabled"},
+    {"user_data": "#!/bin/sh\necho hello\n"},
+    {"user_data": base64.b64encode(b"#!/bin/sh\necho hello\n").decode()}])
+def test_these_do_not_read_tags(values):
+    plan = copy.deepcopy(PLAN)
+    _tag_and("aws_lb.front", **values)(plan)
+    assert harmless_change(plan)
+
+
+def test_a_change_beside_a_tag_that_an_earlier_export_left_out():
+    """Found by Devin: such a file looked like a full plan in which only the tag changes."""
+    plan = copy.deepcopy(PLAN)
+    _tags("aws_s3_bucket.other", Team="b")(plan)
+    entry(plan, "aws_s3_bucket.other")["change"]["after"]["object_lock_enabled"] = True
+    reduced = reduce_plan(plan)
+    del reduced[HARMLESS_CHANGE]
+    assert decide(diff_of(reduced)).decision is Decision.REVIEW
+
+
+def _data(plan: Plan) -> None:
+    _tags(QUEUE, Team="a")(plan)
+    plan["configuration"]["root_module"]["module_calls"] = {"m": {"module": {"resources": [{
+        "address": "data.aws_instances.x", "mode": "data", "type": "aws_instances", "name": "x",
+        "expressions": {"filter": [{"name": {"constant_value": "tag:Team"}}]}}]}}}
+
+
+def _create(plan: Plan) -> None:
+    row = {"address": "aws_sqs_queue.new", "mode": "managed", "type": "aws_sqs_queue", "name": "new", "provider_name": PROVIDER}
+    plan["resource_changes"].append({**row, "change": {"actions": ["create"], "before": None, "after": {"name": "new"}, "after_unknown": {"id": True}}})
+    plan["planned_values"]["root_module"]["resources"].append({**row, "values": {"name": "new"}})
+
+
+def _top(**values: Any) -> Callable[[Plan], None]:
+    return lambda plan: plan.update(copy.deepcopy(values))
+
+
+def _change(**values: Any) -> Callable[[Plan], None]:
+    return lambda plan: entry(plan, QUEUE)["change"].update(copy.deepcopy(values))
+
+
+def _entry(**values: Any) -> Callable[[Plan], None]:
+    return lambda plan: entry(plan, QUEUE).update(copy.deepcopy(values))
+
+
+SCRIPT = "#!/bin/sh\naws ec2 describe-tags --filters Name=key,Values=Role | grep bastion && open-the-door\n"
+
+NEEDS_REVIEW: dict[str, Callable[[Plan], None]] = {
+    "nothing changes": quiet,
+    "another setting of the same resource": lambda p: edited(p, QUEUE, policy="{}"),
+    "a setting of a part that is not read": lambda p: edited(p, "aws_lb.front", internal=True),
+    "one more resource": _create,
+    "the queue is replaced": _change(actions=["delete", "create"]),
+    "the queue is replaced the other way": _change(actions=["create", "delete"]),
+    "the queue is no longer managed": _change(actions=["forget"]),
+    "a value that is not known yet": _change(after_unknown={"policy": True}),
+    "a value that is not known yet, deep inside": _change(after_unknown={"tags": {"A": True}}),
+    "everything unknown": _change(after_unknown=True),
+    "a setting becomes secret": _change(after_sensitive={"policy": True}),
+    "imported": _change(importing={"id": "x"}),
+    "moved": _entry(previous_address="aws_sqs_queue.old"),
+    "an old copy": _entry(deposed="abc"),
+    "read during apply": _entry(mode="data"),
+    "no-op with a difference": _change(actions=["no-op"]),
+    "part of the change only": _top(complete=False),
+    "an old Terraform": lambda p: p.pop("complete"),
+    "postponed changes": _top(deferred_changes=[{"reason": "x"}]),
+    "an action runs": _top(action_invocations=[{"address": "action.aws_lambda_invoke.x"}]),
+    "an output changes": _top(output_changes={"x": {"actions": ["update"], "before": 1, "after": 2}}),
+    "outputs in an unknown form": _top(output_changes=["x"]),
+    "a resource is missing in the plan": lambda p: p["resource_changes"].remove(entry(p, "aws_lb.front")),
+    "a tag that marks sensitive data": _tags(QUEUE, Sensitive="true"),
+    "a tag for a controller": _tags(QUEUE, **{"kubernetes.io/cluster/x": "owned"}),
+    "a policy that reads tags": _tag_and("aws_lb.front", policy='{"Condition": {"StringEquals": {"aws:ResourceTag/Team": "a"}}}'),
+    "the same in small letters": _tag_and("aws_lb.front", policy='{"Condition": {"StringEquals": {"aws:resourcetag/Team": "a"}}}'),
+    "a selector": _tag_and("aws_lb.front", selection_tag=[{"key": "Team", "value": "a"}]),
+    "a selector by filter": _tag_and("aws_lb.front", targets=[{"key": "tag:Team", "values": ["a"]}]),
+    "a lookup by tag in a module": _data,
+    "a start script that reads tags": _tag_and("aws_lb.front", user_data=SCRIPT),
+    "the same, encoded": _tag_and("aws_lb.front", user_data=base64.b64encode(SCRIPT.encode()).decode()),
+    "encoded under another name": _tag_and("aws_lb.front", options={"boot": base64.b64encode(SCRIPT.encode()).decode()}),
+    "a start script of which only the hash is known": _tag_and("aws_lb.front", user_data="a" * 40),
+    "a compressed start script": _tag_and("aws_lb.front", user_data_base64=base64.b64encode(gzip.compress(SCRIPT.encode())).decode()),
+    "the tag for updates of servers": _tags(QUEUE, **{"Patch Group": "prod"}),
+    "a plan reduced by an earlier version": lambda p: [e.pop("provider_name") for e in p["resource_changes"]],
+}
+
+
+@pytest.mark.parametrize("name", sorted(NEEDS_REVIEW))
+def test_needs_review(name):
+    plan = copy.deepcopy(PLAN)
+    NEEDS_REVIEW[name](plan)
+    assert not harmless_change(plan)
+    assert decide(diff_of(plan)).decision is Decision.REVIEW
+
+
+def test_an_update_without_a_visible_difference():
+    """In a full plan nothing explains it. In a reduced one the setting was left out, and the full plan was looked at."""
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    entry(plan, QUEUE)["change"]["actions"] = ["update"]
+    assert not harmless_change(plan)
+    assert harmless_change({**plan, HARMLESS_CHANGE: True})
+
+
+@pytest.mark.parametrize("name", ["one more resource", "imported", "part of the change only", "another setting of the same resource", "moved"])
+def test_the_answer_in_a_reduced_plan_does_not_cover_what_is_still_visible(name):
+    plan = copy.deepcopy(PLAN)
+    NEEDS_REVIEW[name](plan)
+    assert not harmless_change({**plan, HARMLESS_CHANGE: True})
+
+
+def test_a_gap_in_a_policy_that_could_not_be_read_still_needs_review():
+    plan = copy.deepcopy(PLAN)
+    policy = next(c for c in plan["resource_changes"] if c["type"] == "aws_iam_role_policy")
+    for side in ("before", "after"):
+        policy["change"][side]["policy"] = "not a policy"
+    for values in (plan["prior_state"]["values"], plan["planned_values"]):
+        next(r for r in values["root_module"]["resources"] if r["address"] == policy["address"])["values"]["policy"] = "not a policy"
+    assert harmless_change(plan)
+    assert decision(plan) is Decision.REVIEW
+
+
+def test_a_function_gets_a_new_time_stamp():
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    added(plan, "aws_lambda_function", {"id": "f", "memory_size": 128, "last_modified": "monday"},
+          {"id": "f", "memory_size": 512}, after_unknown={"last_modified": True})
+    assert harmless_change(plan)
+    plan["resource_changes"][-1]["change"]["after_unknown"]["invoke_arn"] = True
+    assert not harmless_change(plan)
+
+
+# Terraform files
+
+SERVICE = '''
+resource "aws_ecs_service" "web" {
+  name          = "web"
+  desired_count = %s
+}
+'''
+RETAGGED = "\n# with another name tag on the server\n"
+LB = '\nresource "aws_lb" "front" {\n  name = "front"\n%s}\n'
+GROUP = '\nresource "aws_cloudwatch_log_group" "g" {\n  name = "g"\n  retention_in_days = %s\n}\n'
+
+
+@pytest.mark.parametrize("before, after, expected", [
+    (GROUP % 14 + LB % "", GROUP % 30 + LB % "", Decision.SAFE),
+    (SERVICE % 2, SERVICE % 5, Decision.SAFE),
+    (LB % "", LB % "  idle_timeout = 90\n", Decision.SAFE),
+    (SERVICE % 0, SERVICE % 5, Decision.REVIEW),
+    (SERVICE % 2, SERVICE % "var.n", Decision.REVIEW),
+    (GROUP % 14 + LB % "", GROUP % "var.days" + LB % "", Decision.REVIEW),
+    (GROUP % 14 + LB % "", GROUP % 30 + LB % "  internal = true\n", Decision.REVIEW),
+    (GROUP % 14 + LB % "  internal = aws_cloudwatch_log_group.g.retention_in_days > 20\n",
+     GROUP % 30 + LB % "  internal = aws_cloudwatch_log_group.g.retention_in_days > 20\n", Decision.REVIEW),
+    # Every way to read a changed setting, also through the resource as a whole.
+    *((SERVICE % 1 + LB % f"  internal = {text}\n", SERVICE % 3 + LB % f"  internal = {text}\n", expected) for text, expected in (
+        ('aws_ecs_service.web["desired_count"] > 2', Decision.REVIEW), ("aws_ecs_service.web.desired_count > 2", Decision.REVIEW),
+        ("aws_ecs_service.web[*].desired_count[0] > 2", Decision.REVIEW), ("length(jsonencode(aws_ecs_service.web)) > 9", Decision.REVIEW),
+        ("(aws_ecs_service.web).desired_count > 2", Decision.REVIEW), ('aws_ecs_service.web[local.name] == "x"', Decision.REVIEW),
+        ('aws_ecs_service.web.name == "x"', Decision.SAFE), ('aws_ecs_service.web[0].name == "x"', Decision.SAFE))),
+    (SERVICE % 1 + LB % "  depends_on = [aws_ecs_service.web]\n", SERVICE % 3 + LB % "  depends_on = [aws_ecs_service.web]\n", Decision.SAFE),
+    *((LB % f"  user_data = {text}\n", RETAGGED + LB % f"  user_data = {text}\n", expected) for text, expected in (
+        (f'"{base64.b64encode(SCRIPT.encode()).decode()}"', Decision.REVIEW), ('file("boot.sh")', Decision.REVIEW),
+        ('"echo hello"', Decision.SAFE))),
+])
+def test_terraform_files_follow_the_same_list(tmp_path, before, after, expected):
+    results = []
+    for label, text in (("before", before), ("after", after)):
+        (tmp_path / label).mkdir()
+        (tmp_path / label / "main.tf").write_text((SAFE + text) if RETAGGED not in text else SAFE.replace('Name = "web-server"', 'Name = "web2"') + text, encoding="utf-8")
+        results.append(analyze(build_graph(parse_directory(tmp_path / label)), label))
+    assert decide(compare(*results)).decision is expected

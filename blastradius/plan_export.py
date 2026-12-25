@@ -17,9 +17,10 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from blastradius.parser.coverage import INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
+from blastradius.parser.harmless import HARMLESS_CHANGE, harmless_change
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.plan_parser import (
-    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNCHANGED_PARTS, PlanParseError, _left_alone, check_plan, validate_shape,
+    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
 from blastradius.parser.tracked import SECRET_TYPES, exported_settings, from_other_data
@@ -68,7 +69,7 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     root = (data.get("configuration") or {}).get("root_module")
     if root:
         plan["configuration"] = {"root_module": _configured_module(root)}
-    plan[UNCHANGED_PARTS] = sorted(_left_alone(data))
+    plan[HARMLESS_CHANGE] = harmless_change(data)
     earlier = data.get(HIDDEN_VALUES)
     hidden.update(a for a in (earlier if isinstance(earlier, list) else []) if isinstance(a, str))
     if hidden:

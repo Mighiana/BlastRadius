@@ -420,41 +420,51 @@ them reliably, and a script loaded with `file()` can change without a visible
 difference. A policy that contains only deny statements does not need review by itself.
 Pure plan input shows provisioners only for resources that the plan creates.
 
-### Unchanged parts in a plan
+### Changes that cannot affect what is reachable
 
-**Experimental and off.** `BR_UNCHANGED_PARTS=1` turns it on, for tests only: a link inside
-encoded text, such as the start script of a server, is not followed yet, so a change can be
-called safe although an unread resource uses it. Without the setting these parts ask for review.
+Many projects have parts that are not read, for example a load balancer. They ask for
+review, because a change could have made them reachable. When **every** change is on this
+list, that is impossible, and gaps that were there before no longer ask for review:
 
-A plan holds the resolved settings of every resource, so more can be proven there. A
-resource type outside coverage, for example a load balancer, does not ask for review when
-
-* the plan leaves every resource of that type as it is, and
-* nothing that the plan changes is linked to one of them, over any number of steps.
-
-The same holds for notes about one resource whose settings are known in full: traffic from
-another security group, an attached policy of AWS, a link to something outside the project, a
-policy with a condition or a deny, and a setting that is not evaluated. All other notes, such as
-a policy that could not be read, always ask for review.
-
-| Counts as a link | Detail |
+| Resource | Settings |
 |---|---|
-| An id, ARN, name, URL or address of one stands in the settings of the other | also inside JSON text |
-| Both mention the same thing outside the project | an ARN, a security group id, a role or bucket name |
-| A permission with a wildcard can cover the other | the services of the actions and the pattern of the resource count, also a pattern in a condition; a policy on a resource that depends on who calls, for example with a condition on the role, covers every role; an attached policy of AWS covers everything, except five narrow ones |
-| A value not known until apply refers to the other | followed through variables, outputs and policy documents; a `local` or a lookup cannot be followed and counts as a link to everything |
-| Being in the same VPC or subnet | only when the plan changes the network itself |
+| `aws_sqs_queue` | `delay_seconds`, `visibility_timeout_seconds`, `message_retention_seconds`, `receive_wait_time_seconds`, `max_message_size` |
+| `aws_cloudwatch_log_group` | `retention_in_days` |
+| `aws_cloudwatch_metric_alarm` | `threshold`, `period`, `evaluation_periods`, `datapoints_to_alarm`, `alarm_description` |
+| `aws_lambda_function` | `memory_size`, `timeout`, `description` |
+| `aws_lambda_event_source_mapping` | `batch_size`, `maximum_batching_window_in_seconds` |
+| `aws_instance` | `instance_type` |
+| `aws_ebs_volume` | `size`, `iops`, `throughput` |
+| `aws_db_instance` | `instance_class`, `allocated_storage`, `max_allocated_storage`, `iops`, `backup_window`, `maintenance_window` |
+| `aws_rds_cluster`, `aws_rds_cluster_instance` | `preferred_backup_window` (cluster), `preferred_maintenance_window`, `instance_class` (instance) |
+| `aws_dynamodb_table` | `read_capacity`, `write_capacity` |
+| `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, `maintenance_window`, `snapshot_window` |
+| `aws_lb`, `aws_lb_target_group` | `idle_timeout`; `deregistration_delay`, `slow_start` |
+| `aws_ecs_service` | `deployment_maximum_percent`, `health_check_grace_period_seconds`, `desired_count` * |
+| `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
+| `aws_appautoscaling_target` | `min_capacity` *, `max_capacity` * |
+| `aws_cloudfront_distribution` | `comment`, `price_class` |
+| `aws_iam_role`, `aws_kms_key` | `description` |
+| every type | `tags` with plain names, unless a policy, a selector or a lookup reads tags |
 
-Everything keeps asking for review when the plan adds an incoming rule for an address range or
-a prefix list, when nothing changes, when tags change and a resource selects by tag, and when
-the plan is partial, does not say that it is complete (Terraform before 1.8), or has no
-configuration or prior state. The same holds when a changed resource uses an encryption key from
-outside the project. The link through a private address
-range that was already open is not looked at.
+\* only when the number is above zero before and after. From or to zero starts or stops something.
 
-With the setting, `python -m blastradius.plan_export` finds this out in the full plan and passes on only the
-type names and addresses, in `blastradius_unchanged_parts`. A reduced plan made by an earlier
-version does not have them and asks for review as before.
+One change outside the list and every gap asks for review again: a new, removed, replaced,
+moved or imported resource, another setting, a value not known until apply, or a changed
+output. New program code, environment values, backups and protection against deletion are not
+on the list on purpose. The list is `blastradius/parser/harmless.py`.
+
+The list is used for Terraform files and for plans. In a plan, all notes about parts that
+were read but are not modeled are covered too, such as an attached policy of AWS or a policy
+with a condition. A policy that could not be read always asks for review. A plan must say that
+it is complete (Terraform 1.8 or later). For Terraform files the rules of the next section apply.
+
+`python -m blastradius.plan_export` looks at the full plan and passes on only yes or no, in
+`blastradius_harmless_change`. A reduced plan made by an earlier version asks for review as before.
+
+A start script counts as a reader of tags when it mentions them, also in base64, and when it
+cannot be read: it comes from a file, is compressed, or the plan holds only its hash. Program
+code and scripts outside the input that read tags are not seen.
 
 ### Unchanged parts outside coverage (inherited)
 
@@ -465,8 +475,8 @@ gap is inherited, a change with no finding gives
 > SAFE for this change. Some existing, unchanged parts were not analyzed.
 
 and the inherited gaps are listed. `analysis_complete` stays `false`;
-`change_analysis_complete` is `true`. Plan JSON has its own rule, see
-[Unchanged parts in a plan](#unchanged-parts-in-a-plan).
+`change_analysis_complete` is `true`. Plans follow
+[the section above](#changes-that-cannot-affect-what-is-reachable) alone.
 
 This applies only when the whole change is neutral:
 
@@ -475,14 +485,14 @@ This applies only when the whole change is neutral:
 | Something changed | two identical inputs keep REVIEW for every gap |
 | No address is defined twice and there is no override file | `override.tf`, `*_override.tf` |
 | No block is added, removed or renamed | resources, data sources, modules, locals, variables, providers, outputs, `moved`, `terraform` |
-| Only resources change, and only in `tags` / `tags_all` or `description` | `description` only on `aws_iam_role`, `aws_kms_key`, `aws_lambda_function`; a security group description forces replacement and is not neutral |
+| Only resources change, and only in `tags` / `tags_all` or a setting on the list above | nothing else in the input may refer to that setting, or use the changed resource as a whole (`jsonencode(aws_instance.web)`); a security group description forces replacement and is not on the list |
 | New and old values are literals | a reference or function call in a changed value gives REVIEW |
 | Changed tag keys have no meaning to the tool or to AWS services | not the sensitive markers (`Sensitive`, `Sensitivity`, `DataClass…`); only letters, digits, space, `_`, `-` (so not `aws:…` or `kubernetes.io/…`) |
 | Nothing else in the input reads tags | any mention of tags outside a resource's own `tags`/`tags_all` (a policy condition such as `aws:ResourceTag` or `aws:PrincipalTag`, a data source filter, an expression) gives REVIEW |
 
 A gap is then inherited only if the block it belongs to, and everything that block
 refers to (resources, data sources, locals, modules, `depends_on`), is identical on
-both sides. It is **not** inherited when that chain:
+both sides apart from the listed settings. It is **not** inherited when that chain:
 
 * contains a variable (values can come from `.tfvars` or `-var`, which are not read);
 * reads `file()`, `templatefile()` or `terraform.workspace`;

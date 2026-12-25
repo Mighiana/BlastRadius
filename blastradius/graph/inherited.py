@@ -1,9 +1,9 @@
 """Coverage gaps that a change did not touch (specification section 5, Stage A).
 
 A blocking diagnostic is *inherited* when the same gap exists on both sides and the
-change as a whole is neutral: only tags, or a description with no security meaning,
-changed on resources, to literal values, and no block was added or removed.
-For a plan, `parser.plan_unchanged` answers instead, from the values that Terraform resolved.
+change as a whole is neutral: only plain tags and settings that cannot affect what is
+reachable changed (`parser/harmless.py`), to literal values, and no block was added or removed.
+For a plan, `harmless_change` answers instead, from the values that Terraform resolved.
 Two identical inputs are not a change, so nothing is inherited there. This is
 the only place that can turn REVIEW into SAFE, so every doubt answers "not inherited".
 """
@@ -13,16 +13,12 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Iterable, Iterator, Mapping, Optional
 
 from blastradius.parser.blocks import Block
+from blastradius.parser.harmless import START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_setting, neutral_tags, readable
 from blastradius.parser.models import Diagnostic
-from blastradius.security.rules import SENSITIVE_TAG_KEYS
 
-TAG_ATTRIBUTES = ("tags", "tags_all")
-# `description` is free text on these types. A security group is not listed: Terraform
-# replaces the group when its description changes.
-DESCRIPTION_TYPES = frozenset({"aws_iam_role", "aws_kms_key", "aws_lambda_function"})
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
 _BY_MODULE = "UNEXPANDED_MODULE"
 # The only gaps that can be inherited: a whole block the model does not read. A supported
@@ -33,8 +29,9 @@ _READ_IN_PLAN = frozenset({
     "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
     "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
 _TAG_WORD = re.compile(r"tag", re.IGNORECASE)
-_DESCRIPTION_USE = re.compile(r"\.\s*description\b")
-_PLAIN_KEY = re.compile(r"[A-Za-z0-9 _-]+")
+_FROM_A_FILE = re.compile(r"file\w*\s*\(")
+# What may follow a resource name in an expression: an index or a splat, then one setting.
+_SETTING = re.compile(r"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*([A-Za-z_]\w*)")
 
 
 def _literal(value: Any) -> bool:
@@ -50,11 +47,6 @@ def _key(key: str) -> str:
     return key[1:-1] if len(key) >= 2 and key[0] == '"' and key[-1] == '"' else key
 
 
-def _sensitive_key(key: str) -> bool:
-    name = key.strip().lower()
-    return name in SENSITIVE_TAG_KEYS or name == "sensitivity" or "dataclass" in name
-
-
 def _tags_neutral(old: Any, new: Any) -> bool:
     """Both maps are written out, and no changed key can carry meaning for this tool or for AWS."""
     for value in (old, new):
@@ -62,11 +54,7 @@ def _tags_neutral(old: Any, new: Any) -> bool:
             continue
         if not isinstance(value, dict) or not all(_literal(item) for item in value.values()):
             return False
-    before = {_key(k): v for k, v in (old or {}).items()}
-    after = {_key(k): v for k, v in (new or {}).items()}
-    changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
-    # Keys such as `kubernetes.io/cluster/x` or `aws:...` are read by controllers and services.
-    return all(_PLAIN_KEY.fullmatch(key) and not _sensitive_key(key) for key in changed)
+    return neutral_tags({_key(k): v for k, v in (old or {}).items()}, {_key(k): v for k, v in (new or {}).items()})
 
 
 def _mentions(blocks: Mapping[str, Block], pattern: re.Pattern, skip: tuple[str, ...]) -> bool:
@@ -82,13 +70,54 @@ def _mentions(blocks: Mapping[str, Block], pattern: re.Pattern, skip: tuple[str,
     return False
 
 
+def _reads(blocks: Mapping[str, Block], changed: Mapping[str, set[str]]) -> bool:
+    """Whether any expression uses a changed setting, or a changed resource in a way that does not name one setting."""
+    for block in blocks.values():
+        body = {k: v for k, v in block.body.items() if k != "depends_on"} if isinstance(block.body, dict) else block.body
+        for text in _strings(body):
+            for address, settings in changed.items():
+                name = r"\s*\.\s*".join(map(re.escape, address.split(".", 1)))
+                for found in re.finditer(rf"(?<![\w.-]){name}(?![\w-])", text):
+                    setting = _SETTING.match(text, found.end())
+                    if setting is None or setting[1] in settings:
+                        return True
+    return False
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield str(key)
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def _hidden_tag_reader(blocks: Mapping[str, Block]) -> bool:
+    """Whether a start script or an encoded text reads tags, or could do so out of sight."""
+    for block in blocks.values():
+        for text in _strings(block.body):
+            if _TAG_WORD.search(decoded(text[1:-1] if text[:1] == text[-1:] == '"' else text)):
+                return True
+        for name in START_SCRIPTS & (block.body.keys() if isinstance(block.body, dict) else set()):
+            script = block.body[name]
+            if not isinstance(script, str) or _FROM_A_FILE.search(script) or not readable(script.strip('"')):
+                return True
+    return False
+
+
 def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]]) -> bool:
     """Stage A: the same blocks on both sides, differing only in allowlisted literal attributes."""
     if before is None or after is None or before.keys() != after.keys():
         return False
     if any(block.duplicate for side in (before, after) for block in side.values()):
         return False   # an address defined twice, or an override file: which definition applies is not modeled
-    tags_changed = description_changed = False
+    tags_changed = False
+    settings: set[str] = set()
+    changed: dict[str, set[str]] = {}
     for address, new in after.items():
         old = before[address]
         if old.fingerprint == new.fingerprint:
@@ -101,20 +130,24 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
             was, now = old.body.get(name), new.body.get(name)
             if was == now:
                 continue
+            changed.setdefault(address, set()).add(name)
             if name in TAG_ATTRIBUTES and _tags_neutral(was, now):
                 tags_changed = True
-            elif name == "description" and new.type in DESCRIPTION_TYPES and _literal(was) and _literal(now):
-                description_changed = True
+            elif harmless_setting(new.type, name, was, now) and all(v is None or _literal(v) for v in (was, now)):
+                settings.add(name)
             else:
                 return False
-    if not (tags_changed or description_changed):
+    if not (tags_changed or settings):
         return False   # nothing changed: this is an analysis of one configuration, and its gaps stand
     # A tag that anything else reads (a policy condition, a data source filter, a selector, an
     # expression) is not neutral. Any other mention of tags in the input counts as such a reader.
-    if tags_changed and any(_mentions(side, _TAG_WORD, TAG_ATTRIBUTES) for side in (before, after)):
+    if tags_changed and any(_mentions(side, _TAG_WORD, TAG_ATTRIBUTES) or _hidden_tag_reader(side) for side in (before, after)):
         return False
-    if description_changed and any(_mentions(side, _DESCRIPTION_USE, ()) for side in (before, after)):
+    if any(_reads(side, changed) for side in (before, after)):
         return False
+    if settings:
+        read = re.compile(rf"\.\s*(?:{'|'.join(sorted(settings))})\b")
+        return not any(_mentions(side, read, ()) for side in (before, after))
     return True
 
 
@@ -155,25 +188,23 @@ def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
 def mark_inherited(
     before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
     before_diagnostics: list[Diagnostic], after_diagnostics: list[Diagnostic],
-    unchanged_parts: frozenset[str] = frozenset(),
+    harmless_plan: bool = False,
 ) -> tuple[list[Diagnostic], list[Diagnostic]]:
     """Both diagnostic lists, with `inherited=True` on the blocking gaps this change did not touch."""
-    plan = before is None and after is None and bool(unchanged_parts)
+    plan = before is None and after is None and harmless_plan
     if not plan and not neutral_change(before, after):
         return before_diagnostics, after_diagnostics
 
     def unchanged(diagnostic: Diagnostic) -> bool:
         if plan:
-            return (diagnostic.message.rsplit(": ", 1)[-1] in unchanged_parts if diagnostic.code == _BY_TYPE
-                    else diagnostic.code in _READ_IN_PLAN and diagnostic.resource in unchanged_parts)
+            return diagnostic.code in INHERITABLE | _READ_IN_PLAN
         if diagnostic.code not in INHERITABLE or before is None or after is None:
             return False
         owners = _owners(diagnostic, after)
         if not owners or sorted(owners) != sorted(_owners(diagnostic, before)):
             return False
         old, new = _closure(before, owners), _closure(after, owners)
-        return old is not None and old == new and all(
-            before[address].fingerprint == after[address].fingerprint for address in new)
+        return old is not None and old == new   # `neutral_change` compared what is in them
 
     shared = ({_same(d) for d in before_diagnostics if d.blocks_analysis}
               & {_same(d) for d in after_diagnostics if d.blocks_analysis})
