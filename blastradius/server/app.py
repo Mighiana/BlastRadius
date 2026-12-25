@@ -397,7 +397,7 @@ def create_app(
             or jobs.persistence_failed.is_set()
         ):
             raise HTTPException(503, "not_ready")
-        return {"status": "ready"}
+        return {"status": "ready", **({"version": settings.revision[:7]} if settings.revision else {})}
 
     @app.get("/api/me")
     def me(request: Request, response: Response):
