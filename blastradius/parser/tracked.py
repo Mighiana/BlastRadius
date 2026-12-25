@@ -69,7 +69,7 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
             prefix = _IMPORTED
         reduced = values.get(TRACKED_SETTINGS)
         settings = reduced if isinstance(reduced, str) else settings_digest(values)
-        if "create" in done and kind not in SECRET_TYPES and (settings.startswith(_COPY) or not values):
+        if "create" in done and not parent and kind not in SECRET_TYPES and (settings.startswith(_COPY) or not values):
             prefix = _COPY   # or a reduced plan that had to leave the settings out
         if kind in SECRET_TYPES:
             digest = "untouched" if done == ["no-op"] else f"not comparable ({phase})"
