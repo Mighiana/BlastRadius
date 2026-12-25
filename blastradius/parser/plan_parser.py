@@ -639,6 +639,8 @@ def _keep_for_exposure_checks(entry: Dict[str, Any], source: str, kept: List[Ter
     if resource_type in DATABASE_TYPES:
         # Plans leave out values they do not know yet, so absent is not the default.
         attributes.setdefault("publicly_accessible", None)
+    if resource_type == "aws_apigatewayv2_route":
+        attributes.setdefault("authorization_type", None)
     kept.append(TerraformResource(
         type=resource_type, name=name, attributes=attributes, source_file=source,
         module_address="" if address == f"{resource_type}.{name}" else address,

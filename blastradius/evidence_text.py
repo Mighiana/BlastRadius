@@ -37,6 +37,10 @@ _FINDINGS = {
         "A function address does not require sign-in.",
         "Check whether the function should require sign-in.",
     ),
+    "public_api_route": (
+        "An API route does not require sign-in.",
+        "Check whether the program behind the route checks who is calling.",
+    ),
     "admin_permissions": (
         "The change grants administrator permissions.",
         "Check whether full administrator access is needed.",

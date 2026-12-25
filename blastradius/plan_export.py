@@ -35,7 +35,8 @@ KEPT_ATTRIBUTES = frozenset(
     | {"id", "arn", "name", "bucket", "tags", "url",
        "security_group_id", "source_security_group_id", "referenced_security_group_id",
        "prefix_list_id", "prefix_list_ids", "self",
-       "metadata_options", "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type", "rule", "launch_template"}
+       "metadata_options", "publicly_accessible", "vpc_security_group_ids", "port", "engine", "authorization_type", "rule", "launch_template",
+       "authorization", "route_key", "http_method"}
 )
 # Fields inside settings that are lists of blocks.
 _KEPT_FIELDS = {

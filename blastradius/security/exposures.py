@@ -27,6 +27,7 @@ from blastradius.security.rules import aws_pattern_matches
 
 PUBLIC_DATABASE = "public_database"
 PUBLIC_FUNCTION = "public_function"
+PUBLIC_API_ROUTE = "public_api_route"
 ADMIN_PERMISSIONS = "admin_permissions"
 PUBLIC_ADMIN_PORT = "public_admin_port"
 MARKER_REMOVED = "sensitive_marker_removed"
@@ -107,6 +108,8 @@ def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
             findings.extend(_database_findings(resource, list(effective.values())))
         elif resource.type == "aws_lambda_function_url":
             findings.extend(_function_url_findings(resource))
+        elif resource.type in ("aws_apigatewayv2_route", "aws_api_gateway_method"):
+            findings.extend(_api_route_findings(resource))
         else:
             findings.extend(_admin_permission_findings(resource))
     findings.extend(_role_trust_findings(config))
@@ -835,6 +838,28 @@ def _function_url_findings(url: TerraformResource) -> List[ExposureFinding]:
         current='authorization_type = "NONE"',
         fix='Use authorization_type = "AWS_IAM" unless this is meant to be a public endpoint.',
         severity=Risk.HIGH, resource=url.address, subject=url.address,
+    )]
+
+
+def _api_route_findings(route: TerraformResource) -> List[ExposureFinding]:
+    """A route of API Gateway that lets callers in without a check. The API itself is not modeled."""
+    if route.type == "aws_api_gateway_method":
+        setting, method = "authorization", str(route.get("http_method") or "")
+    else:
+        setting, key = "authorization_type", str(route.get("route_key") or "")
+        # A WebSocket checks callers when they connect; its other routes cannot have a check.
+        method = "ANY" if key in ("$connect", "$default") else key.split(" /")[0] if " /" in key else "OPTIONS"
+    # Browsers ask with OPTIONS, without sign-in, what a page may send. Without the setting there is no check.
+    check = route.get(setting, "NONE")   # None: a plan that does not know it yet
+    if method.upper() == "OPTIONS" or not isinstance(check, str) or check.upper() != "NONE":
+        return []
+    return [ExposureFinding(
+        kind=PUBLIC_API_ROUTE,
+        title=f"API route {route.address} does not require sign-in",
+        detail="API Gateway does not check who is calling, so the program behind the route must do its own sign-in checks.",
+        current=f'{setting} = "NONE"',
+        fix=f'Set {setting} to an authorizer or "AWS_IAM" unless this is meant to be a public route.',
+        severity=Risk.HIGH, resource=route.address, subject=route.address,
     )]
 
 

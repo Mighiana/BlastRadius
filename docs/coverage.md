@@ -155,6 +155,7 @@ not graph nodes, so most of these resource types stay listed as outside path cov
 | Database open to the internet | `publicly_accessible = true` plus an attached security group open to the internet on the database port | BLOCK |
 | Database with a public address | `publicly_accessible = true` on `aws_db_instance`, `aws_rds_cluster_instance`, `aws_redshift_cluster` | REVIEW |
 | Lambda URL without sign-in | `aws_lambda_function_url` with `authorization_type = "NONE"` | REVIEW |
+| API route without sign-in | `aws_apigatewayv2_route` with `authorization_type`, or `aws_api_gateway_method` with `authorization`, that is `"NONE"` or not set. `OPTIONS` and WebSocket routes after the connection are left out | REVIEW |
 | Public secret policy | Read or change a secret or its policy | BLOCK |
 | Public queue policy | Send, receive, delete or purge messages, or change the queue or its policy | REVIEW |
 | Public repository policy | Pull, push or delete images, delete a repository or change its policy | REVIEW |
