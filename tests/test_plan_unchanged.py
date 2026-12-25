@@ -301,6 +301,15 @@ def test_a_grant_for_a_key_outside_the_project(used):
     assert "aws_kms_grant" not in unchanged_parts(plan)
 
 
+def test_an_alias_below_an_alias_of_the_project_is_outside():
+    plan = copy.deepcopy(PLAN)
+    values = {"id": "alias/shop", "name": "alias/shop", "target_key_id": "other"}
+    plan["resource_changes"].append({"address": "aws_kms_alias.a", "mode": "managed", "type": "aws_kms_alias", "name": "a",
+                                     "change": {"actions": ["no-op"], "before": values, "after": values}})
+    edited(plan, "aws_sqs_queue.q", kms_master_key_id="alias/shop/orders")
+    assert not unchanged_parts(plan)
+
+
 def test_a_key_of_the_project_is_not_outside():
     plan = copy.deepcopy(PLAN)
     edited(plan, "aws_sqs_queue.q", kms_master_key_id=KEY)

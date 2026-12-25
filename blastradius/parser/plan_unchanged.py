@@ -419,8 +419,8 @@ def _reach(nodes: list[_Node], start: list[_Node], configuration: _Configuration
         for piece in node.pieces & shared:
             mentioned.setdefault(piece, set()).add(node.address)
     for node in nodes:   # what the project holds itself is compared as such
-        node.foreign = {item for item in node.foreign if not any(
-            item[0][:i] in named for i in (*(m.start() for m in re.finditer("[:/]", item[0])), len(item[0])))}
+        node.foreign = {(text, service, arn) for text, service, arn in node.foreign if text not in named and (
+            service == "kms" or not any(text[:m.start()] in named for m in re.finditer("[:/]", text)))}
     # An encryption key has an ID, an ARN and aliases, and the plan does not say which belong together.
     if any(service == "kms" for node in start if node.changed for _, service, _ in node.foreign):
         raise _Doubt
