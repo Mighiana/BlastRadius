@@ -1965,11 +1965,19 @@ def test_a_module_folder_that_is_not_plain_is_not_read(settings, extra, mode):
         assert set(api.snapshot(TOKEN, repository, BASE, "live/prod")) == {"main.tf"}
 
 
+def test_modules_that_do_not_fit_are_left_out(settings):
+    provider = Provider()
+    sides = {BASE: _with_modules(b"[]", **{f"modules__net__{n}.tf": b"#" for n in range(settings.max_files)})}
+    repository = Repository.model_validate(provider.repository)
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        assert set(api.snapshot(TOKEN, repository, BASE, "live/prod")) == {"main.tf"}
+
+
 def test_module_files_have_plain_names():
     from blastradius.server.schemas import terraform_file_name
-    for name in ("main.tf", "_data.tf", "modules/net/main.tf", "../net/main.tf", "../../a/b_c/d-e/x.y.tf"):
+    for name in ("main.tf", "_data.tf", "modules/net/main.tf", "../net/main.tf", "../../a/b_c/d-e/x.y.tf", "../a.tf"):
         assert terraform_file_name(name), name
-    for name in ("", ".tf", "a.tf.json", "/etc/a.tf", "../a.tf", "a/../b.tf", "a//b.tf", "a/./b.tf", "a\\b.tf", ".git/a.tf",
+    for name in ("", ".tf", "a.tf.json", "/etc/a.tf", "a/../b.tf", "a//b.tf", "a/./b.tf", "a\\b.tf", ".git/a.tf",
                  "a/.x/b.tf", "a b.tf", "../" * 9 + "a/b.tf", "a/" * 11 + "b.tf", "a..tf", "C:/a.tf", "a\n.tf"):
         assert not terraform_file_name(name), name
 

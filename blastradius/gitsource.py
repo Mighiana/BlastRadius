@@ -160,7 +160,7 @@ def materialize(repo: Path, ref: str, directory: str, target: Path) -> List[str]
 def _module_files(repo: Path, ref: str, directory: str) -> dict[str, bytes]:
     """The `.tf` files of the local modules that `directory` calls at `ref`, by their path in the repository.
 
-    A folder with a link or a `.tf.json` file is left out, so that its call stays unread.
+    A folder with a link or a `.tf.json` file, or with too many files, is left out, so that its call stays unread.
     """
     folders: dict[str, dict[str, str]] = {}
     for entry in _run(repo, ["ls-tree", "-rz", ref]).split("\0"):
@@ -175,8 +175,8 @@ def _module_files(repo: Path, ref: str, directory: str) -> dict[str, bytes]:
                 not mode.startswith("100") or not name.endswith(".tf") or "\\" in name or ":" in name
                 for name, mode in files.items()) or "\\" in folder or ":" in folder:
             return {}
-        if len(contents) + len(files) > MAX_FILES:
-            raise GitAnalysisError(f"The project and its local modules have more than {MAX_FILES} .tf files")
+        if folder != directory and len(contents) + len(files) > MAX_FILES:
+            return {}
         texts = {}
         for name in files:
             path = name if folder == "." else f"{folder}/{name}"

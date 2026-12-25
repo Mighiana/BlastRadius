@@ -172,7 +172,6 @@ def terraform_file_name(name: str) -> bool:
     ups = next((i for i, step in enumerate(steps) if step != ".."), len(steps))
     return (ups <= 8 and 0 < len(steps) - ups <= 10 and len(name) <= 300
             and all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", step) and ".." not in step for step in steps[ups:])
-            and (not ups or len(steps) - ups > 1)
             and steps[-1].endswith(".tf") and len(steps[-1]) > 3)
 
 

@@ -33,7 +33,7 @@ class Settings:
     github_client_id: str = ""
     github_client_secret: str = field(default="", repr=False)
     max_body_bytes: int = 1_048_576
-    max_files: int = 30
+    max_files: int = 60
     max_resources: int = 300
     max_jobs: int = 8
     workers: int = 2
@@ -286,7 +286,7 @@ class Settings:
             github_client_id=env.get("BR_GITHUB_CLIENT_ID", "").strip(),
             github_client_secret=env.get("BR_GITHUB_CLIENT_SECRET", "").strip(),
             max_body_bytes=int(env.get("BR_MAX_BODY_BYTES", "1048576")),
-            max_files=int(env.get("BR_MAX_FILES", "30")),
+            max_files=int(env.get("BR_MAX_FILES", "60")),
             max_resources=int(env.get("BR_MAX_RESOURCES", "300")),
             max_jobs=int(env.get("BR_MAX_JOBS", "8")),
             workers=int(env.get("BR_WORKERS", "2")),

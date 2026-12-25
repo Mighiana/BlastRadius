@@ -131,8 +131,8 @@ def module_files(root: Path) -> dict[str, Path]:
     def read(folder: str) -> dict[str, str]:
         path = root if folder == "." else module_path(root, folder)
         files = sorted(path.glob("*.tf")) if path is not None else []
-        if len(paths) + len(files) > MAX_FILES:
-            raise InputLimitError(f"Input exceeds {MAX_FILES} Terraform files")
+        if folder != "." and len(paths) + len(files) > MAX_FILES:
+            return {}
         if folder != ".":
             paths.update({f"{folder}/{file.name}": file for file in files})
         return {file.name: read_bounded(file) for file in files}

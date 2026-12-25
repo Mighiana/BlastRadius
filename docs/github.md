@@ -359,7 +359,7 @@ the private analysis link and model/retention limitations. New heads update the 
 | --- | --- |
 | API origin | Fixed `https://api.github.com`; no redirects/proxy environment |
 | API headers | Version `2022-11-28`, JSON, identity content encoding |
-| Per-client request budget/deadline | 100 attempts / 90 seconds |
+| Per-client request budget/deadline | 160 attempts / 90 seconds |
 | HTTP timeout | 5 seconds; 3-second connection timeout |
 | API response size | 2 MiB |
 | GET retries | At most 3 attempts, bounded backoff |
@@ -367,7 +367,7 @@ the private analysis link and model/retention limitations. New heads update the 
 | Publication passes | At most 2 per delivery attempt |
 | Delivery retries | At most 3 automatic attempts (30 s × attempt backoff); signed redelivery re-arms `rejected` rows |
 | Recursive tree | At most 10,000 entries, never truncated |
-| Source | `BR_MAX_FILES` per snapshot; half `BR_MAX_BODY_BYTES` source bytes per snapshot; combined serialized input at most `BR_MAX_BODY_BYTES` |
+| Source | `BR_MAX_FILES` (60) per snapshot, modules included; half `BR_MAX_BODY_BYTES` source bytes per snapshot; combined serialized input at most `BR_MAX_BODY_BYTES` |
 | Check discovery | At most 100 checks at the head |
 | Comment discovery | At most 500 comments |
 | App JWT / installation token | JWT lifetime at most 10 minutes; token expires in 1–61 minutes and is scoped to exactly one repository |

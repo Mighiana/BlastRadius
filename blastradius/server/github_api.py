@@ -110,7 +110,7 @@ class GitHubAPI:
             trust_env=False,
             transport=transport,
         )
-        self.remaining = 100
+        self.remaining = 160
         self.deadline = time.monotonic() + 90
 
     def __enter__(self) -> GitHubAPI:
@@ -492,8 +492,8 @@ class GitHubAPI:
     ) -> dict[str, str]:
         """The `.tf` files of `root` and of the local modules it calls, by their name relative to `root`.
 
-        Other folders are not read. A module folder that holds something else than plain `.tf` files is
-        left out, and the analysis then reports that the module was not read. `blobs` keeps texts by
+        Other folders are not read. A module folder that does not fit in the limits, or that holds
+        something else than plain `.tf` files, is left out, and the analysis then reports that the module was not read. `blobs` keeps texts by
         their digest, so that a file that two commits share is fetched once.
         """
         blobs = {} if blobs is None else blobs
@@ -529,12 +529,14 @@ class GitHubAPI:
                     raise GitHubError("github_unsupported_terraform")
             elif not all(plain(folder, name, entry) for name, entry in entries.items()):
                 return {}
+            size = total + sum(entry.size for entry in entries.values())
+            if size > self.settings.max_body_bytes // 2 or len(files) + len(entries) > self.settings.max_files:
+                if folder == directory:
+                    raise GitHubError("github_source_limit")
+                return {}
+            total = size
             texts: dict[str, str] = {}
             for name, entry in entries.items():
-                total += entry.size
-                files[posixpath.relpath(f"{folder}/{name}", directory)] = ""
-                if total > self.settings.max_body_bytes // 2 or len(files) > self.settings.max_files:
-                    raise GitHubError("github_source_limit")
                 if entry.sha not in blobs:
                     blobs[entry.sha] = self._terraform_text(token, repository, entry)
                 texts[name] = files[posixpath.relpath(f"{folder}/{name}", directory)] = blobs[entry.sha]

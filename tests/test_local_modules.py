@@ -408,3 +408,12 @@ def test_a_renamed_bucket_in_a_module_is_the_same_bucket(tmp_path):
            + "moved {\n  from = aws_s3_bucket.customer_data\n  to = aws_s3_bucket.now\n}\n")
     _, result = check(tmp_path, *({"main.tf": 'module "m" { source = "./m" }', "m/main.tf": text} for text in (old, new)))
     assert result.decision is Decision.SAFE, result.headline
+
+
+def test_a_module_that_is_too_large_does_not_stop_the_analysis(tmp_path, monkeypatch):
+    monkeypatch.setattr("blastradius.parser.terraform_parser.MAX_FILES", 3)
+    files = {"main.tf": 'module "a" { source = "./a" }\nmodule "b" { source = "./b" }\n',
+             "a/main.tf": GROUP, "b/main.tf": GROUP, "b/x.tf": "", "b/y.tf": ""}
+    config = parse_directory(write(tmp_path, files))
+    assert set(config.inventory) == {"module.a.aws_security_group.g", "module.b"}
+    assert any("it is too large, or the project has too many files" in d.message for d in config.diagnostics)

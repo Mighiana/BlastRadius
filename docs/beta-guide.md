@@ -88,7 +88,7 @@ the operator has confirmed identity, access, retention and deletion arrangements
 Demo authentication is for local development, not private customer onboarding.
 
 Uploads are bounded UTF-8 file maps or plan JSON. The current UI accepts up to
-30 `.tf` files per snapshot, simple filenames, a 1 MiB full request and
+60 `.tf` files per snapshot, simple filenames, a 1 MiB full request and
 300 resources per snapshot. These service bounds differ from the
 [CLI engine budgets](coverage.md#fixed-analysis-budgets). Split inputs only when
 the resulting analysis still includes the relationships you need to assess.

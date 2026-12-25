@@ -211,7 +211,10 @@ class _Reader:
         files = sorted(path.glob("*.tf"))
         if not files:
             return "its folder has no .tf files"
-        return [(file, self.read(entry, file)) for entry in files for file in [f"{folder}/{entry.name}"]]
+        try:
+            return [(file, self.read(entry, file)) for entry in files for file in [f"{folder}/{entry.name}"]]
+        except InputLimitError:   # the root folder can still be analyzed
+            return "it is too large, or the project has too many files"
 
 
 def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | None = None) -> ParsedConfig:
