@@ -49,7 +49,7 @@ function PullRequest({ report }: { report: Report | undefined }) {
   const checked = !!check?.decision && !!lines.length;
   return <section className="landing-band" id="how-it-works"><div className="container landing-pr">
     <div className="section-intro"><h2>On your pull request, with a fix.</h2>
-      <p>For simple mistakes the fix is applied to a copy and checked again. Your files are not edited.</p>
+      <p>Simple fixes are tested on a copy. Your files are not edited. Make the check required in GitHub to stop a bad merge.</p>
       <Link className="text-link" to="/guide#actions">Set up GitHub</Link>
       <Link className="text-link" to="/guide#assistants">Use it with Claude Code, Codex or Cursor</Link></div>
     <div className="check-card" role="group" aria-label="Example pull request">
@@ -73,7 +73,7 @@ export default function Landing() {
     <section className="landing-hero container">
       <div className="landing-intro">
         <h1>See what your Terraform changes make reachable before you merge.</h1>
-        <div><p>{brand.name} finds new paths from the internet to your data, and gives one clear answer.</p>
+        <div><p>{brand.name} finds new paths from the internet to your AWS data, and gives one clear answer.</p>
           <div className="button-row"><Link className="button primary large" to="/demo">Try the live demo</Link><Link className="button secondary large" to="/guide#first">Check your own change</Link></div></div>
       </div>
       <LandingDemo demo={demo} />
@@ -81,7 +81,7 @@ export default function Landing() {
     <Answers />
     <PullRequest report={demo.risky} />
     <section className="trust-band"><div className="container"><div><h2>Your cloud stays untouched.</h2>
-      <p>AWS only for now, and some parts are not checked yet. <Link className="inline-link" to="/guide#model">See what is covered</Link></p></div>
+      <p>Some parts of AWS are not checked yet. <Link className="inline-link" to="/guide#model">See what is covered</Link></p></div>
       <ul><li><Check size={20} aria-hidden="true" />No AWS keys</li><li><Check size={20} aria-hidden="true" />No code from your repository is run</li><li><Check size={20} aria-hidden="true" />Nothing is deployed</li></ul></div></section>
     <section className="container landing-section landing-faq"><h2>Questions</h2>
       <div className="faq">{FAQ.map(([question, answer]) => <details key={question}><summary>{question}</summary><p>{answer}</p></details>)}</div>
