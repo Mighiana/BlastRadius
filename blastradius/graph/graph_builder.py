@@ -79,7 +79,7 @@ def _add_edge(graph: nx.DiGraph, edge: GraphEdge) -> None:
 
 
 def sensitive_node_id(bucket_address: str) -> str:
-    return f"sensitive_data.{bucket_address.split('.', 1)[1]}"
+    return f"sensitive_data.{bucket_address.removeprefix('aws_s3_bucket.')}"
 
 
 @dataclass(frozen=True)

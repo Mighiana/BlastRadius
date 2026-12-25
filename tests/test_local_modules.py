@@ -1,5 +1,6 @@
 """Local modules are read as if their files stood in the root folder."""
 
+import json
 import re
 import textwrap
 from pathlib import Path
@@ -343,3 +344,67 @@ def test_moving_a_server_into_a_module_with_a_moved_block(tmp_path):
     diff, result = check(tmp_path, {"main.tf": flat}, split)
     assert diff.after.graph.graph["moved"] == {"aws_security_group.g": "module.a.aws_security_group.g"}
     assert result.decision is Decision.SAFE
+
+
+# --- the same code, flat and in a module -------------------------------------
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+PAIRS = [("safe", "vulnerable"), ("vulnerable", "safe"), ("customer/before", "customer/after"), ("customer/before", "customer/review"),
+         *((f"scenarios/{path.name}/before", f"scenarios/{path.name}/after") for path in sorted((EXAMPLES / "scenarios").iterdir())
+           if path.name != "unknown_range")]   # its variable has no value
+
+
+@pytest.mark.parametrize(("before", "after"), PAIRS, ids=lambda name: name.replace("/", "-"))
+def test_an_example_in_a_module_gets_the_same_answer(tmp_path, before, after):
+    texts = [(EXAMPLES / name / "main.tf").read_text("utf-8") for name in (before, after)]
+    flat, decision = check(tmp_path / "flat", *({"main.tf": text} for text in texts))
+    split, answer = check(tmp_path / "split", *({"main.tf": 'module "m" { source = "./m" }', "m/main.tf": text} for text in texts))
+
+    def summary(diff):
+        return json.loads(json.dumps(
+            [diff.before.score, diff.after.score, [p.nodes for p in diff.new_attack_paths], diff.newly_exposed,
+             sorted((f.kind, f.resource, f.severity.name) for f in diff.new_findings),
+             sorted((d.code, d.message, d.resource) for d in diff.after.diagnostics if d.blocks_analysis)]
+        ).replace("sensitive_data.module.m.aws_s3_bucket.", "sensitive_data.").replace("module.m.", ""))
+
+    assert decision.decision is answer.decision
+    assert summary(flat) == summary(split)
+
+
+ROLE = """
+    resource "aws_iam_role" "r" {
+      name = "r"
+      assume_role_policy = "{}"
+    }
+"""
+
+
+def test_the_account_of_a_module_is_compared(tmp_path):
+    """A module can bring its own provider, or get another one from its call."""
+    own = 'provider "aws" {\n  %s\n}\n' + ROLE
+    diff, result = check(tmp_path / "own", {"main.tf": 'module "a" { source = "./m" }', "m/main.tf": own % ""},
+                         {"main.tf": 'module "a" { source = "./m" }', "m/main.tf": own % 'profile = "other"'})
+    assert result.decision is Decision.REVIEW
+    assert [f.resource for f in diff.new_findings] == ["module.a.provider.aws"]
+
+    main = 'provider "aws" {}\nprovider "aws" {\n  alias = "b"\n  profile = "b"\n}\nmodule "a" {\n  source = "./m"\n  %s\n}\n'
+    for number, given in enumerate(("", "providers = { aws = aws }")):
+        found, _ = attributes(tmp_path / str(number), {"main.tf": main % given, "m/main.tf": ROLE}, "module.a.aws_iam_role.r")
+        assert "provider" not in found
+    found, _ = attributes(tmp_path / "b", {"main.tf": main % "providers = { aws = aws.b }", "m/main.tf": ROLE}, "module.a.aws_iam_role.r")
+    assert found["provider"] == "aws.b"
+
+
+def test_a_provider_that_a_module_does_not_get_is_reported(tmp_path):
+    files = {"main.tf": 'module "a" { source = "./m" }', "m/main.tf": ROLE.replace('name = "r"', 'provider = aws.b')}
+    assert gaps(read(tmp_path, files)) == [
+        ("UNEXPANDED_MODULE", "The content of module.a was not read: its provider aws.b is not set.")]
+
+
+def test_a_renamed_bucket_in_a_module_is_the_same_bucket(tmp_path):
+    old = (EXAMPLES / "vulnerable" / "main.tf").read_text("utf-8")
+    new = (old.replace("aws_s3_bucket.customer_data.", "aws_s3_bucket.now.")
+           .replace('"aws_s3_bucket" "customer_data"', '"aws_s3_bucket" "now"')
+           + "moved {\n  from = aws_s3_bucket.customer_data\n  to = aws_s3_bucket.now\n}\n")
+    _, result = check(tmp_path, *({"main.tf": 'module "m" { source = "./m" }', "m/main.tf": text} for text in (old, new)))
+    assert result.decision is Decision.SAFE, result.headline

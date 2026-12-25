@@ -1880,8 +1880,14 @@ def test_the_modules_of_a_project_are_read_from_github(harness, monkeypatch):
         for stored in session.scalars(select(Project)):
             stored.terraform_root = "live/prod"
     inner = provider.__class__.__call__
-    monkeypatch.setattr(provider.__class__, "__call__", lambda self, request: (
-        _several_files(lambda other: inner(self, other), sides)(request)))
+    fetched = []
+
+    def answer(self, request):
+        if "/git/blobs/" in request.url.path:
+            fetched.append(request.url.path)
+        return _several_files(lambda other: inner(self, other), sides)(request)
+
+    monkeypatch.setattr(provider.__class__, "__call__", answer)
     assert send(harness).status_code == 202
     drain(app)
     job = client.get(f"/api/analyses/{run_record(app).analysis_id}").json()
@@ -1890,7 +1896,6 @@ def test_the_modules_of_a_project_are_read_from_github(harness, monkeypatch):
         ["INTERNET", "module.net.aws_security_group.g", "aws_instance.i"]]
     assert "module.net.aws_security_group.g" in provider.comments[0]["body"]
     assert "`modules/net/main.tf`" not in provider.comments[0]["body"]   # only the call changed
-    fetched = [path for _, path in provider.requests if "/git/blobs/" in path]
     assert len(fetched) == len(set(fetched)) == 3   # two versions of the call, and the module once
 
 

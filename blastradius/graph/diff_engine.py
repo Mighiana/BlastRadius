@@ -313,10 +313,12 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
     if _managed(before):
         old_targets = provider_targets(old_blocks)
-        findings.extend(provider_changed_finding(address) for address, digest in provider_targets(new_blocks).items()
-                        if digest != old_targets.get(address, ""))
-        findings.extend(provider_changed_finding(address) for address, digest in old_targets.items()
-                        if digest and address not in (new_blocks or {}))
+        changed = [address for address, digest in provider_targets(new_blocks).items()
+                   if digest != old_targets.get(address, "")]
+        changed += [address for address, digest in old_targets.items() if digest and address not in (new_blocks or {})]
+        in_modules = {f"provider.{short}": real for side in (before, after)
+                      for short, real in (side.graph.graph.get("aliases") or {}).items()}
+        findings.extend(provider_changed_finding(in_modules.get(address, address)) for address in changed)
     scripts = old_blocks is not None and new_blocks is not None
     for address in before.graph.nodes:
         now = renamed.get(address, address)
@@ -331,6 +333,8 @@ def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[s
     old, new = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
     if not renamed or old is None or new is None:   # a plan
         return False
+    short = {real: name for side in (before, after) for name, real in (side.graph.graph.get("aliases") or {}).items()}
+    renamed = {short.get(was, was): short.get(now, now) for was, now in renamed.items()}
     word = re.compile(r"(?<![\w.-])(" + "|".join(
         re.escape(a) for a in sorted(renamed, key=len, reverse=True)) + r")(?![\w-])")
 
@@ -421,7 +425,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
 
     # When the change is nothing but a new name, so was everything behind it: compare paths under the new names.
     names = {**renamed, **{sensitive_node_id(old): sensitive_node_id(new) for old, new in renamed.items()
-                           if old.startswith("aws_s3_bucket.")}} if inherit and _only_renamed(before, after, renamed) else {}
+                           if (_managed(before) or {}).get(old) == "aws_s3_bucket"}} if inherit and _only_renamed(before, after, renamed) else {}
 
     def now_named(node: str) -> str:
         return names.get(node, node)

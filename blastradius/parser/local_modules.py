@@ -11,6 +11,7 @@ A call that this cannot do exactly stays as it is, and the module is reported as
 
 from __future__ import annotations
 
+import hashlib
 import json
 import posixpath
 import re
@@ -68,6 +69,17 @@ class _Module:
 
 def _unquote(text: str) -> str:
     return text[1:-1] if len(text) >= 2 and text[0] == text[-1] == '"' else text
+
+
+def _reference(value: Any) -> str:
+    """`aws.other`, however the file writes it."""
+    text = _unquote(str(value)).strip()
+    return re.sub(r"\s", "", text[2:-1] if text.startswith("${") and text.endswith("}") else text)
+
+
+def _provider_name(kind: str, body: Any) -> str:
+    other = body.get("alias") if isinstance(body, dict) else None
+    return _unquote(kind) + (f".{_unquote(str(other))}" if other else "")
 
 
 def _entries(documents: list[Document], section: str) -> Iterator[tuple[str, str, Any]]:
@@ -270,7 +282,7 @@ class _Writer:
     def _document(self, module: _Module, document: dict) -> dict:
         written: dict[str, Any] = {}
         for section, blocks in document.items():
-            if not isinstance(blocks, list):
+            if not isinstance(blocks, list) or section.startswith("__"):   # comments
                 written[section] = blocks
             elif section in _RESOURCE_SECTIONS:
                 written[section] = [self._labelled(module, section, block) for block in blocks]
@@ -284,10 +296,18 @@ class _Writer:
             elif section in ("import", "removed"):   # they hold addresses, not values
                 written[f"{'module_' if module.path else ''}{section}"] = blocks
             elif section == "variable":
-                if not module.path:   # in a module nothing is left of them: their values are in place
+                if not module.path:
                     written[section] = blocks
+                for block in blocks if module.path else ():
+                    # Their values are in place. What is left is a trace, so that a change to them counts as one.
+                    for name, body in block.items():
+                        digest = hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+                        self._locals[self._flat(module, "local", f"variable.{_unquote(name)}")] = f'"{digest}"'
+            elif section == "provider" and module.path:
+                written[section] = [{kind: {**self.value(module, body), "alias": f'"{self._own_provider(module, _provider_name(kind, body))}"'}
+                                     if isinstance(body, dict) else body for kind, body in block.items()} for block in blocks]
             elif module.path:
-                # Settings, providers, outputs and checks of a module: a change to them stays visible.
+                # Settings, outputs and checks of a module: a change to them stays visible.
                 written[f"module_{section}"] = [
                     {"of": module.address(""), section: self.value(module, block)} for block in blocks]
             else:
@@ -303,12 +323,16 @@ class _Writer:
                 continue
             result[raw_type] = {
                 name if name.startswith("__") else self._name(module, prefix + _unquote(raw_type), name):
-                    self._body(module, body) for name, body in bodies.items()}
+                    self._body(module, body, _unquote(raw_type)) for name, body in bodies.items()}
         return result
 
-    def _body(self, module: _Module, body: Any) -> Any:
+    def _body(self, module: _Module, body: Any, kind: str) -> Any:
         written = self.value(module, body)
         if isinstance(written, dict) and module.path:
+            usual = kind.split("_")[0]
+            provider = self._provider(module, _reference(written.get("provider", usual)))
+            if "provider" in written or provider != usual and kind != "aws_iam_policy_document":   # it calls no account
+                written["provider"] = "${" + provider + "}"
             above: list = []
             inner: Optional[_Module] = module
             while inner is not None and inner.parent is not None:
@@ -318,6 +342,28 @@ class _Writer:
                 own = written.get("depends_on")
                 written["depends_on"] = [*(own if isinstance(own, list) else []), *above]
         return written
+
+    def _provider(self, module: _Module, name: str) -> str:
+        """The provider of the root folder, or of a module that has its own, that `module` calls `name`."""
+        if module.parent is None:
+            return name
+        if any(_provider_name(kind, body) == name for _, kind, body in _entries(module.documents, "provider")):
+            return f"{name.split('.')[0]}.{self._own_provider(module, name)}"
+        given = module.call.get("providers")
+        for inner, outer in given.items() if isinstance(given, dict) else ():
+            if _reference(inner) == name:
+                return self._provider(module.parent, _reference(outer))
+        if "." in name:
+            raise _NotExact(f"its provider {name} is not set", module.path)
+        return self._provider(module.parent, name)
+
+    def _own_provider(self, module: _Module, name: str) -> str:
+        address = module.address(f"provider.{name}")
+        if address not in self._names:
+            short = alias(address, name.split(".")[0], self._taken)
+            self.aliases[short] = address
+            self._names[address] = short.rpartition(".")[2]
+        return self._names[address]
 
     def _calls(self, module: _Module, blocks: list, written: dict) -> None:
         for block in blocks:
