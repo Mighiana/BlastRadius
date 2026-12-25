@@ -2,6 +2,7 @@
 HTTP API, servers that scale, and a website in a bucket. A harmless edit asks nobody for a review, and an edit that opens something always does.
 """
 
+import json
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,20 @@ HARMLESS = {
         "comment": ('comment             = "site"', 'comment             = "our site"'),
         "price class": ("PriceClass_100", "PriceClass_200"),
         "new queue": ("", 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n'),
+    },
+}
+# Harmless too, but the answer is still REVIEW. The website counts them.
+STILL_REVIEW = {
+    "containers": {},
+    "serverless": {},
+    "servers": {
+        "longer backups": ("backup_retention_period = 7", "backup_retention_period = 14"),
+        "smaller office": ('["203.0.113.0/24"]', '["203.0.113.0/25"]'),
+    },
+    "website": {
+        "cache time": ("default_ttl            = 3600", "default_ttl            = 7200"),
+        "tag": TAG,
+        "one more bucket": ('"backup"]', '"backup", "exports"]'),
     },
 }
 DANGEROUS = {
@@ -129,6 +144,18 @@ def decision(tmp_path, project, *edits):
 @pytest.mark.parametrize(("project", "edit"), [(p, e) for p in HARMLESS for e in HARMLESS[p]])
 def test_a_harmless_edit_is_safe(tmp_path, project, edit):
     assert decision(tmp_path, project, HARMLESS[project][edit]) is Decision.SAFE
+
+
+@pytest.mark.parametrize(("project", "edit"), [(p, e) for p in STILL_REVIEW for e in STILL_REVIEW[p]])
+def test_a_harmless_edit_that_still_needs_a_review(tmp_path, project, edit):
+    """When one of these becomes SAFE, move it to HARMLESS."""
+    assert decision(tmp_path, project, STILL_REVIEW[project][edit]) is Decision.REVIEW
+
+
+def test_the_website_shows_these_numbers():
+    shown = json.loads((Path(__file__).parents[1] / "web" / "src" / "typicalProjects.json").read_text(encoding="utf-8"))
+    assert {item["id"]: (item["passed"], item["harmless"], item["risky"]) for item in shown} == {
+        name: (len(HARMLESS[name]), len(HARMLESS[name]) + len(STILL_REVIEW[name]), len(DANGEROUS[name])) for name in HARMLESS}
 
 
 @pytest.mark.parametrize(("project", "edit"), [(p, e) for p in DANGEROUS for e in DANGEROUS[p]])

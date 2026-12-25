@@ -1,0 +1,6 @@
+[
+  {"id": "containers", "name": "Containers", "parts": "Load balancer, ECS, database", "passed": 11, "harmless": 11, "risky": 15},
+  {"id": "serverless", "name": "Functions", "parts": "Lambda, HTTP API, DynamoDB", "passed": 8, "harmless": 8, "risky": 10},
+  {"id": "servers", "name": "Servers", "parts": "EC2, scaling group, database", "passed": 7, "harmless": 9, "risky": 8},
+  {"id": "website", "name": "Website", "parts": "S3, CloudFront, GitHub deploys", "passed": 3, "harmless": 6, "risky": 7}
+]
