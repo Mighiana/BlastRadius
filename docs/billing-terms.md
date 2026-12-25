@@ -1,8 +1,8 @@
 # Commercial terms template — LEGAL REVIEW REQUIRED
 
 The commercial beta does not process payments or collect payment information.
-Free is available through workspace creation. Pro ($49/month proposed) and Team
-($149/month proposed) may be assigned without payment by an operator; Enterprise
+Free is available through workspace creation. Pro ($19/month proposed) and Team
+($99/month proposed) may be assigned without payment by an operator; Enterprise
 limits are configured by an operator. None is currently available for purchase.
 The authoritative implemented behavior is documented in [plans](billing.md).
 

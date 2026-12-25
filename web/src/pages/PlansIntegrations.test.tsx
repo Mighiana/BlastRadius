@@ -12,7 +12,7 @@ import Trust from './Trust';
 
 const catalog = { payments_enabled: false, mode: 'commercial_beta', plans: [
   { code: 'free', monthly_price_usd: 0, price_status: 'free', assignment: 'signup', configurable: false, limits: organization.usage.limits, features: organization.usage.features },
-  ...(['pro', 'team', 'enterprise'] as const).map(code => ({ code, monthly_price_usd: code === 'pro' ? 49 : code === 'team' ? 149 : null, price_status: 'proposed', assignment: 'operator_beta', configurable: code === 'enterprise', limits: { ...organization.usage.limits, analyses_per_month: 777, retention_days: 123 }, features: { ...organization.usage.features, sarif: true } })),
+  ...(['pro', 'team', 'enterprise'] as const).map(code => ({ code, monthly_price_usd: code === 'pro' ? 19 : code === 'team' ? 99 : null, price_status: 'proposed', assignment: 'operator_beta', configurable: code === 'enterprise', limits: { ...organization.usage.limits, analyses_per_month: 777, retention_days: 123 }, features: { ...organization.usage.features, sarif: true } })),
 ] };
 function mount(children: ReactNode) {
   return render(<MemoryRouter><SessionProvider>{children}</SessionProvider></MemoryRouter>);

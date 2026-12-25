@@ -50,6 +50,7 @@ from blastradius.server.models import (
     Usage,
 )
 from blastradius.server.persistence import cleanup
+from blastradius.server.plans import PLANS
 from blastradius.server.quotas import period
 
 BASE = "a" * 40
@@ -629,7 +630,7 @@ def test_repository_mismatch_rejects_without_work(harness):
 def test_quota_failure_publishes_review_and_does_not_charge(harness):
     app, _, provider, project, _ = harness
     with app.state.db.session(write=True) as session:
-        session.add(Usage(organization_id=project["organization_id"], period=period(), analyses=25))
+        session.add(Usage(organization_id=project["organization_id"], period=period(), analyses=PLANS["free"].analyses_per_month))
     send(harness)
     drain(app)
     assert run_record(app).analysis_id is None

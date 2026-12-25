@@ -152,7 +152,7 @@ small bundled example: about 52 KB per stored analysis, all tables and
 indexes included. Real inputs are larger, so the estimates use 150 KB.
 
 Stored analyses per workspace at full use of the plan are the monthly quota
-times the retention period: Free 6, Pro 1,500, Team 60,000. The table assumes
+times the retention period: Free 18, Pro 1,500, Team 60,000. The table assumes
 70% Free, 25% Pro and 5% Team workspaces, each using 20% of its quota. These
 shares are assumptions, not measurements; replace them with real numbers when
 there are customers.

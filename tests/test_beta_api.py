@@ -743,7 +743,7 @@ def test_cli_inspection_and_cleanup_are_bounded(operator_client, monkeypatch, ca
     with pytest.raises(SystemExit):
         admin_main(["cleanup-commercial", "--limit", "1001"])
     limits = client.get("/api/admin/plans").json()
-    expected = {"free": (1, 25, 7), "pro": (5, 500, 90), "team": (25, 5000, 365)}
+    expected = {"free": (1, 75, 7), "pro": (5, 500, 90), "team": (25, 5000, 365)}
     for plan in limits["plans"]:
         if plan["code"] in expected:
             assert (

@@ -231,7 +231,7 @@ views and never copy their content into telemetry, URLs, or logs.
     "monthly_price_usd": 0,
     "price_status": "free",
     "assignment": "signup",
-    "limits": {"projects":1,"analyses_per_month":25,"retention_days":7,"members":1},
+    "limits": {"projects":1,"analyses_per_month":75,"retention_days":7,"members":1},
     "features": {"advanced_policy":false,"sarif":false,"team":false,"organization_policy":false,"audit":false,"json":true,"markdown":true,"payments":false,"priority_queue":false,"saml":false},
     "configurable": false
   }]
@@ -239,7 +239,7 @@ views and never copy their content into telemetry, URLs, or logs.
 ```
 
 The actual array includes Free, Pro, Team, and Enterprise. Project/monthly-analysis/
-history limits remain Free 1/25/7, Pro 5/500/90, Team 25/5000/365. Enterprise
+history limits remain Free 1/75/7, Pro 5/500/90, Team 25/5000/365. Enterprise
 customization and beta plan assignments remain trusted-CLI operations. Pro/Team
 prices remain proposed; ordinary users cannot self-upgrade or activate billing.
 

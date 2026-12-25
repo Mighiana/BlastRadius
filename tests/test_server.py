@@ -1059,7 +1059,7 @@ def test_batched_usage_matches_per_org_usage_with_constant_queries(client, app):
         "members": 2,
         "pending_invitations": 1,
         "limits": None,
-        "remaining": {"analyses_per_month": 22, "projects": 0, "members": 0},
+        "remaining": {"analyses_per_month": 72, "projects": 0, "members": 0},
         "resets_at": resets_at(period()),
         "features": None,
         "plan": "free",
@@ -1356,7 +1356,7 @@ def test_quota_capacity_and_deleted_running_jobs(client, app, monkeypatch):
     for _ in reservations:
         manager.slots.release()
     with app.state.db.session(write=True) as db:
-        db.add(Usage(organization_id=proj["organization_id"], period=period(), analyses=25))
+        db.add(Usage(organization_id=proj["organization_id"], period=period(), analyses=PLANS["free"].analyses_per_month))
     assert submit(client, proj["id"]).status_code == 402
     with app.state.db.session(write=True) as db:
         db.get(Usage, (proj["organization_id"], period())).analyses = 0
@@ -1492,10 +1492,11 @@ def test_postgres_migration_jobs_and_atomic_quotas(settings, demo_results, monke
                 assert error.status_code == 402
                 return False
 
+        limit = PLANS["free"].analyses_per_month
         with ThreadPoolExecutor(max_workers=8) as executor:
-            results = list(executor.map(consume, range(30)))
-        assert sum(results) == 24
-        assert client.get("/api/me").json()["organizations"][0]["usage"]["analyses"] == 25
+            results = list(executor.map(consume, range(limit + 5)))
+        assert sum(results) == limit - 1
+        assert client.get("/api/me").json()["organizations"][0]["usage"]["analyses"] == limit
         assert client.delete(f"/api/projects/{proj['id']}").status_code == 204
         assert client.get(f"/api/analyses/{job['id']}").status_code == 404
 
@@ -1551,12 +1552,12 @@ def test_payments_cannot_be_activated_and_catalog_is_authoritative(client, monke
     }
     assert [(p["code"], p["monthly_price_usd"]) for p in public["plans"]] == [
         ("free", 0),
-        ("pro", 49),
-        ("team", 149),
+        ("pro", 19),
+        ("team", 99),
         ("enterprise", None),
     ]
     assert [(p.projects, p.analyses_per_month, p.retention_days) for p in PLANS.values()] == [
-        (1, 25, 7),
+        (1, 75, 7),
         (5, 500, 90),
         (25, 5000, 365),
         (25, 5000, 365),
