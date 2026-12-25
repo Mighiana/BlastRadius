@@ -28,6 +28,12 @@ CASES = {
     "recovery": ("aws_dynamodb_table", TABLE + "point_in_time_recovery {\n  enabled = true\n}",
                  TABLE + "point_in_time_recovery {\n  enabled = false\n}"),
     "recovery removed": ("aws_dynamodb_table", TABLE + "point_in_time_recovery {\n  enabled = true\n}", TABLE),
+    "another key": ("aws_dynamodb_table", TABLE, TABLE.replace('"id"', '"order"')),
+    "another name": ("aws_dynamodb_table", TABLE, TABLE.replace('"t"', '"u"')),
+    "recovery in a dynamic block": tuple(["aws_dynamodb_table"] + [
+        TABLE + 'dynamic "point_in_time_recovery" {\n  for_each = [%s]\n  content {\n    enabled = point_in_time_recovery.value\n  }\n}'
+        % value for value in ("true", "false")]),
+    "another stream": ("aws_kinesis_stream", 'name = "s"', 'name = "t"'),
     "deletion protection": ("aws_dynamodb_table", TABLE + "deletion_protection_enabled = true", TABLE),
     "stream encryption": ("aws_kinesis_stream", 'name = "s"\nencryption_type = "KMS"\nkms_key_id = "alias/aws/kinesis"',
                           'name = "s"\nencryption_type = "NONE"'),
@@ -86,6 +92,13 @@ def test_a_new_project_with_expiry_is_quiet(tmp_path):
                   'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n' + text) == (Decision.SAFE, [])
 
 
+@pytest.mark.parametrize("bucket", ['"somewhere-else"', "var.bucket", "data.aws_s3_bucket.d.id"])
+def test_expiry_on_a_bucket_outside_the_project(tmp_path, bucket):
+    base = 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n'
+    rule = block("aws_s3_bucket_lifecycle_configuration", (EXPIRY % 1).replace("aws_s3_bucket.b.id", bucket))
+    assert result(tmp_path, base, base + rule) == (Decision.REVIEW, ["aws_s3_bucket_lifecycle_configuration.x"])
+
+
 def test_a_new_name_is_not_a_change(tmp_path):
     kind, old, _ = CASES["versioning"]
     text = BUCKET + block(kind, old)
@@ -104,7 +117,8 @@ VALUES: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
 }
 
 
-def plan_decision(kind: str, before: dict[str, Any], after: dict[str, Any], sensitive: Any = None) -> Decision:
+def plan_decision(kind: str, before: dict[str, Any], after: dict[str, Any], sensitive: Any = None,
+                  actions: tuple[str, ...] = ("update",)) -> Decision:
     address = f'module.m.{kind}.x["a"]'
     row = {"address": address, "mode": "managed", "type": kind, "name": "x", "index": "a"}
 
@@ -113,7 +127,7 @@ def plan_decision(kind: str, before: dict[str, Any], after: dict[str, Any], sens
             {**row, "values": values, "sensitive_values": sensitive or {}}]}]}}
 
     plan = {"format_version": "1.2", "complete": True, "planned_values": side(after), "prior_state": {"values": side(before)},
-            "resource_changes": [{**row, "change": {"actions": ["update"], "before": before, "after": after}}]}
+            "resource_changes": [{**row, "change": {"actions": list(actions), "before": before, "after": after}}]}
 
     def look(data):
         return decide(compare(*(analyze(build_graph(parse_plan(copy.deepcopy(data), s)), s) for s in ("before", "after")))).decision
@@ -127,6 +141,27 @@ def test_in_a_plan(kind):
     old, new = VALUES[kind]
     assert plan_decision(kind, old, new) is Decision.REVIEW
     assert plan_decision(kind, {**old, "tags": {"a": "1"}}, {**old, "tags": {"a": "2"}}) is Decision.SAFE
+    assert plan_decision(kind, old, old, actions=("delete", "create")) is Decision.REVIEW
+    assert plan_decision(kind, old, old, actions=("create", "delete")) is Decision.REVIEW
     # An older `plan_export` left these settings out, and a hidden one cannot be compared.
     assert plan_decision(kind, {}, {}) is Decision.REVIEW
     assert plan_decision(kind, old, new, sensitive=dict.fromkeys(old, True)) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("name, unknown, expected", [
+    ("blast-new", False, Decision.SAFE), (None, True, Decision.SAFE), ("somewhere-else", False, Decision.REVIEW)])
+def test_a_new_expiry_rule_in_a_plan(name, unknown, expected):
+    kind = "aws_s3_bucket_lifecycle_configuration"
+    queue = {"address": "aws_sqs_queue.q", "mode": "managed", "type": "aws_sqs_queue", "name": "q", "values": {"name": "q"}}
+    bucket = {"address": "aws_s3_bucket.b", "mode": "managed", "type": "aws_s3_bucket", "name": "b", "values": {"bucket": "blast-new"}}
+    rule = {"address": f"{kind}.x", "mode": "managed", "type": kind, "name": "x",
+            "values": {"rule": [{"expiration": [{"days": 1}]}], **({"bucket": name} if name else {})}}
+    plan = {"format_version": "1.2", "complete": True, "planned_values": {"root_module": {"resources": [queue, bucket, rule]}},
+            "prior_state": {"values": {"root_module": {"resources": [queue]}}},
+            "resource_changes": [{**{k: v for k, v in r.items() if k != "values"}, "change": {
+                "actions": ["create"], "before": None, "after": r["values"], "after_unknown": {}}} for r in (bucket, rule)]}
+    for data in (plan, reduce_plan(plan)):
+        after = analyze(build_graph(parse_plan(copy.deepcopy(data), "after")), "after")
+        diff = compare(analyze(build_graph(parse_plan(copy.deepcopy(data), "before")), "before"), after)
+        found = [d for d in diff.after.diagnostics if d.code == DATA_PROTECTION]
+        assert bool(found) is (expected is Decision.REVIEW)

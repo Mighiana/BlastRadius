@@ -552,13 +552,13 @@ alters them on something that stays:
 
 | Type | Settings |
 |---|---|
-| `aws_dynamodb_table` | point-in-time recovery, encryption, expiry of items, deletion protection |
-| `aws_kinesis_stream` | encryption, key, retention period |
+| `aws_dynamodb_table` | point-in-time recovery, encryption, expiry of items, deletion protection; also a new name or key, which makes an empty table |
+| `aws_kinesis_stream` | encryption, key, retention period; also a new name, which makes an empty stream |
 | `aws_s3_bucket_versioning` | the bucket and the status; also when the resource is removed |
 | `aws_s3_bucket_logging` | the bucket and the target; also when the resource is removed |
-| `aws_s3_bucket_lifecycle_configuration` | the bucket and the rules; also a new one in a project that keeps a bucket |
+| `aws_s3_bucket_lifecycle_configuration` | the bucket and the rules; also a new one, unless its bucket is new too |
 
-A stricter setting asks for review too, because only the difference is compared.
+In a plan, any of these that Terraform deletes and makes again asks for review. A stricter setting asks for review too, because only the difference is compared.
 
 ### Explicit exclusions
 

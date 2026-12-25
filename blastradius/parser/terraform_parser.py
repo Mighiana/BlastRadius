@@ -260,7 +260,8 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                 if found:
                     names[name] += f" set by {json.dumps(found, sort_keys=True)}"
     protections = {
-        f"{_unquote(kind)}.{_unquote(name)}": protection_digest(_unquote(kind), body, blocks)
+        f"{_unquote(kind)}.{_unquote(name)}": protection_digest(
+            _unquote(kind), body, blocks, buckets=inventory)
         for _, document in documents for block in document.get("resource", []) for kind, bodies in block.items()
         if _unquote(kind) in PROTECTION_SETTINGS for name, body in bodies.items()}
     # Deterministic ordering keeps graphs and screenshots stable across runs.
