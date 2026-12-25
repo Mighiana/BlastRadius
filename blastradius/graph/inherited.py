@@ -13,10 +13,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from typing import Any, Iterable, Iterator, Mapping, Optional
+from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
 from blastradius.parser.blocks import Block
-from blastradius.parser.harmless import START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_setting, neutral_tags, readable
+from blastradius.parser.harmless import START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, neutral_tags, readable
 from blastradius.parser.models import Diagnostic
 
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
@@ -96,6 +96,16 @@ def _strings(value: Any) -> Iterator[str]:
         yield value
 
 
+def _harmless_block(block: Block, added: Container[str]) -> bool:
+    if block.kind != "resource" or not isinstance(block.body, dict) or not all(
+            _tags_neutral(None, block.body[name]) for name in TAG_ATTRIBUTES if name in block.body):
+        return False
+    values = {name: [item.strip('"') if isinstance(item, str) else item for item in value] if isinstance(value, list) else value
+              for name, value in block.body.items()}
+    bucket = re.fullmatch(r"\$\{(aws_s3_bucket\.[\w-]+)\.(?:id|bucket)\}", str(values.get("bucket")))
+    return harmless_new(block.type, values.keys() - {"depends_on"}, values, bucket is not None and bucket[1] in added)
+
+
 def _hidden_tag_reader(blocks: Mapping[str, Block]) -> bool:
     """Whether a start script or an encoded text reads tags, or could do so out of sight."""
     for block in blocks.values():
@@ -110,16 +120,19 @@ def _hidden_tag_reader(blocks: Mapping[str, Block]) -> bool:
 
 
 def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]]) -> bool:
-    """Stage A: the same blocks on both sides, differing only in allowlisted literal attributes."""
-    if before is None or after is None or before.keys() != after.keys():
+    """Stage A: the same blocks, differing only in allowlisted literal attributes, and new ones that open nothing."""
+    if before is None or after is None or before.keys() - after.keys():
         return False
     if any(block.duplicate for side in (before, after) for block in side.values()):
         return False   # an address defined twice, or an override file: which definition applies is not modeled
-    tags_changed = False
     settings: set[str] = set()
     changed: dict[str, set[str]] = {}
-    for address, new in after.items():
-        old = before[address]
+    added = [after[address] for address in after.keys() - before.keys()]
+    if not all(_harmless_block(block, after.keys() - before.keys()) for block in added):
+        return False
+    tags_changed = any(set(block.body) & set(TAG_ATTRIBUTES) for block in added)
+    for address, old in before.items():
+        new = after[address]
         if old.fingerprint == new.fingerprint:
             continue
         if new.kind != "resource" or old.kind != "resource" or old.duplicate or new.duplicate:
@@ -137,7 +150,7 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
                 settings.add(name)
             else:
                 return False
-    if not (tags_changed or settings):
+    if not (tags_changed or settings or added):
         return False   # nothing changed: this is an analysis of one configuration, and its gaps stand
     # A tag that anything else reads (a policy condition, a data source filter, a selector, an
     # expression) is not neutral. Any other mention of tags in the input counts as such a reader.

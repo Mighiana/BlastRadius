@@ -30,11 +30,13 @@ settings = test_server.settings
 
 def test_worker_is_killed_and_reaped_when_lease_is_lost(settings, monkeypatch):
     processes = []
+    own_thread = threading.current_thread()
     popen = subprocess.Popen
 
     def capture(*args, **kwargs):
         process = popen(*args, **kwargs)
-        processes.append(process)
+        if threading.current_thread() is own_thread:   # the demo of an earlier test can still be building
+            processes.append(process)
         return process
 
     monkeypatch.setattr("blastradius.server.jobs.subprocess.Popen", capture)
