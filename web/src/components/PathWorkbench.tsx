@@ -76,8 +76,10 @@ function Exposures({ items }: { items: Exposure[] }) {
 }
 
 /** The answer, the change behind it and one map of the path. Everything shown comes from the report. */
-export function PathWorkbench({ report, toolbar, action, footer, dock = false, reference }: {
+export function PathWorkbench({ report, toolbar, action, footer, dock = false, brief = false, reference }: {
   report: Report; toolbar?: ReactNode; action?: ReactNode; footer?: ReactNode; dock?: boolean;
+  /** Homepage only: the answer, the change and the map. The page itself must say what a path does not prove. */
+  brief?: boolean;
   /** Demo baseline only: the path and edit of the risky stage, to show what is not connected yet. */
   reference?: { path: Path | undefined; pairs: ChangePair[] | null };
 }) {
@@ -130,15 +132,15 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
 
   const code = pairs ? <><span className="wb-file"><FileCode2 size={19} aria-hidden="true" />{files.length === 1 ? files[0] : `${files.length} files`}</span><ChangeCode pairs={shownPairs} /></> : null;
   const baselinePairs = baseline ? reference?.pairs?.slice(0, 2) : undefined;
-  return <section id="report-verdict" className={`wb ${baseline ? 'baseline' : kind}`} aria-label="Analysis decision">
+  return <section id="report-verdict" className={`wb${brief ? ' brief' : ''} ${baseline ? 'baseline' : kind}`} aria-label="Analysis decision">
     {toolbar && <div className="wb-toolbar">{toolbar}</div>}
     <div className="wb-answer">
       <div>
         {baseline ? <span className="decision baseline"><ShieldCheck size={16} aria-hidden="true" />BASELINE</span> : <Decision decision={report.decision} />}
         <h2>{title}</h2>
-        <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? `Analysis coverage incomplete. ${brand.name} could not completely evaluate this change. Zero paths here does not mean safe.` : <span>{caveat}</span>}</span></p>
+        {!brief && <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? `Analysis coverage incomplete. ${brand.name} could not completely evaluate this change. Zero paths here does not mean safe.` : <span>{caveat}</span>}</span></p>}
       </div>
-      <Score score={report.score} kind={kind} />
+      {!brief && <Score score={report.score} kind={kind} />}
     </div>
     {incomplete && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>{kind === 'safe' && report.change_analysis_complete === true ? 'SAFE for this change. Some existing, unchanged parts were not analyzed. They are listed under coverage diagnostics.' : 'Analysis incomplete. Counts are lower bounds within the modeled coverage. Resolve the coverage diagnostics before treating this change as safe.'}</span></p>}
     <div className="wb-change" role="group" aria-label="Responsible change">
@@ -173,8 +175,8 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, r
       {described && choice ? <div className={`${changing ? 'changing' : ''}${described.steps.length > MAX_STEPS_IN_A_ROW ? ' wb-long' : ''}`}>
         {choice.origin === 'existing' && <p className="wb-map-note">This path already existed. This change did not add it.</p>}
         <PathMap key={choice.key} steps={described.steps} links={described.links} selected={selection} unreachable={unreachable} onSelect={select} />
-        <PathLegend links={described.links} />
-        <PathText key={`text-${choice.key}`} steps={described.steps} links={described.links} />
+        {!brief && <><PathLegend links={described.links} />
+        <PathText key={`text-${choice.key}`} steps={described.steps} links={described.links} /></>}
       </div>
         : <div className="wb-clear">{incomplete || kind !== 'safe' ? <CircleHelp size={30} aria-hidden="true" /> : <ShieldCheck size={30} aria-hidden="true" />}<strong>No modeled attack path from the internet</strong><p>{incomplete ? 'The analysis is incomplete, so paths may be missing.' : 'Resources may have relationships without being internet-reachable.'}</p></div>}
       {kind === 'safe' && !baseline && existing > 0 && <p className="wb-map-note">{existing} existing modeled {existing === 1 ? 'path remains' : 'paths remain'} in the candidate.{choices.length > 1 && ' Choose one above to inspect it.'}</p>}

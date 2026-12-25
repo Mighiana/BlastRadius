@@ -75,7 +75,8 @@ describe('workspace roles and polling', () => {
     mount('/dashboard?project=project&analysis=job');
     expect(await screen.findByText(/Queued — waiting/)).toBeVisible();
     const selected = screen.getByLabelText('Selected analysis');
-    expect(selected).toHaveFocus();
+    // The focus moves in an effect, just after the text is shown.
+    await waitFor(() => expect(selected).toHaveFocus());
     expect(selected.compareDocumentPosition(screen.getByRole('heading', { name: 'Analysis history' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The analysis could not be completed.'), { timeout: 3000 });
     expect(polls).toBe(2);

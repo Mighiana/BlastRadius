@@ -4,32 +4,43 @@ import { expect, it, vi } from 'vitest';
 import { risky } from '../test/fixtures';
 import Landing from './Landing';
 
+const example = { root_cause: 'none', stages: ['safe', 'risky'], headline: 'Text.' };
 const scenarios = [
-  { id: 'instance_size', title: 'Larger server', root_cause: 'none', change: 'instance_type: t3.micro -> t3.large', stages: ['safe', 'risky'], decision: 'SAFE TO MERGE', headline: 'Nothing new.' },
-  { id: 'public_ssh', title: 'Public SSH exposure', root_cause: 'network', change: 'a -> b', stages: ['safe', 'risky', 'remediated'], decision: null, headline: null },
+  { ...example, id: 'instance_size', title: 'Larger server', change: 'instance_type: t3.micro -> t3.large', decision: 'SAFE TO MERGE' },
+  // The service is still computing this one.
+  { ...example, id: 'public_bucket', title: 'Public sensitive S3 bucket', change: 'a -> b', decision: null },
+  // The engine changed its mind about this one.
+  { ...example, id: 'public_database', title: 'Database with a public address', change: 'c -> d', decision: 'BLOCK CHANGE' },
 ];
 function show(fail = false) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (fail) throw new TypeError('Network error');
-    return new Response(JSON.stringify(url.endsWith('/scenarios') ? { scenarios } : url.startsWith('/api/demo') ? risky : { payments_enabled: false, mode: 'commercial_beta', plans: [] }));
+    return new Response(JSON.stringify(url.endsWith('/scenarios') ? { scenarios } : risky));
   }));
   render(<MemoryRouter><Landing /></MemoryRouter>);
 }
 
-it('lists each example with the answer the engine gave and links to it', async () => {
+it('shows an example under an answer only when the engine gave exactly that answer', async () => {
   show();
   const safe = await screen.findByRole('link', { name: /Larger server/ });
-  expect(within(safe).getByText('SAFE TO MERGE')).toBeVisible();
   expect(within(safe).getByText('instance_type: t3.micro → t3.large')).toBeVisible();
   expect(safe).toHaveAttribute('href', '/demo?example=instance_size');
-  // The service is still computing this one: no decision is invented.
-  const waiting = screen.getByRole('link', { name: /Public SSH exposure/ });
-  expect(waiting).toHaveTextContent('Open the example to see the answer.');
-  expect(within(waiting).queryByText(/BLOCK|SAFE|REVIEW/)).not.toBeInTheDocument();
+  expect(safe.closest('li')).toHaveTextContent('SAFE TO MERGE');
+  expect(screen.queryByText('Public sensitive S3 bucket')).not.toBeInTheDocument();
+  expect(screen.queryByText('Database with a public address')).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'See all 3 examples' })).toHaveAttribute('href', '/demo');
 });
-it('shows no answers and no checked fix when the engine cannot be reached', async () => {
+it('keeps the demo short but still says what a path does not prove', async () => {
+  show();
+  const answer = await screen.findByRole('region', { name: 'Analysis decision' });
+  expect(within(answer).getByText(/not proof of an attack/)).toBeVisible();
+  expect(within(answer).queryByRole('group', { name: /Heuristic score/ })).not.toBeInTheDocument();
+  expect(within(answer).queryByText('Read this path as text')).not.toBeInTheDocument();
+});
+it('shows no example and no checked fix when the engine cannot be reached', async () => {
   show(true);
   expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(1);
-  expect(screen.queryByRole('list', { name: 'How this example fix was checked' })).not.toBeInTheDocument();
-  expect(screen.getByText(/The checked fix appears here/)).toBeVisible();
+  expect(screen.getAllByText('BLOCK CHANGE')).toHaveLength(1);
+  expect(screen.queryByRole('group', { name: 'Checked fix' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'See the examples' })).toBeVisible();
 });
