@@ -37,6 +37,13 @@ it('keeps the demo short but still says what a path does not prove', async () =>
   expect(within(answer).queryByRole('group', { name: /Heuristic score/ })).not.toBeInTheDocument();
   expect(within(answer).queryByText('Read this path as text')).not.toBeInTheDocument();
 });
+it('says how the typical projects were judged, also where a harmless edit still needs a review', () => {
+  show();
+  const table = screen.getByRole('table');
+  expect(within(table).getAllByRole('row')).toHaveLength(5);
+  expect(within(table).getByRole('row', { name: /^Website/ })).toHaveTextContent('3 of 6');
+  expect(screen.getByText(/Caught means BLOCK CHANGE or REVIEW REQUIRED/)).toBeVisible();
+});
 it('shows no example and no checked fix when the engine cannot be reached', async () => {
   show(true);
   expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(1);
