@@ -328,12 +328,17 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     return findings
 
 
+def _short_names(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
+    """`{address: its name in the blocks}` of what is in local modules."""
+    return {real: name for side in (before, after) for name, real in (side.graph.graph.get("aliases") or {}).items()}
+
+
 def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[str, str]) -> bool:
     """Whether the Terraform files differ in these names only. A renamed server can be another server."""
     old, new = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
     if not renamed or old is None or new is None:   # a plan
         return False
-    short = {real: name for side in (before, after) for name, real in (side.graph.graph.get("aliases") or {}).items()}
+    short = _short_names(before, after)
     renamed = {short.get(was, was): short.get(now, now) for was, now in renamed.items()}
     word = re.compile(r"(?<![\w.-])(" + "|".join(
         re.escape(a) for a in sorted(renamed, key=len, reverse=True)) + r")(?![\w-])")
@@ -394,7 +399,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     if inherit:
         old_notes, new_notes = mark_inherited(
             before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics,
-            _harmless_plan(before, after))
+            _harmless_plan(before, after), _short_names(before, after))
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
     after = _with_changed_settings(before, after)

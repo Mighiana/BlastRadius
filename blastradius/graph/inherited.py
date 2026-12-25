@@ -8,6 +8,9 @@ is followed to every setting that uses it (`parser/traced.py`).
 For a plan, `harmless_change` answers instead, from the values that Terraform resolved.
 Two identical inputs are not a change, so nothing is inherited there. This is
 the only place that can turn REVIEW into SAFE, so every doubt answers "not inherited".
+
+A policy or rule that could not be read counts too. What it allows is not known, but it allows
+the same before and after, and nothing it refers to has changed.
 """
 
 from __future__ import annotations
@@ -27,9 +30,15 @@ from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, rea
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
 _BY_MODULE = "UNEXPANDED_MODULE"
 UNSEEN_VALUES = "VARIABLE_VALUES_TAKEN_AS_UNCHANGED"
-# The only gaps that can be inherited: a whole block the model does not read. A supported
-# resource with a value that could not be read (a policy, a trust, a rule) always needs review.
+# A whole block that the model does not read.
 INHERITABLE = frozenset({_BY_TYPE, _BY_MODULE})
+# In Terraform files also a value of one resource that could not be read. Not in this list: whatever
+# concerns the analysis as a whole, such as a limit that was reached.
+_ONE_RESOURCE = frozenset({
+    "UNRESOLVED_EXPRESSION", "INVALID_INGRESS", "UNRESOLVED_RELATIONSHIP", "UNRESOLVED_REFERENCE", "EXTERNAL_POLICY",
+    "UNMODELED_SG_HOP", "UNEXPANDED_RESOURCE", "INVALID_POLICY", "IAM_POLICY_EXPRESSION_UNRESOLVED",
+    "RESOURCE_POLICY_UNRESOLVED", "TRUST_POLICY_UNRESOLVED", "UNSUPPORTED_CONTROL", "UNSUPPORTED_IAM_SEMANTICS",
+    "IAM_DENY_NOT_EVALUATED"})
 # In a plan also these: the setting was read in full, only what lies behind it is not modeled.
 _READ_IN_PLAN = frozenset({
     "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
@@ -265,9 +274,10 @@ def _closure(blocks: Mapping[str, Block], start: Iterable[str]) -> Optional[set[
     return seen
 
 
-def _owners(diagnostic: Diagnostic, blocks: Mapping[str, Block]) -> list[str]:
+def _owners(diagnostic: Diagnostic, blocks: Mapping[str, Block], short: Mapping[str, str]) -> list[str]:
     if diagnostic.resource:
-        return [diagnostic.resource] if diagnostic.resource in blocks else []
+        address = short.get(diagnostic.resource, diagnostic.resource)
+        return [address] if address in blocks else []
     if diagnostic.code == _BY_TYPE:
         kind = diagnostic.message.rsplit(": ", 1)[-1]
         return [a for a, b in blocks.items() if b.kind == "resource" and b.type == kind]
@@ -283,9 +293,12 @@ def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
 def mark_inherited(
     before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
     before_diagnostics: list[Diagnostic], after_diagnostics: list[Diagnostic],
-    harmless_plan: bool = False,
+    harmless_plan: bool = False, short: Mapping[str, str] = {},
 ) -> tuple[list[Diagnostic], list[Diagnostic]]:
-    """Both diagnostic lists, with `inherited=True` on the blocking gaps this change did not touch."""
+    """Both diagnostic lists, with `inherited=True` on the blocking gaps this change did not touch.
+
+    `short` gives the name that a resource of a local module has in the blocks.
+    """
     plan = before is None and after is None and harmless_plan
     if not plan and not neutral_change(before, after):
         return before_diagnostics, after_diagnostics
@@ -295,10 +308,10 @@ def mark_inherited(
     def unchanged(diagnostic: Diagnostic) -> bool:
         if plan:
             return diagnostic.code in INHERITABLE | _READ_IN_PLAN
-        if diagnostic.code not in INHERITABLE or before is None or after is None:
+        if diagnostic.code not in INHERITABLE | _ONE_RESOURCE or before is None or after is None:
             return False
-        owners = _owners(diagnostic, after)
-        if not owners or sorted(owners) != sorted(_owners(diagnostic, before)):
+        owners = _owners(diagnostic, after, short)
+        if not owners or sorted(owners) != sorted(_owners(diagnostic, before, short)):
             return False
         old, new = _closure(before, owners), _closure(after, owners)
         behind.update(name for name in new or () if name.startswith("var."))

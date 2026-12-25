@@ -584,9 +584,11 @@ own `.tf` and `.tfvars` files differs between the two commits (a policy document
 archive, a file in a subfolder). With `--before`/`--after` folders and in the hosted service
 other files are not compared, so the rules above are the only protection there.
 
-Only `UNSUPPORTED_RESOURCE` and `UNEXPANDED_MODULE` can be inherited. Every other
-diagnostic, such as an IAM policy or trust policy that could not be read, and a
-truncated path search, keeps REVIEW.
+A part that is not read as a whole can be inherited (`UNSUPPORTED_RESOURCE`,
+`UNEXPANDED_MODULE`), and so can a single value of a resource that could not be read: an address
+range, a name, a policy, a trust policy, a link to another resource, `count` or a `dynamic` block.
+What it allows is not known, but it allows the same before and after. A gap that concerns the
+whole analysis, such as a truncated path search or a `.tf.json` file, keeps REVIEW.
 
 Not covered: a tag read by a policy, controller or automation that is not in the
 analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.
