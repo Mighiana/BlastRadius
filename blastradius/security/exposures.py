@@ -256,12 +256,15 @@ def _behind_locals(value: object, config: ParsedConfig) -> object:
 
 
 def _setting_target(setting: TerraformResource, config: ParsedConfig) -> str:
-    """What a bucket setting belongs to: a bucket here, the name of one elsewhere, or the setting itself."""
+    """What a bucket setting belongs to: a bucket here, the name of one elsewhere, or an expression with its digest."""
     bucket = _behind_locals(setting.get("bucket"), config)
     named = _bucket_of(bucket, config)
     if not named and isinstance(bucket, str) and re.fullmatch(r"[a-z0-9.-]{3,63}", bucket):
         named = f"S3 bucket {bucket}"
-    return named or setting.module_address or setting.address
+    if named or not bucket:
+        return named or setting.module_address or setting.address
+    # Another expression can name another bucket, so it is another target.
+    return f"The bucket of {setting.module_address or setting.address} ({value_digest(bucket, config.blocks or {})[:8]})"
 
 
 def bucket_guards(config: ParsedConfig) -> dict[str, list[str]]:

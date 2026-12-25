@@ -41,6 +41,9 @@ _WHOLE_ID = re.compile(r"\$\{(\w+\.[\w-]+)\.(?:id|bucket|arn)\}")
 _RESOURCE = re.compile(r"aws_\w+\.")   # the ID of random_uuid is a value, not a name
 _OWN = "own "
 _OPEN = "outside the files "
+_IMPORTED = "imported "   # new here, but it exists in AWS
+# What decides which bucket or key an ID stands for.
+_NAMING = ("bucket", "bucket_prefix", "name", "name_prefix", "count", "for_each", "provider")
 
 
 def settings_digest(values: Mapping[str, Any], blocks: Mapping[str, Block] | None = None) -> str:
@@ -54,7 +57,9 @@ def file_digest(resource_type: str, name: str, body: object, blocks: Mapping[str
     match = _WHOLE_ID.fullmatch(str(values.get(setting)))
     own = match is not None and match[1].startswith(parent + ".") and match[1] in managed
     behind, outside = _behind(f"{resource_type}.{name}", blocks)
-    return (_OWN if own else "") + (_OPEN if outside else "") + value_digest([values, behind], {})
+    imported = any(block.type == "import" and re.search(rf"(?<![\w.-]){re.escape(f'{resource_type}.{name}')}(?![\w-])", json.dumps(block.body, default=str)) for block in blocks.values())
+    return (_OWN if own else "") + (_OPEN if outside else "") + (_IMPORTED if imported else "") + value_digest(
+        [values, behind], {})
 
 
 def _behind(address: str, blocks: Mapping[str, Block]) -> tuple[list[Any], bool]:
@@ -79,7 +84,14 @@ def _behind(address: str, blocks: Mapping[str, Block]) -> tuple[list[Any], bool]
         else:
             seen[name] = block.fingerprint
         text = json.dumps(body, sort_keys=True, default=str)
-        # Which bucket or key it is, not what is set there.
+        # With an ID, it matters which bucket or key it is, not what is set there.
+        for other in block.references:
+            target = blocks.get(other)
+            if _RESOURCE.match(other) and target is not None and isinstance(target.body, dict):
+                naming = {key: target.body.get(key) for key in _NAMING}
+                seen[f"name of {other}"] = value_digest(naming, blocks)
+                written = json.dumps(naming, default=str)
+                pending.extend(part for part in target.references if part in written)
         pending.extend(other for other in block.references if not _RESOURCE.match(other) or re.search(
             rf"(?<![\w.-]){re.escape(other)}(?![\w-])(?!(?:\[[^\]]*\])?\.(?:id|arn|bucket)\b)", text)
             or not re.search(rf"(?<![\w.-]){re.escape(other)}(?![\w-])", text))
@@ -91,6 +103,8 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
                  configuration: PlanReferences) -> dict[str, str]:
     """Digest of each tracked resource on one side of a plan; one that cannot be compared differs from the other side."""
     actions = {str(change.get("address")): (change.get("change") or {}).get("actions") or [] for change in changes}
+    imported = {str(change.get("address")) for change in changes if (change.get("change") or {}).get("importing")
+                or "update" in actions[str(change.get("address"))]}
     managed = [entry for entry in entries if entry.get("mode", "managed") == "managed"]
     names = {(kind, (entry.get("values") or {}).get(name)) for entry in managed for kind, name in (
         ("aws_s3_bucket", "bucket"), (_SECRET, "id"), (_SECRET, "arn")) if entry.get("type") == kind}
@@ -115,7 +129,7 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
         else:
             reduced = values.get(TRACKED_SETTINGS)
             digest = reduced if isinstance(reduced, str) else settings_digest(values)
-        found[address] = (_OWN if own else "") + digest
+        found[address] = (_OWN if own else "") + (_IMPORTED if address in imported else "") + digest
     return found
 
 
@@ -142,5 +156,6 @@ def changed_settings(before: Mapping[str, str], after: Mapping[str, str], types:
     found |= {address for address, digest in after.items() if address in now and _OPEN in digest}
     found |= {address for address, digest in after.items() if address not in now and types.get(address) in _PART_OF
               and (_PART_OF[types[address]][1] in kept_types or not digest.startswith(_OWN))}
-    found |= {address for address in after if address not in now and types.get(address) in _ACTS_ON_OTHERS}
+    found |= {address for address, digest in after.items() if address not in now and (
+        types.get(address) in _ACTS_ON_OTHERS or _IMPORTED in digest)}
     return sorted(found)

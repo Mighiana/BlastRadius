@@ -143,6 +143,8 @@ def _module(module: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
 def _change(entry: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
     change = entry.get("change") or {}
     kept: dict[str, Any] = {"actions": [a for a in change.get("actions") or [] if isinstance(a, str)]}
+    if change.get("importing"):
+        kept["importing"] = {"id": ""}   # that it exists already, not which one it is
     for side in ("before", "after"):
         if side in change:
             kept[side] = _settings(entry, change[side], change.get(f"{side}_sensitive"), hidden)

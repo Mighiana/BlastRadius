@@ -166,6 +166,57 @@ def test_an_id_that_is_the_value(tmp_path):
     assert result(tmp_path, text(1), text(2)) == (Decision.REVIEW, [VERSION + ".x"])
 
 
+def test_another_bucket_behind_the_same_id(tmp_path):
+    def text(name, tag="a"):
+        return (f'resource "aws_s3_bucket" "logs" {{\n  bucket = "{name}"\n  tags = {{\n    A = "{tag}"\n  }}\n}}\n' + BUCKET
+                + block("aws_s3_bucket_logging", "bucket = aws_s3_bucket.b.id\ntarget_bucket = aws_s3_bucket.logs.id"))
+
+    assert result(tmp_path, text("audit"), text("other")) == (Decision.REVIEW, ["aws_s3_bucket_logging.x"])
+    (tmp_path / "again").mkdir()
+    assert result(tmp_path / "again", text("audit"), text("audit", "b")) == (Decision.SAFE, [])
+
+
+def test_a_random_part_of_another_bucket_name(tmp_path):
+    def text(keeper):
+        return (f'resource "random_pet" "p" {{\n  keepers = {{\n    a = "{keeper}"\n  }}\n}}\n'
+                'resource "aws_s3_bucket" "logs" {\n  bucket = "logs-${random_pet.p.id}"\n}\n' + BUCKET + block(
+                    "aws_s3_bucket_logging", "bucket = aws_s3_bucket.b.id\ntarget_bucket = aws_s3_bucket.logs.id"))
+
+    assert result(tmp_path, text(1), text(2)) == (Decision.REVIEW, ["aws_s3_bucket_logging.x"])
+
+
+@pytest.mark.parametrize("to", ["aws_dynamodb_table.x", 'aws_dynamodb_table.x["a"]'])
+def test_an_imported_table_exists_already(tmp_path, to):
+    text = block("aws_dynamodb_table", TABLE) + f'import {{\n  to = {to}\n  id = "t"\n}}\n'
+    assert result(tmp_path, BUCKET, BUCKET + text) == (Decision.REVIEW, ["aws_dynamodb_table.x"])
+
+
+@pytest.mark.parametrize("change", [{"actions": ["no-op"], "importing": {"id": "t"}}, {"actions": ["update"], "importing": {"id": "t"}}])
+def test_an_imported_table_in_a_plan(change):
+    row = {"address": "aws_dynamodb_table.x", "mode": "managed", "type": "aws_dynamodb_table", "name": "x"}
+    queue = {"address": "aws_sqs_queue.q", "mode": "managed", "type": "aws_sqs_queue", "name": "q", "values": {"name": "q"}}
+    values = {"name": "t", "point_in_time_recovery": [{"enabled": False}]}
+    plan = {"format_version": "1.2", "complete": True, "prior_state": {"values": {"root_module": {"resources": [queue]}}},
+            "planned_values": {"root_module": {"resources": [queue, {**row, "values": values}]}},
+            "resource_changes": [{**row, "change": {**change, "before": values, "after": values}}]}
+    for data in (plan, reduce_plan(plan)):
+        diff = compare(*(analyze(build_graph(parse_plan(copy.deepcopy(data), s)), s) for s in ("before", "after")))
+        assert [d.resource for d in diff.after.diagnostics if d.code == CHANGED_SETTING] == ["aws_dynamodb_table.x"]
+
+
+def test_an_unread_bucket_expression_that_changes(tmp_path):
+    def text(bucket):
+        return ('variable "other" {\n  default = null\n}\n' + BUCKET + BUCKET.replace('"b"', '"c"').replace("blast-b", "blast-c")
+                + 'resource "aws_kms_key" "k" {}\n' + block(
+            "aws_s3_bucket_server_side_encryption_configuration",
+            f"bucket = coalesce(var.other, aws_s3_bucket.{bucket}.id)\nrule {{\n  apply_server_side_encryption_by_default {{\n"
+            '    sse_algorithm = "aws:kms"\n    kms_master_key_id = aws_kms_key.k.arn\n  }\n}'))
+
+    assert result(tmp_path, text("b"), text("c"))[0] is Decision.REVIEW
+    (tmp_path / "again").mkdir()
+    assert result(tmp_path / "again", text("b"), text("b") + 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n')[0] is Decision.SAFE
+
+
 def test_a_value_from_another_file(tmp_path):
     text = block("aws_kinesis_stream", 'name = "s"\nretention_period = tonumber(file("days.txt"))')
     assert result(tmp_path, text, text) == (Decision.REVIEW, ["aws_kinesis_stream.x"])

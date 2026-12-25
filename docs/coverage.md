@@ -569,7 +569,8 @@ changes it. `aws_secretsmanager_secret_version` is on this list; a new version o
 exists asks for review.
 
 A change of only tags, description, billing mode or capacity stays quiet. A new lifecycle rule,
-versioning or logging setting asks for review unless its bucket is new as well. A new scaling policy or schedule, a new main route
+versioning or logging setting asks for review unless its bucket is new as well. So does an
+imported resource, because it exists already. A new scaling policy or schedule, a new main route
 table and a new tiering rule always ask for review, because they act on something that can exist.
 
 ### Explicit exclusions
