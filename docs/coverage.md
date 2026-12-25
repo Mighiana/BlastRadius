@@ -227,6 +227,14 @@ review. The exception is a variable that is only used in harmless places. Direct
 default, because the command line can decide which file applies. `TF_VAR_` settings, `-var`
 flags and variable files elsewhere are not seen. Use plan JSON to check the real values.
 
+### Tags of the provider
+
+A bucket can also be marked as sensitive by the `default_tags` of its provider, with the
+same keys and values as its own tags. An own tag with the same key wins. The provider that
+the bucket names is used, also inside a local module. When the default tags cannot be read,
+the bucket has a gap, unless its own tags already hold a marker. In a plan the marker is
+read from `tags_all`; while Terraform does not know that value yet, it is not seen.
+
 ### Removed sensitive tags
 
 When a change removes a bucket's sensitive tag, or changes it to a value that is not

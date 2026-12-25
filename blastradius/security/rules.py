@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from blastradius.parser.ingress_rules import RULE_SOURCE, rule_source_lines
 from blastradius.parser.models import Risk, TerraformResource
+from blastradius.parser.provider_tags import SENSITIVE_TAG_KEYS
 from blastradius.parser.terraform_parser import (
     as_list,
     parse_policy_document,
@@ -31,7 +32,6 @@ PUBLIC_CIDRS = {"0.0.0.0/0", "::/0"}
 ADMIN_PORTS: Dict[int, str] = {22: "SSH", 3389: "RDP"}
 
 # Tag keys/values that mark a resource as holding sensitive data.
-SENSITIVE_TAG_KEYS = ("sensitive", "blastradius_sensitive")
 SENSITIVE_DATA_CLASSES = ("pii", "phi", "secret", "confidential", "restricted", "sensitive")
 SENSITIVE_LEVELS = ("high", "critical")
 

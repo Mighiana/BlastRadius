@@ -18,6 +18,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from blastradius.parser.coverage import INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
 from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_tags, harmless_change
+from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.plan_parser import (
     ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan, validate_shape,
@@ -110,6 +111,13 @@ def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidde
             hidden.add(str(entry.get("address")))
         else:
             kept[name] = _fields(name, values[name])
+    every = values.get("tags_all")
+    if entry.get("type") == "aws_s3_bucket" and isinstance(every, dict):   # with the default tags of the provider
+        marks = {key: value for key, value in every.items() if marks_data(key)}
+        if marks and _marked(sensitive.get("tags_all") if isinstance(sensitive, dict) else sensitive):
+            hidden.add(str(entry.get("address")))
+        elif marks:
+            kept["tags_all"] = marks
     return dict(sorted(kept.items()))
 
 

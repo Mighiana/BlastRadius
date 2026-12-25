@@ -277,7 +277,8 @@ def test_every_setting_that_a_check_reads_is_kept():
     # Not settings of a planned resource: HCL only, or fields of a plan entry, policy or ingress row.
     other = {"count", "for_each", "dynamic", "provider", "statement", "root_module", "type",
              "protocol", "from_port", "to_port", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
-             "apply_server_side_encryption_by_default"}
+             "apply_server_side_encryption_by_default",
+             "tags_all"}   # only its sensitive markers are kept: test_provider_tags.py
     assert "apply_server_side_encryption_by_default" in plan_export._KEPT_FIELDS["rule"]   # inside `rule`
     assert {"policy", "publicly_accessible", "ingress"} <= read
     assert read - other <= KEPT_ATTRIBUTES

@@ -16,8 +16,8 @@ import re
 from typing import Any, Iterable, Iterator, Mapping
 
 from blastradius.parser.plan_addresses import parse_address
+from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.tracked import TRACKED_SETTINGS
-from blastradius.security.rules import SENSITIVE_TAG_KEYS
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
 # against deletion, program code, environment values, schedules and network settings.
@@ -152,10 +152,8 @@ def harmless_new(kind: str, settings: Iterable[str], values: Mapping[str, Any], 
 
 
 def _sensitive_key(key: str) -> bool:
-    name = key.strip().lower()
     # AWS Systems Manager chooses the servers to update by the tag "Patch Group".
-    return (name in SENSITIVE_TAG_KEYS or name == "sensitivity" or "dataclass" in name
-            or re.sub(r"[ _-]", "", name) == "patchgroup")
+    return marks_data(key) or re.sub(r"[ _-]", "", key.strip().lower()) == "patchgroup"
 
 
 def neutral_tags(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
