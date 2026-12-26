@@ -46,14 +46,15 @@ POLICY_CHECKED_TYPES = frozenset(POLICY_CHECKED_ATTRIBUTES)
 _REFERENCE = re.compile(r"aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?")
 _TRAVERSAL = re.compile(r"(?<![\w.-])([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_-]*)\.[A-Za-z_]")
 _EXPRESSION = re.compile(r"\$\{|(?:var|local|module|data|each|count)\.|\b\w+\s*\(")
+TABLE_METADATA = {"id", "arn", "owner_id", "tags", "tags_all", "timeouts"}
 NETWORK_ATTRIBUTES = {
     "aws_instance": ("associate_public_ip_address",),
     "aws_subnet": ("map_public_ip_on_launch",),
-    "aws_route": ("destination_cidr_block", "destination_ipv6_cidr_block", "gateway_id"),
+    "aws_route": ("route_table_id", "destination_cidr_block", "destination_ipv6_cidr_block", "gateway_id"),
     "aws_route_table": ("route",),
     "aws_default_route_table": ("route",),
     "aws_eip": ("instance", "network_interface"),
-    "aws_eip_association": ("instance_id",),
+    "aws_eip_association": ("instance_id", "network_interface_id"),
 }
 
 INERT_TYPES = frozenset({

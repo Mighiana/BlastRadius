@@ -39,7 +39,7 @@ from blastradius.parser.plan_defaults import REFERENCE_ATTRS, left_to_aws, settl
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
     ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, NETWORK_ATTRIBUTES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
-    RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source,
+    RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, TABLE_METADATA, config_diagnostics, safe_source,
 )
 from blastradius.parser.harmless import changes_tags, harmless_change
 from blastradius.parser.ingress_rules import RULE_TYPES
@@ -64,6 +64,7 @@ KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYP
 
 # Addresses with settings that `plan_export` left out because Terraform marks them as sensitive.
 HIDDEN_VALUES = "blastradius_hidden_values"
+UNREAD_TABLES = "blastradius_unread_tables"
 
 # Parts of a plan whose field names are the setting names of a resource, such as `configuration`.
 _FREE_FIELDS = ("after_unknown", "before_sensitive", "after_sensitive", "sensitive_values",
@@ -444,7 +445,31 @@ def _unknown_masks(data: dict) -> dict[str, list[Any]]:
     return masks
 
 
+def unread_tables(data: dict) -> set[str]:
+    """Retain changes outside the route check even when plan reduction drops their values."""
+    saved = data.get(UNREAD_TABLES)
+    unread = {a for a in saved if isinstance(a, str)} if isinstance(saved, list) else set()
+    prior = {r["address"]: r.get("values") or {} for r in _after_moves(data, _values_resources(data, "before"))
+             if r.get("type") == "aws_default_route_table"}
+    if not prior:
+        return unread
+    masks = _unknown_masks(data)
+    checked = TABLE_METADATA | {"route"}
+    for entry in _values_resources(data, "after"):
+        address = str(entry.get("address"))
+        if address not in prior:
+            continue
+        old, new = prior[address], entry.get("values") or {}
+        if any(old.get(k) != new.get(k) for k in (old.keys() | new.keys()) - checked):
+            unread.add(address)
+        for mask in masks.get(address, []):
+            if mask is True or isinstance(mask, dict) and any(_has_unknown(mask[k]) for k in mask.keys() - checked):
+                unread.add(address)
+    return unread
+
+
 _NETWORK_LINKS = {
+    "route_table_id": ("aws_route_table", "aws_default_route_table"),
     "gateway_id": ("aws_internet_gateway", "aws_vpn_gateway", "aws_vpc_endpoint"),
     "instance": ("aws_instance",), "instance_id": ("aws_instance",),
     "network_interface": ("aws_network_interface",),
@@ -568,6 +593,11 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         diagnostics.append(Diagnostic(
             "PARTIAL_PLAN_SNAPSHOT", "Terraform reports that this plan does not cover the whole change, "
             "for example because of -target.", source_file=source))
+    unread = unread_tables(data) if phase == "after" else set()
+    diagnostics += [Diagnostic(
+        "UNKNOWN_PLAN_VALUE", "An unchecked default route table setting changed.",
+        resource=address, source_file=source)
+        for address in sorted(unread)]
     hidden = data.get(HIDDEN_VALUES) if phase == "after" else None
     diagnostics += [Diagnostic(
         "SENSITIVE_PLAN_VALUE", "A setting that Terraform marks as sensitive was left out of the plan.",

@@ -70,8 +70,10 @@ def test_only_existing_resources(tmp_path, before, after):
     diff = _hcl_diff(tmp_path, before, after)
     assert kinds(diff) == ["internet_path"]
     assert decide(diff).decision is Decision.REVIEW
-    for old in ("", after):
-        assert decide(_hcl_diff(tmp_path, old, after)).decision is Decision.SAFE
+    assert decide(_hcl_diff(tmp_path, after, after)).decision is Decision.SAFE
+    # A route or address names something that is not in this input, so it exists already.
+    outside = after.startswith(('resource "aws_route" ', 'resource "aws_eip" '))
+    assert decide(_hcl_diff(tmp_path, "", after)).decision is (Decision.REVIEW if outside else Decision.SAFE)
     assert not kinds(_hcl_diff(tmp_path, after, before))
 
 

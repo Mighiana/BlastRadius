@@ -4,9 +4,10 @@ import re
 from dataclasses import dataclass, field
 from ipaddress import ip_network
 
-from blastradius.parser.coverage import NETWORK_ATTRIBUTES
-from blastradius.parser.models import Diagnostic, Risk, TerraformResource
+from blastradius.parser.coverage import NETWORK_ATTRIBUTES, TABLE_METADATA
+from blastradius.parser.models import Diagnostic, ParsedConfig, Risk, TerraformResource
 from blastradius.parser.plan_addresses import parse_address
+from blastradius.parser.traced import reached
 from blastradius.parser.values import as_list, named_resource
 from blastradius.security.exposures import ExposureFinding
 
@@ -24,7 +25,11 @@ _REASONS = {
 class Settings:
     # None means that the value could not be read.
     values: dict[str, bool | None] = field(default_factory=dict)
-    associated_instance: str = ""
+    route_resource: str = ""
+    server: str = ""
+    association: dict[str, str] | None = None
+    unchecked: dict[str, object] = field(default_factory=dict)
+    sources: dict[str, list[object]] = field(default_factory=dict)
 
 
 def _reference(value: object) -> str:
@@ -34,54 +39,112 @@ def _reference(value: object) -> str:
     return named_resource(value)
 
 
-def _default(route: object, prefix: str, field: str, destination: str) -> bool | None:
+_TABLES = ("aws_route_table", "aws_default_route_table")
+_FAMILIES = {
+    "cidr_block": ("0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1"),
+    "ipv6_cidr_block": ("::/0", "::/1", "8000::/1"),
+}
+
+
+def _destination(route: object, key: str) -> str | None:
+    """Internet gateway destination, empty for other routes, None if unreadable."""
     if not isinstance(route, dict):
         return None
-    target = route.get(prefix + field)
-    if not target:
-        return False
+    target = route.get(key)
     gateway = route.get("gateway_id")
-    target_address = parse_address(_reference(gateway))
-    if not gateway or gateway == "local" or target_address and target_address.type != "aws_internet_gateway":
-        return False
+    if not target or not gateway or gateway == "local":
+        return ""
+    address = parse_address(_reference(gateway))
+    if address and address.type != "aws_internet_gateway":
+        return ""
     if re.fullmatch(r"(?:nat|vpce|tgw|pcx|eigw|vgw)-[\w-]+", str(gateway)):
-        return False
+        return ""
     try:
-        if ip_network(str(target), strict=False) != ip_network(destination):
-            return False
+        network = ip_network(str(target), strict=False)
     except ValueError:
         return None
-    if target_address or re.fullmatch(r"igw-[\w-]+", str(gateway)):
-        return True
+    if network.prefixlen > 1:
+        return ""
+    if address or re.fullmatch(r"igw-[\w-]+", str(gateway)):
+        return str(network)
     return None
 
 
-def settings(resources: list[TerraformResource]) -> dict[str, Settings]:
-    """Record true, false or unreadable separately for each setting and IP family."""
-    result: dict[str, Settings] = {}
-    instances = {r.get("id"): r.address for r in resources
-                 if r.type == "aws_instance" and isinstance(r.get("id"), str) and r.get("id")}
-    for r in resources:
-        if r.type not in NETWORK_ATTRIBUTES or r.get("count") in (0, "0"):
+def _routes(state: Settings, routes: list[tuple[object, str]]) -> None:
+    for key, (whole, low, high) in _FAMILIES.items():
+        covered = {_destination(route, prefix + key) for route, prefix in routes}
+        default = whole in covered or {low, high} <= covered
+        state.values[whole] = True if default else None if None in covered else False
+
+
+def _ids(resources: list[TerraformResource], types: tuple[str, ...]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for resource in resources:
+        identity = resource.get("id")
+        if resource.type in types and isinstance(identity, str) and identity:
+            result[identity] = resource.address if identity not in result else ""
+    return result
+
+
+def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[str, Settings]:
+    blocks = config.blocks or {}
+    overridden = {a.removeprefix("var.") for a, b in blocks.items() if b.overrides}
+    active = [r for r in resources if r.type in NETWORK_ATTRIBUTES and r.get("count") not in (0, "0")]
+    instances = _ids(active, ("aws_instance",))
+    tables = _ids(active, _TABLES)
+    table_addresses = {r.address for r in active if r.type in _TABLES}
+    result = {r.address: Settings() for r in active if r.type != "aws_route"}
+    routes: dict[str, list[tuple[object, str]]] = {}
+    for r in active:
+        block = blocks.get(r.address)
+        body = block.body if block and isinstance(block.body, dict) else {}
+        if r.type == "aws_route":
+            target = r.get("route_table_id")
+            table = _reference(target) or tables.get(str(target), "")
+            if table not in table_addresses:
+                # A literal external table ID still groups sibling routes. Never
+                # merge unrelated routes just because both IDs are unknown.
+                table = str(target) if re.fullmatch(r"rtb-[\w-]+", str(target)) else r.address
+            state = result.setdefault(table, Settings())
+            if table not in table_addresses:
+                state.route_resource = r.address
+            routes.setdefault(table, []).append((r.attributes, "destination_"))
+            state.sources.setdefault("route", []).append([body.get(k) for k in NETWORK_ATTRIBUTES[r.type]])
             continue
-        state = result[r.address] = Settings()
+
+        state = result[r.address]
+        if r.type in _TABLES:
+            routes.setdefault(r.address, []).extend((item, "") for item in as_list(r.get("route")))
+            state.sources.setdefault("route", []).append(body.get("route"))
+            if r.type == "aws_default_route_table" and block:
+                state.unchecked = {k: v for k, v in r.attributes.items() if k not in TABLE_METADATA and k != "route"}
+            dynamic = [d["route"] for d in as_list(r.get("dynamic")) if isinstance(d, dict) and "route" in d]
+            if dynamic:
+                state.unchecked["dynamic"] = dynamic
+            for key in state.unchecked:
+                state.sources[key] = [body.get(key)]
+            continue
+
+        if r.type in ("aws_eip", "aws_eip_association"):
+            value = r.get("instance" if r.type == "aws_eip" else "instance_id")
+            state.server = _reference(value) or instances.get(str(value), "")
         if r.type == "aws_eip_association":
-            value = r.get("instance_id")
-            state.associated_instance = named_resource(value) or instances.get(str(value), "")
-        elif r.type in ("aws_route", "aws_route_table", "aws_default_route_table"):
-            inline = r.type != "aws_route"
-            routes = as_list(r.get("route")) if inline else [r.attributes]
-            for field, cidr in (("cidr_block", "0.0.0.0/0"), ("ipv6_cidr_block", "::/0")):
-                values = [_default(route, "" if inline else "destination_", field, cidr) for route in routes]
-                state.values[cidr] = True if True in values else None if None in values else False
-        else:
-            for key in NETWORK_ATTRIBUTES[r.type]:
-                value = r.get(key)
-                if r.type == "aws_eip":
-                    known = _reference(value) or re.fullmatch(r"(?:i|eni)-[\w-]+", str(value))
-                    state.values[key] = False if not value else True if known else None
-                else:
-                    state.values[key] = False if value is None else {"true": True, "false": False}.get(str(value).lower())
+            state.association = {}
+        for key in NETWORK_ATTRIBUTES[r.type]:
+            state.sources[key] = [body.get(key)]
+            value = r.get(key)
+            if state.association is not None:
+                if value:
+                    state.association[key] = state.server if key == "instance_id" and state.server else str(value)
+            elif overridden.intersection(config.assumed_defaults.get((r.address, key), {})):
+                state.values[key] = None
+            elif r.type == "aws_eip":
+                known = _reference(value) or re.fullmatch(r"(?:i|eni)-[\w-]+", str(value))
+                state.values[key] = False if not value else True if known else None
+            else:
+                state.values[key] = False if value is None else {"true": True, "false": False}.get(str(value).lower())
+    for address, entries in routes.items():
+        _routes(result[address], entries)
     return result
 
 
@@ -95,24 +158,48 @@ def _finding(address: str, key: str, subject: str = "") -> ExposureFinding:
 
 
 def changes(before: dict[str, Settings], after: dict[str, Settings],
-            renamed: dict[str, str], *, plan: bool) -> tuple[list[ExposureFinding], list[Diagnostic]]:
+            renamed: dict[str, str], *, plan: bool, changed: set[str]) -> tuple[list[ExposureFinding], list[Diagnostic]]:
     old = {renamed.get(address, address): state for address, state in before.items()}
-    findings, gaps = [], []
+    findings: list[ExposureFinding] = []
+    gaps: list[Diagnostic] = []
+    code = "UNKNOWN_PLAN_VALUE" if plan else "UNRESOLVED_EXPRESSION"
     for address, state in sorted(after.items()):
-        if address not in old:
-            server = state.associated_instance
-            if server in old and server in after and "associate_public_ip_address" in old[server].values:
-                findings.append(_finding(address, "instance_id", server))
+        prior = old.get(address)
+        address = state.route_resource or address
+        if prior is None:
+            server = state.server
+            if server in after and "associate_public_ip_address" in after[server].values:
+                if server in old:
+                    findings.append(_finding(address, "instance_id", server))
+            elif state.association is not None:
+                gaps.append(Diagnostic(code, "Cannot match the Elastic IP association to a server in this input.",
+                                       resource=address, attribute=next(iter(state.association), "instance_id")))
+            elif target := next((k for k in ("instance", "network_interface") if state.values.get(k, False) is not False), ""):
+                gaps.append(Diagnostic(code, "Cannot match the new Elastic IP to a server in this input.",
+                                       resource=address, attribute=target))
+            elif state.route_resource:
+                # A table outside the input exists already.
+                findings += [_finding(address, key) for key, value in state.values.items() if value]
+                if None in state.values.values():
+                    gaps.append(Diagnostic(code, "Internet access cannot be determined for the new route.",
+                                           resource=address, attribute="route"))
             continue
+        if state.association is not None:
+            targets = {k: renamed.get(v, v) for k, v in (prior.association or {}).items()}
+            if targets != state.association or any(reached(state.sources[k], changed) for k in state.association):
+                gaps.append(Diagnostic(code, "The Elastic IP association target changed.", resource=address,
+                                       attribute=next(iter(state.association or targets))))
+        for key in sorted(state.unchecked.keys() | prior.unchecked.keys()):
+            if prior.unchecked.get(key) != state.unchecked.get(key) or reached(state.sources.get(key), changed):
+                reason = ("A dynamic route block changed and cannot be expanded." if key == "dynamic"
+                          else "An unchecked default route table setting changed.")
+                gaps.append(Diagnostic(code, reason, resource=address, attribute=key))
         for key, value in state.values.items():
-            previous = old[address].values.get(key)
-            if previous is None:
-                continue
-            if value is None:
-                attr = "route" if "/" in key else key
-                code = "UNKNOWN_PLAN_VALUE" if plan else "UNRESOLVED_EXPRESSION"
-                gaps.append(Diagnostic(code, "Internet access can no longer be determined.",
+            previous = prior.values.get(key)
+            attr = "route" if "/" in key else key
+            if value is None and (previous is False or previous is None and reached(state.sources.get(attr), changed)):
+                gaps.append(Diagnostic(code, "Internet access cannot be determined for the changed setting.",
                                        resource=address, attribute=attr))
-            elif value and not previous:
+            elif value and previous is False:
                 findings.append(_finding(address, key))
     return findings, list(dict.fromkeys(gaps))

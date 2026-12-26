@@ -20,6 +20,7 @@ from blastradius.graph.inherited import mark_inherited
 from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
+from blastradius.parser.traced import changed_sources
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
@@ -466,6 +467,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
 
     paths, gaps = network.changes(
         before.graph.graph.get("network", {}), after.graph.graph.get("network", {}), renamed,
+        changed=changed_sources(before.graph.graph.get("blocks") or {}, after.graph.graph.get("blocks") or {}),
         plan=after.graph.graph.get("blocks") is None)
     if gaps:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
