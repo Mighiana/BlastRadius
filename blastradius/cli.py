@@ -288,6 +288,9 @@ def _run_analysis(args, out):
             if prefix is not None:
                 prefix_sources(before_config, prefix)
                 prefix_sources(after_config, prefix)
+            if git_mode:
+                before_config.diagnostics.extend(comparison.base_diagnostics)
+                after_config.diagnostics.extend(comparison.head_diagnostics)
             before = analyze(build_graph(before_config), str(before_dir))
             after = analyze(build_graph(after_config), str(after_dir))
             saved = _read_plan(args, comparison, after_config) if git_mode and args.plan else None

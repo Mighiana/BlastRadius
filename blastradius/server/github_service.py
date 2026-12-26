@@ -731,20 +731,22 @@ class GitHubService:
                 response: dict
                 try:
                     blobs: dict[str, str] = {}
+                    before_diags: list[dict[str, str]] = []
+                    after_diags: list[dict[str, str]] = []
                     after: dict[str, str] | None = None
                     try:
-                        before = api.snapshot(token, repository, pull.base.sha, root, blobs)
+                        before = api.snapshot(token, repository, pull.base.sha, root, blobs, before_diags)
                     except GitHubError as exc:
                         if exc.code != "github_no_terraform":
                             raise
                         # Says the same when this folder is empty after the change too: then nothing moved here.
-                        after = api.snapshot(token, repository, pull.head.sha, root, blobs)
+                        after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
                         if api.changes_other_terraform(token, repository, pull.base.sha, pull.head.sha):
                             raise GitHubError(MOVED) from None
                         # The first Terraform files of this folder: everything in the change is new.
                         before = {"main.tf": ""}
                     if after is None:
-                        after = api.snapshot(token, repository, pull.head.sha, root, blobs)
+                        after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
                     same_files = api.only_read_files_differ(
                         token, repository, pull.base.sha, pull.head.sha, root, before, after)
                     before_digests, base_complete = api.file_digests(token, repository, pull.base.sha, root, before)
@@ -759,6 +761,8 @@ class GitHubService:
                         before_file_digests=before_digests,
                         after_file_digests=after_digests,
                         file_digests_complete=base_complete and head_complete,
+                        before_diagnostics=before_diags,
+                        after_diagnostics=after_diags,
                         values_can_differ=not same_files and any(word in text for files in (before, after) for text in files.values() for word in ("variable", "module"))
                         and api.values_can_differ(token, repository, pull.base.sha, pull.head.sha, root, blobs),
                     )
