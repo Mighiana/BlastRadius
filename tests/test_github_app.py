@@ -61,6 +61,7 @@ from blastradius.server.models import (
 from blastradius.server.persistence import cleanup
 from blastradius.server.plans import PLANS
 from blastradius.server.quotas import period
+from tests.log_capture import capture_once
 
 BASE = "a" * 40
 HEAD = "b" * 40
@@ -1210,7 +1211,7 @@ def test_intake_failure_returns_503_and_stores_nothing(harness, monkeypatch, cap
     monkeypatch.setattr(app.state.db, "intake", broken_intake)
     caplog.set_level(logging.INFO, logger="blastradius.server.github_service")
     logger = logging.getLogger("blastradius.server.github_service")
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     try:
         response = send(harness)
         assert response.status_code == 503
@@ -1237,7 +1238,7 @@ def test_retryable_delivery_becomes_rejected_after_max_attempts(harness, monkeyp
     monkeypatch.setattr(app.state.github, "process", unavailable)
     caplog.set_level(logging.INFO, logger="blastradius.server.github_service")
     logger = logging.getLogger("blastradius.server.github_service")
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     try:
         assert send(harness).json() == {"status": "queued"}
         drain(app)
