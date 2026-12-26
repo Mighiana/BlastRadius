@@ -596,21 +596,25 @@ def _server_replacement(address: str, settings: list[str], *,
     eph_blocks = [e for e in (body.get("ephemeral_block_device") or [])
                   if isinstance(e, dict) and e.get("no_device") is not True]
     if root_kept:
-        detail = ("Terraform replaces this server. Its root disk is kept (delete_on_termination = false), "
+        detail = ("Terraform replaces this server; its root disk is kept (delete_on_termination = false), "
                   "but the new server starts with an empty root disk.")
     else:
         detail = "Terraform replaces this server and deletes its root disk (delete_on_termination is true by default)."
+    notes: list[str] = []
     if ebs_blocks:
         if any(e.get("delete_on_termination") is not False for e in ebs_blocks):
-            detail += " Attached ebs_block_device volumes are also deleted unless delete_on_termination = false."
+            notes.append("attached ebs_block_device volumes are deleted unless delete_on_termination = false")
         else:
-            detail += " Attached ebs_block_device volumes with delete_on_termination = false stay unattached."
+            notes.append("attached ebs_block_device volumes stay unattached")
     if eph_blocks:
-        detail += " Instance store (ephemeral) data is wiped."
+        notes.append("instance store (ephemeral) data is wiped")
+    if create_before_destroy:
+        notes.append("create_before_destroy does not copy disk data")
+    if notes:
+        second = "; ".join(notes)
+        detail += f" {second[0].upper()}{second[1:]}."
     if settings:
         detail += f" Caused by: {', '.join(settings)}."
-    if create_before_destroy:
-        detail += " create_before_destroy does not copy disk data."
     return ExposureFinding(
         kind=PROTECTED_REMOVED, title=f"{address} is replaced", detail=detail,
         current="Replacement",

@@ -95,6 +95,52 @@ def test_aws_instance_ami_change_and_disk_wording(tmp_path):
     assert "ebs_block_device" in detail
     assert "ephemeral" in detail
     assert "create_before_destroy does not copy disk data" in detail
+    before_cause = detail.split(" Caused by:")[0]
+    assert before_cause.count(".") <= 2
+
+
+def test_item2_edge_cases(tmp_path):
+    # Module called twice: changing only module "a" input flags only module.a; changing shared module flags both
+    mod_var = 'variable "ami" {}\nresource "aws_instance" "web" {\n  ami = var.ami\n  instance_type = "t3.micro"\n}\n'
+    r_b = 'module "a" {\n  source = "./srv"\n  ami = "ami-1"\n}\nmodule "b" {\n  source = "./srv"\n  ami = "ami-1"\n}\n'
+    r_a = 'module "a" {\n  source = "./srv"\n  ami = "ami-2"\n}\nmodule "b" {\n  source = "./srv"\n  ami = "ami-1"\n}\n'
+    d_one = _dir_diff(tmp_path / "mod2_one", {"main.tf": r_b, "srv/main.tf": mod_var}, {"main.tf": r_a, "srv/main.tf": mod_var})
+    assert decide(d_one).decision is Decision.REVIEW
+    assert [f.title for f in d_one.new_findings] == ["module.a.aws_instance.web is replaced"]
+
+    mod_lit = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra="")
+    mod_lit2 = BASE_SERVER.format(ami="ami-2", itype="t3.micro", extra="")
+    r_lit = 'module "a" {\n  source = "./srv"\n}\nmodule "b" {\n  source = "./srv"\n}\n'
+    d_both = _dir_diff(tmp_path / "mod2_both", {"main.tf": r_lit, "srv/main.tf": mod_lit}, {"main.tf": r_lit, "srv/main.tf": mod_lit2})
+    assert sorted(f.title for f in d_both.new_findings) == ["module.a.aws_instance.web is replaced", "module.b.aws_instance.web is replaced"]
+
+    # ami = var.ami where only terraform.tfvars changes -> REVIEW
+    tf_var = 'variable "ami" {}\nresource "aws_instance" "web" {\n  ami = var.ami\n  instance_type = "t3.micro"\n}\n'
+    d_tfvars = _dir_diff(tmp_path / "tfvars", {"main.tf": tf_var, "terraform.tfvars": 'ami = "ami-1"\n'},
+                         {"main.tf": tf_var, "terraform.tfvars": 'ami = "ami-2"\n'})
+    assert decide(d_tfvars).decision is Decision.REVIEW
+    assert [f.title for f in d_tfvars.new_findings] == ["aws_instance.web is replaced"]
+
+    # for_each set where one key is only added -> zero replacement findings
+    fe1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  for_each = toset(["a"])\n')
+    fe2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  for_each = toset(["a", "b"])\n')
+    assert not any(f.kind == PROTECTED_REMOVED for f in _diff(tmp_path / "fe_add", fe1, fe2).new_findings)
+
+    # ASG + launch template changing image_id -> SAFE, no finding
+    asg1 = (
+        'resource "aws_launch_template" "t" {\n  name_prefix = "app-"\n  image_id = "ami-1"\n  instance_type = "t3.micro"\n}\n'
+        'resource "aws_autoscaling_group" "g" {\n  min_size = 1\n  max_size = 2\n'
+        '  launch_template {\n    id = aws_launch_template.t.id\n    version = "$Latest"\n  }\n}\n'
+    )
+    d_asg = _diff(tmp_path / "asg", asg1, asg1.replace("ami-1", "ami-2"))
+    assert decide(d_asg).decision is Decision.SAFE
+    assert d_asg.new_findings == []
+
+    # Brand-new aws_instance -> SAFE, no finding
+    vpc = 'resource "aws_vpc" "v" {\n  cidr_block = "10.0.0.0/16"\n}\n'
+    d_new = _diff(tmp_path / "new_srv", vpc, vpc + BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra=""))
+    assert decide(d_new).decision is Decision.SAFE
+    assert d_new.new_findings == []
 
 
 def test_aws_instance_ignore_changes_and_in_place_updates_stay_safe(tmp_path):
