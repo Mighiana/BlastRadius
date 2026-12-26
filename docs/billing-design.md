@@ -2,7 +2,7 @@
 
 Status: proposal, not built. **Payments stay off.** This page adds no code, no
 migration, no setting and no provider. It fills in what
-[the boundary](billing-future.md) asks to be designed first. Tax, refunds and
+[the boundary](billing-future.md) asks to be designed first. Tax, paying a refund and
 invoices are the provider's work and are not designed here.
 
 ## One rule
