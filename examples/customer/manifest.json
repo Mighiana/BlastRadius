@@ -1,6 +1,6 @@
 {
   "analyzer_version": "0.1.0",
-  "engine_source_sha256": "5855e97153337534ec18b3b1824ef98f52a3f624f4361bf09eb6279911af6c90",
+  "engine_source_sha256": "c03de6fbc9f504b56c9374cddd2472548fb13041ad569a666f9bb68232bb92ac",
   "invocation": "python -I -m blastradius.cli",
   "working_directory": "examples/customer",
   "runs": [
@@ -75,6 +75,21 @@
         "--fail-on-review",
         "--report-dir",
         "output/review-strict"
+      ],
+      "exit_code": 1
+    },
+    {
+      "case": "data-loss",
+      "cli_args": [
+        "--before",
+        "data-loss-before",
+        "--policy",
+        "policy.yml",
+        "--after",
+        "data-loss-after",
+        "--fail-on-review",
+        "--report-dir",
+        "output/data-loss"
       ],
       "exit_code": 1
     },

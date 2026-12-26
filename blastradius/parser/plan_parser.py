@@ -710,7 +710,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             Diagnostic(
                 "UNREAD_SETTING_CHANGED",
                 f"{entry.get('address')} is imported from existing AWS infrastructure. "
-                "Check the Terraform plan so Terraform does not modify or replace existing data.",
+                "Run terraform plan and confirm Terraform does not modify or replace the existing AWS resource.",
                 resource=str(entry.get("address")),
             )
             for entry in data.get("resource_changes") or []
