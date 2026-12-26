@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from ipaddress import ip_network
+from ipaddress import IPv4Network, IPv6Network, collapse_addresses, ip_network
 from typing import Iterable, Any, Dict, List, Optional, Tuple
 
 from blastradius.parser.ingress_rules import RULE_SOURCE, rule_source_lines
@@ -112,9 +112,10 @@ class S3AccessFinding:
 
 def opens_more(old: Iterable[str], new: Iterable[str]) -> bool:
     """Whether another very large part of the internet is let in than before."""
-    had = [ip_network(cidr) for cidr in old]
+    had: list[IPv4Network | IPv6Network] = [ip_network(cidr) for cidr in old]
+    joined = [*collapse_addresses(n for n in had if n.version == 4), *collapse_addresses(n for n in had if n.version == 6)]  # type: ignore[type-var]
     added = [cidr for cidr in new if not any(
-        network.version == ip_network(cidr).version and ip_network(cidr).subnet_of(network) for network in had)]  # type: ignore[arg-type]
+        network.version == ip_network(cidr).version and ip_network(cidr).subnet_of(network) for network in joined)]  # type: ignore[arg-type]
     return bool(broad_public_ranges(added))
 
 

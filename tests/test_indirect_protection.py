@@ -51,6 +51,41 @@ def test_a_changed_collection_behind_a_local_or_a_count(tmp_path):
     assert answer(tmp_path, count(1), count(2)) is Decision.REVIEW
 
 
+def test_true_and_one_are_not_the_same(tmp_path):
+    def side(given):
+        return database({**KEEPS, "deletion_protection": "each.value == true"}, f"for_each = {{ prod = {given} }}")
+    assert answer(tmp_path, side("true"), side("1")) is Decision.REVIEW
+
+    def subnet(given):
+        return ('resource "aws_subnet" "a" {\n  cidr_block = "10.0.1.0/24"\n  map_public_ip_on_launch = each.value != false\n'
+                f"  for_each = {{ prod = {given} }}\n}}\n")
+    assert answer(tmp_path, subnet("false"), subnet("0")) is Decision.REVIEW
+
+
+def test_an_address_that_moves_to_another_server(tmp_path):
+    def side(server, tag="a"):
+        return (f'resource "aws_eip_association" "a" {{\n  for_each = {{ prod = "{server}" }}\n  instance_id = each.value\n'
+                f'  allocation_id = "eipalloc-1"\n}}\nresource "aws_sqs_queue" "q" {{\n  tags = {{ Name = "{tag}" }}\n}}\n')
+    assert answer(tmp_path, side("i-11111111111111111"), side("i-22222222222222222")) is Decision.REVIEW
+    assert answer(tmp_path, side("i-11111111111111111"), side("i-11111111111111111", "b")) is Decision.SAFE
+
+
+def test_only_the_names_in_a_collection_matter(tmp_path):
+    def side(name="prod", size="db.t3.small", used='each.key == "prod"'):
+        return database({**KEEPS, "deletion_protection": used, "instance_class": "each.value"}, f'for_each = {{ {name} = "{size}" }}')
+    assert answer(tmp_path, side(), side(size="db.t3.large")) is Decision.SAFE
+    assert answer(tmp_path, side(), side(name="test")) is Decision.REVIEW
+    both = 'each.key == "prod" && each.value != "db.t3.large"'
+    assert answer(tmp_path, side(used=both), side(size="db.t3.large", used=both)) is Decision.REVIEW
+
+
+def test_two_rules_that_become_one(tmp_path):
+    halves = public("0.0.0.0/1").replace('  ingress {', '  ingress {\n    from_port = 5432\n    to_port = 5432\n'
+                                         '    protocol = "tcp"\n    cidr_blocks = ["128.0.0.0/1"]\n  }\n  ingress {')
+    assert answer(tmp_path, halves, public("0.0.0.0/0")) is Decision.SAFE
+    assert answer(tmp_path, public("0.0.0.0/1"), halves) is Decision.BLOCK
+
+
 def test_a_collection_that_the_protection_does_not_use(tmp_path):
     def side(given):
         return database({**KEEPS, "identifier": "each.value"}, f'for_each = {{ prod = "{given}" }}')

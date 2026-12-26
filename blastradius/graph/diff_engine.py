@@ -20,7 +20,7 @@ from blastradius.graph.inherited import mark_inherited
 from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
-from blastradius.parser.traced import changed_sources, reached, with_instance_inputs
+from blastradius.parser.traced import changed_sources, reached, same_value, with_instance_inputs
 from blastradius.parser.tracked import RDS_SETTINGS, changed_database, changed_settings
 from blastradius.security import explain, network
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
@@ -369,7 +369,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         was, now = left[source].body, right[address].body
         if isinstance(was, dict) and isinstance(now, dict) and (
                 changed_database(was, now) or any(
-                    reached(inputs, sources) or len(inputs) > 1 and inputs != with_instance_inputs(was, key)
+                    reached(inputs, sources) or len(inputs) > 1 and not same_value(inputs, with_instance_inputs(was, key))
                     for key in RDS_SETTINGS for inputs in [with_instance_inputs(now, key)])):
             changed.append((after.graph.graph.get("aliases") or {}).get(address, address))
     if not changed:

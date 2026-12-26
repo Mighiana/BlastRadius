@@ -9,7 +9,7 @@ from blastradius.parser.coverage import NETWORK_ATTRIBUTES, TABLE_METADATA
 from blastradius.parser.models import Diagnostic, ParsedConfig, Risk, TerraformResource
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.plan_parser import CREATED
-from blastradius.parser.traced import reached, with_instance_inputs
+from blastradius.parser.traced import reached, same_value, with_instance_inputs
 from blastradius.parser.values import as_list, named_resource
 from blastradius.security.exposures import ExposureFinding
 
@@ -228,7 +228,10 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
             continue
         if state.association is not None:
             targets = {k: renamed.get(v, v) for k, v in (prior.association or {}).items()}
-            if targets != state.association or any(reached(state.sources[k], changed) for k in state.association):
+            if targets != state.association or any(
+                    # The target itself is compared above, under its new name. The rest is its collection.
+                    reached(state.sources[k], changed) or not same_value(prior.sources.get(k, [])[1:], state.sources[k][1:])
+                    for k in state.association):
                 gaps.append(Diagnostic(code, "The Elastic IP association target changed.", resource=address,
                                        attribute=next(iter(state.association or targets))))
         for key in sorted(state.unchecked.keys() | prior.unchecked.keys()):
@@ -240,7 +243,7 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
             previous = prior.values.get(key)
             attr = "route" if "/" in key else key
             unread = previous is None and (
-                reached(state.sources.get(attr), changed) or prior.sources.get(attr) != state.sources.get(attr))
+                reached(state.sources.get(attr), changed) or not same_value(prior.sources.get(attr), state.sources.get(attr)))
             if value is None and previous is False or value is not False and unread:
                 gaps.append(Diagnostic(code, "Internet access cannot be determined for the changed setting.",
                                        resource=address, attribute=attr))
