@@ -212,7 +212,7 @@ describe('AnalysisForm public example loader', () => {
     file.text = async () => 'resource "aws_vpc" "v" {}';
     await user.upload(screen.getByLabelText('After (your change) Terraform files'), file);
     await user.click(screen.getByRole('button', { name: 'Analyze change' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('To test an edit in one folder');
+    expect(await screen.findByRole('alert')).toHaveTextContent('To test one edit, upload the same files to both sides');
 
     await user.upload(screen.getByLabelText('Before (current files) Terraform files'), file);
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
