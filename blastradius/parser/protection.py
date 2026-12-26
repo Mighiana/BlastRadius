@@ -379,6 +379,13 @@ def explained(kind: str, paths: Iterable[str], before: Mapping[str, Any], after:
     return certain, open_
 
 
+def without_certain(kind: str, path: str, before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[Any, Any]:
+    """The values of a setting on both sides, without the disks for which it certainly protects less."""
+    rule, old, new = SETTINGS.get(kind, {}).get(path), values(before, path), values(after, path)
+    told = {key for key in old.keys() & new.keys() if rule is not None and protects_less(rule, old[key], new[key])}
+    return tuple({key: value for key, value in side.items() if key not in told} for side in (old, new))  # type: ignore[return-value]
+
+
 def weaker_note(address: str, reasons: list[str]) -> Diagnostic:
     """`compare` turns it into a finding. It is read, so the analysis stays complete."""
     return Diagnostic(WEAKER_SETTING, "; ".join(dict.fromkeys(reasons)), resource=address)

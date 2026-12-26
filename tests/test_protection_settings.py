@@ -412,6 +412,22 @@ def test_a_certain_loss_does_not_hide_an_open_point_of_another_disk(tmp_path):
     assert not diff.complete and any("may lose protection" in d.message for d in diff.after.diagnostics)
 
 
+def test_a_certain_loss_does_not_hide_the_variable_of_another_disk(tmp_path):
+    def files(first, default):
+        return (f'variable "enc" {{\n  default = {default}\n}}\n'
+                + DISKS.format(_disk("a", f"    encrypted = {first}\n") + _disk("b", "    encrypted = var.enc\n")))
+
+    diff = _files(tmp_path, files("true", "true"), files("false", "false"))
+    assert any("encryption of a disk is switched off" in f.title for f in diff.new_findings)
+    assert not diff.complete and any("may lose protection" in d.message for d in diff.after.diagnostics)
+
+
+def test_a_local_with_a_plain_number_is_a_certain_value(tmp_path):
+    text = "locals {{\n  days = {}\n}}\n" + LOGS.format("retention_in_days = local.days").replace("{", "{{").replace("}", "}}")
+    diff = _files(tmp_path, text.format(30), text.format(7))
+    assert diff.complete and any("before 30, now 7" in f.title for f in diff.new_findings)
+
+
 def test_a_reduced_plan_never_calls_a_weaker_value_certain():
     hops = [{"metadata_options": [{"http_put_response_hop_limit": n, "http_tokens": "required"}]} for n in (2, 5)]
     plan = plan_of("aws_instance", *hops)

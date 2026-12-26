@@ -27,7 +27,7 @@ from blastradius.parser.program import aws_provider_major
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, switch, with_instance_inputs
 from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
 from blastradius.parser.protection import (
-    CHANGED_SETTING, SETTINGS, WEAKER_SETTING, explained, label, number, review_note, values, weaker, weaker_note,
+    CHANGED_SETTING, SETTINGS, WEAKER_SETTING, explained, label, number, review_note, values, weaker, weaker_note, without_certain,
 )
 from blastradius.parser.other_files import beside_diagnostics, lock_diagnostics, shown
 from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
@@ -1305,12 +1305,15 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
             was, now = _retention_defaults(left, right, was, now, "backup_retention_period", assumed_vars)
         ignored = _ignored_by_both(left[source], right[address])
         paths = [path for path in weaker(kind, was, now) if not ignored(path)]
-        certain, open_ = explained(kind, paths, *written)   # the default of a variable is no certain value
+        # The default of a variable is no certain value. A local with a plain number is.
+        certain, open_ = explained(kind, paths, *(written if assumed_vars else (was, now)))
         added = []
         for path in (*SETTINGS[kind], *(["lifecycle_rule"] if kind == "aws_s3_bucket" else [])):
-            if path in paths or ignored(path):
+            if label(path) in open_ or ignored(path):
                 continue
-            old_inputs, inputs = (with_instance_inputs({**body, path: values(body, path)}, path) for body in (was, now))
+            # A weaker setting of one disk says nothing about the same setting of another one.
+            sides = without_certain(kind, path, was, now) if path in paths else (values(was, path), values(now, path))
+            old_inputs, inputs = (with_instance_inputs({**body, path: side}, path) for body, side in zip((was, now), sides))
             if reached(inputs, sources) or not same_value(inputs[1:], old_inputs[1:]):
                 added.append(label(path))
         if certain:
