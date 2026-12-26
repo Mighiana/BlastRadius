@@ -87,7 +87,7 @@ function ThemeToggle() {
   }}>{dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}</button>;
 }
 function Header() {
-  const { session, originMismatch, refresh } = useSession();
+  const { session, originMismatch, signedOut } = useSession();
   const { organization } = useOrganization();
   const [params] = useSearchParams();
   const context = new URLSearchParams();
@@ -118,7 +118,7 @@ function Header() {
   }, [open]);
   async function logout() {
     setBusy(true); setError(null);
-    try { await mutate('/api/auth/logout', 'POST'); await refresh(); navigate('/'); }
+    try { await mutate('/api/auth/logout', 'POST'); await signedOut(); navigate('/'); }
     catch (err) { setError(err instanceof Error ? err : new Error('Sign-out failed.')); }
     finally { setBusy(false); }
   }
@@ -134,7 +134,16 @@ function Header() {
       <NavLink className="nav-cta" to={`/dashboard${search}`}>{session?.authenticated ? 'Workspace' : session?.auth.mode === 'demo' ? 'Open demo workspace' : 'Get started'}<ArrowUpRight size={15} aria-hidden="true" /></NavLink>
       {session?.authenticated && <button className="text-button" disabled={busy || originMismatch} title={originMismatch ? 'Sign-out requires the configured application origin.' : undefined} onClick={() => { void logout(); }}>{busy ? 'Signing out…' : 'Sign out'}</button>}
     </nav>
-  </div><div className="container"><ErrorNotice error={error} /></div></header>;
+  </div><UpdateNotice /><div className="container"><ErrorNotice error={error} /></div></header>;
+}
+function UpdateNotice() {
+  const [updating, setUpdating] = useState(false);
+  useEffect(() => {
+    const listener = (event: Event) => setUpdating((event as CustomEvent<boolean>).detail);
+    window.addEventListener('br:updating', listener);
+    return () => window.removeEventListener('br:updating', listener);
+  }, []);
+  return <div aria-live="polite" className="container">{updating && <p className="notice">We are updating the service. Please wait a moment and keep this page open.</p>}</div>;
 }
 export default function App() {
   return <><a className="skip-link" href="#main">Skip to content</a><Header /><RouteFocus /><main id="main" tabIndex={-1}>

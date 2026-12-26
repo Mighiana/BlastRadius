@@ -14,7 +14,9 @@ import { ReportView } from '../components/ReportView';
 import { WorkspaceNav } from '../components/WorkspaceNav';
 import { ProjectPagination, useProjectSelection } from '../components/ProjectPicker';
 
-function JobView({ id, onComplete }: { id: string; onComplete: () => void }) {
+const INTERRUPTED = ['server_restarted', 'service_lease_lost'];
+
+function JobView({ id, onComplete, sendAgain }: { id: string; onComplete: () => void; sendAgain: (id: string, signal: AbortSignal) => Promise<boolean> }) {
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [retry, setRetry] = useState(0);
@@ -34,6 +36,8 @@ function JobView({ id, onComplete }: { id: string; onComplete: () => void }) {
       try {
         const next = await request(`/api/analyses/${encodeURIComponent(id)}`, jobSchema, { signal: controller.signal });
         if (controller.signal.aborted) return;
+        if (next.status === 'failed' && INTERRUPTED.includes(next.error ?? '') && await sendAgain(id, controller.signal)) return;
+        if (controller.signal.aborted) return;
         setJob(next);
         if (next.status === 'queued' || next.status === 'running') {
           timer = setTimeout(() => { void poll(); }, delay);
@@ -49,7 +53,7 @@ function JobView({ id, onComplete }: { id: string; onComplete: () => void }) {
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [id, retry, onComplete]);
+  }, [id, retry, onComplete, sendAgain]);
   return <section ref={resultRef} tabIndex={-1} aria-label="Selected analysis" className="selected-analysis">
     <ErrorNotice error={error} retry={() => setRetry(n => n + 1)} />
     {!job && !error && <Loading>Opening analysis…</Loading>}
@@ -125,15 +129,31 @@ function WorkspaceContent() {
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not delete analysis.')); }
     finally { setBusy(false); }
   }
-  function submitted(job: Job) {
+  // The files of the last check, only in this page, so that a check that an update stopped can start again by itself.
+  const sent = useRef<{ id: string; body: string; again: boolean } | null>(null);
+  function submitted(job: Job, body: string, again = false) {
+    sent.current = { id: job.id, body, again };
+    setNotice(again ? 'The service was updated during your check, so we started the check again. It counts once.' : '');
     setParams({ organization: job.organization_id, project: job.project_id, analysis: job.id }); history.reload(); void refresh();
   }
+  const latest = useRef(submitted);
+  latest.current = submitted;
+  const sendAgain = useCallback(async (id: string, signal: AbortSignal) => {
+    const last = sent.current;
+    if (!last || last.id !== id || last.again) return false;
+    last.again = true;
+    try {
+      const job = await request('/api/analyses', jobSchema, { method: 'POST', body: last.body, signal });
+      if (!signal.aborted) latest.current(job, last.body, true);   // else the person looks at something else now
+      return true;
+    } catch { return false; }
+  }, []);
   return <>
     <WorkspaceNav />
         {notice && <p role="status" className="notice">{notice}</p>}
     <ErrorNotice error={error} />
     <ErrorNotice error={linkedProject.error} retry={linkedProject.reload} />
-    {analysisId && <><JobView key={analysisId} id={analysisId} onComplete={complete} /><p className="analysis-back"><a className="button secondary" href="#analysis-inputs">{historyOnly ? 'Browse analysis history' : canWrite ? 'Edit inputs or run another analysis' : 'Browse projects and history'}<ArrowRight size={16} aria-hidden="true" /></a></p></>}
+    {analysisId && <><JobView key={analysisId} id={analysisId} onComplete={complete} sendAgain={sendAgain} /><p className="analysis-back"><a className="button secondary" href="#analysis-inputs">{historyOnly ? 'Browse analysis history' : canWrite ? 'Edit inputs or run another analysis' : 'Browse projects and history'}<ArrowRight size={16} aria-hidden="true" /></a></p></>}
     <div className="workspace-layout" id="analysis-inputs"><aside className="project-sidebar panel">
       <div className="panel-heading"><h2>Projects</h2><button className="icon-button" aria-label="Refresh projects" onClick={projects.reload}><RefreshCw size={16} aria-hidden="true" /></button></div>
       {projects.loading && <Loading>Loading projects…</Loading>}

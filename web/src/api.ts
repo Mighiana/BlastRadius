@@ -286,7 +286,8 @@ const errorMessages: Record<string, string> = {
   worker_failed: 'The analysis worker stopped. Try again with a smaller input.',
   invalid_worker_result: 'The analysis returned an invalid result. Submit a new analysis.',
   dispatch_failed: 'The analysis could not start. The check was not counted. Submit it again.',
-  service_lease_lost: 'This service lost database ownership. Retry when the service is ready.',
+  service_lease_lost: 'We are updating the service. Try again in a minute.',
+  service_starting: 'We are updating the service. Try again in a minute.',
   analysis_persistence_failed: 'Analysis incomplete: the service could not save an outcome. Ask the operator to restore database access and restart the service, then submit a new analysis.',
   result_too_large: 'The result is too large. Try a smaller Terraform scope.',
 };
@@ -328,7 +329,49 @@ export class ApiError extends Error {
 let csrfToken = '';
 export function setCsrf(token: string) { csrfToken = token; }
 
+// While a new version takes over, the service refuses every request for some seconds.
+const UPDATE_WAIT_MS = 90_000;
+const UPDATE_RETRY_MS = 1500;
+const UPDATE_RETRY_MAX_MS = 5000;
+let waiting = 0;
+function setWaiting(change: 1 | -1) {
+  waiting += change;
+  window.dispatchEvent(new CustomEvent('br:updating', { detail: waiting > 0 }));
+}
+/** Whether this answer only means "not yet", and sending the same request again cannot do something twice. */
+function comesBack(error: unknown, url: string, options: RequestInit) {
+  if (!(error instanceof ApiError)) return false;
+  if (error.code === 'service_starting') return true;
+  const reads = (!options.method || options.method === 'GET') && !url.includes('/report?');   // each download counts
+  return reads && (error.code === 'service_lease_lost' || error.code === '' && [502, 503, 504].includes(error.status));
+}
+function pause(ms: number, signal?: AbortSignal | null) {
+  return new Promise<void>((resolve, reject) => {
+    const stop = () => { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')); };
+    if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, ms);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+}
 async function response(url: string, options: RequestInit = {}) {
+  try { return await send(url, options); }
+  catch (error) { if (!comesBack(error, url, options)) throw error; }
+  const until = Date.now() + UPDATE_WAIT_MS;
+  const person = csrfToken;
+  let delay = UPDATE_RETRY_MS;
+  setWaiting(1);
+  try {
+    for (;;) {
+      await pause(delay, options.signal);
+      delay = Math.min(delay * 1.4, UPDATE_RETRY_MAX_MS);
+      // Somebody signed out or in while this waited: a change must not go out in the name of another person.
+      if (options.method && options.method !== 'GET' && csrfToken !== person) throw new ApiError(503, 'service_starting', null);
+      try { return await send(url, options); }
+      catch (error) { if (!comesBack(error, url, options) || Date.now() >= until) throw error; }
+    }
+  } finally { setWaiting(-1); }
+}
+async function send(url: string, options: RequestInit) {
   const headers = new Headers(options.headers);
   if (options.body) headers.set('Content-Type', 'application/json');
   if (options.method && options.method !== 'GET') headers.set('X-CSRF-Token', csrfToken);
@@ -344,7 +387,7 @@ async function response(url: string, options: RequestInit = {}) {
     const parsed = z.object({ detail: z.string() }).safeParse(body);
     const code = parsed.success ? parsed.data.detail : '';
     if (res.status === 401 || code === 'csrf_required') {
-      window.dispatchEvent(new Event('br:session-refresh'));
+      window.dispatchEvent(new CustomEvent('br:session-refresh', { detail: res.status === 401 }));
     }
     throw new ApiError(res.status, code, res.headers.get('X-Request-ID'));
   }
