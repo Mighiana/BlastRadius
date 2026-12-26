@@ -820,6 +820,13 @@ def _replaced_groups(before: AnalysisResult, after: AnalysisResult, sources: set
     return notes
 
 
+# Types that hold no data and protect nothing: Terraform may stop managing them without a review.
+_FORGET_HOLDS_NOTHING = frozenset({
+    "aws_security_group", "aws_security_group_rule", "aws_vpc_security_group_ingress_rule",
+    "aws_vpc_security_group_egress_rule", "aws_iam_role", "aws_subnet", "aws_route_table", "aws_route",
+    "aws_route_table_association"})
+
+
 def _with_forgotten(after: AnalysisResult) -> AnalysisResult:
     """A `removed` block with `destroy = false`: the resource stays in AWS, but Terraform no longer manages it."""
     aliases = after.graph.graph.get("aliases") or {}
@@ -827,11 +834,13 @@ def _with_forgotten(after: AnalysisResult) -> AnalysisResult:
     for address, kind in sorted((after.graph.graph.get("forgotten") or {}).items()):
         real = aliases.get(address, address)
         what = "bucket" if kind == "aws_s3_bucket" else _PROTECTED.get(kind)
+        harmless = kind in _FORGET_HOLDS_NOTHING
         notes.append(Diagnostic(
             FORGOTTEN,
             f"{real} stays in AWS as it is, but Terraform no longer manages it: nothing in this configuration protects or "
-            "restores it any more." + (f" It is a {what}, which holds data. Confirm who looks after it now." if what else ""),
-            resource=real, blocks_analysis=bool(what)))
+            "restores it any more." + ("" if harmless else (f" It is a {what}, which holds data." if what else
+                                       " It may hold data or protect other resources.") + " Confirm who looks after it now."),
+            resource=real, blocks_analysis=not harmless))
     return replace(after, diagnostics=[*after.diagnostics, *notes]) if notes else after
 
 

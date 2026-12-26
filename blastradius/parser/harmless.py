@@ -366,7 +366,7 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
     for entry in entries:
         change = entry.get("change") or {}
         if (entry.get("mode", "managed") != "managed" or entry.get("previous_address") or entry.get("deposed")
-                or change.get("importing")):
+                or change.get("importing") is not None):
             return False
         before, after = change.get("before"), change.get("after")
         if change.get("actions") == ["no-op"]:

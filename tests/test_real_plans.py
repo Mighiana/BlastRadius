@@ -159,3 +159,82 @@ def test_the_note_on_a_replaced_group_names_the_setting():
     [note] = [d for d in diff_of(load("group_vpc_p5")).after.diagnostics if d.code == "GROUP_REPLACED"]
     assert note.message == ("aws_security_group.adm is replaced because its vpc_id changed. "
                             "Deleting the old group fails or waits while servers still use it.")
+
+
+def _import(change):
+    plan = load("import_noop_p5")
+    change(plan, plan["resource_changes"][0])
+    return plan
+
+
+@pytest.mark.parametrize("change", [
+    lambda plan, entry: entry["change"]["importing"].pop("id"),
+    lambda plan, entry: entry["change"]["importing"].update(id=None),
+    lambda plan, entry: entry["change"]["importing"].update(id=7),
+    lambda plan, entry: plan.update(deferred_changes=[{"reason": "resource_config_unknown", "resource_change": {}}]),
+    lambda plan, entry: entry["change"]["after"].update(retention_in_days=30),
+    lambda plan, entry: entry["change"].pop("before"),
+    lambda plan, entry: entry["change"].update(after_unknown={"arn": True}),
+    lambda plan, entry: entry["change"].update(after_unknown={"tags": {"Team": True}}),
+    lambda plan, entry: entry.update(previous_address="aws_cloudwatch_log_group.old"),
+    lambda plan, entry: plan.update(applyable=False),
+    lambda plan, entry: plan.update(complete=False),
+    lambda plan, entry: plan.pop("complete"),
+], ids=["no-id", "null-id", "number-id", "deferred", "before-not-after", "no-before", "after-unknown",
+        "nested-after-unknown", "previous-address", "not-applyable", "not-complete", "no-complete"])
+def test_an_import_is_unchanged_only_when_every_fact_proves_it(change):
+    plan = _import(change)
+    for side in (plan, reduce_plan(copy.deepcopy(plan))):
+        diff = diff_of(side)
+        codes = {d.code for d in diff.after.diagnostics}
+        assert "IMPORTED_UNCHANGED" not in codes
+        assert decide(diff).decision is Decision.REVIEW
+
+
+def test_the_import_note_says_the_settings_were_not_judged():
+    [note] = [d for d in diff_of(load("import_noop_p5")).after.diagnostics if d.code == "IMPORTED_UNCHANGED"]
+    assert note.message == ("aws_cloudwatch_log_group.imp existed in AWS before and is only imported: the plan shows that "
+                            "Terraform does not change it. Its present settings were not judged as if they were new.")
+
+
+@pytest.mark.parametrize("name", ["tag_for_each_p6", "group_vpc_p5", "import_noop_p5"])
+def test_a_plan_with_deferred_changes_is_never_safe(name):
+    plan = load(name)
+    assert decide(diff_of(plan)).decision is Decision.SAFE
+    plan["deferred_changes"] = [{"reason": "provider_config_unknown", "resource_change": {"address": "aws_sqs_queue.later"}}]
+    for side in (plan, reduce_plan(copy.deepcopy(plan))):
+        assert decide(diff_of(side)).decision is Decision.REVIEW
+
+
+def _forget(kind):
+    text = (DATA / "forget_sg_p6.json").read_text("utf-8")
+    return json.loads(text.replace('"aws_security_group.adm"', f'"{kind}.adm"').replace('"aws_security_group"', f'"{kind}"'))
+
+
+@pytest.mark.parametrize(("kind", "expected"), [
+    ("aws_security_group", Decision.SAFE),
+    ("aws_iam_role", Decision.SAFE),
+    ("aws_subnet", Decision.SAFE),
+    ("aws_route_table", Decision.SAFE),
+    ("aws_instance", Decision.REVIEW),
+    ("aws_s3_bucket_versioning", Decision.REVIEW),
+    ("aws_route53_zone", Decision.REVIEW),
+    ("aws_kms_key", Decision.REVIEW),
+    ("aws_lambda_function", Decision.REVIEW),
+])
+def test_only_a_type_that_holds_nothing_may_stop_being_managed_without_review(kind, expected):
+    plan = _forget(kind)
+    for side in (plan, reduce_plan(copy.deepcopy(plan))):
+        diff = diff_of(side)
+        [note] = [d for d in diff.after.diagnostics if d.code == "NO_LONGER_MANAGED"]
+        assert note.resource == f"{kind}.adm" and note.blocks_analysis is (expected is Decision.REVIEW)
+        assert decide(diff).decision is expected
+
+
+def test_an_old_object_that_stops_being_managed_needs_review():
+    plan = load("forget_sg_p6")
+    plan["resource_changes"][0]["deposed"] = "00000001"
+    for side in (plan, reduce_plan(copy.deepcopy(plan))):
+        diff = diff_of(side)
+        assert [d.blocks_analysis for d in diff.after.diagnostics if d.code == "NO_LONGER_MANAGED"] == [True]
+        assert decide(diff).decision is Decision.REVIEW
