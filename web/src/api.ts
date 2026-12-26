@@ -223,6 +223,8 @@ export type AnalysisInput = {
   project_id: string; base_label: string; candidate_label: string;
 } & ({ before_files: Record<string, string>; after_files: Record<string, string> } | { plan: Record<string, unknown> });
 
+const tooLargeForGitHub = 'The folder of this project has too many or too large files for a check from GitHub. Choose a smaller folder in the project settings, or use the GitHub Action.';
+const notAPlainFile = 'The folder contains a symbolic link, a submodule or a Git LFS file, which is not followed. Use a normal file there, or check a saved plan with the GitHub Action.';
 const errorMessages: Record<string, string> = {
   analysis_quota_exceeded: 'This workspace has used all checks of its plan for this month. The count resets on the first day of next month (UTC); see Usage and plans.',
   projects_quota_exceeded: 'This workspace has reached the project limit of its plan. Archive or delete a project, or see Usage and plans.',
@@ -260,6 +262,22 @@ const errorMessages: Record<string, string> = {
   github_project_already_connected: 'This project is already connected. Disconnect it before choosing another repository.',
   github_project_has_results: 'This project already holds pull request results from its previous repository. Reconnect that repository, or create a new project for a different one.',
   github_repository_already_connected: 'This repository belongs to another project, also when that project is disconnected. Open that project and connect the repository there, or choose a different repository here.',
+  github_no_terraform: 'There is no .tf file in the folder of this project. If your Terraform files are in another folder, change “Terraform root” in the project settings, then push a new commit.',
+  github_unsupported_terraform: 'The folder contains a .tf.json file or a file that is not plain Terraform text, which cannot be read from GitHub. Check a saved plan instead, by upload or with the GitHub Action.',
+  github_unsafe_tree: notAPlainFile,
+  github_unsupported_tree: notAPlainFile,
+  github_source_limit: tooLargeForGitHub,
+  github_response_limit: tooLargeForGitHub,
+  github_budget_exceeded: tooLargeForGitHub,
+  github_tree_incomplete: tooLargeForGitHub,
+  github_access_denied: 'GitHub refused access to this repository. On GitHub, check that the App is installed, not suspended, and that this repository is selected. Then push a new commit.',
+  github_token_invalid: 'GitHub refused access to this repository. On GitHub, check that the App is installed, not suspended, and that this repository is selected. Then push a new commit.',
+  github_response_invalid: 'GitHub did not answer as expected. Push a new commit in a few minutes to try again.',
+  github_analysis_failed: 'The check could not be finished. Push a new commit to try again.',
+  github_stale_head: 'A newer commit was pushed while this one was checked. The newer commit gets its own check.',
+  github_connection_revoked: 'The repository was disconnected during this check, or the App was suspended or removed on GitHub.',
+  github_sign_in_disabled: 'Signing in with GitHub is switched off here. Use the other sign-in.',
+  not_found: 'This item is unavailable or you no longer have access.',
   analysis_timeout: 'The analysis exceeded its time limit. Try a smaller Terraform scope.',
   resource_limit_exceeded: 'The input exceeds the resource limit. Split it into smaller scopes.',
   invalid_analysis_input: 'The engine could not analyze this input. Check your HCL or Terraform plan.',

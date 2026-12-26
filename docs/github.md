@@ -366,6 +366,11 @@ comments are never changed. The marker is `<!-- blastradius-app-result -->`.
 The comment contains the decision, the new path, the changed lines, the score, the commit,
 the private analysis link and model/retention limitations. New heads update the same comment.
 
+When a change could not be checked, the comment says why and what helps: the file and line of a
+syntax error (and whether the target branch already had it), a folder without `.tf` files, a folder
+that is too large, a used-up monthly limit, or missing access on GitHub. The texts are in
+`blastradius/server/github_failures.py`; the check stays failed in all these cases.
+
 | Limit | Value |
 | --- | --- |
 | API origin | Fixed `https://api.github.com`; no redirects/proxy environment |

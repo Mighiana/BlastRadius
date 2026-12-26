@@ -42,6 +42,7 @@ from blastradius.server.github_redelivery import (
     MissedDeliveries,
 )
 from blastradius.server.github_service import MAX_ATTEMPTS
+from blastradius.server.github_failures import FAILURE_DETAILS, failure_details
 from blastradius.server.github_publish import MARKER, publish, summary
 from blastradius.server.github_routes import register_installation
 from blastradius.server.github_types import PullEvent, Repository
@@ -734,29 +735,13 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        (
-            "analysis_quota_exceeded",
-            "This workspace has used its monthly analysis quota. Ask the operator for a higher plan "
-            "or wait for the next period; the PR was not analyzed.",
-        ),
-        (
-            "github_no_terraform",
-            "No .tf files were found at the project's Terraform root. Check the Terraform root in the project settings. "
-            "Configured root: `.`.",
-        ),
-        (
-            "unknown_failure",
-            "Analysis unavailable. Review manually or use the safe Actions integration.",
-        ),
-        (
-            "github_budget_exceeded",
-            "Fetching the Terraform root exhausted the GitHub request budget (too many files/requests or a deadline). "
-            "Reduce the root or use the GitHub Actions integration.",
-        ),
-        (
-            "github_unsupported_terraform",
-            "The Terraform root contains .tf.json files, or .tf files with a name that BlastRadius cannot analyze from GitHub.",
-        ),
+        ("analysis_quota_exceeded", "New checks are possible again on the first day of next month (UTC). See [Usage and plans]("),
+        ("github_no_terraform", "There is no `.tf` file in the top folder of the repository. If your"),
+        ("unknown_failure", "The check could not be finished. Push a new commit to try again."),
+        ("github_budget_exceeded", "too large files in the top folder of the repository for a check from GitHub."),
+        ("github_unsupported_terraform", "`.tf.json` file or a file that is not plain Terraform text"),
+        ("github_unsafe_tree", "which BlastRadius does not follow"),
+        ("github_installation_unavailable", "check that the App is installed, not suspended, and that this repository is selected"),
     ],
 )
 def test_publisher_failure_details(harness, error, expected):
@@ -770,7 +755,41 @@ def test_publisher_failure_details(harness, error, expected):
     title, conclusion, text, _ = summary(app.state.db, run_record(app), app.state.settings)
     assert title == "REVIEW REQUIRED"
     assert conclusion == "failure"
+    assert expected in text and "This change was not checked" in text
+
+
+@pytest.mark.parametrize("error,expected", [
+    ("invalid_analysis_input|candidate|7|main.tf|end",
+     "This change has a syntax error in `infra/main.tf`, line 7: the file ends too early, a closing `}` or a quote is missing. "
+     "Correct it and push again."),
+    ("invalid_analysis_input|candidate|3|../modules/web/main.tf|open",
+     "in `modules/web/main.tf`, line 3: this block has no opening `{`."),
+    ("invalid_analysis_input|baseline|2|main.tf|",
+     "The target branch has a syntax error in `infra/main.tf`, near line 2: look for a missing bracket, quote or value."),
+    ("invalid_analysis_input|candidate|2|a`b{url}.tf|", "`infra/aˋb{url}.tf`"),
+    ("invalid_analysis_input", "The Terraform files in the folder `infra` could not be read. Run `terraform validate`"),
+    (None, "The check could not be finished."),
+])
+def test_a_broken_file_is_named_with_its_line(error, expected):
+    text = failure_details(error and error.split("|")[0], error, "infra", "https://blast.example")
     assert expected in text
+
+
+def test_every_failure_text_can_be_filled_in():
+    for code in [*FAILURE_DETAILS, "something_new"]:
+        text = failure_details(code, None, "infra", "https://blast.example/")
+        assert "{" not in text and "https://blast.example//" not in text
+
+
+def test_a_pull_request_with_a_syntax_error_says_where_it_is(harness):
+    app, _, provider, _, _ = harness
+    provider.files[HEAD] = b'resource "aws_s3_bucket" "logs" {\n  bucket = "logs"\n'
+    send(harness)
+    drain(app)
+    body = provider.comments[0]["body"]
+    assert run_record(app).error == "invalid_analysis_input"
+    assert "REVIEW REQUIRED" in body and "This change has a syntax error in `main.tf`" in body
+    assert provider.checks[0]["conclusion"] == "failure"
 
 
 @pytest.mark.parametrize(
