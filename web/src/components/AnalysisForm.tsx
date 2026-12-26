@@ -124,7 +124,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       const files = [...Object.values(before), ...Object.values(after)].some(text => text.trim())
         && !(example && sameFiles(before, example.before) && sameFiles(after, example.after));
       const own = files || typed.base !== undefined || typed.candidate !== undefined || (mode === 'plan' && plan.trim() !== '');
-      if (own) setReplaced({ before, after, typed, mode });
+      if (own && !replaced) setReplaced({ before, after, typed, mode });   // the first input stays until it is put back
       setBefore(loaded.before_files);
       setAfter(loaded.after_files);
       setExample({ before: loaded.before_files, after: loaded.after_files });

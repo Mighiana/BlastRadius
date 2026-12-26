@@ -60,6 +60,20 @@ describe('AnalysisForm public example loader', () => {
     expect(screen.getByLabelText('Before label')).toHaveValue('release 7');
   });
 
+  it('keeps the first input when the example is loaded twice', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    await user.click(screen.getAllByRole('button', { name: 'Or paste Terraform into a new main.tf' })[0]!);
+    await user.type(screen.getByLabelText('Before (current files) HCL'), 'my own text');
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
+    await user.type(await screen.findByLabelText('After (your change) HCL'), '# edited');
+    await user.type(screen.getByLabelText('After label'), ' two');
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await user.click(await screen.findByRole('button', { name: 'Put my input back' }));
+    expect(screen.getByLabelText('Before (current files) HCL')).toHaveValue('my own text');
+  });
+
   it('offers nothing to put back when only the example was there', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
     const user = userEvent.setup();
