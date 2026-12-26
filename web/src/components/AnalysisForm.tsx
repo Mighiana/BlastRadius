@@ -7,7 +7,7 @@ import { ErrorNotice } from './UI';
 
 export function validateFiles(files: Record<string, string>) {
   const entries = Object.entries(files);
-  if (!entries.length) throw new Error('Select at least one .tf file for both Before and After. To test an edit in one folder, upload the same files to both sides and replace the changed file on After.');
+  if (!entries.length) throw new Error('Select at least one .tf file for both Before and After. To test one edit, upload the same files to both sides, then change the text on the After side.');
   if (entries.length > 60) throw new Error('Each side supports up to 60 Terraform files.');
   for (const [name, text] of entries) {
     const lower = name.toLowerCase();

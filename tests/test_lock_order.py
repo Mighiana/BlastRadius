@@ -277,9 +277,14 @@ def test_finish_retries_with_original_result_on_transient_db_conflict(
                 raise OperationalError("UPDATE analyses", {}, _PgError(sqlstate))
             real_apply(db, job, result, summary, rows)
 
+        order: list[str] = []
+        real_prepare, real_lock = jobs_mod.prepare_result, jobs_mod.lock_org_if_exists
+        monkeypatch.setattr(jobs_mod, "prepare_result", lambda *args: order.append("prepare") or real_prepare(*args))
+        monkeypatch.setattr(jobs_mod, "lock_org_if_exists", lambda *args: order.append("lock") or real_lock(*args))
         monkeypatch.setattr(jobs_mod, "apply_prepared_result", flaky_apply)
         outcome = app.state.jobs.finish(aid, {"result": _sample_result(3)})
         assert outcome == AnalysisStatus.SUCCEEDED
+        assert order == ["prepare", "lock"] * 2   # the workspace is not locked while the rows are made
         assert calls["n"] == 2
 
         with app.state.db.session() as db:
@@ -334,8 +339,10 @@ def test_the_start_of_a_check_is_tried_again_after_a_database_conflict(
 
 
 def test_verify_two_workspaces_refuses_non_loopback_and_non_empty_database(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="non-loopback"):
-        validate_disposable_database_url("postgresql+psycopg://user:pass@db.prod.example:5432/prod")
+    for url in ("db.prod.example:5432/prod", "127.0.0.1/prod?host=db.prod.example", "localhost/prod?hostaddr=192.0.2.1",
+                "localhost/prod?service=prod"):
+        with pytest.raises(ValueError, match="non-loopback"):
+            validate_disposable_database_url(f"postgresql+psycopg://user:pass@{url}")
 
     db_path = tmp_path / "existing.db"
     engine = create_engine(f"sqlite:///{db_path}")

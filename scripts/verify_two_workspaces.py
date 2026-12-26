@@ -121,7 +121,8 @@ def validate_disposable_database_url(database_url: str) -> None:
     url = make_url(database_url)
     if url.get_backend_name() != "sqlite":
         host = (url.host or "").strip("[]").lower()
-        if host not in _LOOPBACK_HOSTS:
+        elsewhere = {"host", "hostaddr", "service", "servicefile"} & url.query.keys()   # these win over the host of the URL
+        if host not in _LOOPBACK_HOSTS or elsewhere:
             raise ValueError(
                 f"Refusing --database-url with non-loopback host {url.host!r}; "
                 "use a disposable local database on 127.0.0.1, localhost, or ::1."

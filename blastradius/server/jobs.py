@@ -293,10 +293,12 @@ class JobManager:
     def _run(self, analysis_id: str, payload: AnalysisInput) -> None:
         started = time.monotonic()
         context: dict = {"analysis_id": analysis_id, "outcome": "deleted"}
+        error = FailureCode.DISPATCH_FAILED   # nothing ran yet, so the check is given back
         try:
             found = self._start(analysis_id)
             if found is None:
                 return
+            error = FailureCode.WORKER_FAILED
             policy_snapshot, about = found
             context.update(about)
             response = (
@@ -312,7 +314,7 @@ class JobManager:
         except Exception:
             context["outcome"] = "failed"
             if not self.persistence_failed.is_set():
-                self.finish(analysis_id, {"error": FailureCode.WORKER_FAILED})
+                self.finish(analysis_id, {"error": error})
         finally:
             context["duration_ms"] = round((time.monotonic() - started) * 1000)
             logger.info(json.dumps({"event": "analysis.completed", **context}))

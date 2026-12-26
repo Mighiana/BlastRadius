@@ -244,7 +244,7 @@ def test_persistence_bug_is_logged_before_normalizing_to_worker_failed(
     def broken(*_):
         raise KeyError("unexpected_result_shape")
 
-    monkeypatch.setattr("blastradius.server.jobs.persist_result", broken)
+    monkeypatch.setattr("blastradius.server.jobs.apply_prepared_result", broken)
     monkeypatch.setattr(
         "blastradius.server.jobs.execute",
         lambda *_: {"result": demo_results[("public_ssh", "safe")]},
@@ -291,6 +291,17 @@ def test_only_service_interruptions_return_the_check(client, app, monkeypatch, e
     assert app.state.jobs.finish(job["id"], {"error": error}) == "deleted_or_terminal"
     app.state.jobs.recover()
     assert used(app, proj["organization_id"]) == counted
+
+
+def test_a_check_that_could_not_start_is_given_back(client, app, monkeypatch):
+    def refused(*_):
+        raise OperationalError("UPDATE analyses", {}, type("Conflict", (Exception,), {"sqlstate": "55P03"})())
+
+    monkeypatch.setattr("blastradius.server.jobs.analysis_event", refused)
+    proj = project(client, login(client))
+    job = terminal(client, submit(client, proj["id"]).json()["id"])
+    assert job["error"] == "dispatch_failed"
+    assert used(app, proj["organization_id"]) == 0
 
 
 @pytest.mark.parametrize("input_type, counted", [("hcl", 1), ("plan", 1), ("github", 2)])
