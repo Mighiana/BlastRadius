@@ -1,4 +1,4 @@
-import { Ban, Check, CircleAlert, CircleCheck, FileCode2, GitPullRequest } from 'lucide-react';
+import { Ban, Bot, Check, CircleAlert, CircleCheck, FileCode2, GitPullRequest, ShieldCheck, UserRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { Report } from '../api';
 import { brand } from '../brand';
@@ -63,8 +63,7 @@ function PullRequest({ report }: { report: Report | undefined }) {
   return <section className="landing-band" id="how-it-works"><div className="container landing-pr">
     <div className="section-intro"><h2>On your pull request, with a fix.</h2>
       <p>Simple fixes are tested on a copy. Your files are not edited. Make the check required in GitHub to stop a bad merge.</p>
-      <Link className="text-link" to="/guide#actions">Set up GitHub</Link>
-      <Link className="text-link" to="/guide#assistants">Use it with Claude Code, Codex or Cursor</Link></div>
+      <Link className="text-link" to="/guide#actions">Set up GitHub</Link></div>
     <div className="check-card" role="group" aria-label="Example pull request">
       <p><GitPullRequest size={20} aria-hidden="true" /><strong>Allow SSH for debugging</strong></p>
       <p className="failed"><Ban size={20} aria-hidden="true" /><span><strong>{brand.name}</strong><small>1 new path to sensitive data</small></span><span className="check-state">Failed</span></p>
@@ -72,6 +71,24 @@ function PullRequest({ report }: { report: Report | undefined }) {
         <p>Checked again <Decision decision={check.decision!} /></p></div>}
     </div>
   </div></section>;
+}
+
+function Assistant({ report }: { report: Report | undefined }) {
+  const fixed = report?.remediation.verification?.decision;
+  const fix = report?.remediation.diff.split('\n').filter(line => /^[+-][^+-]/.test(line)) ?? [];
+  const line = (sign: string) => fix.find(text => text[0] === sign)?.slice(1).trim();
+  return <section className="container landing-section landing-pr landing-assistant">
+    <div className="section-intro"><h2>Your AI writes. {brand.name} checks.</h2>
+      <p>Claude Code, Codex or Cursor can ask for a check before they open a pull request. Fixed rules decide, not the AI.</p>
+      <Link className="text-link" to="/guide#assistants">Connect your assistant</Link></div>
+    {report && fixed && <ol className="check-card" aria-label="Example with an AI assistant">
+      <li><UserRound size={20} aria-hidden="true" /><span><strong>You</strong>Open SSH so I can debug.</span></li>
+      <li><Bot size={20} aria-hidden="true" /><span><strong>Assistant</strong><code>{line('-')}</code></span></li>
+      <li><ShieldCheck size={20} aria-hidden="true" /><span><strong>{brand.name}</strong><Decision decision={report.decision} /></span></li>
+      <li><Bot size={20} aria-hidden="true" /><span><strong>Assistant</strong><code>{line('+')}</code></span></li>
+      <li><ShieldCheck size={20} aria-hidden="true" /><span><strong>{brand.name}</strong><Decision decision={fixed} /></span></li>
+    </ol>}
+  </section>;
 }
 
 const FAQ = [
@@ -94,6 +111,7 @@ export default function Landing() {
     <Answers />
     <TypicalProjects />
     <PullRequest report={demo.risky} />
+    <Assistant report={demo.risky} />
     <section className="trust-band"><div className="container"><div><h2>Your cloud stays untouched.</h2>
       <p>Some parts of AWS are not checked yet. <Link className="inline-link" to="/guide#model">See what is covered</Link></p></div>
       <ul><li><Check size={20} aria-hidden="true" />No AWS keys</li><li><Check size={20} aria-hidden="true" />No code from your repository is run</li><li><Check size={20} aria-hidden="true" />Nothing is deployed</li></ul></div></section>
