@@ -554,6 +554,14 @@ changed. So do an AWS provider whose account, role or login settings differ
 (directly, or through a local, a variable or a `.tfvars` file), `http_tokens` that is no longer `required`, and a different `user_data` script on an
 existing server. A policy that contains only deny statements does not need review by itself.
 
+**Scripts, in short.** When a server's start script or a command that Terraform runs comes from a
+file (`file("boot.sh")`, `templatefile()`, `./deploy.sh`), a change to that file gives REVIEW
+REQUIRED, the same as a change written in the Terraform file. So does a changed variable or local
+that is put into the script or the command. The report names the file and the resource, never what
+the file contains. Not noticed: what the script itself calls or downloads (`boot.sh` runs
+`./helper.sh`), and a script outside what you gave (an upload, or a file outside the two folders);
+a note then names the script. Look at those yourself. The details follow.
+
 A start script or a command can also come from another file: `user_data = file("boot.sh")`,
 `filebase64()`, `templatefile()`, a local, a variable default or a `data "template_file"` that
 reads one, a `local-exec` command such as `./boot.sh`, a `remote-exec` `script`, a `file`
