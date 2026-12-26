@@ -30,6 +30,7 @@ from blastradius.parser.inputs import parse_input
 from blastradius.parser.limits import InputLimitError
 from blastradius.parser.coverage import safe_source
 from blastradius.parser.plan_defaults import settled_by_files
+from blastradius.parser.script_files import changed_only, folder_digests
 from blastradius.parser.plan_parser import PlanParseError, load_plan, parse_plan, parse_plan_pair
 from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.report import build_report, build_pr_comment, coverage_lines, fix_summary, policy_lines
@@ -301,9 +302,13 @@ def _run_analysis(args, out):
         # In Git mode a changed file beside the Terraform files means no gap counts as untouched.
         inherit = not (git_mode and comparison.other_files_changed)
         same_values = not (git_mode and comparison.values_can_differ)
+        old_files, new_files = ((comparison.base_digests, comparison.head_digests) if git_mode
+                                else (folder_digests(side) if side.is_dir() else None for side in (before_dir, after_dir)))
+        files = changed_only(old_files, new_files) if old_files and new_files else None
         return _report(args, before, after, before_dir, after_dir, out,
                        patched_dir=Path(workdir) / "patched", inherit=inherit, same_values=same_values,
-                       same_files=comparison.same_files if git_mode else None, prefix=prefix, saved=saved)
+                       same_files=comparison.same_files if git_mode else None, prefix=prefix, saved=saved,
+                       files=files)
 
 
 def _read_plan(args, comparison, head_config):
@@ -336,8 +341,9 @@ def _report(
     same_files: Optional[bool] = None,
     prefix: Optional[Path] = None,
     saved: Optional[list] = None,
+    files: Optional[tuple] = None,
 ) -> int:
-    diff = compare(before, after, inherit=inherit, same_values=same_values, same_files=same_files)
+    diff = compare(before, after, inherit=inherit, same_values=same_values, same_files=same_files, files=files)
     try:
         policy = args.resolved_policy or discover_policy(
             before_dir or Path(args.plan).parent, Path.cwd()
@@ -360,7 +366,8 @@ def _report(
             plan = generate_safer_config(after_dir, prefix or Path("."), before_dir)
             if plan.can_autofix:
                 check = verify_fix(before, after, plan, after_dir, patched_dir, policy,
-                                   inherit=inherit, same_values=same_values, same_files=same_files, prefix=prefix)
+                                   inherit=inherit, same_values=same_values, same_files=same_files, prefix=prefix,
+                                   files=files)
                 if check:
                     fix = {**check.payload(), "diff": plan.diff}
         except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:

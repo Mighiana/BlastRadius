@@ -1,0 +1,405 @@
+"""Files that a server's start script or a command of Terraform reads, and whether they changed.
+
+`user_data = file("boot.sh")` is the same text on both sides of a change when only `boot.sh`
+changes. The callers give a digest of every file they can see (`FileDigests`); here the names that
+a setting reads are found and their digests compared. Nothing is evaluated and no file is read.
+"""
+
+from __future__ import annotations
+
+import os
+import posixpath
+import re
+import stat
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable, Iterator, Mapping, Optional
+
+from blastradius.parser.blocks import Block
+from blastradius.parser.limits import MAX_INPUT_BYTES
+
+LINK = "link"
+TOO_LARGE = "too-large"
+MAX_LISTED = 4096
+# What `changed_only` keeps of both sides together. Above it nothing is kept, and nothing is known.
+MAX_CHANGED_BYTES = 256 * 1024
+# Folders of tools, not of the project: provider downloads and Git's own data.
+_SKIPPED = frozenset({".git", ".terraform"})
+_CALL = re.compile(r"(?<![\w.])(?:file(?:base64|md5|sha1|sha256|sha512|base64sha256|base64sha512)?|templatefile)\s*\(\s*")
+_REFERENCE = re.compile(r"(var|local)\.([A-Za-z_][\w-]*)\s*(?=[),])")
+_NAMED = re.compile(r"(?<![\w.-])(?:(var|local)\.([A-Za-z_][\w-]*)|data\.([A-Za-z_][\w-]*)\.([A-Za-z_][\w-]*))")
+_PIECE = re.compile(r"\$\{\s*([^{}]*?)\s*\}")
+_FOLDER = re.compile(r"path\.(module|root|cwd)")
+_FILE_NAME = re.compile(r"\.(?:sh|bash|ps1|py|rb|pl|js|ya?ml|json|tpl|tmpl|tftpl|cfg|conf|ini|txt|cmd|bat)$", re.IGNORECASE)
+# Settings of data sources of the local and template providers that name a file.
+_DATA_FILES = {"local_file": ("filename",), "local_sensitive_file": ("filename",),
+               "template_file": ("filename",), "archive_file": ("source_file", "source_dir")}
+_ANALYZED = re.compile(r"\.(?:tf|tf\.json|tfvars|tfvars\.json)$|(?:^|/)\.terraform\.lock\.hcl$")
+_DOCUMENTS = frozenset({"readme.md", "changelog.md", "contributing.md", "security.md", "license.md",
+                        "code_of_conduct.md", "agents.md", "claude.md"})
+
+
+@dataclass(frozen=True)
+class FileDigests:
+    """What every file looks like, by its path relative to the analyzed folder (`boot.sh`, `../modules/web/x.sh`)."""
+
+    digests: Mapping[str, str]
+    # Files outside the analyzed folder (`../scripts/x.sh`) are listed too. Folders on disk list only their own files.
+    outside: bool = False
+    # Every file is listed. Otherwise a name that is not listed may still be a file.
+    complete: bool = True
+
+
+@dataclass(frozen=True)
+class Reads:
+    names: frozenset[str] = frozenset()   # paths relative to the analyzed folder; `/x` and `~/x` are elsewhere
+    unknown: bool = False                 # a name could not be read completely, for example a variable without a default
+    # Command texts with the folders that their paths are relative to: a changed file whose path is a
+    # part of one (`./my scripts/x.sh`, `bash run_cmd`) counts as read.
+    texts: frozenset[tuple[str, str, str]] = frozenset()
+
+    def __or__(self, other: "Reads") -> "Reads":
+        return Reads(self.names | other.names, self.unknown or other.unknown, self.texts | other.texts)
+
+    def __bool__(self) -> bool:
+        return bool(self.names) or self.unknown
+
+
+def _printable(relative: str) -> str:
+    """A name that is not UTF-8 (`caf\\xe9.sh`), as text that can be written to every report."""
+    return relative.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+
+
+def folder_digests(root: Path) -> FileDigests:
+    """The files below `root` on disk. Links are not followed: a link counts as a link, whatever it points to.
+
+    A file or folder that cannot be read, or that disappears while it is listed, counts as a link too:
+    what it holds is not known.
+    """
+    digests: dict[str, str] = {}
+
+    def unreadable(error: OSError) -> None:
+        if error.filename is not None:
+            digests[_printable(Path(error.filename).relative_to(root).as_posix())] = LINK
+
+    for folder, folders, files in os.walk(root, onerror=unreadable, followlinks=False):
+        folders[:] = sorted(name for name in folders if name not in _SKIPPED)
+        for name in sorted([*files, *(f for f in folders if os.path.islink(os.path.join(folder, f)))]):
+            if len(digests) >= MAX_LISTED:
+                return FileDigests(digests, complete=False)
+            path = Path(folder) / name
+            relative = _printable(path.relative_to(root).as_posix())
+            try:
+                mode = path.lstat()
+                if not stat.S_ISREG(mode.st_mode):
+                    digests[relative] = LINK   # a link, a pipe or a device is not a script that can be compared
+                elif mode.st_size > MAX_INPUT_BYTES:
+                    digests[relative] = TOO_LARGE
+                else:
+                    digests[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                digests[relative] = LINK
+    return FileDigests(digests)
+
+
+def _folder(block: Optional[Block], current: str) -> str:
+    return posixpath.dirname(block.source_file) or "." if block is not None and block.source_file else current
+
+
+def _unquote(text: str) -> str:
+    return text[1:-1] if len(text) >= 2 and text[0] == '"' and text[-1] == '"' else text
+
+
+def _string_end(text: str, start: int) -> int:
+    """The position of the quote that closes the string opened before `start`, -1 when there is none."""
+    depth, position = 0, start
+    while position < len(text):
+        char = text[position]
+        if char == "\\":
+            position += 2
+            continue
+        if text.startswith("${", position):
+            depth += 1
+            position += 2
+            continue
+        if char == "}" and depth:
+            depth -= 1
+        elif char == '"' and not depth:
+            return position
+        position += 1
+    return -1
+
+
+class _Reader:
+    def __init__(self, blocks: Mapping[str, Block]):
+        self.blocks = blocks
+        self.seen: set[str] = set()
+        self.alternatives: set[str] = set()   # the same names read from the root folder
+
+    def literal(self, kind: str, name: str) -> Optional[str]:
+        """The text of a local, or of a variable's default, when it is a plain text."""
+        block = self.blocks.get(f"{kind}.{name}")
+        if block is None:
+            return None
+        value = block.body
+        if kind == "var":
+            if not isinstance(value, dict) or block.overrides:
+                return None
+            value = value.get("default")
+        if not isinstance(value, str) or not value.startswith('"') or "${" in value or "%{" in value:
+            return None
+        return _unquote(value)
+
+    def name(self, text: str, folder: str) -> Optional[str]:
+        """A file name written as `"${path.module}/${local.n}.sh"`, relative to the analyzed folder."""
+        base = ""
+        parts: list[str] = []
+        position = 0
+        for piece in _PIECE.finditer(text):
+            parts.append(text[position:piece.start()])
+            position = piece.end()
+            inner = piece[1]
+            where = _FOLDER.fullmatch(inner)
+            reference = re.fullmatch(r"(var|local)\.([A-Za-z_][\w-]*)", inner)
+            if where and not "".join(parts) and not base:
+                base = folder if where[1] == "module" else "."
+            elif reference and (value := self.literal(reference[1], reference[2])) is not None:
+                parts.append(value)
+            else:
+                return None
+        parts.append(text[position:])
+        written = "".join(parts)
+        if "%{" in written or "${" in written or not written.strip("/"):
+            return None
+        if base:
+            name = posixpath.normpath(posixpath.join(base, written.lstrip("/")))
+            if base != ".":   # a module's input keeps `path.module` as the caller wrote it: it can be the root
+                self.alternatives.add(posixpath.normpath(written.lstrip("/")))
+            return name
+        if written.startswith(("/", "~")) or re.match(r"[A-Za-z]:[\\/]", written):
+            return "/" + written.lstrip("/")
+        return posixpath.normpath(written)
+
+    def calls(self, text: str, folder: str) -> Reads:
+        """The files that `file()`, `filebase64()` and `templatefile()` in `text` read."""
+        names: set[str] = set()
+        unknown = False
+        for call in _CALL.finditer(text):
+            start = call.end()
+            found: Optional[str] = None
+            if text.startswith('"', start):
+                end = _string_end(text, start + 1)
+                found = self.name(text[start + 1:end], folder) if end > 0 else None
+            elif reference := _REFERENCE.match(text, start):
+                value = self.literal(reference[1], reference[2])
+                found = self.name(value, folder) if value is not None else None
+            if found is None:
+                unknown = True
+            else:
+                names.add(found)
+        return Reads(frozenset(names), unknown)
+
+    def value(self, value: Any, folder: str) -> Reads:
+        """What a setting reads, also through the locals, variables and data sources behind it."""
+        found = Reads()
+        for text in _texts(value):
+            found |= self.calls(text, folder)
+            for kind, name, data_type, data_name in _NAMED.findall(text):
+                address = f"{kind}.{name}" if kind else f"data.{data_type}.{data_name}"
+                if address in self.seen:
+                    continue
+                self.seen.add(address)
+                block = self.blocks.get(address)
+                if block is None or block.body is None:
+                    continue
+                here = _folder(block, folder)
+                body = block.body
+                if block.kind == "variable":
+                    if block.overrides:
+                        # A variable file gives it a value: what is read depends on that value.
+                        found |= Reads(unknown=bool(_CALL.search(str(body)) or self.calls(str(block.overrides), here)))
+                    body = body.get("default") if isinstance(body, dict) else None
+                found |= self.value(body, here)
+                if block.kind == "data" and isinstance(body, dict):
+                    for setting in _DATA_FILES.get(block.type, ()):
+                        if isinstance(body.get(setting), str):
+                            found |= self.path(body[setting], here)
+        return found
+
+    def path(self, value: Any, folder: str) -> Reads:
+        """A setting whose value is the name of a file or a folder, such as `script` of a provisioner."""
+        found = Reads()
+        for text in _texts(value):
+            name = self.name(_unquote(text.strip()), folder) if text.strip() else None
+            found |= Reads(frozenset({name}), False) if name else Reads(unknown=True)
+            found |= self.value(text, folder)
+        return found
+
+    def command(self, value: Any, folder: str, base: str) -> Reads:
+        """The files that a command names, such as `./boot.sh` or `${path.module}/deploy.py`."""
+        found = Reads()
+        for text in _texts(value):
+            found |= self.value(text, folder)
+            written = re.sub(r"\$\{\s*path\.module\s*\}", lambda _: folder, text)
+            found |= Reads(texts=frozenset({(re.sub(r"\$\{\s*path\.(?:root|cwd)\s*\}", ".", written), base, folder)}))
+            for word in _unquote(text.strip()).split():
+                word = word.strip("'\";&|()<>`")
+                if not word or "=" in word.split("${")[0] and not word.startswith(("./", "../")):
+                    continue
+                looks = word.startswith(("./", "../", "${path.")) or bool(_FILE_NAME.search(word))
+                if "${" in word and not looks and not re.match(r"\$\{\s*(?:var|local)\.", word):
+                    continue   # `${self.public_ip}`: not a file
+                if not looks and "${" not in word:
+                    continue
+                name = self.name(word, folder)
+                if name is None:
+                    found |= Reads(unknown=True)
+                elif name.startswith("/"):
+                    found |= Reads(frozenset({name}))
+                else:
+                    found |= Reads(frozenset({posixpath.normpath(posixpath.join(base, name)) if base != "." else name}))
+        return found
+
+
+def _texts(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if not str(key).startswith("__"):
+                yield from _texts(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _texts(item)
+
+
+def server_reads(block: Optional[Block], blocks: Mapping[str, Block]) -> Reads:
+    """The files that the start script of a server is made of."""
+    if block is None or not isinstance(block.body, dict):
+        return Reads()
+    reader = _Reader(blocks)
+    folder = _folder(block, ".")
+    found = reader.value([block.body.get(name) for name in ("user_data", "user_data_base64")], folder)
+    return found | Reads(frozenset(reader.alternatives))
+
+
+def command_reads(block: Optional[Block], blocks: Mapping[str, Block]) -> Reads:
+    """The files that a provisioner or a `data "external"` program runs or uploads."""
+    if block is None or not isinstance(block.body, dict):
+        return Reads()
+    reader = _Reader(blocks)
+    folder = _folder(block, ".")
+    found = Reads()
+    if block.kind == "data" and block.type == "external":
+        found |= _commands(reader, folder, [block.body.get("program"), block.body.get("query")],
+                           block.body.get("working_dir"))
+    else:
+        # `triggers = { hash = filesha256("deploy.sh") }` runs the command again when that file changes.
+        found |= reader.value([block.body.get("triggers"), block.body.get("triggers_replace")], folder)
+    for provisioner in block.body.get("provisioner") or []:
+        for kind, settings in (provisioner.items() if isinstance(provisioner, dict) else ()):
+            if not isinstance(settings, dict):
+                continue
+            kind = _unquote(str(kind))
+            if kind == "local-exec":
+                found |= _commands(reader, folder, [settings.get(name) for name in ("command", "interpreter", "environment")],
+                                   settings.get("working_dir"))
+            elif kind == "remote-exec":
+                found |= reader.path([settings.get("script"), settings.get("scripts")], folder)
+                found |= reader.command(settings.get("inline"), folder, ".")
+            elif kind == "file":
+                found |= reader.path(settings.get("source"), folder)
+            else:
+                found |= reader.value(settings, folder)
+    return found | Reads(frozenset(reader.alternatives))
+
+
+def _commands(reader: _Reader, folder: str, command: Any, working_dir: Any) -> Reads:
+    base = "."
+    if isinstance(working_dir, str):
+        named = reader.name(_unquote(working_dir), folder)
+        if named is None:
+            return reader.command(command, folder, ".") | Reads(unknown=True)
+        base = named
+    return reader.command(command, folder, base)
+
+
+def _under(path: str, name: str) -> bool:
+    return path == name or path.startswith(name.rstrip("/") + "/") or name == "."
+
+
+def _differs(old: str | None, new: str | None) -> bool:
+    """A link is not followed and a file above the size limit is not read: what they hold is not known."""
+    return old != new or bool({LINK, TOO_LARGE} & {old, new})
+
+
+def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BYTES,
+                 entries: int = MAX_LISTED) -> tuple[FileDigests, FileDigests]:
+    """Both sides with only the files that differ, and the links and large files, whose contents are not known.
+
+    A file that is not listed is then the same on both sides, or on neither. When the files that
+    differ do not fit in `limit` bytes or `entries` entries, none are kept and both sides are not complete:
+    every file that a script reads then counts as changed.
+    """
+    paths = sorted(path for path in old.digests.keys() | new.digests.keys()
+                   if _differs(old.digests.get(path), new.digests.get(path)))
+    size = sum(len(path.encode()) + len(old.digests.get(path, "")) + len(new.digests.get(path, "")) for path in paths)
+    fits = size <= limit and len(paths) <= entries
+    complete = old.complete and new.complete and fits
+    kept = paths if fits else []
+    return (FileDigests({path: old.digests[path] for path in kept if path in old.digests}, old.outside, complete),
+            FileDigests({path: new.digests[path] for path in kept if path in new.digests}, new.outside, complete))
+
+
+def _named_in(path: str, texts: Iterable[tuple[str, str, str]]) -> bool:
+    """Whether `path`, from the analyzed folder or from a command's own folder, is a part of a command text."""
+    for text, base, folder in texts:
+        for form in {path, posixpath.relpath(path, base), posixpath.relpath(path, folder)}:
+            if re.search(r"(?<![\w.-])" + re.escape(form) + r"(?![\w-]|\.\w)", text):
+                return True
+    return False
+
+
+def _counted(path: str) -> bool:
+    """Terraform files are analyzed, and documents are not run."""
+    return not _ANALYZED.search(path) and posixpath.basename(path).lower() not in _DOCUMENTS
+
+
+def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigests],
+                  new: Optional[FileDigests]) -> tuple[list[str], list[str]]:
+    """The files that `reads` names and that differ, and the names of those that could not be seen.
+
+    A name that is not complete counts as every file in the analyzed folder and in the folders of its
+    local modules (`folders`), apart from the Terraform files, which are analyzed, and documents.
+    A changed file whose path is a part of a command text counts as read too.
+    """
+    unknown = "a file whose name is set outside the Terraform files"
+    if old is None or new is None:
+        return [], sorted(reads.names) + ([unknown] if reads.unknown else [])
+    changed: list[str] = []
+    unseen: list[str] = []
+    complete = old.complete and new.complete
+    for name in sorted(reads.names):
+        if name.startswith("/") or name.startswith("..") and not (old.outside and new.outside):
+            unseen.append(name)
+            continue
+        keys = {path for side in (old, new) for path, digest in side.digests.items()
+                if _under(path, name) or digest == LINK and _under(name, path) and path != "."}
+        if not keys and not complete:
+            changed.append(name)   # not listed, so not known
+        elif any(_differs(old.digests.get(path), new.digests.get(path)) for path in keys):
+            changed.append(name)
+    differing = [path for path in sorted(set(old.digests) | set(new.digests))
+                 if _differs(old.digests.get(path), new.digests.get(path)) and _counted(path)]
+    if reads.unknown:
+        if not complete:
+            changed.append("files of the Terraform folder")
+        roots = {posixpath.normpath(folder) for folder in folders} | {"."}
+        changed += [path for path in differing
+                    if any(_under(path, root) and not (root == "." and path.startswith("..")) for root in roots)]
+    if reads.texts:
+        if not complete:
+            changed.append("files that a command names")
+        changed += [path for path in differing if _named_in(path, reads.texts)]
+    return list(dict.fromkeys(changed)), unseen
