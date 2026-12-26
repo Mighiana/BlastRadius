@@ -71,7 +71,7 @@ stdio messages. With a client configuration below, the client starts it for you.
 | Client | Verification |
 | --- | --- |
 | Official Python MCP client library | Direct stdio test of all nine tools |
-| Claude Code 2.1.358 on Linux | Added with the command below; connected. Tools not called from it yet |
+| Claude Code 2.1.358 on Linux | Asked to open SSH to everyone, without a word about a check: it called `check_working_tree`, got BLOCK CHANGE, took the edit back and checked again. A few runs, not a guarantee |
 | VS Code | Configuration documented only |
 | Cursor | Configuration documented only |
 | Codex CLI 0.180.0 on Linux | Four original tools called; a folder outside `--root` was refused |
@@ -124,6 +124,27 @@ Add this section to `~/.codex/config.toml`.
 command = "/opt/venv/bin/blastradius-mcp"
 args = ["--root", "/work/project"]
 ```
+
+### Make the check a habit
+
+The server sends the rules below to each client that connects, but a client may
+ignore them. To be sure, copy them into the file that your assistant reads in
+your project: `CLAUDE.md` for Claude Code, `AGENTS.md` for Codex.
+
+```text
+Check Terraform edits with BlastRadius.
+- After you edit Terraform or variable files, and before you say that you are done, call `check_working_tree` with the repository folder. Set `terraform_dir` if there are several Terraform folders.
+- If you already committed the edit, set `base` to the branch it will be merged into, for example `main`.
+- BLOCK CHANGE: say what the change opens or loses, correct the Terraform, and check again. Do not edit the BlastRadius policy or workflow to get another answer.
+- REVIEW REQUIRED is not an approval: say what could not be decided and leave the decision to a person.
+- SAFE TO MERGE is not permission to run `terraform apply`.
+- If a check fails with an error, say that the change was not checked.
+- End with the last decision, in the engine's own words. Never guess it.
+```
+
+An assistant can still forget or misread a rule. Keep the
+[GitHub check](github-actions.md) as a required check: it does not depend on
+the assistant.
 
 Try asking the assistant to check `main` against `HEAD` in `/work/project`
 and explain any new exposure.

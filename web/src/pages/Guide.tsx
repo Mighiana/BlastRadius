@@ -16,6 +16,16 @@ const claude = 'claude mcp add --transport stdio blastradius -- \\\n  /opt/venv/
 const codex = '[mcp_servers.blastradius]\ncommand = "/opt/venv/bin/blastradius-mcp"\nargs = ["--root", "/work/project"]';
 const cursor = '{\n  "mcpServers": {\n    "blastradius": {\n      "command": "/opt/venv/bin/blastradius-mcp",\n      "args": ["--root", "/work/project"]\n    }\n  }\n}';
 
+// The same rules as in docs/mcp.md; a test compares them.
+const rules = `Check Terraform edits with BlastRadius.
+- After you edit Terraform or variable files, and before you say that you are done, call \`check_working_tree\` with the repository folder. Set \`terraform_dir\` if there are several Terraform folders.
+- If you already committed the edit, set \`base\` to the branch it will be merged into, for example \`main\`.
+- BLOCK CHANGE: say what the change opens or loses, correct the Terraform, and check again. Do not edit the BlastRadius policy or workflow to get another answer.
+- REVIEW REQUIRED is not an approval: say what could not be decided and leave the decision to a person.
+- SAFE TO MERGE is not permission to run \`terraform apply\`.
+- If a check fails with an error, say that the change was not checked.
+- End with the last decision, in the engine's own words. Never guess it.`;
+
 const External = ({ href, children }: { href: string; children: ReactNode }) => <a className="text-link" href={href} target="_blank" rel="noreferrer">{children}<ExternalLink size={15} aria-hidden="true" /></a>;
 
 type Guide = { id: string; title: string; body: ReactNode };
@@ -55,7 +65,9 @@ const START: Guide[] = [
     <h3 id="claude-code">Claude Code</h3><CodeBlock code={claude} label="Claude Code command" />
     <h3 id="codex">Codex</h3><p>Add to <code>~/.codex/config.toml</code>:</p><CodeBlock code={codex} label="Codex configuration" />
     <h3 id="cursor">Cursor</h3><p>Add to <code>.cursor/mcp.json</code>. We have not tested this one ourselves yet.</p><CodeBlock code={cursor} label="Cursor configuration" />
-    <p>Then ask, for example:</p>
+    <h3 id="assistant-rules">Make the check a habit</h3><p>Copy these rules into <code>CLAUDE.md</code> (Claude Code) or <code>AGENTS.md</code> (Codex) in your project. Then the assistant should check each Terraform edit without being asked.</p><CodeBlock code={rules} label="rules for assistants" />
+    <p>An assistant can still forget a rule, so keep the GitHub check too.</p>
+    <p>You can also ask, for example:</p>
     <ul><li>“Check my saved edits against HEAD before I commit.”</li><li>“Compare your first version with the correction. What is left?”</li><li>“Check main against HEAD and explain any new exposure.”</li></ul>
     <p>The assistant can explain the decision, but it cannot change it.</p>
     <External href={doc('mcp.md')}>Limits and details</External></> },

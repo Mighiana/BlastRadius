@@ -23,6 +23,18 @@ COVERAGE = (
     "inside the documented coverage."
 )
 
+# Sent to every client that connects. docs/mcp.md has the same text to copy into a project.
+INSTRUCTIONS = """\
+Check Terraform edits with BlastRadius.
+- After you edit Terraform or variable files, and before you say that you are done, call `check_working_tree` with the repository folder. Set `terraform_dir` if there are several Terraform folders.
+- If you already committed the edit, set `base` to the branch it will be merged into, for example `main`.
+- BLOCK CHANGE: say what the change opens or loses, correct the Terraform, and check again. Do not edit the BlastRadius policy or workflow to get another answer.
+- REVIEW REQUIRED is not an approval: say what could not be decided and leave the decision to a person.
+- SAFE TO MERGE is not permission to run `terraform apply`.
+- If a check fails with an error, say that the change was not checked.
+- End with the last decision, in the engine's own words. Never guess it.
+"""
+
 
 class _InputError(ValueError):
     """A fixed diagnostic safe to show to the client."""
@@ -462,7 +474,7 @@ def main() -> None:
                     "Use a listed tool and supply arguments matching its schema."
                 ) from None
 
-    server = LocalServer("BlastRadius")
+    server = LocalServer("BlastRadius", instructions=INSTRUCTIONS + TRUST.strip())
     hints = types.ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
     @server.tool(
