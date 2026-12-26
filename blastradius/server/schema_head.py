@@ -45,14 +45,20 @@ def _alembic_head() -> str:
     return ScriptDirectory.from_config(migration_config()).get_current_head() or ""
 
 
+# user:password@host:port/name?options. The user part may hold anything but a separator.
+_PLAIN = re.compile(
+    r"(?:[^@/?#]*@)?[A-Za-z0-9._-]+(?::[0-9]+)?/[A-Za-z0-9._-]+(?:\?[A-Za-z0-9._=&-]+)?"
+)
+
+
 def main() -> int:
     """Exit 0 only when the PostgreSQL database certainly is at the newest migration."""
     url = os.environ.get("BR_DATABASE_URL", "")
     prefix = next((prefix for prefix in _PREFIXES if url.startswith(prefix)), None)
-    # psycopg decodes "%2D" in a host or database name and the service does not, so the two
-    # could look at different databases. A user name or password with "%" reads the same in both,
-    # and they end at the first "@" at the latest.
-    if prefix is None or "%" in (url.partition("@")[2] or url):
+    # psycopg and the service read some addresses differently ("%2D" in a database name, a
+    # second "@"), so the two could look at different databases. Only the plain form is checked
+    # here; every other address is left to Alembic.
+    if prefix is None or not _PLAIN.fullmatch(url[len(prefix) :]):
         return 1
     try:
         import psycopg

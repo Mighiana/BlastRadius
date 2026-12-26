@@ -95,7 +95,16 @@ class _Connection:
     ("postgresql+psycopg://user:secret@db.example/app?options=-csearch_path%3Dother", False),
     ("postgresql+psycopg://db.example/app%2Ddb", False),
     ("postgresql://user:secret@db.example/app%2Ddb@tenant", False),
-    ("postgresql://user:se@cret@db.example/app", True),
+    ("postgresql://user:se@cret@db.example/app", False),
+    ("postgresql://db.example/app%2Ddb@tenant", False),
+    ("postgresql://db.example/app@tenant", False),
+    ("postgresql://db.example:5432/app?sslmode=require&connect_timeout=5", True),
+    ("postgresql://user:se/cret@db.example/app", False),
+    ("postgresql://user:secret@db.example/app?a=b#c", False),
+    ("postgresql://user:secret@db.example,db2.example/app", False),
+    ("postgresql://user:secret@[::1]/app", False),
+    ("postgresql://user:secret@db.example/", False),
+    ("postgresql://user:secret@/app?host=/var/run", False),
     ("postgresql://user:se@cr%25et@db.example/app", False),
 ])
 def test_an_address_that_the_service_could_read_differently_runs_the_migration_step(monkeypatch, url, skipped):
