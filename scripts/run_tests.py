@@ -5,6 +5,7 @@
 
 The result is the same as `python -m pytest` over the folder, only sooner. Exit 1 when a file
 fails, cannot be collected, or holds no test; nothing is left out without a message.
+With BR_TEST_DATABASE_URL the files share one database, so they run one after the other.
 """
 
 from __future__ import annotations
@@ -43,7 +44,9 @@ def main(arguments: list[str]) -> int:
         print(f"No test files in {folder}")
         return 1
     started, totals, failed = time.monotonic(), dict[str, int](), list[Path]()
-    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+    # Tests that share one PostgreSQL database would disturb each other.
+    workers = 1 if os.environ.get("BR_TEST_DATABASE_URL") else os.cpu_count() or 1
+    with ThreadPoolExecutor(workers) as pool:
         for file, code, output in pool.map(run, files):
             summary = output.rstrip().rpartition("\n")[2]
             for number, word in _COUNT.findall(summary):
