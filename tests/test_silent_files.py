@@ -1,0 +1,257 @@
+"""Files that Terraform reads, or ignores, beside the `.tf` files, in every way of use.
+
+Terraform ignores hidden files (`.x.tf`), editor backups (`x.tf~`, `#x.tf#`), upper case endings and
+folders, and reads a file with a byte order mark. Those it reads but BlastRadius does not model must
+never give a SAFE that says nothing: `.tf.json`, OpenTofu's `.tofu`, `terragrunt.hcl`, and the
+provider lock file. Every expectation here was measured with Terraform 1.5.7 and 1.17.3 and OpenTofu 1.13.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from blastradius.cli import run
+
+ROOT = Path(__file__).resolve().parents[1]
+SAFE_MAIN = (ROOT / "examples" / "safe" / "main.tf").read_text(encoding="utf-8")
+OPEN_MAIN = SAFE_MAIN.replace('cidr_blocks = ["10.0.0.0/24"]', 'cidr_blocks = ["0.0.0.0/0"]', 1)
+VARIABLE_MAIN = (SAFE_MAIN.replace('cidr_blocks = ["10.0.0.0/24"]', "cidr_blocks = [var.ssh_cidr]", 1)
+                 + 'variable "ssh_cidr" {\n  default = "10.0.0.0/24"\n}\n')
+RULE = ('resource "aws_security_group_rule" "open" {\n  type = "ingress"\n  from_port = 22\n  to_port = 22\n'
+        '  protocol = "tcp"\n  cidr_blocks = ["0.0.0.0/0"]\n  security_group_id = aws_security_group.web.id\n}\n')
+RULE_JSON = json.dumps({"resource": {"aws_security_group_rule": {"open": {
+    "type": "ingress", "from_port": 22, "to_port": 22, "protocol": "tcp", "cidr_blocks": ["0.0.0.0/0"],
+    "security_group_id": "${aws_security_group.web.id}"}}}})
+OVERRIDE = ('resource "aws_security_group" "web" {\n  ingress {\n    from_port = 22\n    to_port = 22\n'
+            '    protocol = "tcp"\n    cidr_blocks = ["0.0.0.0/0"]\n  }\n}\n')
+OPEN_VAR = 'ssh_cidr = "0.0.0.0/0"\n'
+LOCK = 'provider "%s" {\n  version     = "%s"\n  constraints = ">= 4.0.0"\n  hashes = [\n    "h1:x=",\n  ]\n}\n'
+AWS = "registry.terraform.io/hashicorp/aws"
+MODULE_CALL = 'module "m" {\n  source = "./modules/m"\n  sg = aws_security_group.web.id\n}\n'
+MODULE_RULE = RULE.replace("aws_security_group.web.id", "var.sg")
+REVIEW, SAFE, BLOCK = "REVIEW REQUIRED", "SAFE TO MERGE", "BLOCK CHANGE"
+MAINS = {"variable": (VARIABLE_MAIN, VARIABLE_MAIN), "module": (SAFE_MAIN + MODULE_CALL,) * 2,
+         "tf-changed": (SAFE_MAIN, SAFE_MAIN + "# a comment\n")}
+WORKFLOW = ("name: deploy\non: push\njobs:\n  plan:\n    runs-on: ubuntu-latest\n    %s    steps:\n"
+            "      - run: terraform plan %s\n")
+
+# name: (main, files before, files after, decision, a text that the report has, a code that it has not)
+IGNORED = {
+    "hidden-tf": (None, {}, {".extra.tf": RULE}, SAFE, None, "UNSUPPORTED"),
+    "hidden-tf-json": (None, {}, {".extra.tf.json": RULE_JSON}, SAFE, None, "UNSUPPORTED_HCL_JSON"),
+    "backup-tilde": (None, {}, {"extra.tf~": RULE}, SAFE, None, None),
+    "backup-hash": (None, {}, {"#extra.tf#": RULE}, SAFE, None, None),
+    "upper-case": (None, {}, {"EXTRA.TF": RULE, "x.TF.JSON": RULE_JSON}, SAFE, None, "UNSUPPORTED_HCL_JSON"),
+    "hidden-in-module": ("module", {"modules/m/main.tf": 'variable "sg" {}\n'},
+                         {"modules/m/main.tf": 'variable "sg" {}\n', "modules/m/.open.tf": MODULE_RULE}, SAFE, None, None),
+    "backup-in-module": ("module", {"modules/m/main.tf": 'variable "sg" {}\n'},
+                         {"modules/m/main.tf": 'variable "sg" {}\n', "modules/m/open.tf~": MODULE_RULE}, SAFE, None, None),
+    "tftest": (None, {}, {"x.tftest.hcl": 'run "x" {\n  command = plan\n}\n'}, SAFE, None, None),
+    "tfbackend": (None, {"prod.s3.tfbackend": 'bucket = "a"\n'}, {"prod.s3.tfbackend": 'bucket = "b"\n'}, SAFE, None, None),
+}
+READ = {
+    "bom-tf": (None, {}, {"extra.tf": "\ufeff" + RULE}, BLOCK, None, None),
+    "bom-main": (None, {}, {"@main": "\ufeff" + OPEN_MAIN}, BLOCK, None, None),
+    "open-in-module": ("module", {"modules/m/main.tf": 'variable "sg" {}\n'},
+                       {"modules/m/main.tf": 'variable "sg" {}\n', "modules/m/open.tf": MODULE_RULE}, BLOCK, None, None),
+    "tf-json": (None, {}, {"extra.tf.json": RULE_JSON}, REVIEW, "extra.tf.json", None),
+    "override-tf-json": (None, {}, {"web_override.tf.json": RULE_JSON}, REVIEW, "web_override.tf.json", None),
+    "override-tf": (None, {}, {"web_override.tf": OVERRIDE}, REVIEW, "web_override.tf", None),
+    "auto-tfvars": ("variable", {}, {"x.auto.tfvars": OPEN_VAR}, REVIEW, "x.auto.tfvars", None),
+    "hidden-auto-tfvars": ("variable", {}, {".x.auto.tfvars": OPEN_VAR}, REVIEW, ".x.auto.tfvars", None),
+    "tfvars-json": ("variable", {}, {"terraform.tfvars.json": json.dumps({"ssh_cidr": "0.0.0.0/0"})}, REVIEW,
+                    "terraform.tfvars.json", None),
+    "bom-tfvars": ("variable", {}, {"terraform.tfvars": "\ufeff" + OPEN_VAR}, REVIEW, "terraform.tfvars", None),
+    "tofu-added": (None, {}, {"extra.tofu": RULE}, REVIEW, "extra.tofu", None),
+    "tofu-removed": (None, {"extra.tofu": RULE}, {}, REVIEW, "extra.tofu", None),
+    "tofu-changed": (None, {"extra.tofu": RULE}, {"extra.tofu": RULE + "# changed\n"}, REVIEW, "extra.tofu", None),
+    "tofu-replaces-changed-tf": ("tf-changed", {"main.tofu": SAFE_MAIN}, {"main.tofu": SAFE_MAIN}, REVIEW,
+                                 "OpenTofu reads main.tofu in place of the changed main.tf", None),
+    "tofu-same": (None, {"extra.tofu": RULE}, {"extra.tofu": RULE}, SAFE, "OpenTofu also reads extra.tofu", None),
+    "terragrunt-changed": (None, {"terragrunt.hcl": "inputs = {}\n"},
+                           {"terragrunt.hcl": 'inputs = {\n  ssh_cidr = "0.0.0.0/0"\n}\n'}, REVIEW,
+                           "This change changes terragrunt.hcl", None),
+    "terragrunt-same": (None, {"terragrunt.hcl": "inputs = {}\n"}, {"terragrunt.hcl": "inputs = {}\n"}, SAFE,
+                        "Terragrunt reads terragrunt.hcl", None),
+    "lock-version": (None, {".terraform.lock.hcl": LOCK % (AWS, "5.100.0")}, {".terraform.lock.hcl": LOCK % (AWS, "6.0.0")},
+                     SAFE, f"changes {AWS} from 5.100.0 to 6.0.0", "PROVIDER_SOURCE_CHANGED"),
+    "lock-new-provider": (None, {".terraform.lock.hcl": LOCK % (AWS, "5.100.0")},
+                          {".terraform.lock.hcl": LOCK % (AWS, "5.100.0") + LOCK % ("registry.terraform.io/acme/tool", "1.0.0")},
+                          REVIEW, "registry.terraform.io/acme/tool, which was not there before", None),
+    "lock-other-source": (None, {".terraform.lock.hcl": LOCK % (AWS, "5.100.0")},
+                          {".terraform.lock.hcl": LOCK % ("registry.example.com/hashicorp/aws", "5.100.0")}, REVIEW,
+                          f"registry.example.com/hashicorp/aws in place of {AWS}", None),
+}
+CASES = {**IGNORED, **READ}
+
+
+def _write(folder: Path, main: str, files: dict) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "main.tf").write_text(files.get("@main", main), encoding="utf-8")
+    for name, text in files.items():
+        if not name.startswith("@"):
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                          cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _sides(name: str) -> tuple[tuple[str, str], dict, dict]:
+    main, old, new = CASES[name][:3]
+    return MAINS.get(main or "", (SAFE_MAIN, SAFE_MAIN)), old, new
+
+
+def _repository(tmp_path: Path, name: str) -> Path:
+    mains, old, new = _sides(name)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    for side, (text, files) in enumerate(zip(mains, (old, new))):
+        for path in sorted(repo.rglob("*"), reverse=True):
+            if ".git" not in path.relative_to(repo).parts:
+                path.unlink() if path.is_file() else path.rmdir()
+        _write(repo, text, files)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "--allow-empty", "-m", "change")
+        if side == 0:
+            _git(repo, "branch", "base")
+    return repo
+
+
+def _json(args: list[str]) -> dict:
+    out = io.StringIO()
+    code = run([*args, "--format", "json"], stream=out)
+    assert code in (0, 1), out.getvalue()
+    return json.loads(out.getvalue())
+
+
+def _check(result: dict, name: str) -> None:
+    decision, said, absent = CASES[name][3:]
+    text = json.dumps(result, ensure_ascii=False)
+    assert result["decision"] == decision, text[:3000]
+    if said:
+        assert said in text
+    if absent:
+        assert absent not in text
+    assert "0.0.0.0/0" not in text or decision != SAFE   # a file that is not read is not shown either
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_folders(tmp_path, name):
+    mains, old, new = _sides(name)
+    _write(tmp_path / "before", mains[0], old)
+    _write(tmp_path / "after", mains[1], new)
+    _check(_json(["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after")]), name)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_git(tmp_path, name):
+    _check(_json(["--repo", str(_repository(tmp_path, name)), "--base", "base", "--head", "main", "--terraform-dir", "."]), name)
+
+
+@pytest.mark.parametrize("name", ["hidden-tf", "override-tf-json", "tofu-added", "lock-version"])
+def test_github_action(tmp_path, monkeypatch, name):
+    repo = _repository(tmp_path, name)
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"repository": {"full_name": "owner/repo"}, "pull_request": {
+        "number": 3, "base": {"sha": _git(repo, "rev-parse", "base"), "repo": {"full_name": "owner/repo"}},
+        "head": {"sha": _git(repo, "rev-parse", "main"), "repo": {"full_name": "owner/repo"}}}}))
+    for key, value in {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REPOSITORY": "owner/repo",
+                       "GITHUB_WORKSPACE": str(repo), "GITHUB_EVENT_PATH": str(event),
+                       "GITHUB_OUTPUT": str(tmp_path / "outputs"), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}.items():
+        monkeypatch.setenv(key, value)
+    _check(_json(["--github-action"]), name)
+
+
+@pytest.mark.parametrize("name", ["hidden-tf", "override-tf-json", "tofu-added", "lock-version"])
+def test_mcp(tmp_path, name):
+    pytest.importorskip("mcp", reason="requires optional MCP client and server")
+    from blastradius.mcp_server import _check as check
+
+    repo = _repository(tmp_path, name)
+    _check(check([tmp_path], "git", str(repo), "base", "main", None), name)
+
+
+def test_a_folder_named_like_a_terraform_file_is_not_read(tmp_path):
+    for side in ("before", "after"):
+        _write(tmp_path / side, SAFE_MAIN, {})
+    (tmp_path / "after" / "x.tf").mkdir()
+    assert _json(["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after")])["decision"] == SAFE
+
+
+def test_the_module_cache_of_terraform_init_is_not_a_terraform_folder_of_its_own(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _write(repo, SAFE_MAIN, {})
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    _git(repo, "branch", "base")
+    _write(repo, SAFE_MAIN, {".terraform/modules/m/main.tf": MODULE_RULE})
+    _git(repo, "add", "-f", "-A")
+    _git(repo, "commit", "-qm", "cache")
+    result = _json(["--repo", str(repo), "--base", "base", "--head", "main"])
+    assert result["decision"] == SAFE
+
+
+@pytest.mark.parametrize(("name", "files"), [
+    ("variable", {"Makefile": "plan:\n\tterraform plan -var-file=envs/prod.tfvars\n", "envs/prod.tfvars": OPEN_VAR}),
+    ("variable", {".github/workflows/deploy.yml": WORKFLOW % ("env:\n      TF_VAR_ssh_cidr: 0.0.0.0/0\n", "")}),
+])
+def test_a_file_that_can_give_the_variables_other_values_is_named(tmp_path, name, files):
+    CASES["@values"] = (name, {}, files, REVIEW, None, None)
+    try:
+        result = _json(["--repo", str(_repository(tmp_path, "@values")), "--base", "base", "--head", "main"])
+    finally:
+        del CASES["@values"]
+    named = [item["message"] for item in result["coverage_diagnostics"] if item["code"] == "VARIABLE_VALUES_CAN_DIFFER"]
+    assert result["decision"] == REVIEW and named
+    assert any(path in named[0] for path in files), named
+
+
+def test_an_upload_says_that_only_the_tf_files_were_read(tmp_path):
+    pytest.importorskip("fastapi")
+    from blastradius.server.analysis import analyze_input
+    from blastradius.server.schemas import AnalysisInput
+
+    (tmp_path / "upload").mkdir()
+    result = analyze_input(AnalysisInput(project_id="p", before_files={"main.tf": SAFE_MAIN},
+                                         after_files={"main.tf": SAFE_MAIN}), tmp_path / "upload", 1000)
+    assert result["decision"] == SAFE
+    notes = [item for item in result["diagnostics"] if item["code"] == "ONLY_TF_FILES_READ"]
+    assert notes and notes[0]["message"] == "Only the .tf files that you gave were read."
+    assert notes[0]["blocks_analysis"] is False
+
+
+try:
+    from tests.test_github_app import BASE, HEAD, drain, harness, run_record, send, settings  # noqa: F401
+    _SERVER_APP = True
+except ImportError:
+    _SERVER_APP = False
+
+
+@pytest.mark.skipif(not _SERVER_APP, reason="install .[server,dev] for GitHub App tests")
+@pytest.mark.parametrize("name", ["hidden-tf", "backup-tilde", "tofu-added", "tofu-same", "terragrunt-changed", "auto-tfvars",
+                                  "lock-version", "lock-new-provider"])
+def test_github_app(harness, name):  # noqa: F811
+    app, client, provider, _, _ = harness
+    mains, old, new = _sides(name)
+    more = {BASE: [(path, text.encode()) for path, text in old.items()],
+            HEAD: [(path, text.encode()) for path, text in new.items()]}
+    provider.files = {BASE: mains[0].encode(), HEAD: mains[1].encode(),
+                      **{f"blob-{side}-{path}": text for side, files in more.items() for path, text in files}}
+    provider.more = more
+    send(harness)
+    drain(app)
+    record = run_record(app)
+    assert record.status == "published", record.error
+    _check(client.get(f"/api/analyses/{record.analysis_id}").json(), name)
+    assert sum("/git/trees/" in path for _, path in provider.requests) == 2   # one tree for each commit, as before

@@ -25,6 +25,7 @@ from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeTyp
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
 from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
 from blastradius.parser.protection import number, CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
+from blastradius.parser.other_files import beside_diagnostics, lock_diagnostics, shown
 from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
@@ -1238,7 +1239,8 @@ def _block_names(side: AnalysisResult) -> set[str]:
 
 def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True, same_values: bool = True,
             same_files: Optional[bool] = None,
-            files: Optional[Tuple[Optional[FileDigests], Optional[FileDigests]]] = None) -> GraphDiff:
+            files: Optional[Tuple[Optional[FileDigests], Optional[FileDigests]]] = None,
+            locks: Optional[Tuple[Optional[str], Optional[str]]] = None, values_file: str = "") -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
     `inherit=False` leaves every coverage gap as it is, whether or not the change touched it.
@@ -1246,15 +1248,17 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     variables other values. A default, or a part that uses a variable, then counts as changed.
     `same_files=True` says that the change touches no file that Terraform reads as data, `False` that it may.
     `files` holds the digests of the other files on both sides, so that a start script or a command that
-    reads a changed file is noticed. Without them such a file is not seen, and a note says so.
+    reads a changed file is noticed. Without them such a file is not seen, and a note says so. They also
+    show OpenTofu and Terragrunt files beside the Terraform files. `locks` holds the provider lock file of
+    both sides. `values_file` names the file that makes `same_values` False, when it is known.
     """
     same_commands = same_values
     if not same_values and (_has_variables(before) or _has_variables(after)):
         inherit = False
         after = _with_diagnostic(
             after, VALUES_CAN_DIFFER,
-            "This change also touches a file outside the analyzed Terraform files that can give the variables other values, "
-            "such as a variable file, a workflow or a script.", False)
+            "This change also touches a file outside the analyzed Terraform files that can give the variables other values"
+            + (f" ({shown([values_file])})" if values_file else "") + ", such as a variable file, a workflow or a script.", False)
     else:
         same_values = True
     old, new = _managed(before), _managed(after)
@@ -1363,6 +1367,12 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     diff.new_findings += [f for f in from_files if (f.kind, f.subject) not in written]
     if unseen:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *unseen])
+    old_files, new_files = files or (None, None)
+    beside = [*beside_diagnostics(dict(old_files.digests) if old_files is not None else None,
+                                  dict(new_files.digests) if new_files is not None else None),
+              *(lock_diagnostics(*locks) if locks else [])]
+    if beside:
+        diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *beside])
     # Dropping the tag does not make opening the bucket less serious.
     diff.new_findings = [
         replace(f, severity=Risk.CRITICAL) if f.kind == PUBLIC_S3_POLICY and f.subject in unmarked else f

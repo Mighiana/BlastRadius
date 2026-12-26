@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Tuple
 
+from blastradius.parser.file_names import configuration_files
 from blastradius.parser.limits import read_bounded
 from blastradius.parser.models import INTERNET_ID, NodeType, ParsedConfig, Relationship, Risk
 from blastradius.parser.plan_addresses import restore
@@ -224,8 +225,8 @@ def generate_safer_config(
             targets[finding.resource] = {"authorization_type"}
 
     diff_chunks: List[str] = []
-    for tf_file in sorted(directory.glob("*.tf")):
-        original = read_bounded(tf_file)
+    for tf_file in configuration_files(directory):
+        original = read_bounded(tf_file).removeprefix("\ufeff")
         patched = hcl_edit.restore_settings(original, config, baseline, targets, ingress)
         if patched == original:
             continue
@@ -252,7 +253,7 @@ def write_plan(plan: RemediationPlan, target_dir: str | Path, source_dir: str | 
     """
     target = Path(target_dir)
     target.mkdir(parents=True, exist_ok=True)
-    for tf_file in sorted(Path(source_dir).glob("*.tf")):
+    for tf_file in configuration_files(Path(source_dir)):
         content = plan.patched_files.get(tf_file.name, read_bounded(tf_file))
         (target / tf_file.name).write_bytes(content.encode("utf-8"))
     source = Path(source_dir)

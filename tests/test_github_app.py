@@ -2186,7 +2186,7 @@ def test_a_comment_before_a_variable_does_not_switch_the_rule_off(harness, monke
     text = b'/* owner */ variable "team" {\n  default = "%s"\n}\n'
     provider.files = {BASE: text % b"a", HEAD: text % b"b"}
     asked = []
-    monkeypatch.setattr(GitHubAPI, "values_can_differ", lambda self, *args: asked.append(args[-1]) or True)
+    monkeypatch.setattr(GitHubAPI, "values_file", lambda self, *args: asked.append(args[-1]) or "x.tfvars")
     monkeypatch.setattr(GitHubAPI, "only_read_files_differ", lambda self, *args: False)
     send(harness)
     drain(app)
