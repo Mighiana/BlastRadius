@@ -205,7 +205,8 @@ def run(argv: Optional[Sequence[str]] = None, stream: Optional[TextIO] = None) -
     try:
         code = _run_analysis(args, out)
     except (OSError, InputLimitError, UnicodeError) as error:
-        print(f"error: input/output failure ({type(error).__name__})", file=sys.stderr)
+        reason = str(error) if isinstance(error, InputLimitError) else type(error).__name__
+        print(f"error: input/output failure ({reason})", file=sys.stderr)
         code = EXIT_USAGE
     except Exception as error:  # a fault of ours must not look like BLOCK, which is exit code 1
         place = traceback.extract_tb(error.__traceback__)[-1]
@@ -304,7 +305,7 @@ def _run_analysis(args, out):
             print(f"error: {error}", file=out)
             return EXIT_USAGE
         except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:
-            reason = str(error) if isinstance(error, TerraformSyntaxError) else type(error).__name__
+            reason = str(error) if isinstance(error, (TerraformSyntaxError, InputLimitError)) else type(error).__name__
             print(f"error: invalid analysis input ({reason})", file=out)
             return EXIT_USAGE
 
