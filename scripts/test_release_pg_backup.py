@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
+from typing import Any
 import subprocess
 import uuid
 from collections.abc import Iterator
@@ -98,6 +100,46 @@ def test_prune_keeps_the_first_backup_of_recent_weeks_and_months(tmp_path: Path)
     assert names(tmp_path)[0] == "20270325" and len(names(tmp_path)) == 7
 
 
+def test_prune_counts_calendar_months_and_weeks_not_the_ones_that_hold_a_backup(
+    tmp_path: Path,
+) -> None:
+    for stamp in ["20240105T000000Z", "20261201T000000Z", "20261220T000000Z"]:
+        fake(tmp_path, stamp)
+    now = datetime(2026, 12, 26, tzinfo=UTC)
+
+    # The last two months are November and December 2026; January 2024 is not one of them.
+    pg_backup.prune(tmp_path, 1, now, keep_weeks=2, keep_months=2)
+
+    assert names(tmp_path) == ["20261201", "20261220"]
+    # The last week with a backup is two weeks back, so two weeks keep nothing of it.
+    fake(tmp_path, "20261208T000000Z")
+    pg_backup.prune(tmp_path, 1, now, keep_weeks=2)
+    assert names(tmp_path) == ["20261220"]
+    # The turn of the year: three months from January are November, December, January.
+    for stamp in ["20261005T000000Z", "20261105T000000Z"]:
+        fake(tmp_path, stamp)
+    fake(tmp_path, "20270110T000000Z")
+    pg_backup.prune(tmp_path, 1, datetime(2027, 1, 20, tzinfo=UTC), keep_months=3)
+    assert names(tmp_path) == ["20261105", "20261220", "20270110"]
+
+
+def test_prune_keeps_the_first_good_backup_of_a_period_not_a_damaged_one(tmp_path: Path) -> None:
+    damaged = fake(tmp_path, "20261101T000000Z")
+    fake(tmp_path, "20261102T000000Z")
+    fake(tmp_path, "20261103T000000Z")
+    lost = fake(tmp_path, "20261001T000000Z")
+    fake(tmp_path, "20261220T000000Z")
+    damaged.write_bytes(b"y")
+    lost.write_bytes(b"y")
+    now = datetime(2026, 12, 26, tzinfo=UTC)
+
+    pg_backup.prune(tmp_path, 1, now, keep_months=3)
+
+    # November: the damaged first one goes, the first good one stays. October has only
+    # a damaged one, which stays for somebody to look at.
+    assert names(tmp_path) == ["20261001", "20261102", "20261220"]
+
+
 @pytest.mark.parametrize("damage", ["changed", "empty", "no manifest"])
 def test_prune_deletes_nothing_while_the_newest_backup_is_damaged(
     tmp_path: Path, damage: str, capsys: pytest.CaptureFixture[str]
@@ -139,9 +181,23 @@ def test_copy_brings_only_complete_backups_to_the_second_place(
     assert copied.read_bytes() == b"first" and copied.stat().st_mode & 0o777 == 0o600
     assert pg_backup.check(there, 26, datetime(2027, 1, 2, 5, tzinfo=UTC))["age_hours"] == 5
 
-    # A second run copies nothing and replaces nothing, also when the copy was changed.
+    # A second run copies nothing and replaces nothing.
+    assert pg_backup.copy(here, there) == []
+
+    # A copy that was changed in the second place is reported and not replaced; the
+    # backups that are still missing there are copied first.
     copied.write_bytes(b"other")
-    assert pg_backup.copy(here, there) == [] and copied.read_bytes() == b"other"
+    fake(here, "20270102T120000Z", b"noon")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err == (
+        f"copy failed: copied 1 backup(s); damaged in the destination, not replaced: {first.name}\n"
+    )
+    assert copied.read_bytes() == b"other" and len(names(there)) == 3
+    copied.write_bytes(b"first")
+    (here / "blastradius-20270102T120000Z.dump.age").unlink()
+    pg_backup.manifest_path(here / "blastradius-20270102T120000Z.dump.age").unlink()
+    (there / "blastradius-20270102T120000Z.dump.age").unlink()
+    pg_backup.manifest_path(there / "blastradius-20270102T120000Z.dump.age").unlink()
 
     # A backup that is damaged at the source is not copied, and the run fails.
     third = fake(here, "20270104T000000Z", b"third")
@@ -164,12 +220,111 @@ def test_copy_brings_only_complete_backups_to_the_second_place(
     assert names(there) == ["20270101", "20270102"] and not list(there.glob(".*"))
     assert not pg_backup.manifest_path(there / third.name).exists()
 
+    # A second run that finds the unfinished file of a first one leaves that file alone.
+    running = there / f".{third.name}.partial"
+    running.write_bytes(b"thi")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert "another copy" in capsys.readouterr().err
+    assert running.read_bytes() == b"thi"
+    assert not pg_backup.manifest_path(there / third.name).exists()
+    running.unlink()
+
     # Half a pair in the second place is reported, not repaired.
     (there / third.name).write_bytes(b"third")
     assert pg_backup.main(["copy", str(here), str(there)]) == 1
     assert "incomplete in the destination" in capsys.readouterr().err
     assert pg_backup.main(["copy", str(here), str(here)]) == 1
     assert pg_backup.main(["copy", str(here), str(tmp_path / "absent")]) == 1
+    (there / third.name).unlink()
+    capsys.readouterr()
+
+    # Other content under the same name with a manifest of its own that fits it.
+    (there / first.name).unlink()
+    pg_backup.manifest_path(there / first.name).unlink()
+    fake(there, "20270101T000000Z", b"other")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    error = capsys.readouterr().err
+    assert error.endswith(f"before you remove anything): {first.name}\n") and "damaged" not in error
+    assert (there / first.name).read_bytes() == b"other"
+    fake(there, "20270101T000000Z", b"first")
+
+    # A source without a readable manifest says nothing against a whole copy.
+    record = pg_backup.manifest_path(here / first.name)
+    kept = record.read_text()
+    for text in (None, "not JSON"):
+        record.write_text(text) if text else record.unlink()
+        assert pg_backup.main(["copy", str(here), str(there)]) == 1
+        error = capsys.readouterr().err
+        assert "damaged" not in error and "look at the source" in error and first.name in error
+    # A copy that is damaged as well is still called damaged.
+    (there / first.name).write_bytes(b"firsx")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err.endswith(
+        f"damaged in the destination, not replaced: {first.name}\n"
+    )
+    (there / first.name).write_bytes(b"first")
+    record.write_text(kept)
+    assert pg_backup.copy(here, there) == []
+
+    # A backup that only the second place still holds is checked as well.
+    only_there = fake(there, "20261201T000000Z", b"older")
+    assert pg_backup.copy(here, there) == []
+    only_there.write_bytes(b"oldex")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err.endswith(f"not replaced: {only_there.name}\n")
+    # Its manifest alone, after the file was lost, fails the run too.
+    only_there.unlink()
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err == (
+        "copy failed: copied 0 backup(s); manifest in the destination without its backup file: "
+        f"{pg_backup.manifest_path(only_there).name}\n"
+    )
+    # The unfinished file of a copy that stopped does not hide it, also when the source
+    # has removed that backup since.
+    stopped = there / f".{only_there.name}.partial"
+    stopped.write_bytes(b"old")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err.endswith(
+        f"without its backup file: {pg_backup.manifest_path(only_there).name}\n"
+    )
+    assert stopped.read_bytes() == b"old"
+    stopped.unlink()
+    pg_backup.manifest_path(only_there).unlink()
+    assert pg_backup.copy(here, there) == []
+
+
+def test_two_copies_at_once_do_not_remove_each_others_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir()
+    there.mkdir()
+    backup = fake(here, "20270101T000000Z", b"first")
+    started, go_on = threading.Event(), threading.Event()
+    really_copy = shutil.copyfileobj
+
+    def slow(source: Any, target: Any, length: int = 0) -> None:
+        if not started.is_set():
+            started.set()
+            assert go_on.wait(30)
+        really_copy(source, target, length)
+
+    monkeypatch.setattr(shutil, "copyfileobj", slow)
+    first: list[Any] = []
+    thread = threading.Thread(target=lambda: first.append(pg_backup.copy(here, there)))
+    thread.start()
+    assert started.wait(30)
+
+    # The first run holds its unfinished file open; the second run starts now.
+    with pytest.raises(pg_backup.BackupError, match="another copy"):
+        pg_backup.copy(here, there)
+    assert (there / f".{backup.name}.partial").exists()
+
+    go_on.set()
+    thread.join(30)
+    assert first == [[backup.name]]
+    assert (there / backup.name).read_bytes() == b"first" and not list(there.glob(".*"))
+    assert pg_backup.copy(here, there) == []
 
 
 def test_check_fails_when_the_newest_backup_is_missing_old_or_changed(
@@ -414,6 +569,8 @@ def test_drill_restores_the_newest_copy_and_records_the_result(
     monkeypatch.setenv("BR_SOURCE_DATABASE_URL", source)
     assert pg_backup.main(["backup", str(store)]) == 0
     assert pg_backup.main(["copy", str(store), str(second)]) == 0
+    # An older file that cannot be restored: a drill of the oldest copy would fail.
+    fake(second, "20200101T000000Z")
     monkeypatch.delenv("BR_SOURCE_DATABASE_URL")
     monkeypatch.setenv("BR_TARGET_DATABASE_URL", target)
     capsys.readouterr()
@@ -422,8 +579,8 @@ def test_drill_restores_the_newest_copy_and_records_the_result(
 
     out = capsys.readouterr().out
     record = json.loads(out.removeprefix("drill OK: "))
-    assert record["file"] == next(second.glob("*.dump.age")).name
-    manifest = json.loads(next(second.glob("*.manifest.json")).read_text())
+    assert record["file"] == next(store.glob("*.dump.age")).name
+    manifest = pg_backup.load_manifest(second / record["file"])
     assert record["migration_head"] == "0007" and record["age_hours"] == 0
     assert record["rows"] == sum(manifest["rows"].values())
     assert record["tables"] == len(manifest["rows"])

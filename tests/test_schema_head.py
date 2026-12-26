@@ -106,6 +106,11 @@ class _Connection:
     ("postgresql://user:secret@db.example/", False),
     ("postgresql://user:secret@/app?host=/var/run", False),
     ("postgresql://user:se@cr%25et@db.example/app", False),
+    ("postgresql://me@db.example/app?host=primary&host=standby", False),
+    ("postgresql://me@db.example/app?host=standby", False),
+    ("postgresql://me@db.example/app?sslmode=disable&sslmode=require", False),
+    ("postgresql://me@db.example/app?port=6432", False),
+    ("postgresql://me@db.example/app?dbname=other", False),
 ])
 def test_an_address_that_the_service_could_read_differently_runs_the_migration_step(monkeypatch, url, skipped):
     seen = []
