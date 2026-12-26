@@ -30,6 +30,7 @@ from blastradius.parser.harmless import (
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
+from blastradius.parser.protection import equal_setting, renamed_rules
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 from blastradius.parser.variable_files import _digest as _var_digest
 
@@ -53,8 +54,9 @@ _HIDDEN_POLICY = frozenset({
 _MAY_HIDE_A_POLICY = frozenset({
     "UNRESOLVED_EXPRESSION", "UNRESOLVED_RELATIONSHIP", "UNRESOLVED_REFERENCE", "UNEXPANDED_RESOURCE", "UNSUPPORTED_CONTROL"})
 # In a plan also these: the setting was read in full, only what lies behind it is not modeled.
+# A plan lists every instance of a module or of `count`/`for_each` with its values.
 _READ_IN_PLAN = frozenset({
-    "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
+    "UNEXPANDED_RESOURCE", "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
     "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
 _TAG_WORD = re.compile(r"(?<!\be)tag", re.IGNORECASE)   # an `etag` is the digest of a file
 _FROM_A_FILE = re.compile(r"file\w*\s*\(")
@@ -350,6 +352,8 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
     if kind == "aws_cloudfront_distribution" and name in _VIEWER_BLOCKS:
         return harmless_setting(kind, name, was, now) and not any(
             reached(value, sources) for value in (was, now))
+    if renamed_rules(kind, name, was, now):   # what reads an ID is looked for afterwards, as for every setting
+        return not any(reached(value, sources) for value in (was, now))
     if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
         return harmless_setting(kind, name, str(was)[1:-1], str(now)[1:-1])
     if harmless_setting(kind, name, was, now) and all(
@@ -462,7 +466,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             return None
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
-            if same_value(was, now) and not reached(now, sources):
+            if (same_value(was, now) or equal_setting(new.type, name, was, now)) and not reached(now, sources):
                 continue
             changed.setdefault(address, set()).add(name)
             if new.kind == "module":

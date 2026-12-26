@@ -327,10 +327,15 @@ with REVIEW; there is no fallback that grants write tokens to fork code.
 
 Source is fetched by commit/tree/blob SHA, with a SHA-1 Git object integrity check
 on each blob. Truncated trees and invalid paths fail closed. The configured
-`terraform_root` must contain only plain `.tf` files with simple names. The folders of
+plain `.tf` files with simple names in the configured `terraform_root` are read. The folders of
 [local modules](coverage.md#local-modules-in-source-files) that it calls are read too,
-within the same limits; other folders are not. A `.tf.json` file or symlinked `.tf` file in the root,
-Git LFS pointers, binary/NUL data, invalid UTF-8 and empty Terraform snapshots require review.
+within the same limits; other folders are not. A `.tf.json` file, a `.tf` file with an unusual name
+and a Git LFS pointer in the root are left out and named: the other files are checked, the answer is
+REVIEW at best (`UNSUPPORTED_HCL_JSON`, `TERRAFORM_FILE_NOT_READ`), and a BLOCK found in the files
+that were read stays. The same holds when no other file is left, and when `terraform_root` itself is
+a link or a submodule (`UNFOLLOWED_LINK`): then nothing is read and the answer is REVIEW. For
+binary/NUL data, invalid UTF-8, a submodule inside the folder, too many or too large files and an
+empty Terraform snapshot, the check stops and requires review.
 `.tfvars` contents are never fetched, because they can hold secrets; a changed one is noticed.
 The engine also marks unsupported Terraform semantics incomplete.
 Scripts, workflows, Terraform, providers and modules are never executed.

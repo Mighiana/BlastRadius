@@ -862,3 +862,200 @@ def test_root_var_defaults_dangerous_neighbors_stay_review_or_block(tmp_path: Pa
     assert d4.decision != Decision.SAFE
 
 
+def test_default_requires_same_var_on_both_sides_direct(tmp_path: Path):
+    """Default may stand in only when the exact same var.<name> is on both sides."""
+    base = '''
+    variable "days_a" {
+      type    = number
+      default = 7
+    }
+    variable "days_b" {
+      type    = number
+      default = 14
+    }
+    variable "count_a" {
+      type    = number
+      default = 2
+    }
+    variable "count_b" {
+      type    = number
+      default = 3
+    }
+    resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }
+    resource "aws_db_instance" "db" {
+      identifier              = "prod"
+      engine                  = "postgres"
+      instance_class          = "db.t3.micro"
+      backup_retention_period = 7
+    }
+    resource "aws_cloudwatch_log_group" "lg" {
+      name              = "/app/logs"
+      retention_in_days = 7
+    }
+    resource "aws_ecs_service" "svc" {
+      name          = "web"
+      desired_count = 2
+    }
+    '''
+    # 1. literal -> var (default 14 > 7, but -var/TF_VAR_/.tfvars may set 0)
+    assert _compare_dirs(
+        tmp_path / "bk_lit_var", base, base.replace("backup_retention_period = 7", "backup_retention_period = var.days_b")
+    ).decision == Decision.REVIEW
+    assert _compare_dirs(
+        tmp_path / "lg_lit_var", base, base.replace("retention_in_days = 7", "retention_in_days = var.days_b")
+    ).decision == Decision.REVIEW
+    assert _compare_dirs(
+        tmp_path / "cnt_lit_var", base, base.replace("desired_count = 2", "desired_count = var.count_b")
+    ).decision == Decision.REVIEW
+
+    # 2. var.a -> var.b
+    base_va = (
+        base.replace("backup_retention_period = 7", "backup_retention_period = var.days_a")
+        .replace("retention_in_days = 7", "retention_in_days = var.days_a")
+        .replace("desired_count = 2", "desired_count = var.count_a")
+    )
+    assert _compare_dirs(
+        tmp_path / "bk_va_vb", base_va, base_va.replace("backup_retention_period = var.days_a", "backup_retention_period = var.days_b")
+    ).decision == Decision.REVIEW
+    assert _compare_dirs(
+        tmp_path / "lg_va_vb", base_va, base_va.replace("retention_in_days = var.days_a", "retention_in_days = var.days_b")
+    ).decision == Decision.REVIEW
+    assert _compare_dirs(
+        tmp_path / "cnt_va_vb", base_va, base_va.replace("desired_count = var.count_a", "desired_count = var.count_b")
+    ).decision == Decision.REVIEW
+
+    # 3. var -> literal
+    assert _compare_dirs(
+        tmp_path / "bk_var_lit", base_va, base_va.replace("backup_retention_period = var.days_a", "backup_retention_period = 14")
+    ).decision == Decision.REVIEW
+    assert _compare_dirs(
+        tmp_path / "lg_var_lit", base_va, base_va.replace("retention_in_days = var.days_a", "retention_in_days = 30")
+    ).decision == Decision.REVIEW
+    assert _compare_dirs(
+        tmp_path / "cnt_var_lit", base_va, base_va.replace("desired_count = var.count_a", "desired_count = 3")
+    ).decision == Decision.REVIEW
+
+    # 4. Through a local wrapping a variable
+    base_loc = '''
+    variable "days_a" {
+      type    = number
+      default = 7
+    }
+    locals {
+      bk_days = var.days_a
+    }
+    resource "aws_db_instance" "db" {
+      identifier              = "prod"
+      engine                  = "postgres"
+      instance_class          = "db.t3.micro"
+      backup_retention_period = local.bk_days
+    }
+    '''
+    assert _compare_dirs(
+        tmp_path / "loc_var", base_loc, base_loc.replace("default = 7", "default = 14")
+    ).decision == Decision.REVIEW
+
+    # 5. Clean repo, exact same var.<name> on both sides -> SAFE with UNSEEN_VALUES note
+    clean_base = '''
+    variable "days_a" {
+      type    = number
+      default = 7
+    }
+    resource "aws_db_instance" "db" {
+      identifier              = "prod"
+      engine                  = "postgres"
+      instance_class          = "db.t3.micro"
+      backup_retention_period = var.days_a
+    }
+    '''
+    b_dir, a_dir = tmp_path / "clean_b", tmp_path / "clean_a"
+    b_dir.mkdir()
+    a_dir.mkdir()
+    (b_dir / "main.tf").write_text(clean_base, encoding="utf-8")
+    (a_dir / "main.tf").write_text(clean_base.replace("default = 7", "default = 14"), encoding="utf-8")
+    gdiff = compare(
+        analyze(build_graph(parse_directory(b_dir)), "b"),
+        analyze(build_graph(parse_directory(a_dir)), "a"),
+        same_files=True,
+    )
+    assert decide(gdiff).decision == Decision.SAFE
+    assert any(
+        d.code == "VARIABLE_VALUES_TAKEN_AS_UNCHANGED" and "var.days_a" in d.message
+        for d in gdiff.after.diagnostics
+    )
+
+
+def test_default_requires_same_var_on_both_sides_through_local_module(tmp_path: Path):
+    """literal -> var, var.a -> var.b, and var -> literal through a local module must all stay REVIEW."""
+    mod_tf = '''
+    variable "backup_retention_period" { type = number }
+    variable "log_retention" { type = number }
+    variable "desired_count" { type = number }
+    resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }
+    resource "aws_db_instance" "db" {
+      identifier              = "prod"
+      engine                  = "postgres"
+      instance_class          = "db.t3.micro"
+      backup_retention_period = var.backup_retention_period
+    }
+    resource "aws_cloudwatch_log_group" "lg" {
+      name              = "/app/logs"
+      retention_in_days = var.log_retention
+    }
+    resource "aws_ecs_service" "svc" {
+      name          = "web"
+      desired_count = var.desired_count
+    }
+    '''
+    root_lit = '''
+    variable "days_a" {
+      type    = number
+      default = 7
+    }
+    variable "days_b" {
+      type    = number
+      default = 14
+    }
+    variable "count_a" {
+      type    = number
+      default = 2
+    }
+    variable "count_b" {
+      type    = number
+      default = 3
+    }
+    module "svc" {
+      source                  = "./modules/svc"
+      backup_retention_period = 7
+      log_retention           = 7
+      desired_count           = 2
+    }
+    '''
+    root_va = (
+        root_lit.replace("backup_retention_period = 7", "backup_retention_period = var.days_a")
+        .replace("log_retention           = 7", "log_retention           = var.days_a")
+        .replace("desired_count           = 2", "desired_count           = var.count_a")
+    )
+    cases = [
+        ("mod_lit_to_var_bk", root_lit, root_lit.replace("backup_retention_period = 7", "backup_retention_period = var.days_b")),
+        ("mod_lit_to_var_lg", root_lit, root_lit.replace("log_retention           = 7", "log_retention           = var.days_b")),
+        ("mod_lit_to_var_cnt", root_lit, root_lit.replace("desired_count           = 2", "desired_count           = var.count_b")),
+        ("mod_va_to_vb_bk", root_va, root_va.replace("backup_retention_period = var.days_a", "backup_retention_period = var.days_b")),
+        ("mod_va_to_vb_lg", root_va, root_va.replace("log_retention           = var.days_a", "log_retention           = var.days_b")),
+        ("mod_va_to_vb_cnt", root_va, root_va.replace("desired_count           = var.count_a", "desired_count           = var.count_b")),
+        ("mod_var_to_lit_bk", root_va, root_va.replace("backup_retention_period = var.days_a", "backup_retention_period = 14")),
+        ("mod_var_to_lit_lg", root_va, root_va.replace("log_retention           = var.days_a", "log_retention           = 30")),
+        ("mod_var_to_lit_cnt", root_va, root_va.replace("desired_count           = var.count_a", "desired_count           = 3")),
+    ]
+    for name, before_tf, after_tf in cases:
+        _write_local_mod_repo(tmp_path / f"{name}_b", before_tf, mod_tf)
+        _write_local_mod_repo(tmp_path / f"{name}_a", after_tf, mod_tf)
+        d = decide(compare(
+            analyze(build_graph(parse_directory(tmp_path / f"{name}_b")), "b"),
+            analyze(build_graph(parse_directory(tmp_path / f"{name}_a")), "a"),
+            same_files=True,
+        ))
+        assert d.decision == Decision.REVIEW, f"{name} unexpectedly returned {d.decision}"
+
+
+

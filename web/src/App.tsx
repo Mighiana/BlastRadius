@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode } from 'react';
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, GitBranch, Menu, Moon, Sun, X } from 'lucide-react';
 import Landing from './pages/Landing';
@@ -39,7 +39,9 @@ function decodeFragment(fragment: string): string {
 }
 function RouteFocus() {
   const { pathname, hash } = useLocation();
+  const previous = useRef<string | null>(null);
   useEffect(() => {
+    const current = `${pathname}${hash}`;
     const title = (pageTitles as Record<string, string>)[pathname.replace(/^\/|\/$/g, '')] ?? 'Page not found';
     document.title = pathname === '/' ? `${brand.name} — ${brand.headline}` : `${title} — ${brand.name}`;
     const target = hash ? document.getElementById(decodeFragment(hash.slice(1))) : null;
@@ -48,7 +50,10 @@ function RouteFocus() {
     } else {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
-    document.getElementById('main')?.focus({ preventScroll: true });
+    if ((previous.current !== null && previous.current !== current) || hash === '#main') {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+    previous.current = current;
   }, [pathname, hash]);
   return null;
 }
@@ -96,6 +101,7 @@ function Header() {
   if (organization && project) context.set('project', project);
   const search = context.size ? `?${context}` : '';
   const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
@@ -107,10 +113,13 @@ function Header() {
       document.body.style.top = '';
       return;
     }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); toggle.current?.focus(); } };
+    window.addEventListener('keydown', onKey);
     const y = window.scrollY;
     document.body.classList.add('nav-open');
     document.body.style.top = `-${y}px`;
     return () => {
+      window.removeEventListener('keydown', onKey);
       document.body.classList.remove('nav-open');
       document.body.style.top = '';
       window.scrollTo({ top: y, behavior: 'instant' });
@@ -123,10 +132,9 @@ function Header() {
     finally { setBusy(false); }
   }
   return <header className="site-header"><div className="container header-inner"><BrandLink label={`${brand.name} home`}><span className="tag">{brand.stage}</span></BrandLink>
-    <button className="icon-button mobile-menu" aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open} aria-controls="main-navigation" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
+    <button ref={toggle} className="icon-button mobile-menu" aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open} aria-controls="main-navigation" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
     <nav className={open ? 'main-nav is-open' : 'main-nav'} id="main-navigation" aria-label="Main navigation"
-      onClick={e => { if ((e.target as HTMLElement).closest('a')) setOpen(false); }}
-      onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}>
+      onClick={e => { if ((e.target as HTMLElement).closest('a')) setOpen(false); }}>
       <NavLink to="/demo">Product demo</NavLink><NavLink to="/guide">Documentation</NavLink><NavLink to="/pricing">Pricing</NavLink><NavLink to="/security">Security</NavLink>
       {session?.authenticated && session.capabilities?.platform_admin === true && <NavLink to="/operator">Operator</NavLink>}
       {!session?.authenticated && <NavLink to="/account">Sign in</NavLink>}
@@ -146,7 +154,7 @@ function UpdateNotice() {
   return <div aria-live="polite" className="container">{updating && <p className="notice">We are updating the service. Please wait a moment and keep this page open.</p>}</div>;
 }
 export default function App() {
-  return <><a className="skip-link" href="#main">Skip to content</a><Header /><RouteFocus /><main id="main" tabIndex={-1}>
+  return <><a className="skip-link" href="#main" onClick={() => { document.getElementById('main')?.focus(); }}>Skip to content</a><Header /><RouteFocus /><main id="main" tabIndex={-1}>
     <ErrorBoundary><Routes><Route path="/" element={<Landing />} /><Route path="/demo" element={<Demo />} />
       <Route path="/overview" element={<Overview />} /><Route path="/dashboard" element={<Workspace />} /><Route path="/history" element={<Workspace />} />
       <Route path="/pricing" element={<Pricing />} /><Route path="/billing" element={<Billing />} /><Route path="/guide" element={<Guide />} />

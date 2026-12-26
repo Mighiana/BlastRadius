@@ -114,7 +114,7 @@ EVERYDAY = {   # name: (safe?, [(file, old, new)])
  "size tfvars": (True, [(P, 't3.medium', 't3.large')]),
  "size literal": (True, [(M, 'var.instance_type', '"t3.large"')]),
  "log days default": (True, [(V, 'default = 14', 'default = 30')]),
- "log days literal": (True, [(M, 'var.log_days', '30')]),
+ "log days literal": (False, [(M, 'var.log_days', '30')]),
  "new empty bucket": (True, [(M, 'resource "aws_lb"', 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\nresource "aws_lb"')]),
  "new bucket var name": (True, [(M, 'resource "aws_lb"', 'resource "aws_sqs_queue" "q" {\n  name = "${local.name}-q"\n}\nresource "aws_lb"')]),
  "description of variable": (True, [(V, 'variable "log_days" {', 'variable "log_days" {\n  description = "Days"')]),

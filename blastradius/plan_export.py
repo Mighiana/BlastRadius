@@ -21,7 +21,7 @@ from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_ta
 from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.plan_parser import (
-    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNREAD_TABLES, replacement_settings, unknown_masks, unread_tables, PlanParseError, check_plan, validate_shape,
+    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNREAD_TABLES, IMPORT_UNCHANGED_MARK, replacement_settings, unchanged_import, unknown_masks, unread_tables, PlanParseError, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
 from blastradius.parser.plan_addresses import PlanReferences
@@ -55,7 +55,7 @@ _KEPT_FIELDS = {
     "inline_policy": ("name", "policy"),
 }
 _COPIED = ("format_version", "terraform_version", "complete", "errored", "applyable")
-_IDENTITY = ("address", "previous_address", "mode", "type", "name", "index")
+_IDENTITY = ("address", "previous_address", "mode", "type", "name", "index", "deposed")
 
 
 def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
@@ -64,6 +64,8 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     validate_shape(data, bounded=False)
     hidden: set[str] = set()
     plan: dict[str, Any] = {name: data[name] for name in _COPIED if isinstance(data.get(name), (str, bool))}
+    if data.get("deferred_changes"):
+        plan["deferred_changes"] = [{"reason": str((c or {}).get("reason") or "")} for c in data["deferred_changes"]]
     if "planned_values" in data:
         plan["planned_values"] = _values(data["planned_values"], hidden)
     if "prior_state" in data:
@@ -73,6 +75,9 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
         configuration = PlanReferences((data.get("configuration") or {}).get("root_module") or {},
                                        [str(c.get("address")) for c in data["resource_changes"] or []])
         plan["resource_changes"] = [_change(c, hidden, masks, configuration) for c in data["resource_changes"] or []]
+        for entry, kept in zip(data["resource_changes"] or [], plan["resource_changes"]):
+            if unchanged_import(entry, data):
+                kept["change"][IMPORT_UNCHANGED_MARK] = True
     if "proposed_unknown" in data:
         plan["proposed_unknown"] = _values(data["proposed_unknown"], hidden)
     root = (data.get("configuration") or {}).get("root_module")
@@ -176,8 +181,10 @@ def _change(entry: Mapping[str, Any], hidden: set[str], masks: Mapping[str, list
         kept["replace_paths"] = [[name] for name in names]
     if reasons := plan_review(entry, masks, configuration):
         kept[REVIEW] = reasons
-    if change.get("importing"):
-        kept["importing"] = {"id": ""}   # that it exists already, not which one it is
+    if change.get("importing") is not None:
+        # that it exists already, not which one it is
+        importing = change["importing"]
+        kept["importing"] = {"id": ""} if isinstance(importing, dict) and isinstance(importing.get("id"), str) else {}
     for side in ("before", "after"):
         if side in change:
             kept[side] = _settings(entry, change[side], change.get(f"{side}_sensitive"), hidden)

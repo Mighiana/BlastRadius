@@ -56,6 +56,11 @@ describe('mobile navigation', () => {
     await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
     await user.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: 'Product demo' }));
     expect(document.body.classList.contains('nav-open')).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+    within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: 'Pricing' }).focus();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Open navigation' })).toHaveFocus();
   });
 });
 
@@ -69,4 +74,20 @@ it('shows in the header, which stays visible, that the service is being updated'
   expect(within(header).getByText(notice)).toBeVisible();
   act(() => { window.dispatchEvent(new CustomEvent('br:updating', { detail: false })); });
   expect(within(header).queryByText(notice)).not.toBeInTheDocument();
+});
+
+it('keeps first Tab on Skip to content and header on initial load, then focuses main on route changes', async () => {
+  vi.stubGlobal('scrollTo', vi.fn());
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? session : url === '/api/demo/scenarios' ? { scenarios: [] } : safe))));
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/guide']}><SessionProvider><App /></SessionProvider></MemoryRouter>);
+  const main = screen.getByRole('main');
+  expect(main).not.toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveFocus();
+  await user.click(screen.getByRole('link', { name: 'Skip to content' }));
+  expect(main).toHaveFocus();
+  await user.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: 'Security' }));
+  expect(await screen.findByRole('heading', { name: 'Security' })).toBeInTheDocument();
+  expect(main).toHaveFocus();
 });

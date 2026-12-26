@@ -42,7 +42,7 @@ export function RepositoryPicker({ organizationId, projectId, installations, bus
   function turn(to: number) { if (list.loading || to < 1 || to > pages) return; setPage(to); setRefresh(0); reset(); }
   function taken(item: ListedRepository) { return item.in_use && !(item.connected_project?.id === projectId && !item.connected_project.active); }
 
-  if (!active.length) return <p className="notice">No active verified installation is available. Complete steps 1 and 2 above first.</p>;
+  if (!active.length) return <p className="notice">Connect a GitHub account in step 1 above first.</p>;
   return <div className="repository-picker">
     {active.length > 1 && <label>GitHub account<select value={installation ? String(installation.id) : ''} onChange={event => { setChosen(event.target.value); setPage(1); setRefresh(0); setLast(null); reset(); }}>
       <option value="">Select an account</option>{active.map(item => <option value={item.id} key={item.id}>{item.account_login}</option>)}

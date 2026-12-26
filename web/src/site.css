@@ -60,16 +60,19 @@
 .guide-decisions>div{display:grid;grid-template-columns:176px minmax(0,1fr);gap:6px 18px;padding:14px 0;border-bottom:1px solid var(--line)}
 .guide-help>div{padding:12px 0}.guide-help dt{font-weight:600;margin-bottom:3px}.guide-help dd{color:var(--muted)}
 
+.guide-top-link{display:none;margin:16px 0 8px}
 @media(max-width:900px){
   .landing-intro,.landing-pr{grid-template-columns:minmax(0,1fr)}
   .docs{grid-template-columns:minmax(0,1fr)}
   .docs-nav{position:static;grid-template-columns:1fr 1fr;padding-bottom:24px;border-bottom:1px solid var(--line)}
+  .guide-top-link{display:block}
 }
 @media(max-width:767px){
   .landing-band{padding-block:48px}
   .typical{grid-template-columns:minmax(0,1fr);row-gap:22px;padding-top:0}.typical-note{grid-column:1;margin-top:0}
   .typical th,.typical td{padding-left:12px}
   .guide-decisions>div{grid-template-columns:minmax(0,1fr)}
+  .inline-link{display:inline-block;padding:11px 4px;margin:-11px -4px}
 }
 .inline-link{color:var(--brand);text-decoration:underline;text-underline-offset:3px}
 .docs-body .exit-codes th{font-size:.875rem;font-weight:600;letter-spacing:0;text-transform:none}

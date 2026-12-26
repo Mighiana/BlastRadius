@@ -846,13 +846,18 @@ def test_an_empty_folder_is_not_called_moved_when_other_terraform_changes(harnes
 @pytest.mark.parametrize("path,mode", [("infra", "160000"), ("infra", "120000"), ("infra/live", "160000")])
 def test_a_folder_that_was_a_link_is_not_an_empty_start(harness, path, mode):
     """What was behind the link existed before, so it does not count as new."""
-    app, _, provider, _, _ = harness
+    app, client, provider, _, _ = harness
     with app.state.db.session(write=True) as session:
         session.scalar(select(Project)).terraform_root = "infra/live"
     provider.elsewhere, provider.modes = {BASE: path, HEAD: "infra/live/main.tf"}, {BASE: mode}
     send(harness)
     drain(app)
-    assert run_record(app).error == "github_unsupported_tree"
+    record = run_record(app)
+    assert record.status == "published" and record.error is None
+    job = client.get(f"/api/analyses/{record.analysis_id}").json()
+    assert job["decision"] in ("REVIEW REQUIRED", "BLOCK CHANGE")
+    before = [d for d in job["result"]["diagnostics"] if d.get("phase") == "before"]
+    assert ("UNFOLLOWED_LINK", path, True) in [(d["code"], d["source_file"], d["blocks_analysis"]) for d in before]
     assert provider.checks[0]["conclusion"] == "failure"
 
 
@@ -2181,7 +2186,7 @@ def test_a_comment_before_a_variable_does_not_switch_the_rule_off(harness, monke
     text = b'/* owner */ variable "team" {\n  default = "%s"\n}\n'
     provider.files = {BASE: text % b"a", HEAD: text % b"b"}
     asked = []
-    monkeypatch.setattr(GitHubAPI, "values_can_differ", lambda self, *args: asked.append(args[-1]) or True)
+    monkeypatch.setattr(GitHubAPI, "values_file", lambda self, *args: asked.append(args[-1]) or "x.tfvars")
     monkeypatch.setattr(GitHubAPI, "only_read_files_differ", lambda self, *args: False)
     send(harness)
     drain(app)

@@ -59,6 +59,12 @@ async function openFeedback() {
 }
 
 describe('beta-interest contract and privacy', () => {
+  it('does not repeat the sensitive-data warning once the server privacy notice loads', async () => {
+    betaFetch();
+    mount(<BetaInterest />);
+    expect(await screen.findByText(privacy.notice)).toBeVisible();
+    expect(document.getElementById('beta-sensitive')).toBeNull();
+  });
   it('requires explicit consent, uses the fetched notice, persists once with CSRF and sends only allowed fields', async () => {
     const fetcher = betaFetch();
     mount(<BetaInterest />);

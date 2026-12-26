@@ -31,6 +31,7 @@ from blastradius.parser.inputs import parse_input
 from blastradius.parser.limits import InputLimitError
 from blastradius.parser.coverage import safe_source
 from blastradius.parser.plan_defaults import settled_by_files
+from blastradius.parser.other_files import folder_lock
 from blastradius.parser.script_files import changed_only, folder_digests
 from blastradius.parser.plan_parser import PlanParseError, load_plan, parse_plan, parse_plan_pair
 from blastradius.parser.terraform_parser import TerraformSyntaxError
@@ -262,7 +263,7 @@ def _run_analysis(args, out):
         try:
             before_config, after_config = parse_plan_pair(args.plan)
         except PlanParseError as error:
-            print(f"error: {error}", file=out)
+            print(f"error: {_plan_error_message(error)}", file=out)
             return EXIT_USAGE
         if after_config.unsupported:
             args.diagnostics.append(
@@ -287,6 +288,11 @@ def _run_analysis(args, out):
             args.diagnostics.append(comparison.summary)
         else:
             before_dir, after_dir = Path(args.before), Path(args.after)
+            for candidate_path in (before_dir, after_dir):
+                wrong = _wrong_input_file_message(candidate_path)
+                if wrong:
+                    print(f"error: {wrong}", file=out)
+                    return EXIT_USAGE
 
         try:
             before_config = parse_input(before_dir)
@@ -302,7 +308,7 @@ def _run_analysis(args, out):
             after = analyze(build_graph(after_config), str(after_dir))
             saved = _read_plan(args, comparison, after_config) if git_mode and args.plan else None
         except (PlanMismatchError, PlanParseError, gitsource.GitAnalysisError) as error:
-            print(f"error: {error}", file=out)
+            print(f"error: {_plan_error_message(error)}", file=out)
             return EXIT_USAGE
         except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:
             reason = str(error) if isinstance(error, (TerraformSyntaxError, InputLimitError)) else type(error).__name__
@@ -315,10 +321,33 @@ def _run_analysis(args, out):
         old_files, new_files = ((comparison.base_digests, comparison.head_digests) if git_mode
                                 else (folder_digests(side) if side.is_dir() else None for side in (before_dir, after_dir)))
         files = changed_only(old_files, new_files) if old_files and new_files else None
+        locks = ((comparison.base_lock, comparison.head_lock) if git_mode
+                 else (folder_lock(before_dir), folder_lock(after_dir)) if before_dir.is_dir() and after_dir.is_dir() else None)
         return _report(args, before, after, before_dir, after_dir, out,
                        patched_dir=Path(workdir) / "patched", inherit=inherit, same_values=same_values,
                        same_files=comparison.same_files if git_mode else None, prefix=prefix, saved=saved,
-                       files=files, before_config=before_config, after_config=after_config)
+                       files=files, locks=locks, values_file=comparison.values_file if git_mode else "",
+                       before_config=before_config, after_config=after_config)
+
+
+def _wrong_input_file_message(path: Path) -> str | None:
+    suffix = path.suffix.lower()
+    if suffix == ".zip":
+        return "ZIP files are not supported. Unzip the folder and pass the folder with .tf files."
+    if suffix == ".tfvars":
+        return ".tfvars files are not supported with --before/--after. Pass a folder of .tf files, or use --plan with terraform show -json output."
+    if suffix == ".tfstate":
+        return ".tfstate files are not supported. Pass a folder of .tf files, or use --plan with terraform show -json output."
+    if suffix == ".tfplan":
+        return "Binary plan files are not supported. Run terraform show -json plan.out > plan.json and pass --plan plan.json."
+    return None
+
+
+def _plan_error_message(error: Exception) -> str:
+    message = str(error)
+    if message == "Plan file is not valid JSON":
+        return "Plan file is not valid JSON. Run terraform show -json plan.out > plan.json and pass that JSON file."
+    return message
 
 
 def _read_plan(args, comparison, head_config):
@@ -354,8 +383,11 @@ def _report(
     files: Optional[tuple] = None,
     before_config=None,
     after_config=None,
+    locks: Optional[tuple] = None,
+    values_file: str = "",
 ) -> int:
-    diff = compare(before, after, inherit=inherit, same_values=same_values, same_files=same_files, files=files)
+    diff = compare(before, after, inherit=inherit, same_values=same_values, same_files=same_files, files=files,
+                   locks=locks, values_file=values_file)
     try:
         policy = args.resolved_policy or discover_policy(
             before_dir or Path(args.plan).parent, Path.cwd()

@@ -245,6 +245,40 @@ list. Nothing removes them by age. When the workspace is deleted, the reason
 texts are removed in the same step; the rest of the event stays without a
 workspace, like every audit event.
 
+### Export for an audit
+
+`GET /api/organizations/{organization_id}/approvals` gives the approvals of a
+workspace to owners and admins, under the same plan rule as the audit list
+(`402 audit_not_entitled` without it). It only reads.
+
+| Parameter | Meaning | Default |
+|---|---|---|
+| `format` | `json` or `csv` | `json` |
+| `since` | Unix seconds, included | none |
+| `until` | Unix seconds, not included | none |
+| `limit` | 1 to 1000 | 50 |
+| `offset` | 0 or more | 0 |
+
+Oldest first (time, then id), so a page does not shift when a new approval
+arrives. JSON: `{"approvals":[...],"total":n,"limit":n,"offset":n}`; each record
+is the one above with `project` (`{"id","name"}` or `null`) and `link` (the
+check's page, or `null`). `total` counts every approval in the time range.
+Both formats send the same number in the header `X-Total-Count`.
+
+* The person's and the project's name are looked up when reading: `null` when
+  the account or the project is gone. The project's id stays in the record.
+* `link` is `null` when the analysis was deleted or has expired.
+* CSV: UTF-8 with a byte order mark, every cell quoted, the columns `time`
+  (ISO 8601, UTC), `person`, `person_id`, `project`, `project_id`, `result`,
+  `commit`, `reason`, `link`, `analysis_id`, `approval_id`. Sent as
+  `attachment; filename="approvals.csv"`.
+* A CSV cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
+  gets a `'` in front, so that a spreadsheet does not run it as a formula. JSON
+  is unchanged.
+* `401` not signed in, `403 insufficient_role` for developer and viewer, `404`
+  for another or unknown workspace, `422` for an unknown format, a limit or
+  offset out of range, a time that is no number, or `since` later than `until`.
+
 ## Public real-engine demo
 
 `GET /api/demo/scenarios` and `GET /api/demo/{scenario_id}?stage=safe|risky|remediated`

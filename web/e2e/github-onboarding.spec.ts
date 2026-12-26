@@ -55,7 +55,7 @@ async function open(page: Page, width: number) {
   await page.getByRole('button', { name: 'Create local demo workspace' }).click();
   await page.getByLabel('Project name').fill(`Picker ${width}`);
   await page.getByRole('button', { name: 'Create project', exact: true }).click();
-  await expect(page.getByLabel('Baseline Terraform files')).toBeVisible();
+  await expect(page.getByLabel('Before (current files) Terraform files')).toBeVisible();
   await page.goto('/integrations');
   await expect(page.getByRole('heading', { name: 'Setup progress' })).toBeVisible();
   return state;

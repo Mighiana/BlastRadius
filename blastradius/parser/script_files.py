@@ -340,10 +340,13 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
 
     A file that is not listed is then the same on both sides, or on neither. When the files that
     differ do not fit in `limit` bytes or `entries` entries, none are kept and both sides are not complete:
-    every file that a script reads then counts as changed.
+    every file that a script reads then counts as changed. OpenTofu and Terragrunt files beside the
+    Terraform files are kept even when they are the same, because a note names them.
     """
+    from blastradius.parser.other_files import kept as named
+
     paths = sorted(path for path in old.digests.keys() | new.digests.keys()
-                   if _differs(old.digests.get(path), new.digests.get(path)))
+                   if _differs(old.digests.get(path), new.digests.get(path)) or named(path))
     size = sum(len(path.encode()) + len(old.digests.get(path, "")) + len(new.digests.get(path, "")) for path in paths)
     fits = size <= limit and len(paths) <= entries
     complete = old.complete and new.complete and fits

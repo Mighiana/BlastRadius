@@ -65,6 +65,11 @@ KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYP
 
 # Addresses with settings that `plan_export` left out because Terraform marks them as sensitive.
 HIDDEN_VALUES = "blastradius_hidden_values"
+IMPORTED_UNCHANGED = "IMPORTED_UNCHANGED"
+# Written by the reducer, which drops the settings that prove an import leaves its resource as it is.
+IMPORT_UNCHANGED_MARK = "blastradius_import_unchanged"
+FORGOTTEN = "NO_LONGER_MANAGED"
+GROUP_REPLACED = "GROUP_REPLACED"
 UNREAD_TABLES = "blastradius_unread_tables"
 
 # Parts of a plan whose field names are the setting names of a resource, such as `configuration`.
@@ -227,16 +232,52 @@ def _values_resources(data: Dict[str, Any], phase: str) -> List[Dict[str, Any]]:
     """Resources for the requested phase, as `{address,type,name,values}` dicts."""
     if phase == "after":
         root = (data.get("planned_values") or {}).get("root_module") or {}
-        resources = list(_iter_module_resources(root))
-        if resources:
-            return resources
-        return _from_resource_changes(data, "after")
+        resources = list(_iter_module_resources(root)) or _from_resource_changes(data, "after")
+        # `removed { lifecycle { destroy = false } }`: the resource stays in AWS as it is.
+        forgotten = _forgotten(data)
+        prior = ((data.get("prior_state") or {}).get("values") or {}).get("root_module") or {}
+        kept = [r for r in _iter_module_resources(prior) if str(r.get("address")) in forgotten]
+        return resources + kept if len(kept) == len(forgotten) else resources + _from_resource_changes(
+            {"resource_changes": [c for c in data.get("resource_changes") or [] if str(c.get("address")) in forgotten]}, "before")
 
     prior = ((data.get("prior_state") or {}).get("values") or {}).get("root_module") or {}
     resources = list(_iter_module_resources(prior))
     if resources:
         return resources
     return _from_resource_changes(data, "before")
+
+
+def _marks_unknown(mask: Any) -> bool:
+    if isinstance(mask, dict):
+        return any(_marks_unknown(v) for v in mask.values())
+    if isinstance(mask, list):
+        return any(_marks_unknown(v) for v in mask)
+    return mask is not False and mask is not None
+
+
+def unchanged_import(entry: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
+    """Every fact the plan offers proves that the import leaves the existing resource as it is."""
+    change = entry.get("change") or {}
+    importing = change.get("importing")
+    return (change.get("actions") == ["no-op"] and isinstance(importing, dict) and isinstance(importing.get("id"), str)
+            and "before" in change and change.get("before") == change.get("after")
+            and not _marks_unknown(change.get("after_unknown") or {}) and not entry.get("previous_address")
+            and not entry.get("deposed") and data.get("complete") is True and not data.get("deferred_changes")
+            and data.get("applyable") is not False
+            and (change.get(IMPORT_UNCHANGED_MARK) is True or "blastradius_harmless_change" not in data))
+
+
+def _forgotten(data: Dict[str, Any]) -> Dict[str, str]:
+    """{address: type} of the resources that Terraform stops managing but does not destroy."""
+    return {str(c.get("address")): str(c.get("type")) for c in data.get("resource_changes") or []
+            if (c.get("change") or {}).get("actions") == ["forget"] and c.get("mode", "managed") == "managed"
+            and not c.get("deposed")}
+
+
+def _forgotten_deposed(data: Dict[str, Any]) -> List[str]:
+    """Old objects that a replacement left behind, which Terraform now stops managing."""
+    return sorted({str(c.get("address")) for c in data.get("resource_changes") or []
+                   if (c.get("change") or {}).get("actions") == ["forget"] and c.get("deposed")})
 
 
 def _after_moves(data: Dict[str, Any], entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -616,10 +657,18 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             "Full phase snapshot is absent; resource_changes alone may omit unchanged relationships.",
             source_file=source))
 
+    if phase == "after" and data.get("deferred_changes"):
+        diagnostics.append(Diagnostic(
+            "PARTIAL_PLAN_SNAPSHOT", "Terraform deferred some changes to a later plan, so this plan does not show them.",
+            source_file=source))
     if phase == "after" and data.get("complete") is False:
         diagnostics.append(Diagnostic(
             "PARTIAL_PLAN_SNAPSHOT", "Terraform reports that this plan does not cover the whole change, "
             "for example because of -target.", source_file=source))
+    diagnostics += [Diagnostic(
+        FORGOTTEN, f"An old object of {address}, left behind by an earlier replacement, stays in AWS, but Terraform no "
+        "longer manages it. Confirm who looks after it now.", resource=address, source_file=source)
+        for address in (_forgotten_deposed(data) if phase == "after" else [])]
     unread = unread_tables(data) if phase == "after" else set()
     diagnostics += [Diagnostic(
         "UNKNOWN_PLAN_VALUE", "An unchecked default route table setting changed.",
@@ -708,13 +757,18 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
                            for entry in data.get("resource_changes") or [] if (reasons := plan_review(entry, masks, configuration)))
         diagnostics.extend(
             Diagnostic(
+                IMPORTED_UNCHANGED,
+                f"{entry.get('address')} existed in AWS before and is only imported: the plan shows that Terraform does not "
+                "change it. Its present settings were not judged as if they were new.",
+                resource=str(entry.get("address")), blocks_analysis=False,
+            ) if unchanged_import(entry, data) else Diagnostic(
                 "UNREAD_SETTING_CHANGED",
                 f"{entry.get('address')} is imported from existing AWS infrastructure. "
                 "Run terraform plan and confirm Terraform does not modify or replace the existing AWS resource.",
                 resource=str(entry.get("address")),
             )
             for entry in data.get("resource_changes") or []
-            if (entry.get("change") or {}).get("importing") and entry.get("type") not in PLAN_INERT_TYPES
+            if (entry.get("change") or {}).get("importing") is not None and entry.get("type") not in PLAN_INERT_TYPES
             and entry.get("address")
         )
         short_names = {real: short for short, real in aliases.items()}
@@ -730,7 +784,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
                           tracked=plan_digests(entries, data.get("resource_changes") or [], phase),
                           commands=_commands(data) if phase == "after" else {}, harmless_change=harmless_change(data),
-                          tags_change=changes_tags(data),
+                          tags_change=changes_tags(data), forgotten=_forgotten(data) if phase == "after" else {},
                           replacements={str(c["address"]): names for c in data.get("resource_changes") or []
                                         if phase == "after" and c.get("address")
                                         and (names := replacement_settings(c.get("change") or {})) is not None})

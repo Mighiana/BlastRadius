@@ -189,6 +189,7 @@ class AnalysisInput(StrictModel):
     plan: dict[str, JsonValue] | None = None
     # The change also touches a file that is not sent here and that can give the variables other values.
     values_can_differ: bool = False
+    values_file: str = Field(default="", max_length=1024)
     # The change touches no other file than those that are sent here, apart from documents, and Terraform reads none of them as data.
     # None for an upload: nobody looked.
     same_files: bool | None = None
@@ -198,6 +199,10 @@ class AnalysisInput(StrictModel):
     after_file_digests: dict[str, str] | None = None
     # Every file that a script can read is listed. Otherwise a file that is not listed counts as changed.
     file_digests_complete: bool = True
+    # The provider lock file of the Terraform folder on both sides when it differs, None where it is not there.
+    before_lock: str | None = Field(default=None, max_length=262144)
+    after_lock: str | None = Field(default=None, max_length=262144)
+    locks_read: bool = False
     # Blocking diagnostics collected while reading files (e.g. unfollowed symlinks).
     before_diagnostics: list[dict[str, str]] = Field(default_factory=list)
     after_diagnostics: list[dict[str, str]] = Field(default_factory=list)
