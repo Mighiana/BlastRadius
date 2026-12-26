@@ -134,7 +134,7 @@ function Header() {
       <NavLink className="nav-cta" to={`/dashboard${search}`}>{session?.authenticated ? 'Workspace' : session?.auth.mode === 'demo' ? 'Open demo workspace' : 'Get started'}<ArrowUpRight size={15} aria-hidden="true" /></NavLink>
       {session?.authenticated && <button className="text-button" disabled={busy || originMismatch} title={originMismatch ? 'Sign-out requires the configured application origin.' : undefined} onClick={() => { void logout(); }}>{busy ? 'Signing out…' : 'Sign out'}</button>}
     </nav>
-  </div><div className="container"><ErrorNotice error={error} /></div></header>;
+  </div><UpdateNotice /><div className="container"><ErrorNotice error={error} /></div></header>;
 }
 function UpdateNotice() {
   const [updating, setUpdating] = useState(false);
@@ -146,7 +146,7 @@ function UpdateNotice() {
   return <div role="status" className="container">{updating && <p className="notice">We are updating the service. Please wait a moment and keep this page open.</p>}</div>;
 }
 export default function App() {
-  return <><a className="skip-link" href="#main">Skip to content</a><Header /><UpdateNotice /><RouteFocus /><main id="main" tabIndex={-1}>
+  return <><a className="skip-link" href="#main">Skip to content</a><Header /><RouteFocus /><main id="main" tabIndex={-1}>
     <ErrorBoundary><Routes><Route path="/" element={<Landing />} /><Route path="/demo" element={<Demo />} />
       <Route path="/overview" element={<Overview />} /><Route path="/dashboard" element={<Workspace />} /><Route path="/history" element={<Workspace />} />
       <Route path="/pricing" element={<Pricing />} /><Route path="/billing" element={<Billing />} /><Route path="/guide" element={<Guide />} />

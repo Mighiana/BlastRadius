@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -57,4 +57,16 @@ describe('mobile navigation', () => {
     await user.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: 'Product demo' }));
     expect(document.body.classList.contains('nav-open')).toBe(false);
   });
+});
+
+it('shows in the header, which stays visible, that the service is being updated', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? session : url === '/api/demo/scenarios' ? { scenarios: [] } : safe))));
+  render(<MemoryRouter initialEntries={['/demo']}><SessionProvider><App /></SessionProvider></MemoryRouter>);
+  const header = await screen.findByRole('banner');
+  const notice = /We are updating the service\. Please wait/;
+  expect(within(header).queryByText(notice)).not.toBeInTheDocument();
+  act(() => { window.dispatchEvent(new CustomEvent('br:updating', { detail: true })); });
+  expect(within(header).getByText(notice)).toBeVisible();
+  act(() => { window.dispatchEvent(new CustomEvent('br:updating', { detail: false })); });
+  expect(within(header).queryByText(notice)).not.toBeInTheDocument();
 });
