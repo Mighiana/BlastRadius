@@ -66,8 +66,9 @@ def test_json_formatter_merges_json_and_sanitizes_exceptions():
     assert "Traceback" not in formatter.format(record)
 
 
-def test_log_event_emits_a_json_event_line_at_the_requested_level(caplog):
+def test_log_event_emits_a_json_event_line_at_the_requested_level(caplog, monkeypatch):
     logger = logging.getLogger("blastradius.test.log_event")
+    monkeypatch.setattr(logger, "propagate", False)   # else caplog sees each line twice
     logger.addHandler(caplog.handler)
     try:
         with caplog.at_level(logging.INFO, logger=logger.name):

@@ -225,7 +225,8 @@ executed. Logs contain request/analysis/workspace/project ID, duration and
 outcome; no source, cookies or tokens. Restart fails abandoned work honestly
 (`server_restarted`). The queue and rate limiter are in-process, single replica.
 
-Run `python -m pytest`, `make lint typecheck docs`, and wheel install checks.
+Run `python scripts/run_tests.py` (all test files side by side; `python -m pytest` gives the same result
+more slowly), `make lint typecheck docs`, and wheel install checks.
 `BR_TEST_DATABASE_URL` enables a disposable PostgreSQL integration test.
 Mocked signed OIDC tests do not verify an external provider deployment.
 See [retention](data-lifecycle.md), [operations](operations.md), and [auth](auth.md).
