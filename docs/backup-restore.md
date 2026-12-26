@@ -73,6 +73,119 @@ Keep the old database untouched until all verification passes. If verification
 fails, switch `BR_DATABASE_URL` back to the old database, investigate the
 target separately, and do not retry by restoring over a non-empty target.
 
+## Encrypted backups, a second place, retention and the restore test
+
+`scripts/pg_backup.py` is the scheduled form of the procedure above: the dump
+is encrypted with `age` before it reaches the disk, and a manifest beside it
+holds size, SHA-256, migration head and row counts. Its properties are in
+[Database reliability](database-reliability.md). Nothing here is installed or
+scheduled anywhere yet; the commands were run on a disposable PostgreSQL only.
+
+One daily run, in this order (a template):
+
+```bash
+set -e
+python scripts/pg_backup.py backup /var/backups/blastradius
+python scripts/pg_backup.py copy   /var/backups/blastradius /mnt/second-place
+python scripts/pg_backup.py check  /mnt/second-place --max-age-hours 26
+python scripts/pg_backup.py prune  /var/backups/blastradius --keep-days 7
+python scripts/pg_backup.py prune  /mnt/second-place \
+  --keep-days 30 --keep-weeks 8 --keep-months 12
+```
+
+Any failing step stops the run with status 1, so nothing is deleted after a
+failed backup or copy. Alert on the status, and separately on the age (see
+[Operations](operations.md)): a scheduler that stopped reports nothing.
+
+### A second place
+
+`copy DIR DEST` brings every finished backup that `DEST` does not hold yet to a
+second directory. `DEST` is any mounted folder: a bucket mounted with `rclone
+mount` or the provider's tool, a synced folder, a second disk. The script holds
+no storage credentials and speaks to no provider; the mount does.
+
+- A backup is copied only when it still matches its manifest.
+- The copy has a temporary name until its SHA-256 was compared with the
+  manifest, so a stopped copy never looks like a backup.
+- An existing file is never replaced. Half a pair in `DEST` fails the run and
+  must be removed by hand.
+- It needs no key and no database, so the machine that copies cannot read the
+  data.
+
+Choose the second place at a different provider than the database, with
+encryption at rest and, where the provider has it, a rule that forbids deleting
+or changing an object for the retention time (object lock). A mount that
+appears empty must fail the run: create `DEST` inside the mount, not as the
+mount point, so that `copy` stops with "destination directory does not exist"
+when the mount is missing.
+
+### Retention
+
+| Kept | Option | Default proposed here |
+|---|---|---|
+| every backup of the last N days | `--keep-days` (required) | 30 in the second place, 7 beside the database |
+| the first backup of each of the last N weeks | `--keep-weeks` | 8 |
+| the first backup of each of the last N months | `--keep-months` | 12 |
+
+Without the two new options `prune` behaves as before. It never deletes the
+newest backup, and it deletes nothing at all while the newest backup is missing
+its manifest or differs from it in size or checksum: the older ones may then be
+the only good ones. With one backup a day these defaults keep at most 50 backups.
+The numbers are a proposal; the owner sets them, also from what customers are
+promised about deletion.
+
+### Restore test
+
+```bash
+export BR_TARGET_DATABASE_URL='postgresql://.../new-empty-database'
+export BR_BACKUP_IDENTITY_FILE=/path/to/private-key
+python scripts/pg_backup.py drill /mnt/second-place
+```
+
+`drill` takes the newest backup of the directory, checks it, restores it into
+the empty database, compares every table's row count and the migration head
+with the manifest and prints one line to keep as evidence (here from an
+almost empty disposable database):
+
+```text
+drill OK: {"age_hours": 0, "file": "blastradius-20261226T100443Z.dump.age", "migration_head": "0007", "rows": 2, "seconds": 0.4, "tables": 22}
+```
+
+Run it from the second place, not from the directory beside the database: that
+tests the copy that is left when the first machine is gone. Do it once a month
+and after every migration, each time into a new database that is deleted
+afterwards. It refuses a database that already has tables, so it cannot write
+over production. `seconds` is the restore alone; the time to create the
+database and switch the service comes on top when the RTO is judged.
+
+### What is prepared and what the owner provides
+
+Prepared without any account or credential: the commands above with their
+tests (`scripts/test_release_pg_backup.py`, on a disposable PostgreSQL).
+
+Needed before the first real backup, each one the owner's decision:
+
+- [ ] an `age` key pair; the public key (`BR_BACKUP_RECIPIENT`) on the machine
+      that makes backups, the private key somewhere else
+- [ ] the second place: provider, bucket or folder, who may read it
+- [ ] where the daily run happens (a scheduled job needs a machine or a paid
+      scheduler; the free web service has none)
+- [ ] the retention numbers
+- [ ] who gets the alarm
+
+### Before the free database expires
+
+The free database expires on 2027-01-22 at 16:48 UTC. A backup taken before
+that date is the only copy of the data afterwards. The steps, for the owner or
+with the owner's credentials, none of them done yet:
+
+1. `backup` from the present database, `verify` it, `copy` it to a second place.
+2. Create the new database (paid, or another free one) and leave it empty.
+3. `restore` into it, then `python -m blastradius.server.migrate`.
+4. Set `BR_DATABASE_URL` of the service to the new database and start it.
+5. Keep the old database untouched until sign-in, one project and one check
+   were seen working on the new one.
+
 ## Beta recovery objectives
 
 The private-beta recommendation is an RPO of 24 hours with daily dumps and an

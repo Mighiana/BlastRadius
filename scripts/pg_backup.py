@@ -3,8 +3,10 @@
     scripts/pg_backup.py backup  DIR   # BR_SOURCE_DATABASE_URL, BR_BACKUP_RECIPIENT
     scripts/pg_backup.py verify  FILE  # BR_BACKUP_IDENTITY_FILE; needs no database
     scripts/pg_backup.py restore FILE  # BR_TARGET_DATABASE_URL (empty), BR_BACKUP_IDENTITY_FILE
-    scripts/pg_backup.py prune   DIR --keep-days N
+    scripts/pg_backup.py copy    DIR DEST  # a second place, e.g. a mounted bucket; needs no key
+    scripts/pg_backup.py prune   DIR --keep-days N [--keep-weeks N] [--keep-months N]
     scripts/pg_backup.py check   DIR --max-age-hours N  # for a scheduler; needs no key
+    scripts/pg_backup.py drill   DIR   # restore test of the newest backup; settings as for restore
 
 Database addresses and keys are read from the environment only and are never
 printed. Every backup is `blastradius-<UTC time>.dump.age` beside a
@@ -19,8 +21,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
@@ -262,52 +266,152 @@ def restore(backup_file: Path) -> dict[str, Any]:
     return manifest
 
 
-def prune(directory: Path, keep_days: int, now: datetime | None = None) -> list[str]:
-    """Delete backups older than `keep_days`, never the newest one."""
+def found_backups(directory: Path) -> list[str]:
+    if not directory.is_dir():
+        raise BackupError("backup directory does not exist")
+    return sorted(path.name for path in directory.iterdir() if NAME.match(path.name))
+
+
+def taken_at(name: str) -> datetime:
+    return datetime.strptime(name[12:28], STAMP).replace(tzinfo=UTC)
+
+
+def matches_manifest(backup: Path) -> dict[str, Any]:
+    """Size and checksum only; needs no key."""
+    manifest = load_manifest(backup)
+    if backup.stat().st_size != manifest.get("bytes"):
+        raise BackupError("size differs from the manifest")
+    if sha256(backup) != manifest.get("sha256"):
+        raise BackupError("checksum differs from the manifest")
+    return manifest
+
+
+def prune(
+    directory: Path,
+    keep_days: int,
+    now: datetime | None = None,
+    *,
+    keep_weeks: int = 0,
+    keep_months: int = 0,
+) -> list[str]:
+    """Delete backups older than `keep_days`, never the newest one.
+
+    The first backup of each of the last `keep_weeks` weeks and `keep_months`
+    months stays as well. Nothing is deleted while the newest backup is damaged.
+    """
     if keep_days < 1:
         raise BackupError("--keep-days must be at least 1")
-    found = sorted(path.name for path in directory.iterdir() if NAME.match(path.name))
+    if keep_weeks < 0 or keep_months < 0:
+        raise BackupError("--keep-weeks and --keep-months must not be negative")
+    found = found_backups(directory)
     limit = (now or datetime.now(UTC)) - timedelta(days=keep_days)
+    old = [name for name in found[:-1] if taken_at(name) < limit]
+    if not old:
+        return []
+    matches_manifest(directory / found[-1])
+    kept: set[str] = set()
+    for count, period in ((keep_weeks, "%G-%V"), (keep_months, "%Y-%m")):
+        first: dict[str, str] = {}
+        for name in found:
+            first.setdefault(taken_at(name).strftime(period), name)
+        kept.update(first[key] for key in sorted(first)[-count:] if count)
     removed = []
-    for name in found[:-1]:
-        taken = datetime.strptime(name[12:28], STAMP).replace(tzinfo=UTC)
-        if taken < limit:
+    for name in old:
+        if name not in kept:
             (directory / name).unlink()
             manifest_path(directory / name).unlink(missing_ok=True)
             removed.append(name)
     return removed
 
 
+def copy(directory: Path, destination: Path) -> list[str]:
+    """Copy every finished backup that `destination` does not hold yet.
+
+    A copy gets its final name only after its checksum was compared, so a
+    stopped copy never looks like a backup. Existing files are never replaced.
+    """
+    names = found_backups(directory)
+    if not destination.is_dir():
+        raise BackupError("destination directory does not exist")
+    if destination.resolve() == directory.resolve():
+        raise BackupError("destination must be another directory")
+    copied = []
+    for name in names:
+        target = destination / name
+        record = manifest_path(target)
+        if target.exists() and record.exists():
+            continue
+        manifest = matches_manifest(directory / name)
+        if target.exists() or record.exists():
+            raise BackupError(f"{name} is incomplete in the destination; remove it by hand")
+        partial = destination / f".{name}.partial"
+        try:
+            for source, final in (
+                (directory / name, partial),
+                (manifest_path(directory / name), record),
+            ):
+                with source.open("rb") as read, final.open("xb") as write:
+                    os.chmod(write.fileno(), 0o600)
+                    shutil.copyfileobj(read, write, 1 << 20)
+                    write.flush()
+                    os.fsync(write.fileno())
+            if partial.stat().st_size != manifest["bytes"] or sha256(partial) != manifest["sha256"]:
+                raise BackupError(f"copy of {name} differs from the manifest")
+            partial.rename(target)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            if not target.exists():
+                record.unlink(missing_ok=True)
+            raise
+        copied.append(name)
+    return copied
+
+
+def drill(directory: Path, now: datetime | None = None) -> dict[str, Any]:
+    """Restore the newest backup into an empty database and say how long it took."""
+    found = found_backups(directory)
+    if not found:
+        raise BackupError("no backup found")
+    start = time.monotonic()
+    manifest = restore(directory / found[-1])
+    return {
+        "file": found[-1],
+        "age_hours": int(
+            ((now or datetime.now(UTC)) - taken_at(found[-1])).total_seconds() // 3600
+        ),
+        "seconds": round(time.monotonic() - start, 1),
+        "tables": len(manifest["rows"]),
+        "rows": sum(manifest["rows"].values()),
+        "migration_head": manifest["migration_head"],
+    }
+
+
 def check(directory: Path, max_age_hours: int, now: datetime | None = None) -> dict[str, Any]:
     """Fail unless the newest backup is recent and still matches its manifest."""
     if max_age_hours < 1:
         raise BackupError("--max-age-hours must be at least 1")
-    if not directory.is_dir():
-        raise BackupError("backup directory does not exist")
-    found = sorted(path.name for path in directory.iterdir() if NAME.match(path.name))
+    found = found_backups(directory)
     if not found:
         raise BackupError("no backup found")
     newest = directory / found[-1]
-    taken = datetime.strptime(newest.name[12:28], STAMP).replace(tzinfo=UTC)
-    hours = int(((now or datetime.now(UTC)) - taken).total_seconds() // 3600)
+    hours = int(((now or datetime.now(UTC)) - taken_at(newest.name)).total_seconds() // 3600)
     if hours >= max_age_hours:
         raise BackupError(f"newest backup is {hours} hours old")
-    manifest = load_manifest(newest)
-    if newest.stat().st_size != manifest.get("bytes"):
-        raise BackupError("size differs from the manifest")
-    if sha256(newest) != manifest.get("sha256"):
-        raise BackupError("checksum differs from the manifest")
-    return {**manifest, "age_hours": hours}
+    return {**matches_manifest(newest), "age_hours": hours}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("backup", "verify", "restore", "prune", "check"):
+    for name in ("backup", "verify", "restore", "copy", "prune", "check", "drill"):
         command = commands.add_parser(name)
         command.add_argument("path", type=Path)
+        if name == "copy":
+            command.add_argument("destination", type=Path)
         if name == "prune":
             command.add_argument("--keep-days", type=int, required=True)
+            command.add_argument("--keep-weeks", type=int, default=0)
+            command.add_argument("--keep-months", type=int, default=0)
         if name == "check":
             command.add_argument("--max-age-hours", type=int, required=True)
     args = parser.parse_args(argv)
@@ -334,8 +438,15 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "check":
             manifest = check(args.path, args.max_age_hours)
             print(f"check OK: {manifest['file']}, {manifest['age_hours']} hours old")
+        elif args.command == "copy":
+            copied = copy(args.path, args.destination)
+            print(f"copied {len(copied)} backup(s)")
+        elif args.command == "drill":
+            print(f"drill OK: {json.dumps(drill(args.path), sort_keys=True)}")
         else:
-            removed = prune(args.path, args.keep_days)
+            removed = prune(
+                args.path, args.keep_days, keep_weeks=args.keep_weeks, keep_months=args.keep_months
+            )
             print(f"pruned {len(removed)} backup(s)")
     except BackupError as error:
         print(f"{args.command} failed: {error}", file=sys.stderr)
