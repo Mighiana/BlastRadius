@@ -12,8 +12,14 @@ visitor waits about one minute (Render's number). In our own log, about 15 secon
 of that are our program; the rest is before our first log line and cannot be
 changed by us. Faster imports (pull request #152) shorten only the first part.
 
-Home, documentation, pricing, security, privacy and terms need no backend. The
-demo needs only results that never change. Only sign-in and the workspace do.
+Home, documentation, security, privacy and terms need no backend. The demo and
+the pricing page ask the backend, but only for answers that are the same for
+everybody (`/api/demo/...`, `/api/plans`). Only sign-in and the workspace need it.
+
+**The database comes first.** The free PostgreSQL database expires on
+2027-01-22 at 16:48 UTC (Render's rule: 30 days after it is created, then 14
+days to upgrade before it is deleted). Nothing on this page helps when the
+database is gone.
 
 ## What exists today
 
@@ -28,18 +34,24 @@ One service answers everything on one address (`BR_PUBLIC_URL`):
 | Sign-in callbacks | `app.py`, `github_connect.py` | `BR_PUBLIC_URL` + `/api/auth/callback` and `/api/github/callback`, registered at the provider and in the GitHub App |
 | Host check | `app.py` | Only the host name of `BR_PUBLIC_URL` is accepted |
 | Demo | `/api/demo/...` | Computed by the engine at each start, then served from memory |
+| Plans on the pricing page | `/api/plans` (`web/src/pages/Billing.tsx`) | Read from the plan list in the code |
 | Website calls | `web/src/api.ts` | Relative `/api/...`, `credentials: 'same-origin'` |
 
 ## The four ways
 
 | | A. Today | B. Paid web service | C. Render static site + `/api` rewrite | D. Other free host with a small proxy |
 |---|---|---|---|---|
-| Monthly cost | $0 | $7 (512 MB, less than 1 CPU) | $0 | $0 |
+| Monthly cost of the hosting | $0 | $7 (512 MB, less than 1 CPU) | $0 | $0 |
+| Plus the database after 2027-01-22, in every column | $6 | $6 | $6 | $6 |
+| **Real total a month** | **$6** | **$13** | **$6** | **$6** |
 | First visit after a pause | about 1 minute | no pause | pages at once; sign-in waits about 1 minute | same as C |
 | Code change | none | none | middle (below) | middle, plus the proxy |
 | New account or service | no | no | no (same Render workspace) | yes |
 | Address of the product | unchanged | unchanged | **changes once** (see below) | changes once |
 | Open risk | none | none | the rewrite is not proven for sign-in | one more host that can fail |
+
+The $6 is the smallest paid PostgreSQL (256 MB). It is needed in every column,
+so B really costs $13 a month, not $7.
 
 B is the only way that removes the pause for the workspace too, and it needs no
 code. C and D remove it for visitors who only read. D is, for example, Cloudflare
@@ -63,8 +75,8 @@ address. The cookie stays first-party, `Origin` stays equal to `BR_PUBLIC_URL`,
 publicly accessible URL". Render's own tutorial says a static site "never proxies
 traffic". One public project writes that it tested POST, request cookies and
 `Set-Cookie` through such a rewrite in September 2026. We need all three, and
-also the 303 answers of the callbacks. This must be tried once on a throw-away
-static site before anything is built (free, about half an hour, owner's account).
+also an unchanged `Origin` header and the redirects of the sign-in. This must be tried once on a throw-away
+static site before parts 4 to 6 are built (free, about half an hour, owner's account).
 
 **The callback addresses: not unchanged.** Today's address
 `blastradius-hulf.onrender.com` belongs to the web service. A static site gets
@@ -79,11 +91,22 @@ its own name. So either:
    (about $10 to $15 a year, bought by the owner) and is the same one change of
    the callbacks. It is the better moment for it if the name changes anyway.
 
-## What would have to be built for C
+## What would have to be built
 
-1. **Demo without the engine at run time.** The demo answers are written to files
-   by a script and committed, like the customer samples; a test fails when they
-   differ from the engine's answer. The website reads these files.
+Parts 1 to 3 need no new service and are useful on today's setup. Parts 4 to 6
+are only for C.
+
+**What parts 1 to 3 do not do:** while everything is on one sleeping service,
+the very first page still waits about one minute, because the page itself comes
+from that service. Parts 1 to 3 only make the pages independent of the API once
+the files are there, which is the condition for C. The wait for the first page
+goes away only with C, D or B.
+
+1. **Demo and plans without the backend at run time.** The demo answers and the
+   plan list are written to files by a script and committed, like the customer
+   samples; a test fails when they differ from the engine's answer and from the
+   plan list in the code. The landing page, the demo and the pricing page read
+   these files. `/api/plans` stays for the signed-in pages.
 2. **Pages that do not wait for `/api/me`.** Public pages show at once; the
    session call runs beside them. A real visitor's call wakes the service while
    he reads. No artificial traffic.
@@ -111,27 +134,31 @@ file exists at that path, and no rule can be set on the root; neither is in our 
 |---|---|
 | Does `POST` reach the service with body and headers? | `curl -X POST` through the static site |
 | Do request cookies and `Set-Cookie` pass? | sign in through the static site |
-| Does a 303 from a callback pass unchanged? | the same sign-in |
+| Do the redirects pass unchanged: the 302 to the provider before the callback, and the 303 after it? | the same sign-in, also "Connect GitHub" |
+| Does `Origin` arrive unchanged? | read it in the service's log for one `POST` |
+| Does a signed-in change with the CSRF token work? | create a project, then sign out |
 | Which `Host` and which client-address header arrive? | one request, read in the service's log |
 | What does a call get while the service sleeps, and after how long? | wait 15 minutes, then one call |
 | Is there a time limit for a long call (a check runs up to 30 s)? | one upload check |
 
 ## Recommendation
 
-1. If $7 a month is acceptable at any point, **B**: it solves more than C and
-   costs no work.
-2. Without paid service: do the trial. If all six answers are good, build **C**
-   in the order 1, 2, 3 (useful even without a static site), then 4 to 6.
-3. If the trial fails, build only 1 to 3 and stay on A; D only with the owner's
-   yes to a new account.
+In this order:
 
-Separate from this page, found while reading: Render's page says a free
-PostgreSQL database expires 30 days after it is created. The smallest paid one
-is $6 a month.
+1. **The database**, before 2027-01-22: the paid one ($6 a month) or a move to
+   another free database. The owner decides; `docs/backup-restore.md` describes
+   how the data is carried over.
+2. **Stay on A** while there are few visitors.
+3. **Parts 1 to 3.** No new service, each one its own small pull request.
+4. **The trial of C** on a throw-away static site. If all nine answers are good,
+   parts 4 to 6. If not, stay on A; D only with the owner's yes to a new account.
+5. **B** when there is money for it: $7 more a month, $13 in total. It solves
+   more than C and needs no code.
 
 ## Owner's decisions
 
-- [ ] B now, or stay without paid service
+- [ ] The database before 2027-01-22: paid ($6 a month) or moved
+- [ ] B now ($13 a month in total), or stay without paid service
 - [ ] May the trial be done on the owner's Render account (free, removed afterwards)
 - [ ] New `onrender.com` name, or an own domain, for the one change of address
 - [ ] D (new account at another host) allowed if the trial fails: yes or no
