@@ -18,7 +18,7 @@ from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of, sensitive_node_id
 from blastradius.graph.inherited import mark_inherited
 from blastradius.parser import instances
-from blastradius.parser.blocks import Block
+from blastradius.parser.blocks import Block, value_digest
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
@@ -273,11 +273,13 @@ _PROTECTED = {
 _REPLACE_SETTINGS = {
     "aws_db_instance": ("engine", "username", "db_name", "storage_encrypted", "kms_key_id",
                         "availability_zone", "character_set_name", "timezone", "nchar_character_set_name",
-                        "custom_iam_instance_profile", "snapshot_identifier", "restore_to_point_in_time"),
+                        "custom_iam_instance_profile", "snapshot_identifier", "restore_to_point_in_time",
+                        "identifier_prefix", "replicate_source_db"),
     "aws_rds_cluster_instance": ("cluster_identifier", "availability_zone", "identifier",
                                  "identifier_prefix", "engine"),
     "aws_redshift_cluster": ("master_username", "cluster_identifier"),
-    "aws_ebs_volume": ("availability_zone", "encrypted", "kms_key_id", "snapshot_id"),
+    "aws_ebs_volume": ("availability_zone", "encrypted", "kms_key_id", "snapshot_id",
+                       "multi_attach_enabled", "outpost_arn"),
     "aws_ebs_snapshot": ("volume_id", "description"),
     "aws_dynamodb_table": ("name", "hash_key", "range_key"),
     "aws_kinesis_stream": ("name",),
@@ -290,7 +292,8 @@ _REPLACE_SETTINGS = {
 
 # What the provider uses when the setting is missing. Every other one is chosen by AWS or must be set.
 _REPLACE_DEFAULTS: Dict[str, object] = {
-    "storage_encrypted": False, "multi_region": False, "range_key": '""',
+    "storage_encrypted": False, "multi_region": False, "multi_attach_enabled": False,
+    "range_key": '""', "outpost_arn": '""', "replicate_source_db": '""',
     "description": '""', "custom_iam_instance_profile": '""', "restore_to_point_in_time": [],
     "snapshot_identifier": '""',   # users report a replacement when it is removed
     "customer_master_key_spec": '"SYMMETRIC_DEFAULT"', "key_usage": '"ENCRYPT_DECRYPT"',
@@ -349,11 +352,18 @@ def _replacement_changes(old: Block, new: Block, sources: set[str], left: Blocks
         elif a is None and b is not None:
             # A configured name and a generated name use mutually exclusive settings.
             other = key.removesuffix("_prefix") if key.endswith("_prefix") else key + "_prefix"
-            if other in _REPLACE_SETTINGS[new.type] and _literal(old.body.get(other)) and other not in new.body:
+            if (other in _REPLACE_SETTINGS[new.type] or key == "identifier_prefix") and _literal(old.body.get(other)) and other not in new.body:
                 forced.append(key)
             else:
                 unknown.append(key)   # it can be the value that AWS chose before
+        elif a is not None and b is None and key == "identifier_prefix":
+            if _literal(new.body.get("identifier")):
+                forced.append(key)
+            else:
+                unknown.append(key)
         elif b is not None and a != b:
+            if key == "replicate_source_db" and b == '""':
+                continue   # removing replicate_source_db promotes a replica in place
             if key != "engine" or str(a).lower() != str(b).lower():
                 forced.append(key)
     return forced, unknown
@@ -385,10 +395,15 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
     short = _short_names(before, after)
     moves = instances.literal_moves(right)
     changed = sources | {a for a in left.keys() | right.keys()
-                         if a not in left or a not in right or left[a].fingerprint != right[a].fingerprint
-                         or right[a].references & sources}
+                         if a not in left or a not in right or left[a].fingerprint != right[a].fingerprint}
+    while True:
+        more = {a for a, b in right.items() if a not in changed and b.references & changed}
+        if not more:
+            break
+        changed |= more
     collections = None
     replacements = after.graph.graph.get("replacements", {})
+    old_regions, new_regions = _provider_regions(left), _provider_regions(right)
     for address, resource_type in sorted(old.items()):
         what = _PROTECTED.get(resource_type)
         if not what or (resource_type == "aws_s3_bucket" and address not in sensitive):
@@ -405,6 +420,9 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
             continue
         prior, proposed = instances.keys(was, left), instances.keys(current, right)
         forced, unknown = _replacement_changes(was, current, sources, left, right, changed)
+        prov = _provider_address(current)
+        if old_regions.get(prov, "") != new_regions.get(prov, ""):
+            forced.append("provider region")
         unresolved = False
         lost = ""
         if prior is None or proposed is None:
@@ -475,6 +493,26 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     return findings
 
 
+def _provider_address(block: Block) -> str:
+    raw = block.body.get("provider") if isinstance(block.body, dict) else None
+    if isinstance(raw, str):
+        name = raw[2:-1] if raw.startswith("${") and raw.endswith("}") else raw.strip('"')
+        if name.startswith("aws."):
+            return f"provider.{name}"
+    return "provider.aws"
+
+
+def _provider_regions(blocks: Optional[Dict[str, Block]]) -> Dict[str, str]:
+    """{AWS provider block: digest of its region setting}."""
+    found = {}
+    for address, block in (blocks or {}).items():
+        if block.kind == "provider" and address.startswith("provider.aws"):
+            body = block.body if isinstance(block.body, dict) else {"duplicate": block.fingerprint}
+            kept = {k: v for k, v in body.items() if k in ("region", "duplicate")}
+            found[address] = value_digest(kept, blocks or {}) if kept else ""
+    return found
+
+
 def _short_names(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
     """`{address: its name in the blocks}` of what is in local modules."""
     return {real: name for side in (before, after) for name, real in (side.graph.graph.get("aliases") or {}).items()}
@@ -538,7 +576,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         if kind == "aws_cloudwatch_log_group":
             was, now = _retention_defaults(left, was), _retention_defaults(right, now)
         paths = weaker(kind, was, now)
-        for path in SETTINGS[kind]:
+        for path in (*SETTINGS[kind], *(["lifecycle_rule"] if kind == "aws_s3_bucket" else [])):
             if path in paths:
                 continue
             old_inputs, inputs = (with_instance_inputs({**body, path: values(body, path)}, path) for body in (was, now))
@@ -546,6 +584,22 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
                 paths.append(path)
         if paths:
             notes.append(review_note(real, [label(path) for path in paths]))
+    for address, block in sorted(right.items()):
+        if block.type != "import":
+            continue
+        prior = left.get(address)
+        if prior is not None and prior.fingerprint == block.fingerprint and not (block.references & sources):
+            continue
+        target = ""
+        if isinstance(block.body, dict) and isinstance(block.body.get("to"), str):
+            raw = block.body["to"]
+            target = raw[2:-1] if raw.startswith("${") and raw.endswith("}") else raw.strip('"')
+        subject = aliases.get(target, target) or "import"
+        notes.append(Diagnostic(
+            CHANGED_SETTING,
+            f"{subject} is imported from existing AWS infrastructure. Check the Terraform plan so Terraform does not modify or replace existing data.",
+            resource=subject,
+        ))
     if not notes:
         return after
     return replace(after, diagnostics=[*after.diagnostics, *notes])

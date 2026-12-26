@@ -706,6 +706,17 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         masks = unknown_masks(data)
         diagnostics.extend(review_note(str(entry.get("address")), reasons)
                            for entry in data.get("resource_changes") or [] if (reasons := plan_review(entry, masks, configuration)))
+        diagnostics.extend(
+            Diagnostic(
+                "UNREAD_SETTING_CHANGED",
+                f"{entry.get('address')} is imported from existing AWS infrastructure. "
+                "Check the Terraform plan so Terraform does not modify or replace existing data.",
+                resource=str(entry.get("address")),
+            )
+            for entry in data.get("resource_changes") or []
+            if (entry.get("change") or {}).get("importing") and entry.get("type") not in PLAN_INERT_TYPES
+            and entry.get("address")
+        )
         short_names = {real: short for short, real in aliases.items()}
         actions = {str(c.get("address")): (c.get("change") or {}).get("actions") or []
                    for c in data.get("resource_changes") or []}

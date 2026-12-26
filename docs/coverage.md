@@ -321,14 +321,16 @@ Plans show replacement in either action order. A move alone does not count.
 Reduced plans keep only the top-level setting names from `replace_paths`.
 
 For files, we compare a short list of settings that force replacement.
-Examples include the RDS engine and username, the EBS availability zone and
+Examples include the RDS engine, username, `identifier_prefix` and adding `replicate_source_db`,
+the EBS availability zone, `multi_attach_enabled` and `outpost_arn`, and
 the name of a DynamoDB table. We also check RDS
 restores (from a snapshot or a point in time) and changes between a name and a generated prefix
-for sensitive buckets, log groups, secrets and RDS cluster instances.
-An RDS DB instance can change its identifier in place.
-Changing the provider alias, adding or editing a `replace_triggered_by` list,
-or changing a resource it names needs review. We compare the referenced
+for sensitive buckets, log groups, secrets, RDS DB instances and RDS cluster instances.
+An RDS DB instance can change its `identifier` in place, and removing `replicate_source_db` promotes a replica in place.
+Changing the provider alias or its AWS `region`, adding or editing a `replace_triggered_by` list,
+or changing a resource it reaches (directly or through other resources) needs review. We compare the referenced
 block as a whole even when the trigger selects one attribute.
+Adding or changing an `import` block (or `importing` in a plan) also needs review because Terraform can modify or replace the existing AWS resource.
 We report changed literals together. Rewriting a direct variable reference
 as its literal default (or the reverse) is unchanged if no variable file overrides it. A changed expression or input needs
 review when we cannot tell whether the value changed. So does a setting that
@@ -559,15 +561,15 @@ Removing it or choosing another key needs review.
 
 | Resource | What is checked |
 | --- | --- |
-| RDS database | Backup retention, final snapshot, automated backups after deletion, deletion protection, storage encryption and key, IAM authentication and logs sent to CloudWatch |
-| Redshift cluster | Encryption and key, snapshot retention and final snapshot |
+| RDS database | Backup retention, final snapshot and identifier, automated backups after deletion, deletion protection, storage encryption and key, master user secret KMS key, IAM authentication and logs sent to CloudWatch |
+| Redshift cluster | Encryption and key, audit logging, snapshot retention, final snapshot and identifier |
 | KMS key or alias | Whether the key stays enabled, rotation and its interval, time before deletion and which key an alias names |
-| SQS queue and SNS topic | Encryption key, plus managed encryption for queues |
+| SQS queue and SNS topic | Encryption key, plus managed encryption and message retention for queues |
 | DynamoDB table | Point-in-time recovery, deletion protection, encryption with a KMS key and which key |
 | Secrets Manager secret and SSM parameter | Encryption key, secret recovery time, blocking public policies and whether a parameter stays a SecureString |
 | ECR repository | Whether tags can be overwritten, scanning on push, forced deletion, encryption and key |
-| EBS volume and EC2 disks | Encryption and key, plus whether root and other disks are deleted with the server |
-| S3 bucket | Forced deletion, object lock, inline versioning and MFA for deletion |
+| EBS volume and EC2 disks | Encryption and key, final snapshot on EBS volumes, plus whether root and other disks are deleted with the server |
+| S3 bucket | Forced deletion, object lock, inline object lock configuration, inline logging, inline lifecycle rules that can expire objects earlier, inline versioning and MFA for deletion |
 | CloudWatch log group | Encryption key, log retention and keeping the group when Terraform removes it |
 
 Shortening log retention needs review even though it cannot change reachability.
