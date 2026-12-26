@@ -772,28 +772,26 @@ def _retention_defaults(
     """Keeping logs or backups longer is harmless, also when the number is the default of a variable."""
     from blastradius.graph.inherited import _same_variable_overrides
 
+    def _one(blocks: Dict[str, Block], body: dict, *, allow_overrides: bool = False) -> dict:
+        match = re.fullmatch(r"\$\{(var|local)\.([\w-]+)\}", str(body.get(attr)))
+        source = blocks.get(f"{match[1]}.{match[2]}") if match else None
+        if source is None or source.duplicate or (source.overrides and not allow_overrides):
+            return body
+        value = source.body.get("default") if source.kind == "variable" and isinstance(source.body, dict) else (
+            source.body if source.kind == "local" else None)
+        value = number(value)
+        return {**body, attr: value} if type(value) is int else body
+
     raw_was, raw_now = was.get(attr), now.get(attr)
-    if raw_was != raw_now:
-        return was, now
-    match = re.fullmatch(r"\$\{(var|local)\.([\w-]+)\}", str(raw_now))
-    if not match:
-        return was, now
-    address = f"{match[1]}.{match[2]}"
-    old_src, new_src = left.get(address), right.get(address)
-    if old_src is None or new_src is None or old_src.duplicate or new_src.duplicate:
-        return was, now
-    if old_src.kind == "variable" and not _same_variable_overrides(old_src, new_src):
-        return was, now
-    if old_src.kind != "variable" and (old_src.overrides or new_src.overrides):
-        return was, now
-    old_val = old_src.body.get("default") if old_src.kind == "variable" and isinstance(old_src.body, dict) else (
-        old_src.body if old_src.kind == "local" else None)
-    new_val = new_src.body.get("default") if new_src.kind == "variable" and isinstance(new_src.body, dict) else (
-        new_src.body if new_src.kind == "local" else None)
-    old_num, new_num = number(old_val), number(new_val)
-    if type(old_num) is int and type(new_num) is int:
-        return {**was, attr: old_num}, {**now, attr: new_num}
-    return was, now
+    if raw_was == raw_now:
+        match = re.fullmatch(r"\$\{(var|local)\.([\w-]+)\}", str(raw_now))
+        if match:
+            address = f"{match[1]}.{match[2]}"
+            old_src, new_src = left.get(address), right.get(address)
+            if (old_src is not None and new_src is not None and old_src.kind == "variable"
+                    and _same_variable_overrides(old_src, new_src)):
+                return _one(left, was, allow_overrides=True), _one(right, now, allow_overrides=True)
+    return _one(left, was), _one(right, now)
 
 
 def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:

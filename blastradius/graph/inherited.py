@@ -803,7 +803,10 @@ def mark_inherited(
                     continue
                 if b.duplicate:
                     return False
-                if without_program(b).everything:
+                wb = without_program(b)
+                if wb.live and b.kind != "module":
+                    return False
+                if wb.everything:
                     has_everything = True
         if has_everything and not all_new_isolated_resources:
             return False
