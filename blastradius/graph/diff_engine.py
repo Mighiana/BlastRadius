@@ -445,6 +445,180 @@ _UNMARKED_BUCKET_DETAIL = (
 )
 
 
+# Standalone aws_instance ForceNew attributes in HashiCorp terraform-provider-aws v5 & v6
+# Source: internal/service/ec2/ec2_instance.go and
+# https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/instance
+_INSTANCE_REPLACE_SETTINGS = (
+    "ami",
+    "availability_zone",
+    "subnet_id",
+    "key_name",
+    "private_ip",
+    "placement_group",
+    "placement_partition_number",
+    "host_id",
+    "host_resource_group_arn",
+    "ipv6_addresses",
+    "hibernation",
+    "enclave_options",
+    "cpu_core_count",
+    "cpu_threads_per_core",
+    "cpu_options",
+    "launch_template",
+    "network_interface",
+    "ephemeral_block_device",
+)
+# Nested ForceNew fields inside aws_instance block devices (v5 & v6); volume_size, volume_type,
+# iops, throughput, delete_on_termination, and tags update in place.
+_INSTANCE_NESTED_REPLACE: Dict[str, tuple[str, ...]] = {
+    "root_block_device": ("encrypted", "kms_key_id"),
+    "ebs_block_device": ("device_name", "encrypted", "kms_key_id", "snapshot_id"),
+}
+
+
+def _ignored_changes(block: Block) -> tuple[bool, set[str]]:
+    """Return `(ignore_all, ignored_paths)` from `lifecycle.ignore_changes`."""
+    if not isinstance(block.body, dict):
+        return False, set()
+    lifecycle = block.body.get("lifecycle")
+    ignored: set[str] = set()
+    for entry in (lifecycle if isinstance(lifecycle, list) else []):
+        if not isinstance(entry, dict) or "ignore_changes" not in entry:
+            continue
+        raw = entry["ignore_changes"]
+        if isinstance(raw, str) and raw.strip().strip('"').strip("${}") == "all":
+            return True, set()
+        for item in (raw if isinstance(raw, list) else [raw]):
+            if not isinstance(item, str):
+                continue
+            text = item.strip()
+            if text.startswith("${") and text.endswith("}"):
+                text = text[2:-1].strip()
+            text = text.strip('"')
+            if text == "all":
+                return True, set()
+            clean = re.sub(r"\[[^\]]*\]", "", text)
+            ignored.add(clean)
+    return False, ignored
+
+
+def _is_create_before_destroy(block: Optional[Block]) -> bool:
+    if not block or not isinstance(block.body, dict):
+        return False
+    lifecycle = block.body.get("lifecycle")
+    return any(isinstance(entry, dict) and entry.get("create_before_destroy") is True
+               for entry in (lifecycle if isinstance(lifecycle, list) else []))
+
+
+def _nested_block_force_new(old_body: dict, new_body: dict, block_name: str, keys: tuple[str, ...],
+                            sources: set[str], ignored: set[str]) -> list[str]:
+    if block_name in ignored:
+        return []
+    old_entries = [e for e in (old_body.get(block_name) or []) if isinstance(e, dict)]
+    new_entries = [e for e in (new_body.get(block_name) or []) if isinstance(e, dict)]
+    if block_name == "root_block_device":
+        old_entries = old_entries or [{}]
+        new_entries = new_entries or [{}]
+    elif block_name == "ebs_block_device":
+        old_named = [e for e in old_entries if e.get("device_name") is not None]
+        new_named = [e for e in new_entries if e.get("device_name") is not None]
+        if (old_named or new_named) and len(old_entries) != len(new_entries):
+            return [block_name]
+        if len(old_entries) != len(new_entries):
+            return [f"{block_name}.{k}" for k in keys if any(e.get(k) for e in old_entries + new_entries) and f"{block_name}.{k}" not in ignored]
+        old_entries = sorted(old_entries, key=lambda e: str(e.get("device_name") or ""))
+        new_entries = sorted(new_entries, key=lambda e: str(e.get("device_name") or ""))
+    causes: list[str] = []
+    for key in keys:
+        path = f"{block_name}.{key}"
+        if path in ignored:
+            continue
+        old_vals = [e.get(key) for e in old_entries]
+        new_vals = [e.get(key) for e in new_entries]
+        if same_value(old_vals, new_vals) and not reached(new_vals, sources):
+            continue
+        if key == "encrypted":
+            old_norm = [bool(v) if v is not None else False for v in old_vals]
+            new_norm = [bool(v) if v is not None else False for v in new_vals]
+            if old_norm == new_norm and not reached(new_vals, sources):
+                continue
+        if key in ("kms_key_id", "snapshot_id", "device_name") and all(v is None for v in old_vals) and all(v is None for v in new_vals):
+            continue
+        causes.append(path)
+    return causes
+
+
+def _server_replacement_changes(was: Block, current: Block, sources: set[str], left: Dict[str, Block],
+                                right: Dict[str, Block], changed: set[str],
+                                old_regions: Dict[str, str], new_regions: Dict[str, str]) -> list[str]:
+    if was.duplicate or current.duplicate or not isinstance(was.body, dict) or not isinstance(current.body, dict):
+        return []
+    ignore_all, ignored = _ignored_changes(current)
+    if ignore_all:
+        return []
+    value_sources = sources | {a for a in changed if (b := right.get(a) or left.get(a)) is not None and b.kind == "data"}
+    forced: list[str] = []
+    triggers = _triggers(current)
+    if triggers and (not same_value(_triggers(was), triggers) or reached(triggers, changed)):
+        forced.append("replace_triggered_by")
+    if "region" not in ignored and "provider" not in ignored:
+        if _effective_region(was, left, old_regions) != _effective_region(current, right, new_regions):
+            forced.append("region" if _own_region(was, left) != _own_region(current, right) else "provider region")
+    keys = list(_INSTANCE_REPLACE_SETTINGS)
+    if current.body.get("user_data_replace_on_change") is True:
+        keys.extend(("user_data", "user_data_base64"))
+    for key in keys:
+        if key in ignored:
+            continue
+        prior, proposed = (with_instance_inputs(b.body, key) for b in (was, current))
+        if same_value(prior, proposed) and not reached(proposed, value_sources):
+            continue
+        if _matches_default(prior[0], proposed[0], left) or _matches_default(proposed[0], prior[0], right):
+            continue
+        if key == "hibernation":
+            hib_old = False if prior[0] is None else prior[0]
+            hib_new = False if proposed[0] is None else proposed[0]
+            if hib_old == hib_new and not reached(proposed, value_sources):
+                continue
+        forced.append(key)
+    for block_name, nested_keys in _INSTANCE_NESTED_REPLACE.items():
+        forced.extend(_nested_block_force_new(was.body, current.body, block_name, nested_keys, value_sources, ignored))
+    return forced
+
+
+def _server_replacement(address: str, settings: list[str], *,
+                        before_body: Optional[Mapping[str, Any]] = None,
+                        create_before_destroy: bool = False) -> ExposureFinding:
+    body = before_body if isinstance(before_body, Mapping) else {}
+    root_blocks = [e for e in (body.get("root_block_device") or []) if isinstance(e, dict)]
+    root_kept = any(e.get("delete_on_termination") is False for e in root_blocks)
+    ebs_blocks = [e for e in (body.get("ebs_block_device") or []) if isinstance(e, dict)]
+    eph_blocks = [e for e in (body.get("ephemeral_block_device") or [])
+                  if isinstance(e, dict) and e.get("no_device") is not True]
+    if root_kept:
+        detail = ("Terraform replaces this server. Its root disk is kept (delete_on_termination = false), "
+                  "but the new server starts with an empty root disk.")
+    else:
+        detail = "Terraform replaces this server and deletes its root disk (delete_on_termination is true by default)."
+    if ebs_blocks:
+        if any(e.get("delete_on_termination") is not False for e in ebs_blocks):
+            detail += " Attached ebs_block_device volumes are also deleted unless delete_on_termination = false."
+        else:
+            detail += " Attached ebs_block_device volumes with delete_on_termination = false stay unattached."
+    if eph_blocks:
+        detail += " Instance store (ephemeral) data is wiped."
+    if settings:
+        detail += f" Caused by: {', '.join(settings)}."
+    if create_before_destroy:
+        detail += " create_before_destroy does not copy disk data."
+    return ExposureFinding(
+        kind=PROTECTED_REMOVED, title=f"{address} is replaced", detail=detail,
+        current="Replacement",
+        fix="Run terraform plan; back up data on the server's disks, or add lifecycle { ignore_changes = [...] } if replacement is not intended.",
+        severity=Risk.MEDIUM, resource=address, subject=address,
+    )
+
+
 def _replacement(address: str, what: str, settings: list[str], *, resource_type: str = "",
                  unmarked_bucket: bool = False) -> ExposureFinding:
     cause = f" Settings forcing replacement include {', '.join(settings)}." if settings else ""
@@ -541,6 +715,35 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
             gaps.append(Diagnostic("INSTANCE_COUNT_UNRESOLVED",
                                    "The number of copies could not be compared. Check the Terraform plan.",
                                    resource=now))
+    for address, resource_type in sorted(old.items()):
+        if resource_type != "aws_instance":
+            continue
+        now = renamed.get(address, address)
+        if now not in new:
+            continue
+        if now in replacements:
+            before_attrs = node_of(before.graph, address).attributes if before.graph.has_node(address) else {}
+            findings.append(_server_replacement(now, replacements[now], before_body=before_attrs))
+            continue
+        was, current = left.get(short.get(address, address)), right.get(short.get(now, now))
+        if not was or not current:
+            continue
+        prior, proposed = instances.keys(was, left), instances.keys(current, right)
+        if prior is not None and not prior or proposed is not None and not proposed:
+            continue
+        forced = _server_replacement_changes(was, current, sources, left, right, changed, old_regions, new_regions)
+        key_swap = (
+            prior is not None and proposed is not None
+            and bool(instances.missing(address, now, prior, proposed, moves))
+            and bool(set(proposed) - set(prior))
+        )
+        if forced or key_swap:
+            if key_swap and not forced:
+                forced = ["count/for_each"]
+            findings.append(_server_replacement(
+                now, forced, before_body=was.body if isinstance(was.body, dict) else {},
+                create_before_destroy=_is_create_before_destroy(current),
+            ))
     return findings
 
 
@@ -595,6 +798,8 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
                 if not was or not current:
                     continue
                 if _effective_region(was, old_blocks, old_regions) != _effective_region(current, new_blocks, new_regions):
+                    if resource_type == "aws_instance":
+                        continue  # already reported by _server_replacement (one finding per edit)
                     old_prov, new_prov = _provider_address(was), _provider_address(current)
                     if old_prov == new_prov and _own_region(was, old_blocks) == _own_region(current, new_blocks):
                         if new_prov not in changed:
@@ -612,14 +817,21 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
             findings.extend(provider_region_changed_finding(address) for address in sorted(region_resources))
         else:
             for address, attrs in sorted((after.graph.graph.get("replacements") or {}).items()):
-                if "region" in attrs and managed.get(address) not in _PROTECTED:
+                if "region" in attrs and managed.get(address) not in _PROTECTED and managed.get(address) != "aws_instance":
                     findings.append(provider_region_changed_finding(address))
     scripts = old_blocks is not None and new_blocks is not None
+    short_names = _short_names(before, after) if scripts else {}
     for address in before.graph.nodes:
         now = renamed.get(address, address)
         old_node = node_of(before.graph, address)
         if old_node.type is NodeType.EC2 and after.graph.has_node(now):
-            findings.extend(server_findings(now, old_node.attributes, node_of(after.graph, now).attributes, scripts))
+            cur_block = (new_blocks or {}).get(short_names.get(now, now))
+            replaced_by_ud = bool(cur_block and isinstance(cur_block.body, dict)
+                                  and cur_block.body.get("user_data_replace_on_change") is True)
+            for finding in server_findings(now, old_node.attributes, node_of(after.graph, now).attributes, scripts):
+                if replaced_by_ud and finding.kind == "startup_script_changed":
+                    continue  # already reported by _server_replacement (one finding per edit)
+                findings.append(finding)
     return findings
 
 
