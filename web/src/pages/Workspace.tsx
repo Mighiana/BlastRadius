@@ -145,8 +145,6 @@ function WorkspaceContent() {
     if (!org) throw new Error('Choose a workspace first.');
     return making.current?.org === org.id ? making.current.id : makeProject(org.id, FIRST_PROJECT);
   }
-  const opened = useRef('');
-  opened.current = `${orgId} ${analysisId}`;
   function deleted(job: Job) {
     // Someone who has gone on to another workspace or result stays there.
     if (opened.current !== `${job.organization_id} ${job.id}`) return;
@@ -171,11 +169,13 @@ function WorkspaceContent() {
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not create workspace.')); }
     finally { setBusy(false); }
   }
+  const opened = useRef('');
+  opened.current = `${orgId} ${analysisId}`;
   async function deleteAnalysis(id: string) {
     setBusy(true); setError(null);
     try {
       await mutate(`/api/analyses/${encodeURIComponent(id)}`, 'DELETE');
-      if (analysisId === id && project) setParams({ organization: project.organization_id, project: project.id });
+      if (project && opened.current === `${project.organization_id} ${id}`) setParams({ organization: project.organization_id, project: project.id });
       setConfirmDelete(''); history.reload();
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not delete analysis.')); }
     finally { setBusy(false); }

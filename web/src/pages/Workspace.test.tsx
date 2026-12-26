@@ -339,7 +339,7 @@ describe('deleting an opened result', () => {
     expect(deleted).toEqual(['/api/analyses/job']);
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Analysis result' })).not.toBeInTheDocument());
   });
-  it('does not pull a person back who went to another workspace meanwhile', async () => {
+  it.each(['result', 'history'])('does not pull a person back who went to another workspace meanwhile (%s)', async place => {
     const user = userEvent.setup();
     let finish = () => {};
     const gone = new Promise<void>(resolve => { finish = resolve; });
@@ -349,11 +349,11 @@ describe('deleting an opened result', () => {
       if (url === '/api/me') return reply({ ...account, organizations: [account.organizations[0]!, { ...account.organizations[0]!, id: 'other', name: 'Other' }] });
       if (url.startsWith('/api/projects?')) return reply({ projects: url.includes('=other') ? [{ ...project, id: 'theirs', organization_id: 'other', name: 'Theirs' }] : [project] });
       if (url === '/api/analyses/job') return reply(failed);
-      return reply(historyPage);
+      return reply(url.startsWith('/api/projects/project/') ? { ...historyPage, analyses: [failed], total: 1 } : historyPage);
     }));
     mount('/dashboard?organization=org&project=project&analysis=job');
-    await user.click(await screen.findByRole('button', { name: 'Delete this result' }));
-    await user.click(screen.getByRole('button', { name: 'Yes, delete it' }));
+    await user.click(await screen.findByRole('button', { name: place === 'result' ? 'Delete this result' : /^Delete analysis/ }));
+    await user.click(screen.getByRole('button', { name: place === 'result' ? 'Yes, delete it' : 'Confirm delete' }));
     await user.selectOptions(screen.getByLabelText('Workspace', { exact: true }), 'other');
     expect(await screen.findByRole('button', { name: 'Theirs' })).toBeVisible();
     finish();
