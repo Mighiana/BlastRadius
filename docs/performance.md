@@ -147,3 +147,47 @@ more checks per minute. The result of a check is unchanged.
   per worker for 250 resources) and more CPU.
 * **Repository list**: a search in 2000 cached repositories takes 2 ms.
   Nothing to change.
+
+## Start of the service
+
+Measured on 26 December 2026 with the production image, PostgreSQL 16 beside it,
+`docker run --cpus 0.1 --memory 512m`, the schema already at the newest migration.
+The time is from the start of the container to the first `200` of `/health/ready`.
+
+| Command | Before | After |
+| --- | --- | --- |
+| `migrate-serve` (three runs before, two after) | 32.8 s, 33.1 s, 39.5 s | 26.6 s, 27.9 s |
+| `serve` (four runs before, two after) | 19.2 s, 20.5 s, 21.5 s, 22.8 s | 19.4 s, 19.7 s |
+| Memory after the first requests | 84 MiB | 73 to 81 MiB |
+| Modules loaded by `import blastradius.server.app` | 1109 | 793 |
+| CPU time of that import without a limit, median of ten | 1.08 s | 0.98 s |
+
+### What was changed
+
+* `migrate-serve` first asks the database for its migration with
+  `python -m blastradius.server.schema_head`, which loads only the PostgreSQL
+  driver (about 4 s at 0.1 CPU). When it is the newest one, the Alembic process
+  (about 12 s) is not started. Any doubt, such as no answer, another database or
+  another migration, runs `alembic upgrade head` as before, and a failure there
+  still stops the start. Only a plain address is checked this way: an optional
+  `user:password@`, then host, optional port, `/name` and optional options, each
+  from letters, digits, `.`, `_` and `-` (options also `=` and `&`). Every other
+  address counts as a doubt, because the driver and the service can read it
+  differently (`%2D` in a database name, a second `@`). A password may hold `%`
+  but no raw `@`, `/`, `?` or `#`.
+* The service no longer loads Alembic. The newest migration is read from the
+  migration files; a file in a form the short reader does not know is left to
+  Alembic.
+* The sign-in library is loaded 15 seconds after the service is ready, or at the
+  first sign-in if that comes sooner, and no longer before the first page.
+
+### What was measured and left as it is
+
+* Most of the remaining import time is FastAPI with Pydantic (about 250 ms
+  without a limit), SQLAlchemy (about 180 ms) and the service's own modules.
+  Every request needs them.
+* The Terraform reader (`hcl2`, about 40 ms) is loaded by the decision models. It
+  belongs to the engine and is not changed here.
+* The time before the first log line of the process, while the host starts the
+  container, is not in these numbers and cannot be changed in this repository.
+

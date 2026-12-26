@@ -3,11 +3,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from alembic import command
-from alembic import context
-from alembic.config import Config
-from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, event, make_url
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session, sessionmaker
@@ -15,6 +12,10 @@ from sqlalchemy.pool import StaticPool
 
 from blastradius.server.config import Settings
 from blastradius.server.models import Base
+from blastradius.server.schema_head import expected_head
+
+if TYPE_CHECKING:  # pragma: no cover
+    from alembic.config import Config
 
 LOCK_TIMEOUT = "10s"
 STATEMENT_TIMEOUT = "60s"
@@ -25,6 +26,9 @@ class LeaseLost(RuntimeError):
 
 
 def migration_config() -> Config:
+    # Alembic is loaded only where a migration runs; a start of the service does not need it.
+    from alembic.config import Config
+
     config = Config()
     config.set_main_option("script_location", str(Path(__file__).with_name("migrations")))
     return config
@@ -94,6 +98,8 @@ class Database:
                 raise
 
     def migrate(self) -> None:
+        from alembic import command
+
         config = migration_config()
         with self.engine.begin() as connection:
             config.attributes["connection"] = connection
@@ -104,7 +110,7 @@ class Database:
             with self.engine.connect() as connection:
                 return (
                     connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar()
-                    == ScriptDirectory.from_config(migration_config()).get_current_head()
+                    == expected_head()
                 )
         except Exception:
             return False
@@ -131,6 +137,8 @@ def _set_transaction_timeouts(session: Session) -> None:
 
 
 def run_migrations(connection: Connection) -> None:
+    from alembic import context
+
     sqlite = connection.dialect.name == "sqlite"
     if sqlite:
         # Batch rebuilds drop and recreate tables; with enforcement on, dropping a

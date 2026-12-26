@@ -16,7 +16,6 @@ import time
 import urllib.error
 import urllib.request
 
-from alembic.script import ScriptDirectory
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -24,7 +23,8 @@ from sqlalchemy.pool import QueuePool
 
 from blastradius.server.auth import current_session, require_user
 from blastradius.server.config import Settings
-from blastradius.server.db import Database, migration_config
+from blastradius.server.db import Database
+from blastradius.server.schema_head import expected_head
 from blastradius.server.failures import FailureCode, failure_code
 from blastradius.server.models import Analysis, AnalysisStatus, DeliveryStatus, GitHubDelivery
 from blastradius.server.operator import is_platform_admin
@@ -77,9 +77,7 @@ def _database(session: Session) -> dict:
         "migration_head": connection.exec_driver_sql(
             "SELECT version_num FROM alembic_version"
         ).scalar(),
-        "expected_migration_head": ScriptDirectory.from_config(
-            migration_config()
-        ).get_current_head(),
+        "expected_migration_head": expected_head(),
         "pool": (
             {
                 "size": pool.size(),
