@@ -57,3 +57,56 @@ describe('API security and contract', () => {
     expect(safeGitHubUrl('https://github.com/apps/blastradius/installations/new')).toBe('https://github.com/apps/blastradius/installations/new');
   });
 });
+
+describe('while a new version takes over', () => {
+  const answer = (status: number, detail: string) => new Response(detail && JSON.stringify({ detail }), { status });
+  const run = async (answers: Response[], options?: RequestInit) => {
+    vi.useFakeTimers();
+    const notices: boolean[] = [];
+    const listener = (event: Event) => { notices.push((event as CustomEvent<boolean>).detail); };
+    window.addEventListener('br:updating', listener);
+    const fetcher = vi.fn(async () => answers.shift()!);
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      const result = request('/api/projects/project', projectSchema, options).then(value => value.id, (error: Error) => error.message);
+      await vi.advanceTimersByTimeAsync(10_000);
+      return { result: await result, calls: fetcher.mock.calls.length, notices };
+    } finally { window.removeEventListener('br:updating', listener); vi.useRealTimers(); }
+  };
+  it.each([
+    ['service_starting', 503, undefined], ['service_starting', 503, { method: 'POST', body: '{}' }],
+    ['service_lease_lost', 503, undefined], ['', 502, undefined],
+  ] as const)('waits and asks again after %s %d', async (code, status, options) => {
+    const { result, calls, notices } = await run([answer(status, code), answer(status, code), new Response(JSON.stringify(project))], options);
+    expect(result).toBe(project.id);
+    expect(calls).toBe(3);
+    expect(notices).toEqual([true, false]);
+  });
+  it.each([
+    ['service_lease_lost', 503, { method: 'POST', body: '{}' }], ['', 502, { method: 'DELETE' }],
+    ['analysis_persistence_failed', 503, undefined], ['github_unavailable', 502, undefined],
+  ] as const)('does not repeat what could happen twice or is another problem: %s %d', async (code, status, options) => {
+    const { calls, notices } = await run([answer(status, code)], options);
+    expect(calls).toBe(1);
+    expect(notices).toEqual([]);
+  });
+  it('gives up after a while', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async () => answer(503, 'service_starting')));
+    try {
+      const result = request('/api/me', projectSchema).catch((error: Error) => error.message);
+      await vi.advanceTimersByTimeAsync(95_000);
+      expect(await result).toContain('We are updating the service');
+    } finally { vi.useRealTimers(); }
+  });
+  it('stops waiting when the page is left', async () => {
+    const fetcher = vi.fn(async () => answer(503, 'service_starting'));
+    vi.stubGlobal('fetch', fetcher);
+    const controller = new AbortController();
+    const result = request('/api/me', projectSchema, { signal: controller.signal }).catch((error: Error) => error.name);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    controller.abort();
+    expect(await result).toBe('AbortError');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});

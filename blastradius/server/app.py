@@ -405,7 +405,9 @@ def create_app(
 
     @app.exception_handler(LeaseLost)
     async def lease_error(_request: Request, _error: LeaseLost):
-        return JSONResponse({"detail": "service_lease_lost"}, status_code=503)
+        # A new version that still waits for the old one has written nothing, so any request can be sent again.
+        code = "service_starting" if starting.is_set() else "service_lease_lost"
+        return JSONResponse({"detail": code}, status_code=503, headers={"Retry-After": "2"})
 
     @app.get("/health/live")
     def live():

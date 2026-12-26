@@ -136,8 +136,17 @@ function Header() {
     </nav>
   </div><div className="container"><ErrorNotice error={error} /></div></header>;
 }
+function UpdateNotice() {
+  const [updating, setUpdating] = useState(false);
+  useEffect(() => {
+    const listener = (event: Event) => setUpdating((event as CustomEvent<boolean>).detail);
+    window.addEventListener('br:updating', listener);
+    return () => window.removeEventListener('br:updating', listener);
+  }, []);
+  return <div role="status" className="container">{updating && <p className="notice">We are updating the service. Please wait a moment and keep this page open.</p>}</div>;
+}
 export default function App() {
-  return <><a className="skip-link" href="#main">Skip to content</a><Header /><RouteFocus /><main id="main" tabIndex={-1}>
+  return <><a className="skip-link" href="#main">Skip to content</a><Header /><UpdateNotice /><RouteFocus /><main id="main" tabIndex={-1}>
     <ErrorBoundary><Routes><Route path="/" element={<Landing />} /><Route path="/demo" element={<Demo />} />
       <Route path="/overview" element={<Overview />} /><Route path="/dashboard" element={<Workspace />} /><Route path="/history" element={<Workspace />} />
       <Route path="/pricing" element={<Pricing />} /><Route path="/billing" element={<Billing />} /><Route path="/guide" element={<Guide />} />

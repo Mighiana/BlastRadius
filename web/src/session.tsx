@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { request, sessionSchema, setCsrf, type Session } from './api';
+import { ApiError, request, sessionSchema, setCsrf, type Session } from './api';
 
 const Context = createContext<{
   session: Session | null; error: Error | null; loading: boolean; originMismatch: boolean; refresh: () => Promise<void>;
@@ -21,8 +21,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSession(next);
       setError(null);
     }).catch((err: unknown) => {
-      setSession(null);
-      setCsrf('');
+      // An answer such as "try later" says nothing about who is signed in, so the page stays as it is.
+      if (err instanceof ApiError && err.status < 500) { setSession(null); setCsrf(''); }
       setError(err instanceof Error ? err : new Error('Session could not be loaded.'));
     }).finally(() => {
       pending.current = null;

@@ -59,7 +59,9 @@ Errors are `{"detail":"stable_code"}`: 401 unauthenticated; 403 role/CSRF/origin
 404 absent, expired or foreign-tenant resource; 402 quota/entitlement; 409 last
 owner, archived project, unavailable report or invitation conflict; 413 input
 size/resource limit; 422 invalid strict request; 429 capacity/rate limit; 503
-disabled auth/not ready; 500 sanitized unexpected error. Validation responses
+disabled auth/not ready; 500 sanitized unexpected error. A `503 service_starting`
+(with `Retry-After`) means that a new version takes over and nothing was done: send the
+same request again after a moment. Validation responses
 never echo source/token values. Every response has `X-Request-ID` and no-store,
 except built website files with a content hash in their name, which browsers may keep.
 

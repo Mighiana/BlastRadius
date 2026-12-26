@@ -74,6 +74,14 @@ increase the grace before relying on graceful draining. A forced stop or host
 loss still loses queued work. Restart marks queued/running records failed
 with `server_restarted` and cleans `BR_DATA_DIR/jobs/job-*`; it does not requeue.
 Interrupted uploads get their monthly check back; interrupted GitHub checks rerun.
+An interrupted upload starts again by itself, once, if the page that sent it is still open: the files
+are only in that page, never stored by the service.
+
+While a new version waits for the old one to release the database (some seconds), it answers every
+request with `503 service_starting` before anything is written, so the same request can be sent again.
+The website waits up to 90 seconds, says that the service is being updated, and keeps the person signed
+in. `503 service_lease_lost` comes from a service that lost the database while it worked: the website
+repeats only requests that read.
 
 Terminal writes retry three times. If all attempts fail, readiness and new analysis
 admission return 503. Reads of unfinished analyses, including history pages that

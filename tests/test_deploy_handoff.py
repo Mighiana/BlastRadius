@@ -273,6 +273,10 @@ def test_successor_defers_webhook_until_startup_completes(
         response = send(successor_client, provider, "starting")
         assert response.status_code == 202
         assert response.json() == {"status": "deferred"}
+        for refused in (successor_client.get("/api/me"), successor_client.post("/api/analyses", json={"project_id": "p"})):
+            assert refused.status_code == 503
+            assert refused.json() == {"detail": "service_starting"}   # the website waits and asks again
+            assert refused.headers["retry-after"] == "2"
         with observer(db_settings).session() as session:
             assert session.scalar(select(func.count()).select_from(Analysis)) == 0
         release.set()

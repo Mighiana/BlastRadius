@@ -92,7 +92,7 @@ table is additive, so the previous version of the app keeps working with it.
 
 Instead, two small things that store nothing (both described on issue #70):
 - **Run again in the browser:** when an upload fails with `server_restarted`
-  and the files are still open in the tab, offer one button to send them again.
+  and the page is still open, the page sends the files again, once. *(Built.)*
 - **Count it:** show in the operator status how many uploaded checks were lost
   to restarts in the last 30 days. This number decides whether to build more.
 
