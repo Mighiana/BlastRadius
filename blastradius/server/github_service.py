@@ -748,7 +748,7 @@ class GitHubService:
                         before = {"main.tf": ""}
                     if after is None:
                         after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
-                    same_files = api.only_read_files_differ(
+                    same_files = not (before_diags or after_diags) and api.only_read_files_differ(
                         token, repository, pull.base.sha, pull.head.sha, root, before, after)
                     # Only the files that differ are sent: the names of the others are not needed.
                     old_files, new_files = changed_only(api.file_digests(token, repository, pull.base.sha, root, before),
