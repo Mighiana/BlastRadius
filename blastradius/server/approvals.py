@@ -132,6 +132,7 @@ def approvals_router(db: Database, settings: Settings) -> APIRouter:
                     "reason": body.reason,
                     "decision": locked.decision,
                     "candidate_sha": locked.candidate_sha,
+                    "project_id": locked.project_id,
                 },
             )
             session.add(event)

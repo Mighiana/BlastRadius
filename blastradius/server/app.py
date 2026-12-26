@@ -33,6 +33,7 @@ from blastradius.server.auth import (
 )
 from blastradius.server.config import Settings, provider_name
 from blastradius.server.approvals import approvals_router
+from blastradius.server.approvals_export import approvals_export_router
 from blastradius.server.beta import beta_router
 from blastradius.server.db import Database, LeaseLost
 from blastradius.server.demos import DEMO_COUNT, build_demos, demo_stages, load_demo_cache
@@ -389,6 +390,7 @@ def create_app(
     app.include_router(github_connect_router(db, settings, github))
     app.include_router(beta_router(db, settings))
     app.include_router(approvals_router(db, settings))
+    app.include_router(approvals_export_router(db, settings))
     app.include_router(operator_router(db, settings))
     app.include_router(status_router(db, settings))
     app.include_router(overview_router(db, settings))
