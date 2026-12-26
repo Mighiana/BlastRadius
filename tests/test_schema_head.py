@@ -94,6 +94,9 @@ class _Connection:
     ("postgresql+psycopg://user:secret@db%2Dexample/app", False),
     ("postgresql+psycopg://user:secret@db.example/app?options=-csearch_path%3Dother", False),
     ("postgresql+psycopg://db.example/app%2Ddb", False),
+    ("postgresql://user:secret@db.example/app%2Ddb@tenant", False),
+    ("postgresql://user:se@cret@db.example/app", True),
+    ("postgresql://user:se@cr%25et@db.example/app", False),
 ])
 def test_an_address_that_the_service_could_read_differently_runs_the_migration_step(monkeypatch, url, skipped):
     seen = []

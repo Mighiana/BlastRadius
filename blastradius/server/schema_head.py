@@ -50,8 +50,9 @@ def main() -> int:
     url = os.environ.get("BR_DATABASE_URL", "")
     prefix = next((prefix for prefix in _PREFIXES if url.startswith(prefix)), None)
     # psycopg decodes "%2D" in a host or database name and the service does not, so the two
-    # could look at different databases. A user name or password with "%" reads the same in both.
-    if prefix is None or "%" in url.rpartition("@")[2]:
+    # could look at different databases. A user name or password with "%" reads the same in both,
+    # and they end at the first "@" at the latest.
+    if prefix is None or "%" in (url.partition("@")[2] or url):
         return 1
     try:
         import psycopg
