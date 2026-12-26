@@ -235,7 +235,8 @@ BR_ADMIN_ENABLED=true python -m blastradius.server.status
 
 **Checks.** Run these from a scheduler that can notify someone on a nonzero
 exit, at least every five minutes for the first and daily for the second.
-Neither changes data. No scheduler is installed by this repository.
+Neither changes data. No scheduler for these two is installed by this repository;
+the [daily alarm](#daily-alarm) below looks from outside and cannot run them.
 
 ```bash
 BR_ADMIN_ENABLED=true python -m blastradius.server.status --check \
@@ -265,6 +266,48 @@ application cannot read the plan's storage limit.
 has no backup, the newest is older than the limit, its manifest is missing, or
 its size or checksum differs from the manifest. It does not decrypt; keep
 running `verify` and the restore drill for that.
+
+### Daily alarm
+
+`.github/workflows/service-alarm.yml` runs `scripts/service_alarm.py` once a day
+(06:17 UTC) and when somebody starts it by hand under **Actions → Service alarm →
+Run workflow**. It has read-only permission, uses no secret and reads public pages
+only. It fails, with one `PROBLEM:` line per finding, when:
+
+| Check | Fails when |
+|---|---|
+| Readiness | `/health/ready` does not answer `ready` within 3 minutes. The free service sleeps, so the first answer may take a minute |
+| Version | The version in `/health/ready` is not the first seven characters of the newest commit on `main`, 15 minutes after the first look. A deploy that is running has that long to finish, and the service must answer `ready` again at the end |
+| Demo | The demo `public_ssh` does not answer `BLOCK CHANGE` for the risky stage or `SAFE TO MERGE` for the safe one |
+| Database end | `DATABASE_ENDS` in the workflow file (now `2027-01-22`) is 14 days away or less. From 2027-01-08 it fails every day until the database is replaced and the value changed |
+
+**Who is told.** GitHub sends a mail about a failed scheduled run to the person
+who last changed the `schedule` line of the workflow, when that person has
+"Send notifications for failed workflows only" (or all workflows) switched on
+under **Settings → Notifications → Actions**. Nobody else gets one. After the
+workflow is merged, the owner should check that setting, and start the workflow
+once by hand to see a green run. A run started by hand tells the person who
+started it.
+
+**What it does not see:**
+
+- Anything between two runs. An outage of some hours that is over by 06:17 UTC
+  is never reported.
+- Sign-in, workspaces, uploads, checks of real projects, the GitHub App and its
+  webhooks. Only the demo, which is computed when the image is built, is asked.
+- The database beyond "the service can reach it": how full it is, how slow, and
+  whether a backup exists. Use `status --check` and `pg_backup.py check` above.
+- The real end of the database. `DATABASE_ENDS` is a value somebody typed; the
+  workflow does not ask the provider.
+- Errors in the logs, slow answers, the website's pages and the certificate's
+  end date (a certificate that has ended does fail the run).
+- Its own silence. GitHub may start a scheduled run late or skip it when it is
+  busy, and switches schedules off in a repository without activity for 60 days.
+  No mail then means nothing; look at the list of runs from time to time.
+
+**Not a way to keep the service awake.** One run a day wakes the free service
+once. Do not shorten the schedule: `tests/test_service_alarm.py` fails for
+anything other than one fixed time a day.
 
 ## Backup and recovery
 

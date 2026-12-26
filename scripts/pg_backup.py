@@ -297,7 +297,8 @@ def prune(
     """Delete backups older than `keep_days`, never the newest one.
 
     The first backup of each of the last `keep_weeks` weeks and `keep_months`
-    months stays as well. Nothing is deleted while the newest backup is damaged.
+    months stays as well: the first that still matches its manifest. Nothing is
+    deleted while the newest backup is damaged.
     """
     if keep_days < 1:
         raise BackupError("--keep-days must be at least 1")
@@ -309,12 +310,37 @@ def prune(
     if not old:
         return []
     matches_manifest(directory / found[-1])
+    # The last N weeks and months of the calendar, counted back from today: a week
+    # or month without a backup uses up its place and keeps nothing.
+    today = now or datetime.now(UTC)
+    weeks = {(today - timedelta(weeks=back)).strftime("%G-%V") for back in range(keep_weeks)}
+    newest_month = today.year * 12 + today.month - 1
+    months = {
+        f"{number // 12:04d}-{number % 12 + 1:02d}"
+        for number in range(newest_month - keep_months + 1, newest_month + 1)
+    }
+    good: dict[str, bool] = {}
+
+    def intact(name: str) -> bool:
+        if name not in good:
+            try:
+                matches_manifest(directory / name)
+                good[name] = True
+            except BackupError:
+                good[name] = False
+        return good[name]
+
+    # Of each period the first backup that still matches its manifest stays. A period
+    # without one loses nothing: a damaged file may be all that is left of it.
     kept: set[str] = set()
-    for count, period in ((keep_weeks, "%G-%V"), (keep_months, "%Y-%m")):
-        first: dict[str, str] = {}
+    for periods, form in ((weeks, "%G-%V"), (months, "%Y-%m")):
+        of_period: dict[str, list[str]] = {}
         for name in found:
-            first.setdefault(taken_at(name).strftime(period), name)
-        kept.update(first[key] for key in sorted(first)[-count:] if count)
+            of_period.setdefault(taken_at(name).strftime(form), []).append(name)
+        for key, names in of_period.items():
+            if key in periods:
+                first = next((name for name in names if intact(name)), None)
+                kept.update(names if first is None else [first])
     removed = []
     for name in old:
         if name not in kept:
@@ -328,7 +354,9 @@ def copy(directory: Path, destination: Path) -> list[str]:
     """Copy every finished backup that `destination` does not hold yet.
 
     A copy gets its final name only after its checksum was compared, so a
-    stopped copy never looks like a backup. Existing files are never replaced.
+    stopped copy never looks like a backup. Existing files are never replaced;
+    one that no longer matches its manifest, one that the source cannot confirm
+    and a manifest without its file make the run fail after the rest was copied.
     """
     names = found_backups(directory)
     if not destination.is_dir():
@@ -336,21 +364,40 @@ def copy(directory: Path, destination: Path) -> list[str]:
     if destination.resolve() == directory.resolve():
         raise BackupError("destination must be another directory")
     copied = []
+    damaged = []
+    unsure = []  # the copy is whole by its own manifest, but the source cannot confirm it
     for name in names:
         target = destination / name
         record = manifest_path(target)
         if target.exists() and record.exists():
+            try:
+                there = matches_manifest(target)
+            except BackupError:
+                damaged.append(name)
+                continue
+            try:
+                # Its own manifest could have been changed together with the file.
+                here = load_manifest(directory / name)
+            except BackupError:
+                unsure.append(
+                    name
+                )  # the fault is at the source: this copy may be the only good one
+                continue
+            if (there["bytes"], there["sha256"]) != (here.get("bytes"), here.get("sha256")):
+                unsure.append(name)
             continue
         manifest = matches_manifest(directory / name)
         if target.exists() or record.exists():
             raise BackupError(f"{name} is incomplete in the destination; remove it by hand")
         partial = destination / f".{name}.partial"
+        created: list[Path] = []  # only these are removed: another run may be copying too
         try:
             for source, final in (
                 (directory / name, partial),
                 (manifest_path(directory / name), record),
             ):
                 with source.open("rb") as read, final.open("xb") as write:
+                    created.append(final)
                     os.chmod(write.fileno(), 0o600)
                     shutil.copyfileobj(read, write, 1 << 20)
                     write.flush()
@@ -358,12 +405,46 @@ def copy(directory: Path, destination: Path) -> list[str]:
             if partial.stat().st_size != manifest["bytes"] or sha256(partial) != manifest["sha256"]:
                 raise BackupError(f"copy of {name} differs from the manifest")
             partial.rename(target)
+        except FileExistsError:
+            for path in created:
+                path.unlink(missing_ok=True)
+            raise BackupError(
+                f"another copy of {name} is running or has stopped; look at the destination"
+            ) from None
         except BaseException:
-            partial.unlink(missing_ok=True)
-            if not target.exists():
-                record.unlink(missing_ok=True)
+            for path in created:
+                path.unlink(missing_ok=True)
             raise
         copied.append(name)
+    # Backups that only the destination still holds, because it keeps them longer.
+    for name in found_backups(destination):
+        if name not in names:
+            try:
+                matches_manifest(destination / name)
+            except BackupError:
+                damaged.append(name)
+    # A manifest whose backup file is gone: nothing above lists it. An unfinished file beside it
+    # is no excuse: a copy of a backup that the source still holds has already stopped the run.
+    lost = sorted(
+        path.name
+        for path in destination.glob("blastradius-*.manifest.json")
+        if not (destination / f"{path.name.removesuffix('.manifest.json')}.dump.age").exists()
+    )
+    faults = [
+        f"{text}: " + ", ".join(sorted(found))
+        for text, found in (
+            ("damaged in the destination, not replaced", damaged),
+            (
+                "whole in the destination, but different from the source or without a readable "
+                "manifest there (look at the source before you remove anything)",
+                unsure,
+            ),
+            ("manifest in the destination without its backup file", lost),
+        )
+        if found
+    ]
+    if faults:
+        raise BackupError(f"copied {len(copied)} backup(s); " + "; ".join(faults))
     return copied
 
 
