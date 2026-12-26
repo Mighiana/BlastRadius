@@ -25,7 +25,7 @@ from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 from blastradius.parser.blocks import Block, floating_module, pinned_module, ranged_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
-    COUNTS, DESCRIPTION_TYPES, HARMLESS_SETTINGS, ONLY_COPIES, START_SCRIPTS, TAG_ATTRIBUTES,
+    COUNTS, DESCRIPTION_TYPES, HARMLESS_SETTINGS, LB_ALIASES, ONLY_COPIES, START_SCRIPTS, TAG_ATTRIBUTES,
     decoded, harmless_new, harmless_setting, readable)
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
@@ -292,19 +292,44 @@ def _above_zero(value: Any, blocks: Mapping[str, Block]) -> Optional[int]:
     return default if isinstance(default, int) and not isinstance(default, bool) and default > 0 else None
 
 
+# Resource/data types that are two names for the same AWS object in Terraform.
+_TYPE_ALIASES: Mapping[str, str] = {
+    **LB_ALIASES,
+    "aws_s3_bucket_object": "aws_s3_object",
+    "aws_s3_bucket_objects": "aws_s3_objects",
+    "aws_elasticsearch_domain": "aws_opensearch_domain",
+}
+
+
+def _description_interpolations(value: Any) -> Optional[list[str]]:
+    """Every `${...}` interpolation in a description, or None when it cannot be read completely."""
+    if value is None:
+        return []
+    if not isinstance(value, str):
+        return None
+    if "%{" in value or "provider::" in value or _FROM_A_FILE.search(value) or "templatefile" in value:
+        return None
+    if "${" not in value:
+        return []
+    found = re.findall(r"\$\{[^{}]*\}", value)
+    if "${" in re.sub(r"\$\{[^{}]*\}", "", value):
+        return None
+    return found
+
+
 def _same_description_refs(was: Any, now: Any, sources: set[str],
                            before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
-    """Free-text description on DESCRIPTION_TYPES with unchanged interpolations (or pure inputs)."""
-    if not all(v is None or isinstance(v, str) for v in (was, now)):
+    """Free-text description on DESCRIPTION_TYPES: no `${`/`%{` at all, or identical simple interpolations."""
+    refs_was = _description_interpolations(was)
+    refs_now = _description_interpolations(now)
+    if refs_was is None or refs_now is None:
         return False
-    if any(isinstance(v, str) and ("%{" in v or _FROM_A_FILE.search(v) or "templatefile" in v) for v in (was, now)):
-        return False
+    if not refs_was and not refs_now:
+        return True
     if all(v is None or from_inputs(v, side) for v, side in ((was, before), (now, after))):
         return True
     if any(reached(v, sources) for v in (was, now)):
         return False
-    refs_was = set(re.findall(r"\$\{[^{}]*\}", was)) if isinstance(was, str) else set()
-    refs_now = set(re.findall(r"\$\{[^{}]*\}", now)) if isinstance(now, str) else set()
     return refs_was == refs_now
 
 
@@ -319,7 +344,8 @@ def _changed_parts(was: Any, now: Any, sources: set[str]) -> Optional[list[Any]]
             if same_value(lv, rv) and not reached(rv, sources):
                 continue
             changed.extend((lv, rv))
-        return changed
+        if changed:
+            return changed
     return [*_parts(was), *_parts(now)]
 
 
@@ -466,7 +492,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         joined = "|".join(sorted(settings))
         read = re.compile(rf"\.\s*(?:{joined})\b")
         var_read = re.compile(rf"(?<![\w.-])var\s*\.\s*(?:{joined})\b")
-        changed_types = {address.split(".", 1)[0] for address in changed}
+        changed_types = {_TYPE_ALIASES.get(address.split(".", 1)[0], address.split(".", 1)[0]) for address in changed}
         other_res = re.compile(
             rf"(?<![\w.-])(data\s*\.\s*)?((aws_[a-z0-9_]+)\s*\.\s*[\w-]+)"
             rf"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*(?:{joined})\b"
@@ -474,7 +500,8 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         def _strip_unrelated(text: str) -> str:
             text = var_read.sub("", text)
             return other_res.sub(
-                lambda m: m[0] if (m[1] and m[3] in changed_types) or re.sub(r"\s+", "", m[2]) in changed else "",
+                lambda m: m[0] if (m[1] and _TYPE_ALIASES.get(m[3], m[3]) in changed_types)
+                or re.sub(r"\s+", "", m[2]) in changed else "",
                 text,
             )
         for side in (before, after):
