@@ -5,7 +5,7 @@ Every numeric bound below is checked against hashicorp/terraform-provider-aws v6
   (internal/service/kms/key.go:120, validation.IntBetween(90, 2560); KMS EnableKeyRotation RotationPeriodInDays)
 - aws_kms_key.deletion_window_in_days: 7..30
   (internal/service/kms/key.go:80, validation.IntBetween(7, 30); KMS ScheduleKeyDeletion PendingWindowInDays)
-- aws_instance.metadata_options.http_put_response_hop_limit: 1..64 (2 -> 1 reviewed for IMDSv2 containers)
+- aws_instance.metadata_options.http_put_response_hop_limit: 1..64 (a limit of 1 is reviewed for IMDSv2 containers)
   (internal/service/ec2/ec2_instance.go:777, validation.IntBetween(1, 64); EC2 ModifyInstanceMetadataOptions)
 - aws_db_instance.backup_retention_period: 0 < old < new <= 35 (0 -> N forces an immediate RDS reboot)
   (internal/service/rds/instance.go:160, validation.IntBetween(0, 35); RDS ModifyDBInstance BackupRetentionPeriod)
@@ -116,9 +116,9 @@ def test_bidirectional_review(tmp_path: Path, kind: str, path: str, old_val: Any
         ("aws_kms_key", "deletion_window_in_days", 7, 31, Decision.REVIEW),
         ("aws_kms_key", "deletion_window_in_days", 6, 30, Decision.REVIEW),
         ("aws_kms_key", "deletion_window_in_days", 30, 7, Decision.REVIEW),
-        # aws_instance.metadata_options.http_put_response_hop_limit: 1..64, 2 -> 1 REVIEW (ec2_instance.go:777)
+        # aws_instance.metadata_options.http_put_response_hop_limit: 1..64, a limit of 1 REVIEW (ec2_instance.go:777)
         ("aws_instance", "metadata_options.http_put_response_hop_limit", 64, 2, Decision.SAFE),
-        ("aws_instance", "metadata_options.http_put_response_hop_limit", 5, 1, Decision.SAFE),
+        ("aws_instance", "metadata_options.http_put_response_hop_limit", 5, 1, Decision.REVIEW),
         ("aws_instance", "metadata_options.http_put_response_hop_limit", 2, 1, Decision.REVIEW),
         ("aws_instance", "metadata_options.http_put_response_hop_limit", 2, 0, Decision.REVIEW),
         ("aws_instance", "metadata_options.http_put_response_hop_limit", 65, 2, Decision.REVIEW),
@@ -220,3 +220,26 @@ def test_keeps_more_never_allows_any_forcenew_path() -> None:
 def test_ecr_image_tag_mutability_stays_harmless(tmp_path: Path) -> None:
     _check_all_modes(tmp_path, "aws_ecr_repository", "image_tag_mutability", "MUTABLE", "IMMUTABLE", Decision.SAFE)
     _check_all_modes(tmp_path, "aws_ecr_repository", "image_tag_mutability", "IMMUTABLE", "MUTABLE", Decision.REVIEW)
+
+
+ENCRYPTED = '''
+resource "aws_ebs_volume" "data" {{
+  availability_zone = "eu-central-1a"
+  size              = 10
+  encrypted         = {value}
+  lifecycle {{
+    ignore_changes = [{ignored}]
+  }}
+}}
+'''
+
+
+@pytest.mark.parametrize("before, after, expected", [
+    ("encrypted", "encrypted", Decision.SAFE),
+    ("size", "size", Decision.REVIEW),
+    ("size", "encrypted", Decision.REVIEW),   # only one side
+])
+def test_terraform_does_not_replace_for_a_setting_that_it_ignores(tmp_path, before, after, expected):
+    old = ENCRYPTED.format(value="false", ignored=before)
+    new = ENCRYPTED.format(value="true", ignored=after)
+    assert decide(_file_diff(tmp_path, old, new)).decision is expected

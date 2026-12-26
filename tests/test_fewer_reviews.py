@@ -186,7 +186,8 @@ def test_a_module_without_a_version_that_gets_the_change(tmp_path):
 
 @pytest.mark.parametrize("before, after, expected", [
     ("", HOPS % 5, Decision.REVIEW), (HOPS % 1, HOPS % 5, Decision.REVIEW), (HOPS % 1, HOPS % '"2"', Decision.REVIEW),
-    (HOPS % 1, HOPS % "var.hops", Decision.REVIEW), (HOPS % 5, HOPS % 1, Decision.SAFE), (HOPS % 2, HOPS % 2, Decision.SAFE),
+    (HOPS % 1, HOPS % "var.hops", Decision.REVIEW), (HOPS % 5, HOPS % 1, Decision.REVIEW), (HOPS % 5, HOPS % 2, Decision.SAFE),
+    (HOPS % 2, HOPS % 2, Decision.SAFE),
 ])
 def test_the_hop_limit_of_the_instance_metadata(tmp_path, before, after, expected):
     """More hops let a container on the server reach the credentials of its role."""

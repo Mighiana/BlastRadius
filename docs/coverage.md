@@ -994,7 +994,8 @@ changes. Otherwise it needs review, as before.
 types and follow their rules. A new `aws_dynamodb_table` without a stream, replica, restore,
 import or policy holds nothing yet and is judged when new. A higher or unknown
 `metadata_options.http_put_response_hop_limit` of `aws_instance` needs review: more hops let
-containers on the server reach the credentials of its role. A lower one does not.
+containers on the server reach the credentials of its role. A lower one does not, but a limit of 1
+needs review too: containers can then no longer reach the metadata service at all.
 
 ### New versions of a program or of the AWS provider
 

@@ -1059,3 +1059,18 @@ def test_default_requires_same_var_on_both_sides_through_local_module(tmp_path: 
 
 
 
+
+
+def test_each_default_that_counts_is_named_also_when_one_name_starts_with_the_other(tmp_path: Path):
+    before = '''
+    variable "days_long" { default = 7 }
+    variable "days" { default = 7 }
+    resource "aws_cloudwatch_log_group" "a" { retention_in_days = var.days_long }
+    resource "aws_cloudwatch_log_group" "b" { retention_in_days = var.days }
+    resource "aws_cloudwatch_log_group" "old" { name = "old" }
+    '''
+    after = before.replace("default = 7", "default = 14").replace(
+        'resource "aws_cloudwatch_log_group" "old" { name = "old" }', "")
+    diff, _ = _compare_dirs_same_files(tmp_path, before, after)
+    named = {d.resource for d in diff.after.diagnostics if d.code == "VALUES_NOT_SEEN" or "default of" in d.message}
+    assert named == {"var.days_long", "var.days"}
