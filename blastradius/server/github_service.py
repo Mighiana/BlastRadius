@@ -731,16 +731,20 @@ class GitHubService:
                 response: dict
                 try:
                     blobs: dict[str, str] = {}
+                    after: dict[str, str] | None = None
                     try:
                         before = api.snapshot(token, repository, pull.base.sha, root, blobs)
                     except GitHubError as exc:
                         if exc.code != "github_no_terraform":
                             raise
+                        # Says the same when this folder is empty after the change too: then nothing moved here.
+                        after = api.snapshot(token, repository, pull.head.sha, root, blobs)
                         if api.changes_other_terraform(token, repository, pull.base.sha, pull.head.sha):
                             raise GitHubError(MOVED) from None
                         # The first Terraform files of this folder: everything in the change is new.
                         before = {"main.tf": ""}
-                    after = api.snapshot(token, repository, pull.head.sha, root, blobs)
+                    if after is None:
+                        after = api.snapshot(token, repository, pull.head.sha, root, blobs)
                     same_files = api.only_read_files_differ(
                         token, repository, pull.base.sha, pull.head.sha, root, before, after)
                     inputs = AnalysisInput(

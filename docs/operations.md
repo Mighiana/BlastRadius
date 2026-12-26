@@ -220,7 +220,7 @@ workspace, project, repository, user, file or resource names.
 
 **Status.** A platform administrator can read `GET /api/admin/status` (audited
 as `operator.inspect`), or open **Operator → Service health** on the website, which shows the
-same numbers and names what is over the default limits below. The trusted operator environment can run:
+most important of these numbers and names what is over the default limits below. The trusted operator environment can run:
 
 ```bash
 BR_ADMIN_ENABLED=true python -m blastradius.server.status

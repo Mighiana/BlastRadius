@@ -45,7 +45,7 @@ FAILURE_DETAILS: dict[str, str] = {
     ),
     "github_blob_invalid": "A `.tf` file of this project is not plain UTF-8 text. Save it as UTF-8 and push again.",
     "github_unsupported_tree": (
-        f"In {{root}} a `.tf` file is a symbolic link, which {NAME} does not follow. Use a normal file there, or "
+        f"{{root}}, or something in it that ends in `.tf`, is a symbolic link or a Git submodule, which {NAME} does not follow. Use normal files there, or "
         f"{_SAVED_PLAN}."
     ),
     "github_unsafe_tree": (
@@ -66,7 +66,7 @@ FAILURE_DETAILS: dict[str, str] = {
     "github_access_denied": _NO_ACCESS,
     "github_token_invalid": _NO_ACCESS,
     "github_unavailable": _NO_ANSWER,
-    "github_rate_limited": _NO_ANSWER,
+    "github_rate_limited": "GitHub limits how many requests it answers, and that limit is reached. Push a new commit in an hour to try again.",
     "github_response_invalid": _NO_ANSWER,
     FailureCode.SERVER_RESTARTED: _INTERRUPTED,
     "service_stopping": _INTERRUPTED,

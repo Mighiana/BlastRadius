@@ -29,8 +29,8 @@ function Health() {
       <dl className="facts">
         <div><dt>Checks waiting</dt><dd>{waiting(data.queue.queued, data.queue.oldest_queued_seconds)}</dd></div>
         <div><dt>Checks running</dt><dd>{waiting(data.queue.running, data.queue.longest_running_seconds)}</dd></div>
-        <div><dt>Checks in the last hour</dt><dd>{data.analyses.last_hour.succeeded} finished, {data.analyses.last_hour.failed} failed</dd></div>
-        <div><dt>Checks in the last day</dt><dd>{data.analyses.last_day.succeeded} finished, {data.analyses.last_day.failed} failed</dd></div>
+        <div><dt>Checks in the last hour</dt><dd>{data.analyses.last_hour.succeeded} succeeded, {data.analyses.last_hour.failed} failed</dd></div>
+        <div><dt>Checks in the last day</dt><dd>{data.analyses.last_day.succeeded} succeeded, {data.analyses.last_day.failed} failed</dd></div>
         {Object.entries(data.analyses.last_day.failures).map(([name, number]) => <div key={name}><dt>Failed in the last day: {name.replaceAll('_', ' ')}</dt><dd>{number}</dd></div>)}
         <div><dt>GitHub messages waiting</dt><dd>{waiting(data.github.waiting, data.github.oldest_waiting_seconds)}</dd></div>
         <div><dt>GitHub messages refused in the last day</dt><dd>{data.github.rejected_last_day}</dd></div>
