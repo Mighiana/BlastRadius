@@ -555,7 +555,9 @@ text in the Terraform file changes; the message names the file and the resource,
 contents. With `--before/--after` the files are compared on disk, inside the two folders only
 (at most 4096 files, each up to 4 MiB). A link is never followed, so a script that is a link,
 or a larger file, always counts as changed. With `--repo` and in the GitHub App, Git's object names of the files are compared,
-so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too.
+so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too. Only the files that differ
+are kept, and links; when they do not fit (4096 entries or 256 KiB of names), none is kept and every
+script that is read from a file counts as changed.
 `path.module` is the module's own folder; in a module input it is also read as the root folder,
 because the value keeps the caller's text. When a name cannot be read completely (a variable
 without a default or one set by a `.tfvars` file), any changed file in the Terraform folder or

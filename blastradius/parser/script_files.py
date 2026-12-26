@@ -22,6 +22,8 @@ from blastradius.parser.limits import MAX_INPUT_BYTES
 LINK = "link"
 TOO_LARGE = "too-large"
 MAX_LISTED = 4096
+# What `changed_only` keeps of both sides together. Above it nothing is kept, and nothing is known.
+MAX_CHANGED_BYTES = 256 * 1024
 # Folders of tools, not of the project: provider downloads and Git's own data.
 _SKIPPED = frozenset({".git", ".terraform"})
 _CALL = re.compile(r"(?<![\w.])(?:file(?:base64)?|templatefile)\s*\(\s*")
@@ -306,6 +308,24 @@ def _under(path: str, name: str) -> bool:
 def _differs(old: str | None, new: str | None) -> bool:
     """A link is not followed and a file above the size limit is not read: what they hold is not known."""
     return old != new or bool({LINK, TOO_LARGE} & {old, new})
+
+
+def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BYTES,
+                 entries: int = MAX_LISTED) -> tuple[FileDigests, FileDigests]:
+    """Both sides with only the files that differ, and the links and large files, whose contents are not known.
+
+    A file that is not listed is then the same on both sides, or on neither. When the files that
+    differ do not fit in `limit` bytes or `entries` entries, none are kept and both sides are not complete:
+    every file that a script reads then counts as changed.
+    """
+    paths = sorted(path for path in old.digests.keys() | new.digests.keys()
+                   if _differs(old.digests.get(path), new.digests.get(path)))
+    size = sum(len(path.encode()) + len(old.digests.get(path, "")) + len(new.digests.get(path, "")) for path in paths)
+    fits = size <= limit and len(paths) <= entries
+    complete = old.complete and new.complete and fits
+    kept = paths if fits else []
+    return (FileDigests({path: old.digests[path] for path in kept if path in old.digests}, old.outside, complete),
+            FileDigests({path: new.digests[path] for path in kept if path in new.digests}, new.outside, complete))
 
 
 def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigests],

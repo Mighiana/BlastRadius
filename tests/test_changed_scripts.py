@@ -257,3 +257,42 @@ def test_github_app(harness, more, decision):  # noqa: F811
     job = client.get(f"/api/analyses/{record.analysis_id}").json()
     assert job["decision"] == decision
     assert "first-version" not in provider.comments[0]["body"] and "second-version" not in provider.comments[0]["body"]
+    assert sum("/git/trees/" in path for _, path in provider.requests) == 2   # one tree for each commit, as before
+
+
+_MANY = 4500
+_KEEP = [(f"assets/static/images/products/catalogue/winter-collection/image-{number:05d}-large.png", b"same")
+         for number in range(_MANY)]
+
+
+@pytest.mark.skipif(not _SERVER_APP, reason="install .[server,dev] for GitHub App tests")
+@pytest.mark.parametrize(("base", "head", "decision"), [
+    ([*_KEEP, ("boot.sh", ONE.encode())], [*_KEEP, ("boot.sh", TWO.encode())], REVIEW),
+    ([*_KEEP, ("boot.sh", ONE.encode())], [*_KEEP, ("boot.sh", ONE.encode())], SAFE),
+    # More files differ than can be sent: none is sent, and a script that is read counts as changed.
+    ([*_KEEP, ("boot.sh", ONE.encode())], [(path, b"other") for path, _ in _KEEP] + [("boot.sh", ONE.encode())], REVIEW),
+], ids=["many-files-script-changed", "many-files-nothing-changed", "too-many-changed-files"])
+def test_github_app_with_many_files(harness, base, head, decision):  # noqa: F811
+    app, client, provider, _, _ = harness
+    main = CASES["file"][0].encode()
+    provider.files = {BASE: main, HEAD: main}
+    provider.more = {BASE: base, HEAD: head}
+    send(harness)
+    drain(app)
+    record = run_record(app)
+    assert record.status == "published", record.error
+    assert client.get(f"/api/analyses/{record.analysis_id}").json()["decision"] == decision
+    assert sum("/git/trees/" in path for _, path in provider.requests) == 2
+
+
+def test_only_the_files_that_differ_are_kept():
+    from blastradius.parser.script_files import LINK, FileDigests, changed_only
+
+    old = FileDigests({"a.png": "1", "boot.sh": "1", "gone.sh": "1", "link.sh": LINK}, outside=True)
+    new = FileDigests({"a.png": "1", "boot.sh": "2", "new.sh": "1", "link.sh": LINK}, outside=True)
+    left, right = changed_only(old, new)
+    assert left.digests == {"boot.sh": "1", "gone.sh": "1", "link.sh": LINK}
+    assert right.digests == {"boot.sh": "2", "new.sh": "1", "link.sh": LINK}
+    assert left.complete and right.complete and left.outside
+    left, right = changed_only(old, new, limit=10)
+    assert left.digests == right.digests == {} and not left.complete and not right.complete
