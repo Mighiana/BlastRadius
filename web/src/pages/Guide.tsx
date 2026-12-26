@@ -18,13 +18,14 @@ const cursor = '{\n  "mcpServers": {\n    "blastradius": {\n      "command": "/o
 
 // The same rules as in docs/mcp.md; a test compares them.
 const rules = `Check Terraform edits with BlastRadius.
-- After you edit Terraform or variable files, and before you say that you are done, call \`check_working_tree\` with the repository folder. Set \`terraform_dir\` if there are several Terraform folders.
-- If you already committed the edit, set \`base\` to the branch it will be merged into, for example \`main\`.
-- BLOCK CHANGE: say what the change opens or loses, correct the Terraform, and check again. Do not edit the BlastRadius policy or workflow to get another answer.
+- After your last edit of Terraform files, variable files or files that they read, and before you say that you are done, call \`check_working_tree\` with the repository folder. With several Terraform folders, check each one that you changed with \`terraform_dir\`.
+- If you committed since you started, set \`base\` to the commit from before your first edit. A branch name such as \`main\` is only right when you work on another branch.
+- BLOCK CHANGE: say what the change opens or loses. Take back or narrow the part of your edit that causes it, and check again. If the user asked for exactly that part, tell them that you took it back and why.
 - REVIEW REQUIRED is not an approval: say what could not be decided and leave the decision to a person.
+- Do not get a better answer in any other way: no edit of the BlastRadius policy or workflow, no removed tag, no renamed, moved or deleted resource, no other \`base\` or folder.
 - SAFE TO MERGE is not permission to run \`terraform apply\`.
-- If a check fails with an error, say that the change was not checked.
-- End with the last decision, in the engine's own words. Never guess it.`;
+- A file that Git ignores is not checked. If you edited one, or if a check fails with an error, say that this was not checked.
+- End with the decision for each folder, from a check made after your last edit, in the engine's own words. Never guess it.`;
 
 const External = ({ href, children }: { href: string; children: ReactNode }) => <a className="text-link" href={href} target="_blank" rel="noreferrer">{children}<ExternalLink size={15} aria-hidden="true" /></a>;
 
