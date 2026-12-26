@@ -7,7 +7,6 @@ import re
 import shutil
 import subprocess
 import sys
-import sysconfig
 import tomllib
 
 import pytest
@@ -161,11 +160,9 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
 
     async def exercise() -> None:
         params = StdioServerParameters(
-            command=str(
-                Path(sysconfig.get_path("scripts"))
-                / ("blastradius-mcp.exe" if os.name == "nt" else "blastradius-mcp")
-            ),
-            args=["--root", str(root)],
+            command=sys.executable,
+            args=["-m", "blastradius.mcp_server", "--root", str(root)],
+            env={"PYTHONPATH": str(Path.cwd())},
             cwd=tmp_path,
         )
         async with (
@@ -179,6 +176,9 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
                 "explain_change",
                 "preview_fix",
                 "check_git_change",
+                "check_working_tree",
+                "compare_correction",
+                "preview_policy",
                 "check_plan",
                 "get_coverage",
             }
@@ -260,6 +260,33 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
                 if name == "safe":
                     assert preview["reason"] and "diff" not in preview
                 assert (root / name / "main.tf").read_bytes() == original
+
+            comparison = await call("compare_correction", folders | {"corrected": folders["before"]})
+            assert comparison["before"]["decision"] == "BLOCK CHANGE"
+            assert comparison["after"]["decision"] == "SAFE TO MERGE"
+            assert comparison["findings"]["resolved"] == (await call("check_directories", folders))["new_findings"]
+            incomplete = await call("compare_correction", folders | {"corrected": str(root / "incomplete")})
+            assert incomplete["after"]["decision"] == "REVIEW REQUIRED"
+            assert "could not read" in incomplete["warning"]
+
+            proposed = root / "proposal.yml"
+            proposed.write_text("network: {trusted_cidrs: ['8.8.0.0/16']}")
+            preview = await call("preview_policy", dict(before=folders["before"], after=str(root / "review"),
+                                                        policy=str(proposed)))
+            row = preview["changes"][0]
+            assert row["current"]["decision"] == "REVIEW REQUIRED"
+            assert row["proposed"]["decision"] == "SAFE TO MERGE"
+            for tool, extra in (("preview_policy", {"policy": str(outside_policy)}),
+                                ("compare_correction", {"corrected": str(link)})):
+                result = await client.call_tool(tool, folders | extra)
+                assert result.is_error and "outside the allowed roots" in str(result)
+
+            dirty.write_text(source)
+            try:
+                working = await call("check_working_tree", {"repo": str(repo), "base": "HEAD^"})
+                assert working["decision"] == "SAFE TO MERGE"
+            finally:
+                dirty.write_text("private dirty work")
 
             # Blocked by a route; the finding only names that `s3:*` also changes and deletes objects.
             scenario = Path(__file__).resolve().parents[1] / "examples" / "scenarios" / "broad_iam"
@@ -385,3 +412,80 @@ def test_client_examples() -> None:
         assert examples
         for example in examples:
             parse(example)
+
+
+def test_working_tree(tmp_path: Path) -> None:
+    pytest.importorskip("mcp")
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = init_repo(repo)
+    infra = repo / "infra"
+    infra.mkdir()
+    shutil.copy("examples/safe/main.tf", infra)
+    (repo / "blastradius.yml").write_text("terraform_dir: infra")
+    git("add", ".")
+    git("commit", "-qm", "baseline")
+    (repo / "blastradius.yml").write_text("invalid")
+    (repo / ".gitignore").write_text("ignored.tf\n")
+    (infra / "ignored.tf").write_text("invalid {")
+    (repo / "other.tf").write_text("# another root")
+    (infra / "main.tf").write_text("# staged")
+    git("add", "infra/main.tf")
+    (infra / "main.tf").write_text("# unstaged")
+    shutil.copy("examples/vulnerable/main.tf", infra / "new.tf")
+
+    def snapshot():
+        return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in repo.rglob("*") if p.is_file()}
+
+    original = snapshot()
+    result = mcp_server._check([repo], "working", str(repo), "HEAD", None)
+    assert result["decision"] == "BLOCK CHANGE"
+    assert snapshot() == original
+    (repo / "CLAUDE.md").symlink_to("AGENTS.md")   # common, and no Terraform
+    (repo / "notes").symlink_to(tmp_path)
+    assert mcp_server._check([repo], "working", str(repo), "HEAD", None)["decision"] == "BLOCK CHANGE"
+    (infra / "link.tf").symlink_to(tmp_path / "outside")
+    with pytest.raises(ToolError, match="outside"):
+        mcp_server._check([repo], "working", str(repo), "HEAD", None)
+
+
+def test_working_tree_like_a_commit(tmp_path: Path) -> None:
+    """Files that a sparse checkout leaves out stay in the change; an empty nested repository is no error."""
+    pytest.importorskip("mcp")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = init_repo(repo)
+    text = Path("examples/safe/main.tf").read_text()
+    profile = "  iam_instance_profile   = aws_iam_instance_profile.app.name\n"
+    assert text.count(profile) == 1
+    (repo / "main.tf").write_text(text.replace(profile, ""))
+    (repo / "unchanged.tf").write_text("# as before")
+    (repo / "rule.tf").write_text(
+        'resource "aws_security_group_rule" "ssh" {\n  type = "ingress"\n  protocol = "tcp"\n  from_port = 22\n'
+        '  to_port = 22\n  cidr_blocks = ["0.0.0.0/0"]\n  security_group_id = aws_security_group.web.id\n}\n')
+    git("add", ".")
+    git("commit", "-qm", "baseline")
+    git("sparse-checkout", "set", "--no-cone", "/*", "!/rule.tf")
+    assert not (repo / "rule.tf").exists()
+    (repo / "main.tf").write_text(text)
+    (repo / "nested").mkdir()
+    git("init", "-q", "nested")
+    def times():
+        return {p: p.stat().st_mtime_ns for p in repo.rglob("*") if p.is_file()}
+
+    old = {p: 10**18 for p in times()}
+    for path in old:
+        os.utime(path, ns=(10**18, 10**18))
+    assert mcp_server._check([repo], "working", str(repo), "HEAD", None)["decision"] == "BLOCK CHANGE"
+    assert times() == old
+
+
+def test_demo_ai_workflow() -> None:
+    pytest.importorskip("mcp")
+    demo = subprocess.check_output(
+        [sys.executable, "scripts/demo_ai_workflow.py"], text=True, timeout=45,
+    )
+    assert "BLOCK CHANGE" in demo and "SAFE TO MERGE" in demo
+    assert "resolved ['br1-" in demo and "No AI model" in demo
