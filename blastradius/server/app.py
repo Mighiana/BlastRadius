@@ -32,6 +32,7 @@ from blastradius.server.auth import (
     require_user,
 )
 from blastradius.server.config import Settings, provider_name
+from blastradius.server.approvals import approvals_router
 from blastradius.server.beta import beta_router
 from blastradius.server.db import Database, LeaseLost
 from blastradius.server.demos import DEMO_COUNT, build_demos, demo_stages, load_demo_cache
@@ -382,11 +383,12 @@ def create_app(
             TrustedHostMiddleware,
             allowed_hosts=[urlsplit(settings.public_url).hostname or ""],
         )
-    app.add_middleware(GuardMiddleware, settings=settings)
+    app.add_middleware(GuardMiddleware, settings=settings, starting=starting)
     app.include_router(lifecycle_router(db, settings))
     app.include_router(github_router(db, settings, github))
     app.include_router(github_connect_router(db, settings, github))
     app.include_router(beta_router(db, settings))
+    app.include_router(approvals_router(db, settings))
     app.include_router(operator_router(db, settings))
     app.include_router(status_router(db, settings))
     app.include_router(overview_router(db, settings))
@@ -405,7 +407,8 @@ def create_app(
 
     @app.exception_handler(LeaseLost)
     async def lease_error(_request: Request, _error: LeaseLost):
-        return JSONResponse({"detail": "service_lease_lost"}, status_code=503)
+        # `service_starting` promises that nothing was done; the front door in `GuardMiddleware` says it.
+        return JSONResponse({"detail": "service_lease_lost"}, status_code=503, headers={"Retry-After": "2"})
 
     @app.get("/health/live")
     def live():

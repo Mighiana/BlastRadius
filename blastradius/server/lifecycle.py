@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from blastradius.server.approvals import forget_reasons
 from blastradius.server.auth import (
     current_session,
     membership,
@@ -168,6 +169,8 @@ def lifecycle_router(db: Database, settings: Settings) -> APIRouter:
         with db.session(write=True) as session:
             user = require_user(request, session, settings, True)
             org = authorized_org(session, user, organization_id, ("owner",))
+            forget_reasons(session, org.id)
+            session.flush()
             audit(session, None, user.id, "organization.deleted", org.id)
             session.delete(org)
 
