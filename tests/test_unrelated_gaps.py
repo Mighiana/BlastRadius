@@ -202,6 +202,89 @@ def test_cause3_kms_and_role_description_with_unrelated_description_ref_is_safe(
     assert diff.decision == Decision.SAFE
 
 
+def test_cause1_p08_tf_symlink_mutations_beside_gap_stay_review(tmp_path: Path):
+    """Target text change, target file retarget, link added, and link removed must all stay REVIEW."""
+    # 1. Link whose target text changes
+    repo1 = tmp_path / "r1"
+    (repo1 / "common").mkdir(parents=True)
+    (repo1 / "svc").mkdir(parents=True)
+    _git(repo1, "init")
+    (repo1 / "common" / "shared.tf").write_text(
+        'resource "aws_security_group" "s" { name = "s" }\n', encoding="utf-8"
+    )
+    (repo1 / "svc" / "common-shared.tf").symlink_to("../common/shared.tf")
+    (repo1 / "svc" / "main.tf").write_text(
+        'resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }\n', encoding="utf-8"
+    )
+    _git(repo1, "add", ".")
+    _git(repo1, "commit", "-m", "base")
+    b1 = _git(repo1, "rev-parse", "HEAD")
+    (repo1 / "common" / "shared.tf").write_text(
+        'resource "aws_security_group" "s" {\n  name = "s"\n  description = "changed"\n}\n', encoding="utf-8"
+    )
+    _git(repo1, "add", ".")
+    _git(repo1, "commit", "-m", "edit-target-text")
+    h1 = _git(repo1, "rev-parse", "HEAD")
+    assert _run_cli(repo1, b1, h1, "svc")["decision"] == "REVIEW REQUIRED"
+
+    # 2. Link whose target file changes
+    repo2 = tmp_path / "r2"
+    (repo2 / "common").mkdir(parents=True)
+    (repo2 / "svc").mkdir(parents=True)
+    _git(repo2, "init")
+    (repo2 / "common" / "a.tf").write_text('resource "aws_security_group" "a" { name = "a" }\n', encoding="utf-8")
+    (repo2 / "common" / "b.tf").write_text('resource "aws_security_group" "b" { name = "b" }\n', encoding="utf-8")
+    (repo2 / "svc" / "common-shared.tf").symlink_to("../common/a.tf")
+    (repo2 / "svc" / "main.tf").write_text(
+        'resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }\n', encoding="utf-8"
+    )
+    _git(repo2, "add", ".")
+    _git(repo2, "commit", "-m", "base")
+    b2 = _git(repo2, "rev-parse", "HEAD")
+    (repo2 / "svc" / "common-shared.tf").unlink()
+    (repo2 / "svc" / "common-shared.tf").symlink_to("../common/b.tf")
+    _git(repo2, "add", ".")
+    _git(repo2, "commit", "-m", "retarget-link")
+    h2 = _git(repo2, "rev-parse", "HEAD")
+    assert _run_cli(repo2, b2, h2, "svc")["decision"] == "REVIEW REQUIRED"
+
+    # 3. Link that starts to exist
+    repo3 = tmp_path / "r3"
+    (repo3 / "common").mkdir(parents=True)
+    (repo3 / "svc").mkdir(parents=True)
+    _git(repo3, "init")
+    (repo3 / "common" / "extra.tf").write_text('resource "aws_security_group" "e" { name = "e" }\n', encoding="utf-8")
+    (repo3 / "svc" / "main.tf").write_text(
+        'resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }\n', encoding="utf-8"
+    )
+    _git(repo3, "add", ".")
+    _git(repo3, "commit", "-m", "base")
+    b3 = _git(repo3, "rev-parse", "HEAD")
+    (repo3 / "svc" / "common-extra.tf").symlink_to("../common/extra.tf")
+    _git(repo3, "add", ".")
+    _git(repo3, "commit", "-m", "add-link")
+    h3 = _git(repo3, "rev-parse", "HEAD")
+    assert _run_cli(repo3, b3, h3, "svc")["decision"] == "REVIEW REQUIRED"
+
+    # 4. Link that stops to exist
+    (repo3 / "svc" / "common-extra.tf").unlink()
+    _git(repo3, "add", "-A")
+    _git(repo3, "commit", "-m", "remove-link")
+    h4 = _git(repo3, "rev-parse", "HEAD")
+    assert _run_cli(repo3, h3, h4, "svc")["decision"] == "REVIEW REQUIRED"
+
+
+def test_cause3_dangerous_neighbor_data_same_type_description_stays_review(tmp_path: Path):
+    base = '''
+    resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }
+    resource "aws_kms_key" "cmk" { description = "old" }
+    data "aws_kms_key" "by_alias" { key_id = "alias/prod" }
+    output "k_desc" { value = data.aws_kms_key.by_alias.description }
+    '''
+    diff = _compare_dirs(tmp_path, base, base.replace('"old"', '"new"'))
+    assert diff.decision == Decision.REVIEW
+
+
 def test_cause3_dangerous_neighbor_description_read_stays_review(tmp_path: Path):
     base = '''
     resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }

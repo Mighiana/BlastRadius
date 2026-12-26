@@ -466,14 +466,16 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         joined = "|".join(sorted(settings))
         read = re.compile(rf"\.\s*(?:{joined})\b")
         var_read = re.compile(rf"(?<![\w.-])var\s*\.\s*(?:{joined})\b")
+        changed_types = {address.split(".", 1)[0] for address in changed}
         other_res = re.compile(
-            rf"(?<![\w.-])((?:data\s*\.\s*)?aws_[a-z0-9_]+\s*\.\s*[\w-]+)"
+            rf"(?<![\w.-])(data\s*\.\s*)?((aws_[a-z0-9_]+)\s*\.\s*[\w-]+)"
             rf"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*(?:{joined})\b"
         )
         def _strip_unrelated(text: str) -> str:
             text = var_read.sub("", text)
             return other_res.sub(
-                lambda m: "" if re.sub(r"\s+", "", m[1]) not in changed else m[0], text
+                lambda m: m[0] if (m[1] and m[3] in changed_types) or re.sub(r"\s+", "", m[2]) in changed else "",
+                text,
             )
         for side in (before, after):
             for block in side.values():
