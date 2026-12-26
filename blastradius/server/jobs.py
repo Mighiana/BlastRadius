@@ -224,14 +224,15 @@ class JobManager:
             except SQLAlchemyError as error:
                 cause = type(error).__name__
                 self._log_persistence_error(analysis_id, attempt, error)
-                if retryable_db_conflict_code(error) is None:
-                    validated = {"error": FailureCode.WORKER_FAILED}
+                if retryable_db_conflict_code(error) is None and not validated.get("error"):
+                    validated = {"error": FailureCode.WORKER_FAILED}   # an error that is there says more
                 if attempt < 2:
                     time.sleep(0.05 * (attempt + 1))
             except Exception as error:
                 cause = type(error).__name__
                 self._log_persistence_error(analysis_id, attempt, error)
-                validated = {"error": FailureCode.WORKER_FAILED}
+                if not validated.get("error"):
+                    validated = {"error": FailureCode.WORKER_FAILED}
         self.persistence_failed.set()
         logger.error(
             json.dumps(

@@ -304,6 +304,26 @@ def test_a_check_that_could_not_start_is_given_back(client, app, monkeypatch):
     assert used(app, proj["organization_id"]) == 0
 
 
+@pytest.mark.parametrize("sqlstate", ["08006", "40P01"], ids=["outage", "conflict"])
+def test_a_check_given_back_stays_given_back_when_saving_fails_once(client, app, monkeypatch, sqlstate):
+    from blastradius.server import jobs
+
+    real, failed = jobs.terminal_events, []
+
+    def once(session, job):
+        if not failed:
+            failed.append(1)
+            raise OperationalError("UPDATE analyses", {}, type("Lost", (Exception,), {"sqlstate": sqlstate})())
+        real(session, job)
+
+    monkeypatch.setattr(jobs, "terminal_events", once)
+    monkeypatch.setattr(jobs, "execute", lambda *_: {"error": "server_restarted"})
+    proj = project(client, login(client))
+    job = terminal(client, submit(client, proj["id"]).json()["id"])
+    assert failed and job["error"] == "server_restarted"
+    assert used(app, proj["organization_id"]) == 0
+
+
 @pytest.mark.parametrize("input_type, counted", [("hcl", 1), ("plan", 1), ("github", 2)])
 def test_restart_returns_interrupted_uploads_to_the_charged_month(client, app, input_type, counted):
     me = login(client)
