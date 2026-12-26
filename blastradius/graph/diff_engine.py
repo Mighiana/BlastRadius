@@ -16,13 +16,13 @@ from typing import Dict, List, Optional, Tuple
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of, sensitive_node_id
-from blastradius.graph.inherited import mark_inherited
+from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
-from blastradius.parser.protection import CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
+from blastradius.parser.protection import number, CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
@@ -500,12 +500,14 @@ def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[s
 
 def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
     """Keeping logs longer is harmless, also when the number is the default of a variable."""
-    match = re.fullmatch(r"\$\{var\.([\w-]+)\}", str(body.get("retention_in_days")))
-    variable = blocks.get("var." + match[1]) if match else None
-    if (variable and not variable.duplicate and not variable.overrides and isinstance(variable.body, dict)
-            and type(variable.body.get("default")) is int):
-        return {**body, "retention_in_days": variable.body["default"]}
-    return body
+    match = re.fullmatch(r"\$\{(var|local)\.([\w-]+)\}", str(body.get("retention_in_days")))
+    source = blocks.get(f"{match[1]}.{match[2]}") if match else None
+    if source is None or source.duplicate or source.overrides:
+        return body
+    value = source.body.get("default") if source.kind == "variable" and isinstance(source.body, dict) else (
+        source.body if source.kind == "local" else None)
+    value = number(value)
+    return {**body, "retention_in_days": value} if type(value) is int else body
 
 
 def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:
@@ -607,6 +609,13 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         created = set(new or {}) - set(old or {})
         after = replace(after, diagnostics=[
             d for d in after.diagnostics if d.resource not in created or d.code not in _ABOUT_A_NEW_RESOURCE])
+        # A type that is not read, of which every resource is new and was judged in full.
+        types = new or {}
+        judged = {kind for kind in JUDGED_WHEN_NEW if kind in types.values()
+                  and all(address in created for address, of in types.items() if of == kind)}
+        after = replace(after, diagnostics=[
+            replace(d, blocks_analysis=False) if d.code == "UNSUPPORTED_RESOURCE" and not d.resource and d.blocks_analysis
+            and d.message.rsplit(": ", 1)[-1] in judged else d for d in after.diagnostics])
     diff = GraphDiff(before=before, after=after)
 
     before_nodes, after_nodes = set(before.graph.nodes), set(after.graph.nodes)
