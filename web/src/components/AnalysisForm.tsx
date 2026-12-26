@@ -87,8 +87,8 @@ function sameFiles(a: Record<string, string>, b: Record<string, string>) {
 
 export const FIRST_PROJECT = 'My first project';
 
-/** Without a project, `createProject` makes one when the first check is sent. */
-export function AnalysisForm({ projectId, createProject, onSubmitted }: { projectId?: string; createProject?: () => Promise<string>; onSubmitted: (job: Job, body: string) => void }) {
+/** Without a project, `createProject` makes one when the first check is sent. While `waiting`, the project is not known. */
+export function AnalysisForm({ projectId, createProject, waiting = false, onSubmitted }: { projectId?: string; createProject?: () => Promise<string>; waiting?: boolean; onSubmitted: (job: Job, body: string) => void }) {
   const [mode, setMode] = useState<'hcl' | 'plan'>('hcl');
   const [before, setBefore] = useState<Record<string, string>>({});
   const [after, setAfter] = useState<Record<string, string>>({});
@@ -140,6 +140,7 @@ export function AnalysisForm({ projectId, createProject, onSubmitted }: { projec
     finally { track(-1); }
   }
   async function runSubmit(allowIdentical = false) {
+    if (waiting) return;
     setError(null); setBusy(true);
     try {
       if (!baseLabel.trim() || !candidateLabel.trim()) throw new Error('Give both sides a label.');
@@ -181,7 +182,7 @@ export function AnalysisForm({ projectId, createProject, onSubmitted }: { projec
         <button type="button" disabled={busy} aria-pressed={mode === 'plan'} onClick={() => { setMode('plan'); setError(null); }}>Plan JSON</button>
       </div></div>
     <p className="muted form-hint">Before is what you have now. After is your change. Do not upload secrets. Upload .tf files from one folder here. For subfolders or local modules, use the command line tool or GitHub. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Reading…' : 'Load an example'}</button></p>
-    {!projectId && createProject && <p className="muted form-hint">This check also creates a project named “{FIRST_PROJECT}” for its results. You can rename it in Settings.</p>}
+    {!waiting && !projectId && createProject && <p className="muted form-hint">This check also creates a project named “{FIRST_PROJECT}” for its results. You can rename it in Settings.</p>}
     {replaced.length > 0 && <div className="notice" role="status"><span>The example replaced your input.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={putBack}>Put my input back</button></div>}
     <fieldset disabled={busy || reading} className="form-fields">
       <div className="form-grid"><label>Before label<input required maxLength={120} value={baseLabel} onChange={e => setTyped({ ...typed, base: e.target.value })} /></label><label>After label<input required maxLength={120} value={candidateLabel} onChange={e => setTyped({ ...typed, candidate: e.target.value })} /></label></div>
@@ -191,8 +192,8 @@ export function AnalysisForm({ projectId, createProject, onSubmitted }: { projec
           <p className="muted">The plan contains both prior and proposed state. Source patch generation is unavailable for plan input.</p></div>}
     </fieldset>
     {nothingToAnalyze && <p className="notice warning" role="status">No <code>resource</code>, <code>module</code>, or <code>data</code> block was found in these files. You can still run the check, and the server will decide.</p>}
-    {identical && <div className="notice warning" role="status"><span>Both sides are identical. Choose the changed file on the After side, or run it anyway.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={event => { if (event.currentTarget.form?.reportValidity()) void runSubmit(true); }}>Analyze anyway</button></div>}
+    {identical && <div className="notice warning" role="status"><span>Both sides are identical. Choose the changed file on the After side, or run it anyway.</span> <button className="button secondary" type="button" disabled={busy || reading || waiting} onClick={event => { if (event.currentTarget.form?.reportValidity()) void runSubmit(true); }}>Analyze anyway</button></div>}
     <ErrorNotice error={error} />
-    <div className="submit-row"><span className="muted">{mode === 'hcl' ? 'Up to 60 files and 300 resources per side, 1 MB in total' : 'Up to 300 resources and 1 MB'}</span><button className="button primary" disabled={busy || reading || identical} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
+    <div className="submit-row"><span className="muted">{mode === 'hcl' ? 'Up to 60 files and 300 resources per side, 1 MB in total' : 'Up to 300 resources and 1 MB'}</span><button className="button primary" disabled={busy || reading || identical || waiting} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : waiting ? 'Loading projects…' : 'Analyze change'}</button></div>
   </form>;
 }

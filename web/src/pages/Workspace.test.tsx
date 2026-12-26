@@ -239,22 +239,58 @@ describe('the first check without a project', () => {
     expect(made).toEqual([JSON.stringify({ organization_id: 'org', name: 'Payments' })]);
     expect((JSON.parse(checks[0]!) as { project_id: string }).project_id).toBe('project');
   });
-  it('uses the known project while the list is read again', async () => {
+  it.each(['empty', 'one project'])('keeps the files and waits while the list is read again (%s)', async before => {
     const user = userEvent.setup();
-    let blocked = false;
-    const { made, checks } = server('owner', 0, { list: () => (blocked ? new Promise(() => {}) : Promise.resolve()) });
-    made.push('earlier');
+    let gate: Promise<void> = Promise.resolve(), open = () => {};
+    const { made, checks } = server('owner', 0, { list: () => gate });
+    if (before !== 'empty') made.push('earlier');
     mount();
     await user.click(await screen.findByRole('button', { name: 'Load an example' }));
     await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
-    blocked = true;
+    gate = new Promise(resolve => { open = resolve; });
+    await user.click(screen.getByRole('button', { name: 'Refresh projects' }));
+    const button = await screen.findByRole('button', { name: 'Loading projects…' });
+    expect(button).toBeDisabled();
+    expect(screen.queryByText(/also creates a project/)).not.toBeInTheDocument();
+    open();
+    await user.click(await screen.findByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(checks).toHaveLength(1));
+    expect((JSON.parse(checks[0]!) as { project_id: string; after_files: unknown })).toMatchObject({ project_id: 'project', after_files: { 'main.tf': 'resource "a" "c" {}' } });
+    expect(made).toHaveLength(1);
+  });
+  it('makes one project when the list comes back empty before the project is ready', async () => {
+    const user = userEvent.setup();
+    let finish = () => {};
+    const { made, checks } = server('owner', 0, { project: new Promise(resolve => { finish = resolve; }) });
+    // The first answer of the refreshed list does not know the project yet.
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let ready = false;
+    vi.mocked(fetch).mockImplementation(async (url, options) => (typeof url === 'string' && url.startsWith('/api/projects?') && !ready ? reply({ projects: [] }) : answer(url, options)));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
+    await user.type(screen.getByLabelText('Project name'), 'Payments');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh projects' }));
+    await user.click(await screen.findByRole('button', { name: 'Analyze change' }));
+    ready = true; finish();
+    await waitFor(() => expect(checks).toHaveLength(1));
+    expect(made).toHaveLength(1);
+  });
+  it('shows no form for an archived project, also while the list is read again', async () => {
+    const user = userEvent.setup();
+    let gate: Promise<void> = Promise.resolve();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/me') return reply(account);
+      if (url.startsWith('/api/projects?')) { await gate; return reply({ projects: [{ ...project, archived_at: 2 }] }); }
+      return reply(historyPage);
+    }));
+    mount();
+    expect(await screen.findByText(/This project is archived/)).toBeVisible();
+    gate = new Promise(() => {});
     await user.click(screen.getByRole('button', { name: 'Refresh projects' }));
     expect(await screen.findByText('Loading projects…')).toBeVisible();
-    expect(screen.queryByText(/also creates a project/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
-    await waitFor(() => expect(checks).toHaveLength(1));
-    expect((JSON.parse(checks[0]!) as { project_id: string }).project_id).toBe('project');
-    expect(made).toEqual(['earlier']);
+    expect(screen.queryByRole('heading', { name: 'New check' })).not.toBeInTheDocument();
   });
   it('makes no project for a label of spaces', async () => {
     const user = userEvent.setup();
