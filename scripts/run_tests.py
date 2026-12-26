@@ -10,6 +10,7 @@ With BR_TEST_DATABASE_URL the files share one database, so they run one after th
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import signal
@@ -32,34 +33,35 @@ def summary_of(output: str) -> str:
     return lines[-1] if lines else ""
 
 
-def _stop(process: subprocess.Popen[str]) -> None:
-    """Also what the test started: it would keep the output open."""
+def _stop(process: subprocess.Popen[bytes]) -> None:
+    """Also what the test started and left behind."""
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, check=False)
     else:
-        os.killpg(process.pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
 
 
 def run(file: Path) -> tuple[Path, int, str]:
-    with tempfile.TemporaryDirectory() as folder:
+    # The output goes to a file: a program that a test leaves behind would keep a pipe open.
+    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryFile() as written:
         # The demo storage has one owner at a time, so each process gets its own.
         with subprocess.Popen(
             [sys.executable, "-m", "pytest", "-q", "-o", "addopts=", "-p", "no:cacheprovider",
              "--color=no", str(file)],
             cwd=ROOT, env={**os.environ, "BLASTRADIUS_DEMO_STORAGE_ROOT": folder},
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
-            start_new_session=True,
+            stdout=written, stderr=subprocess.STDOUT, start_new_session=True,
         ) as process:
             try:
-                output, _ = process.communicate(timeout=SECONDS)
-                code = process.returncode
+                code, note = process.wait(timeout=SECONDS), ""
             except subprocess.TimeoutExpired:
+                code, note = 1, f"\nstopped after {SECONDS} s"
+            finally:
                 _stop(process)
-                try:
-                    output, _ = process.communicate(timeout=20)
-                except subprocess.TimeoutExpired:
-                    output = "(a program that this test started still holds its output)"
-                return file, 1, f"{output}\nstopped after {SECONDS} s"
+        written.seek(0)
+        output = written.read().decode("utf-8", errors="replace")
+    if note:
+        return file, code, output + note
     # pytest says 5 when it ran no test; that is fine only if the file skipped itself. A process
     # that ends with 0 but without a result did not finish its tests.
     counted = {word for _, word in _COUNT.findall(summary_of(output))}

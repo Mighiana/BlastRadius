@@ -290,8 +290,8 @@ describe('platform operator access and bounded inspection', () => {
     expect(await screen.findByText('No problem found.')).toBeVisible();
     expect(screen.getByText('1, the oldest for 12 s')).toBeVisible();
     expect(screen.getByText('9.0 MB')).toBeVisible();
-    expect(screen.getByText('2 succeeded, 0 failed')).toBeVisible();
-    expect(screen.getByText('4 succeeded, 1 failed')).toBeVisible();
+    expect(screen.getByText('Checks in the last hour').nextElementSibling).toHaveTextContent('2 succeeded, 0 failed');
+    expect(screen.getByText('Checks in the last day').nextElementSibling).toHaveTextContent('4 succeeded, 1 failed');
     expect(screen.getByText('Failed in the last day: analysis timeout')).toBeVisible();
     health.problems = ['queue stuck: 3 waiting, oldest for 1200s'];
     health.queue = { ...health.queue, queued: 3, oldest_queued_seconds: 1200 };
