@@ -280,7 +280,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                 if resource_type not in SUPPORTED_TYPES:
                     if resource_type not in RULE_TYPES:
                         unsupported.add(resource_type)
-                    if resource_type in INERT_TYPES:
+                    if resource_type in INERT_TYPES or resource_type == "aws_main_route_table_association":
                         diagnostics.extend(
                             Diagnostic("UNSUPPORTED_CONTROL", f"A policy on {resource_type} is not evaluated.",
                                        resource=f"{resource_type}.{_unquote(name)}", attribute="policy",

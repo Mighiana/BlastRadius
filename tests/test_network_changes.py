@@ -447,3 +447,84 @@ def test_an_address_moves_to_another_server(check):
     first = {**servers, "aws_eip.x": {"instance": SERVER + ".id"}}
     check(first, {**servers, "aws_eip.x": {"instance": other_server + ".id"}}, Decision.REVIEW)
     check(first, first, Decision.SAFE)
+
+
+SUBNET = "aws_subnet.private"
+LINK = "aws_route_table_association.a"
+PUBLIC = {TABLE: {"id": "rtb-1", "route": [{"cidr_block": "0.0.0.0/0", "gateway_id": "igw-1"}]}}
+LINKED = {LINK: {"subnet_id": SUBNET + ".id", "route_table_id": TABLE + ".id"}}
+
+
+@pytest.mark.parametrize("network,key,kind", [
+    (SUBNET, "subnet_id", LINK),
+    ("aws_vpc.v", "vpc_id", "aws_main_route_table_association.a"),
+])
+def test_select_public_table(check, network, key, kind):
+    base = {**PUBLIC, network: {"id": "net-1"}, "aws_route_table.private": {"id": "rtb-2"}}
+    private = {**base, kind: {key: network + ".id", "route_table_id": "aws_route_table.private.id"}}
+    public = {**base, kind: {key: network + ".id", "route_table_id": TABLE + ".id"}}
+    diff = check(private, public, Decision.REVIEW)
+    assert any(f.kind == "internet_path" and f.resource == kind for f in diff.new_findings)
+    check(base, public, Decision.REVIEW)
+    check(public, private, Decision.SAFE)
+    check(public, public, Decision.SAFE)
+    check(PUBLIC, public, Decision.SAFE)
+
+
+def test_association_outside_input(check):
+    check(PUBLIC, {**PUBLIC, **LINKED}, Decision.REVIEW)
+    check({}, LINKED, Decision.REVIEW)
+    check(LINKED, {**LINKED, "aws_subnet.other": {}}, Decision.SAFE)
+    unread = {TABLE: {"route": [{"ipv6_cidr_block": "::/0", "gateway_id": "var.gateway"}]}}
+    check(unread, {**unread, **LINKED}, Decision.REVIEW)
+
+
+@pytest.mark.parametrize("repeat,index", [('count = 2', 'count.index'), ('for_each = { a = 1 }', 'each.key')])
+def test_change_associated_subnets(tmp_path, repeat, index):
+    text = files(PUBLIC) + f'''
+resource "aws_subnet" "public" {{ {repeat} }}
+resource "aws_subnet" "private" {{ {repeat} }}
+resource "aws_route_table_association" "a" {{
+  {repeat}
+  subnet_id = aws_subnet.public[{index}].id
+  route_table_id = aws_route_table.t.id
+}}
+'''
+    after = text.replace("aws_subnet.public", "aws_subnet.private")
+    assert decide(_hcl_diff(tmp_path, text, after)).decision is Decision.REVIEW
+
+
+def test_move_table_association(tmp_path):
+    text = files({**PUBLIC, SUBNET: {}, **LINKED})
+    after = text.replace('"a"', '"b"') + f'moved {{\n from = {LINK}\n to = aws_route_table_association.b\n}}'
+    assert decide(_hcl_diff(tmp_path, text, after)).decision is Decision.SAFE
+
+
+def test_associate_with_ipv6_half_routes(check):
+    half = {**BASE, SUBNET: {"id": "subnet-1"}, "aws_route.low": standalone("::/1")}
+    both = {**half, "aws_route.high": standalone("8000::/1")}
+    check(half, {**half, **LINKED}, Decision.SAFE)
+    check(both, {**both, **LINKED}, Decision.REVIEW)
+
+
+def test_another_link_to_the_same_table(check):
+    base = {**PUBLIC, SUBNET: {"id": "subnet-1"}}
+    again = {"aws_route_table_association.b": LINKED[LINK]}
+    check({**base, **LINKED}, {**base, **again}, Decision.SAFE)
+    second = {"aws_route_table.other": {"id": "rtb-3", "route": PUBLIC[TABLE]["route"]}}
+    to_second = {LINK: {"subnet_id": SUBNET + ".id", "route_table_id": "aws_route_table.other.id"}}
+    check({**base, **second, **LINKED}, {**base, **second, **to_second}, Decision.SAFE)
+    second["aws_route_table.other"]["route"] = [*PUBLIC[TABLE]["route"], {"ipv6_cidr_block": "::/0", "gateway_id": "igw-1"}]
+    check({**base, **second, **LINKED}, {**base, **second, **to_second}, Decision.REVIEW)
+
+
+def test_a_removed_link_leaves_the_main_table(check):
+    private = {"aws_route_table.private": {"id": "rtb-2"}}
+    link = {LINK: {"subnet_id": SUBNET + ".id", "route_table_id": "aws_route_table.private.id"}}
+    subnet = {SUBNET: {"id": "subnet-1"}}
+    check({**private, **subnet, **link}, {**private, **subnet}, Decision.REVIEW)
+    check({**private, **subnet, **link}, private, Decision.SAFE)
+    check({**PUBLIC, **subnet, **LINKED}, {**PUBLIC, **subnet}, Decision.SAFE)
+    main = {"aws_main_route_table_association.a": {"vpc_id": "aws_vpc.v.id", "route_table_id": "aws_route_table.private.id"}}
+    network = {"aws_vpc.v": {"id": "vpc-1"}}
+    check({**private, **network, **main}, {**private, **network}, Decision.REVIEW)

@@ -234,6 +234,18 @@ existing table needs REVIEW. Plans show the resulting routes or unknown values.
 Changes to unchecked default table settings such as `propagating_vgws` need
 REVIEW. Metadata such as a Name tag can change without a finding.
 
+Adding or changing an `aws_route_table_association` needs REVIEW when an existing
+subnet starts using a table with either internet gateway default above. The same
+rule applies to `aws_main_route_table_association` for an existing VPC. Plans use
+resolved IDs when available. A subnet or VPC outside the input counts as existing.
+If the table is missing or its routes are unreadable, the changed association
+needs REVIEW. A new subnet or VPC can start with a public table. Selecting a
+table without an internet gateway default or renaming an unchanged association
+with a `moved` block adds no finding, and neither does another association that gives
+the same subnet the same table, or one with no wider default route. Removing the association of a subnet or VPC that
+stays needs REVIEW, because the main route table then applies, unless its table already had such a route. Plans still use `UNREAD_SETTING_CHANGED`
+for removal of a main association or changes visible only as a settings digest.
+
 Attaching an existing `aws_eip` via `instance` or `network_interface` needs REVIEW.
 A new `aws_eip` or `aws_eip_association` attached to an existing instance also
 needs REVIEW. Attaching it to a new instance can be SAFE. Changing an association's
@@ -1047,7 +1059,7 @@ they are, and any other change, also removing or replacing one, asks for review
 `aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_intelligent_tiering_configuration`,
 `aws_rds_cluster_parameter_group`, `aws_elasticache_parameter_group`, `aws_ecs_cluster`,
 `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_log_metric_filter`,
-`aws_main_route_table_association`, `aws_egress_only_internet_gateway`, `aws_s3_bucket_metric`,
+`aws_egress_only_internet_gateway`, `aws_s3_bucket_metric`,
 `aws_cloudwatch_dashboard`, `aws_cloudwatch_log_stream`, `aws_elasticache_subnet_group`,
 `aws_redshift_subnet_group`, `aws_autoscaling_policy`, `aws_autoscaling_schedule`,
 `aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`, `aws_budgets_budget`,
@@ -1079,8 +1091,8 @@ versioning, logging setting or secret version asks for review unless every bucke
 plan is new and the setting certainly belongs to one of them. The one exception is new versioning that is only switched on
 (`status = "Enabled"`, no MFA delete): it needs no review, whichever bucket it is for. While its name is not known yet, only
 the Terraform files can show that (`--repo` with `--plan`). An imported resource asks for review,
-because it exists already, unless the plan shows `no-op` for it, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
-route table, outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new
+because it exists already, unless the plan shows `no-op` for it, and so does a table that is filled from a backup or another table. A new scaling policy or schedule,
+outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new
 event rule, composite alarm, dashboard, metric filter or bucket metric, because AWS writes over one
 with the same name, and a new budget, because it writes to the addresses that it names.
 

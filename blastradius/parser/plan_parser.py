@@ -514,12 +514,14 @@ CREATED = "(created by this change)"
 # Terraform computes these when the code leaves them out, so unknown does not mean attached.
 _COMPUTED_TARGETS = ("instance", "instance_id", "network_interface", "network_interface_id")
 _CREATED_LINKS = {
+    "subnet_id": ("aws_subnet",), "vpc_id": ("aws_vpc",),
     "route_table_id": ("aws_route_table", "aws_default_route_table", "aws_vpc"),
     "default_route_table_id": ("aws_vpc",), "instance": ("aws_instance",), "instance_id": ("aws_instance",),
 }
 
 
 _NETWORK_LINKS = {
+    "subnet_id": ("aws_subnet",), "vpc_id": ("aws_vpc",),
     "route_table_id": ("aws_route_table", "aws_default_route_table"),
     "gateway_id": ("aws_internet_gateway", "aws_vpn_gateway", "aws_vpc_endpoint"),
     "instance": ("aws_instance",), "instance_id": ("aws_instance",),

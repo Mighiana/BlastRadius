@@ -115,7 +115,10 @@ def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidde
         return None
     if entry.get("mode") == "data" or entry.get("type") not in KNOWN_TYPES:
         return {}
-    if entry.get("type") in INERT_TYPES | PLAN_INERT_TYPES and entry.get("type") not in EXPOSURE_TYPES:
+    kind = entry.get("type")
+    # Older plans may only have a settings digest for the main association.
+    if (kind in INERT_TYPES | PLAN_INERT_TYPES and kind not in EXPOSURE_TYPES
+            or kind == "aws_main_route_table_association" and "route_table_id" not in values):
         read: dict[str, Any] = {"policy": None} if "policy" in values else {}  # Only its presence is read.
         marks = sensitive if isinstance(sensitive, dict) else {}
         if entry.get("type") in SECRET_TYPES and sensitive is not True:   # holds only which secret it is

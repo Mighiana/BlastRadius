@@ -1274,8 +1274,11 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
     # When every change of a plan is on the list of harmless ones, so are the settings that are not evaluated.
+    # Keep the generic check for removals and older plans with only a settings digest.
+    checked = {address for address, state in after.graph.graph.get("network", {}).items()
+               if types.get(address) == "aws_main_route_table_association" and state.table}
     changed = [] if _harmless_plan(before, after) else changed_settings(
-        before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed)
+        before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed, checked)
     left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
     sources = changed_sources(left, right)
     short = _short_names(before, after)
