@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Collection, Iterable, List, Literal, Optional, Sequence, overload
 
 from blastradius.brand import NAME
+from blastradius.parser.file_names import configuration_path, ignored
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, InputLimitError, check_text_depth
 from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, resolve_link, tree_folders
 from blastradius.parser.local_modules import called_folders, stored_path
@@ -106,10 +107,10 @@ def resolve_ref(repo: Path, ref: str) -> str:
 
 
 def list_terraform_files(repo: Path, ref: str) -> List[str]:
-    """All `.tf` paths present at `ref`, as repo-relative POSIX paths."""
+    """All `.tf` paths present at `ref` that Terraform reads, as repo-relative POSIX paths."""
     sha = resolve_ref(repo, ref)
     output = _run(repo, ["ls-tree", "-rz", "--name-only", sha])
-    return sorted(path for path in output.split("\0") if path.endswith(".tf"))
+    return sorted(path for path in output.split("\0") if configuration_path(path, (".tf",)))
 
 
 def terraform_directories(repo: Path, ref: str) -> List[str]:
@@ -205,7 +206,7 @@ def materialize(
                 (target / "_unfollowed_link.tf").write_bytes(b"")
                 return ["_unfollowed_link.tf"]
 
-    tf_paths = sorted(set(list_terraform_files(repo, ref)) | {p for p in modes if p.endswith(".tf")})
+    tf_paths = sorted(set(list_terraform_files(repo, ref)) | {p for p in modes if configuration_path(p, (".tf",))})
     for path in tf_paths:
         parent = posixpath.dirname(path) or "."
         if parent != directory:
@@ -246,11 +247,11 @@ def materialize(
         (target / unfollowed[0]).write_bytes(b"")
         written.append(unfollowed[0])
 
-    # A `.tf.json` file is not read, but Terraform applies it. An empty copy makes the parser say so.
+    # A `.tf.json` file is not read, but Terraform applies it. An empty copy makes the parser say so, by name.
     for path in modes:
-        if path.endswith(".tf.json") and (posixpath.dirname(path) or ".") == directory:
-            (target / "_not_read.tf.json").write_bytes(b"")
-            break
+        if configuration_path(path, (".tf.json",)) and (posixpath.dirname(path) or ".") == directory:
+            name = posixpath.basename(path)
+            (target / (name if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", name) else "_not_read.tf.json")).write_bytes(b"")
 
     for path, content in _module_files(repo, ref, directory, modes=modes, sizes=sizes).items():
         file = target / stored_path(posixpath.relpath(path, directory))
@@ -278,7 +279,7 @@ def _module_files(
     read_link = _read_link_target(repo, ref, sizes)
     folders: dict[str, dict[str, str]] = {}
     for path, mode in modes.items():
-        if path.endswith((".tf", ".tf.json")):
+        if configuration_path(path):
             folders.setdefault(posixpath.dirname(path) or ".", {})[posixpath.basename(path)] = mode
     contents: dict[str, bytes] = {}
 
@@ -349,7 +350,7 @@ def json_declarations(repo: Path, ref: str, directory: str) -> set[str]:
     found: set[str] = set()
     for entry in _run(repo, args).split("\0"):
         details, _, path = entry.partition("\t")
-        if not path.endswith(".tf.json") or not details.startswith("100"):
+        if not configuration_path(path, (".tf.json",)) or not details.startswith("100"):
             continue
         try:
             text = _run(repo, ["show", f"{ref}:{path}"])
@@ -410,11 +411,21 @@ def file_digests(repo: Path, sha: str, directory: str) -> FileDigests:
     return FileDigests(digests, outside=whole)
 
 
+def _lock_text(repo: Path, sha: str, directory: str, digests: FileDigests) -> Optional[str]:
+    """The provider lock file of `directory` at `sha`. None when it is not there, is a link or is too large."""
+    from blastradius.parser.other_files import LOCK
+
+    if digests.digests.get(LOCK, LINK) == LINK:
+        return None
+    content = _run(repo, ["show", f"{sha}:./{posixpath.join(directory, LOCK)}"], binary=True)
+    return None if len(content) > MAX_INPUT_BYTES else content.decode("utf-8", "replace")
+
+
 def _analyzed(path: str, mode: str, directory: str, modules: Collection[str] = ()) -> bool:
     """Whether the analysis reads this file of the repository itself."""
     from blastradius.parser.variable_files import SUFFIXES, skipped_folder
 
-    if path.endswith(".tf"):
+    if path.endswith(".tf") and not ignored(posixpath.basename(path)):
         return (posixpath.dirname(path) or ".") in (directory, *modules)
     folders = posixpath.dirname(posixpath.relpath(path, directory)).split("/")
     return (path.endswith(SUFFIXES) and mode.startswith("100") and ".." not in folders
@@ -422,7 +433,11 @@ def _analyzed(path: str, mode: str, directory: str, modules: Collection[str] = (
 
 
 def values_can_differ(repo: Path, base_sha: str, head_sha: str, directory: str) -> bool:
-    """Whether a changed file, anywhere in the repository, can give Terraform other values for its variables.
+    return bool(values_file(repo, base_sha, head_sha, directory))
+
+
+def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str:
+    """A changed file, anywhere in the repository, can give Terraform other values for its variables.
 
     That is a variable file that the analysis does not read, or a file that mentions Terraform,
     such as a workflow with `-var`. When other Terraform files call `directory` as a module, any of
@@ -448,20 +463,22 @@ def values_can_differ(repo: Path, base_sha: str, head_sha: str, directory: str) 
             continue
         by_name = may_set_values(path)
         if by_name or any(not mode.startswith(("100", "000")) for mode in modes):   # a link or a submodule: not seen
-            return True
+            return path
         if path.endswith(TERRAFORM):
             terraform = True
         elif by_name is None:
             unsure.add(path)
     for sha in (base_sha, head_sha):
-        if unsure and (read_by_terragrunt(unsure, _run(top, ["ls-tree", "-rz", "--name-only", sha]).split("\0"))
-                       or not unsure.isdisjoint(_searched(top, sha, MENTIONS_VALUES))):
-            return True
-        if terraform and any(
-                calls_folder(path, _run(top, ["show", f"{sha}:{path}"]), directory)
-                for path in _searched(top, sha, LOCAL_SOURCE) if path.endswith(TERRAFORM)):
-            return True
-    return False
+        if unsure and read_by_terragrunt(unsure, _run(top, ["ls-tree", "-rz", "--name-only", sha]).split("\0")):
+            return sorted(unsure)[0]
+        mentioning = sorted(unsure.intersection(_searched(top, sha, MENTIONS_VALUES))) if unsure else []
+        if mentioning:
+            return mentioning[0]
+        if terraform:
+            for path in _searched(top, sha, LOCAL_SOURCE):
+                if path.endswith(TERRAFORM) and calls_folder(path, _run(top, ["show", f"{sha}:{path}"]), directory):
+                    return path
+    return ""
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
@@ -592,8 +609,12 @@ class GitComparison:
     # A file beside the Terraform files differs between the refs. Terraform can read such a
     # file (a policy document, an archive) and the analysis does not.
     other_files_changed: bool = False
-    # A file anywhere in the repository that can give variables other values differs.
+    # A file anywhere in the repository that can give variables other values differs; `values_file` is one of them.
     values_can_differ: bool = False
+    values_file: str = ""
+    # The provider lock file of the Terraform folder on both sides. None when it is not there.
+    base_lock: Optional[str] = None
+    head_lock: Optional[str] = None
     # Every file that differs, anywhere in the repository, was read or is a document that Terraform does not use.
     same_files: bool = False
     head_files: List[str] = field(default_factory=list)
@@ -699,6 +720,8 @@ def prepare_comparison(
     entries = [(entry.partition("\t")[2], entry[:6]) for sha in (base_sha, head_sha)
                for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0") if entry]
     documents = reads_other_files_only(texts, entries)
+    changed_by = values_file(repository, base_sha, head_sha, directory)
+    base_digests, head_digests = (file_digests(repository, sha, directory) for sha in (base_sha, head_sha))
     return GitComparison(
         repo=repository,
         base_ref=base_ref,
@@ -712,12 +735,15 @@ def prepare_comparison(
         head_files=head_files,
         other_files_changed=(other_files(repository, base_sha, directory, modules, documents)
                              != other_files(repository, head_sha, directory, modules, documents)),
-        values_can_differ=values_can_differ(repository, base_sha, head_sha, directory),
+        values_can_differ=bool(changed_by),
+        values_file=changed_by,
+        base_lock=_lock_text(repository, base_sha, directory, base_digests),
+        head_lock=_lock_text(repository, head_sha, directory, head_digests),
         same_files=reads_other_files_only(texts, entries, documents=False) and only_read_files_differ(
             repository, base_sha, head_sha, directory, base_modules, head_modules, documents,
             calls_remote_module(texts)),
-        base_digests=file_digests(repository, base_sha, directory),
-        head_digests=file_digests(repository, head_sha, directory),
+        base_digests=base_digests,
+        head_digests=head_digests,
         base_diagnostics=base_diagnostics,
         head_diagnostics=head_diagnostics,
     )

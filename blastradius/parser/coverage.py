@@ -8,6 +8,7 @@ import re
 
 from blastradius.parser.ingress_rules import RULE_TYPES, linked_groups, standalone_ingress
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
+from blastradius.parser.other_files import shown
 from blastradius.parser.values import (
     as_list, broad_public_ranges, evaluate_policy_document, parse_policy_document, policy_references, references,
 )
@@ -375,8 +376,10 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
             ("statement",) if resource.type == "data.aws_iam_policy_document" else ())
         for name in relevant:
             for variable in config.assumed_defaults.get((resource.address, name), ()):
+                files = sorted({*config.variable_files.get(variable, []), *config.variable_files.get("*", [])})
                 findings.append(diagnostic(resource, VARIABLE_DEFAULT,
-                    f"Assumed the default of var.{variable}; a .tfvars file or -var flag can override it.", name))
+                    f"Assumed the default of var.{variable}; a .tfvars file or -var flag can override it"
+                    + (f", and {shown(files)} can set it." if files else "."), name))
     return findings
 
 

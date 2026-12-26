@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import posixpath
 import threading
 import time
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from blastradius.server.config import Settings
 from blastradius.server.events import analysis_event
 from blastradius.server.db import Database
 from blastradius.server.failures import FailureCode
+from blastradius.parser.other_files import LOCK
 from blastradius.parser.script_files import changed_only
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
@@ -59,6 +61,19 @@ TERMINAL_DELIVERY_STATUSES = (
     DeliveryStatus.IGNORED,
     DeliveryStatus.REJECTED,
 )
+
+
+def _lock_texts(api: GitHubAPI, token: str, repository, shas: tuple[str, str], root: str) -> tuple[str | None, str | None]:
+    """The provider lock file of the Terraform folder at both commits, from the trees that were read already."""
+    folder = posixpath.normpath(root or ".")
+    path = LOCK if folder == "." else f"{folder}/{LOCK}"
+    texts: list[str | None] = []
+    for sha in shas:
+        entry = next((item for item in api._tree(token, repository, sha).tree
+                      if item.path == path and item.type == "blob" and item.mode in {"100644", "100755"}), None)
+        texts.append(None if entry is None or entry.size > 262144
+                     else api._blob_bytes(token, repository, entry).decode("utf-8", "replace"))
+    return texts[0], texts[1]
 
 
 class DispatchStatus(StrEnum):
@@ -753,6 +768,13 @@ class GitHubService:
                     # Only the files that differ are sent: the names of the others are not needed.
                     old_files, new_files = changed_only(api.file_digests(token, repository, pull.base.sha, root, before),
                                                         api.file_digests(token, repository, pull.head.sha, root, after))
+                    # The lock file is read only when it differs, to name the provider versions.
+                    locks_read = (old_files.complete and new_files.complete
+                                  and (LOCK in old_files.digests or LOCK in new_files.digests))
+                    locks = _lock_texts(api, token, repository, (pull.base.sha, pull.head.sha), root) if locks_read else (None, None)
+                    values_file = (api.values_file(token, repository, pull.base.sha, pull.head.sha, root, blobs)
+                                   if not same_files and any(word in text for files in (before, after)
+                                                             for text in files.values() for word in ("variable", "module")) else "")
                     inputs = AnalysisInput(
                         project_id=project.id,
                         before_files=before,
@@ -763,10 +785,13 @@ class GitHubService:
                         before_file_digests=dict(old_files.digests),
                         after_file_digests=dict(new_files.digests),
                         file_digests_complete=old_files.complete and new_files.complete,
+                        before_lock=locks[0],
+                        after_lock=locks[1],
+                        locks_read=bool(locks_read),
                         before_diagnostics=before_diags,
                         after_diagnostics=after_diags,
-                        values_can_differ=not same_files and any(word in text for files in (before, after) for text in files.values() for word in ("variable", "module"))
-                        and api.values_can_differ(token, repository, pull.base.sha, pull.head.sha, root, blobs),
+                        values_can_differ=bool(values_file),
+                        values_file=values_file[:1024],
                     )
                     if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:
                         raise GitHubError("github_source_limit")

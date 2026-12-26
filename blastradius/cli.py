@@ -31,6 +31,7 @@ from blastradius.parser.inputs import parse_input
 from blastradius.parser.limits import InputLimitError
 from blastradius.parser.coverage import safe_source
 from blastradius.parser.plan_defaults import settled_by_files
+from blastradius.parser.other_files import folder_lock
 from blastradius.parser.script_files import changed_only, folder_digests
 from blastradius.parser.plan_parser import PlanParseError, load_plan, parse_plan, parse_plan_pair
 from blastradius.parser.terraform_parser import TerraformSyntaxError
@@ -314,10 +315,12 @@ def _run_analysis(args, out):
         old_files, new_files = ((comparison.base_digests, comparison.head_digests) if git_mode
                                 else (folder_digests(side) if side.is_dir() else None for side in (before_dir, after_dir)))
         files = changed_only(old_files, new_files) if old_files and new_files else None
+        locks = ((comparison.base_lock, comparison.head_lock) if git_mode
+                 else (folder_lock(before_dir), folder_lock(after_dir)) if before_dir.is_dir() and after_dir.is_dir() else None)
         return _report(args, before, after, before_dir, after_dir, out,
                        patched_dir=Path(workdir) / "patched", inherit=inherit, same_values=same_values,
                        same_files=comparison.same_files if git_mode else None, prefix=prefix, saved=saved,
-                       files=files)
+                       files=files, locks=locks, values_file=comparison.values_file if git_mode else "")
 
 
 def _read_plan(args, comparison, head_config):
@@ -351,8 +354,11 @@ def _report(
     prefix: Optional[Path] = None,
     saved: Optional[list] = None,
     files: Optional[tuple] = None,
+    locks: Optional[tuple] = None,
+    values_file: str = "",
 ) -> int:
-    diff = compare(before, after, inherit=inherit, same_values=same_values, same_files=same_files, files=files)
+    diff = compare(before, after, inherit=inherit, same_values=same_values, same_files=same_files, files=files,
+                   locks=locks, values_file=values_file)
     try:
         policy = args.resolved_policy or discover_policy(
             before_dir or Path(args.plan).parent, Path.cwd()

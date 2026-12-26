@@ -14,6 +14,27 @@ documents are normalized (see below). A local is replaced by its value. Other va
 functions, `dynamic`, `count`, `for_each` and unexpanded module calls are
 diagnosed when relevant rather than silently establishing safety.
 
+### Files beside the `.tf` files
+
+The files of a folder are chosen as Terraform chooses them (`IsIgnoredFile` in its `configs`
+package): a hidden file (`.x.tf`), an editor backup (`x.tf~`, `#x.tf#`), an upper case ending
+(`X.TF`) and a folder named `x.tf` are not read, in folders, local modules, Git, the GitHub App,
+the Action and MCP. A hidden `.x.auto.tfvars` is read, as Terraform reads it. A file with a byte
+order mark is read. The `.terraform/` folder of `terraform init` is never a Terraform folder of its own.
+
+| File | Answer |
+|---|---|
+| `*.tf.json`, `*_override.tf.json` | REVIEW, the message names the file |
+| `*.tofu`, `*.tofu.json` (OpenTofu) | REVIEW when one is added, removed or changed, or when a `.tf` file changes that a `.tofu` file of the same name replaces; otherwise a note that names it |
+| `terragrunt.hcl` | REVIEW when it changes in the Terraform folder; otherwise a note |
+| `.terraform.lock.hcl` | a note that names the provider and both versions; REVIEW for a new provider or another source for the same name |
+| `terraform.tfvars(.json)`, `*.auto.tfvars(.json)` | the variable note names the files that set the variable |
+| `-var-file`, `TF_VAR_` in a changed workflow or Makefile | the review names the changed file |
+| `*.tfbackend`, `*.tftest.hcl`, `*.tfmock.hcl` | not read; they do not change what `plan` creates |
+
+Only the Terraform folder itself is looked at for OpenTofu, Terragrunt and lock files. An upload
+has only the `.tf` files that were given, and its answer says so.
+
 ### IAM policy source forms
 
 | Construct | Status |

@@ -22,6 +22,8 @@ from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResourc
 from blastradius.parser.blocks import Block, command_blocks, read_blocks
 from blastradius.parser.provider_tags import default_tags, marks_data, provider_name, readable, with_defaults
 from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, NETWORK_ATTRIBUTES, config_diagnostics
+from blastradius.parser.file_names import configuration_files
+from blastradius.parser.other_files import shown
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.local_modules import NOT_READ, expand, module_files, module_path, with_locals
 from blastradius.parser.limits import (
@@ -165,15 +167,16 @@ def parse_directory(path: PathLike) -> ParsedConfig:
     directory = Path(path)
     if not directory.is_dir():
         raise NotADirectoryError(f"Not a Terraform directory: {directory}")
-    files = sorted(directory.glob("*.tf"))
+    files = configuration_files(directory)
     if not files:
         raise FileNotFoundError(f"No .tf files found in {directory}")
     config = _parse_files(files, source_dir=str(directory), variable_files=directory)
     if config.blocks is not None and any(d.code == NOT_READ for d in config.diagnostics):
         config.blocks[MODULE_FILES] = _module_files_block(directory)
-    if next(directory.glob("*.tf.json"), None) is not None:
+    if json_files := [path.name for path in configuration_files(directory, ".tf.json")]:
         config.diagnostics.append(Diagnostic("UNSUPPORTED_HCL_JSON",
-            "Terraform .tf.json files are not modeled; supply a full Terraform plan JSON."))
+            f"Terraform reads {shown(json_files)}, but .tf.json files are not modeled; supply a full Terraform plan JSON.",
+            source_file=json_files[0]))
     return config
 
 
@@ -202,7 +205,7 @@ class _Reader:
         self._files += 1
         if self._files > MAX_FILES:
             raise InputLimitError(f"Input exceeds {MAX_FILES} Terraform files")
-        text = read_bounded(path)
+        text = read_bounded(path).removeprefix("\ufeff")   # Terraform reads a file with a byte order mark
         self._bytes += len(text.encode("utf-8"))
         if self._bytes > MAX_INPUT_BYTES:
             raise InputLimitError(f"Terraform root exceeds {MAX_INPUT_BYTES} bytes")
@@ -226,9 +229,9 @@ class _Reader:
         path = module_path(self._root, folder) if self._root is not None else None
         if path is None:
             return "its folder is not part of this input"
-        if next(path.glob("*.tf.json"), None) is not None:
+        if configuration_files(path, ".tf.json"):
             return "it has .tf.json files"
-        files = sorted(path.glob("*.tf"))
+        files = configuration_files(path)
         if not files:
             return "its folder has no .tf files"
         try:
@@ -318,8 +321,11 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     exposure_resources.append(policy_document)
                     assumed.update({(policy_document.address, name): names for name, names in used.items()})
     blocks = read_blocks(documents)
+    variable_names: dict[str, list[str]] = {}
     if variable_files is not None and any(block.kind == "variable" for block in blocks.values()):
-        overrides = variable_file_values(variable_files, defaults)
+        setting: dict[str, list[str]] = {}
+        overrides = variable_file_values(variable_files, defaults, setting)
+        variable_names = {name: sorted(set(files)) for name, files in setting.items()}
         for block in blocks.values():
             if block.kind == "variable":
                 block.overrides = {**overrides.get(block.address.partition(".")[2], {}), **overrides.get(ANY_VARIABLE, {})}
@@ -341,7 +347,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, assumed_defaults=assumed,
                           inventory=inventory, moved=moved, definitions=definitions,
-                          blocks=blocks, aliases=aliases,
+                          blocks=blocks, aliases=aliases, variable_files=variable_names,
                           commands={real(address): found for address, found in command_blocks(blocks).items()})
     from blastradius.security.resource_policy import fill_in_documents   # it imports this package
 

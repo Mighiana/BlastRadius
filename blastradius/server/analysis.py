@@ -140,6 +140,9 @@ def analyze_input(
                     source_file=item.get("source_file", ""),
                     blocks_analysis=True,
                 ))
+        if payload.before_file_digests is None:   # an upload: nothing beside the files was seen
+            after_config.diagnostics.append(Diagnostic(
+                "ONLY_TF_FILES_READ", "Only the .tf files that you gave were read.", severity="info", blocks_analysis=False))
     for config in (before_config, after_config):
         if len(config.resources) > max_resources:
             raise ResourceLimitError(FailureCode.RESOURCE_LIMIT_EXCEEDED)
@@ -156,7 +159,8 @@ def analyze_input(
         scripts = (FileDigests(payload.before_file_digests, outside=True, complete=payload.file_digests_complete),
                    FileDigests(payload.after_file_digests, outside=True, complete=payload.file_digests_complete))
     diff = compare(before, after, same_values=not payload.values_can_differ, same_files=payload.same_files,
-                   files=scripts)
+                   files=scripts, locks=(payload.before_lock, payload.after_lock) if payload.locks_read else None,
+                   values_file=payload.values_file)
     before, after = diff.before, diff.after
     policy = Policy()
     if policy_snapshot and policy_snapshot["rules"] is not None:
