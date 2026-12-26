@@ -297,14 +297,22 @@ empty configuration says nothing about safety. Git mode still exits 2 when no
 `.tf` file exists at either ref, and a `.tf.json` file still adds
 `UNSUPPORTED_HCL_JSON`.
 
-`protected_resource_removed` (HIGH, REVIEW) is reported when a bucket marked
-sensitive, a database (`aws_db_instance`, `aws_rds_cluster_instance`,
-`aws_redshift_cluster`), an `aws_kms_key` or an `aws_secretsmanager_secret` is in the baseline and not in the
-change. The only exemption is a literal `moved` block in the change whose `from`
-is the old address and whose `to` is a resource of the same type that is new in
-the change (it must not exist in the baseline) and is the target of that one
-`moved` block only. A bucket renamed this way keeps its identity for the
-sensitive-tag check, so dropping the tag during a rename is still reported.
+`protected_resource_removed` (HIGH, REVIEW) covers sensitive S3 buckets,
+databases (`aws_db_instance`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
+DynamoDB tables, Kinesis streams, KMS keys, Secrets Manager secrets, EBS volumes,
+EBS snapshots and CloudWatch log groups. It applies to whole blocks and individual
+copies, including those in local modules.
+
+For files, we compare whole-number `count` values and the keys of literal maps
+or string sets made with `toset`. We follow locals, simple boolean conditions
+and defaults of variables declared once with no `.tfvars` override. If we cannot
+compare the copies, a change to the expression or its inputs needs review.
+Adding or removing `count` preserves index zero. Switching to or from
+`for_each` replaces copies unless a literal `moved` block maps them.
+
+A whole block can move to a new address of the same type. The old address must
+disappear and only one move may target the new address. We still check the
+copies and report a sensitive bucket that loses its tag during a rename.
 Nothing is reported as removed when the change contains a `.tf.json` file,
 because its resources are not read; that input already needs review. In plan
 mode only resource instances count (a destroy plan keeps its module

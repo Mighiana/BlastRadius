@@ -541,12 +541,13 @@ def all_removed_finding(count: int) -> ExposureFinding:
     )
 
 
-def protected_removed_finding(address: str, what: str) -> ExposureFinding:
-    """A data-holding resource leaves this configuration without a `moved` block."""
+def protected_removed_finding(address: str, what: str, instance_title: str = "") -> ExposureFinding:
+    """A data-holding resource or one of its instances disappears."""
     return ExposureFinding(
         kind=PROTECTED_REMOVED,
-        title=f"{address} was removed",
-        detail=(f"This {what} is no longer in the configuration. Terraform will destroy it, or stop managing it "
+        title=instance_title or f"{address} was removed",
+        detail=(f"The {what} block remains, but Terraform may destroy the listed copies. Check the plan."
+                if instance_title else f"This {what} is no longer in the configuration. Terraform will destroy it, or stop managing it "
                 "if a `removed` block keeps it."),
         current="Not present after the change",
         fix="Confirm the removal is intended, or add a `moved` block if the resource was renamed.",
