@@ -125,13 +125,14 @@ def _contains(keys: Keys, key: int | str | None) -> bool:
 
 def missing(address: str, now: str, old: Keys, new: Keys, moves: dict[str, str]) -> str:
     """Summarize losses without enumerating large counts. Singleton and index zero correspond."""
+    remaining: range | set[Any]
     if isinstance(old, range):
         remaining = range(len(new) if isinstance(new, range) else int(None in new), len(old))
     elif None in old:
         remaining = set() if _contains(new, None) or 0 in new else {None}
     else:
         remaining = old.difference(new) if isinstance(new, set) else old
-    kept = set()
+    kept: set[int | str | None] = set()
     for source, target in moves.items():
         if not source.startswith(address) or not target.startswith(now):
             continue
@@ -153,12 +154,12 @@ def missing(address: str, now: str, old: Keys, new: Keys, moves: dict[str, str])
 
 def literal_moves(blocks: Blocks) -> dict[str, str]:
     """Keep only unambiguous one-to-one moves. Validate literal indices in missing()."""
-    pairs = []
+    pairs: list[tuple[str, str]] = []
     for block in blocks.values():
         if block.type != "moved" or not isinstance(block.body, dict):
             continue
-        pair = [block.body.get(k) for k in ("from", "to")]
-        if all(isinstance(v, str) and v.startswith("${") and v.endswith("}") for v in pair):
-            pairs.append(tuple(v[2:-1] for v in pair))
+        source, target = (block.body.get(k) for k in ("from", "to"))
+        if all(isinstance(v, str) and v.startswith("${") and v.endswith("}") for v in (source, target)):
+            pairs.append((str(source)[2:-1], str(target)[2:-1]))
     starts, ends = Counter(a for a, b in pairs), Counter(b for a, b in pairs)
     return {a: b for a, b in pairs if starts[a] == ends[b] == 1}
