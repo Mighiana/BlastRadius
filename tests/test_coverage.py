@@ -204,7 +204,7 @@ def test_coverage_lines_cap_diagnostics():
     diff = SimpleNamespace(complete=True, before=result, after=SimpleNamespace(diagnostics=[]))
     lines = coverage_lines(diff)
     assert sum("diagnostic-" in line for line in lines) == 25
-    assert not any("[TEST]" in line for line in lines)
+    assert sum(line.endswith("[TEST]") for line in lines) == 25
     assert "- 1 additional diagnostics; see JSON/SARIF." in lines
 
 
@@ -442,10 +442,8 @@ def test_cli_diagnostics_and_fail_on_review_contract(tmp_path, fmt):
     args = ["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after"), "--format", fmt]
     assert run(args, stream=out) == 0
     assert str(tmp_path) not in out.getvalue()
-    if fmt in ("json", "sarif"):
-        assert "UNRESOLVED_EXPRESSION" in out.getvalue()
-    else:
-        assert "UNRESOLVED_EXPRESSION" not in out.getvalue()
+    assert "UNRESOLVED_EXPRESSION" in out.getvalue().replace("\\_", "_")
+    if fmt not in ("json", "sarif"):
         assert "variable or function" in out.getvalue()
     if fmt == "json":
         payload = json.loads(out.getvalue())
@@ -468,7 +466,7 @@ def test_reports_show_incomplete_baseline_and_no_host_paths():
     diff = compare(before, after)
     assert not diff.complete and decide(diff).decision is Decision.REVIEW
     for output in (build_report(diff), build_pr_comment(diff)):
-        assert "UNRESOLVED_EXPRESSION" not in output
+        assert "UNRESOLVED_EXPRESSION" in output
         assert "variable or function" in output
         assert "/private/snapshot" not in output
     sarif_text = json.dumps(build_sarif(diff))

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.plan_addresses import PlanReferences
 
 CHANGED_SETTING = "UNREAD_SETTING_CHANGED"
+WEAKER_SETTING = "WEAKER_SETTING"
 REVIEW = "blastradius_protection_review"
 _UNKNOWN = object()
 _KEY = ("key", "")
@@ -268,76 +269,117 @@ def label(path: str) -> str:
     return words.replace("is enabled", "whether the key is enabled").replace("sqs managed sse", "SQS managed encryption")
 
 
-PLAIN_REASON: dict[str, str] = {
-    "backup retention period": "automatic backups are switched off or kept for a shorter time",
-    "storage encrypted": "database encryption is switched off or changed",
-    "deletion protection": "deletion protection is switched off",
-    "deletion protection enabled": "deletion protection is switched off",
-    "KMS key id": "the KMS encryption key is removed or changed",
-    "KMS master key id": "the KMS encryption key is removed or changed",
-    "master user secret KMS key id": "the KMS encryption key for the master password secret is removed or changed",
-    "server side encryption KMS key arn": "the table KMS encryption key is removed or changed",
-    "encryption configuration KMS key": "the repository KMS encryption key is removed or changed",
-    "key id": "the KMS encryption key is removed or changed",
-    "skip final snapshot": "no final snapshot is taken before deletion",
-    "delete automated backups": "automated backups are deleted when the database is removed",
-    "final snapshot identifier": "the final snapshot name is removed or changed",
-    "IAM database authentication enabled": "IAM database sign-in is switched off",
-    "enabled cloudwatch logs exports": "database log exports are reduced",
-    "enable key rotation": "automatic KMS key rotation is switched off",
-    "whether the key is enabled": "the KMS key is disabled",
-    "deletion window in days": "the KMS key deletion wait window is shorter",
-    "rotation period in days": "the KMS key rotation period is longer",
-    "target key id": "the KMS alias points to a different key",
-    "SQS managed encryption enabled": "queue encryption is switched off",
-    "message retention seconds": "queue messages are kept for a shorter time",
-    "recovery window in days": "the secret recovery window is shorter",
-    "block public policy": "public policy blocking on the secret is switched off",
-    "point in time recovery enabled": "point-in-time recovery is switched off",
-    "server side encryption enabled": "table encryption is switched off",
-    "image tag mutability": "container image tags can be overwritten",
-    "image scanning configuration scan on push": "container image scanning on push is switched off",
-    "force delete": "the repository can be deleted even when it holds images",
-    "encryption configuration encryption type": "repository encryption is downgraded from KMS",
-    "encrypted": "disk encryption is switched off or changed",
-    "root block device encrypted": "root disk encryption is switched off or changed",
-    "ebs block device encrypted": "disk encryption is switched off or changed",
-    "root block device KMS key id": "the root disk encryption key is removed or changed",
-    "ebs block device KMS key id": "the disk encryption key is removed or changed",
-    "root block device delete on termination": "the root disk is deleted when the server stops",
-    "ebs block device delete on termination": "the disk is deleted when the server stops",
-    "final snapshot": "no final snapshot is taken before the volume is deleted",
-    "the hop limit of the instance metadata (more hops let containers reach the role's credentials)": (
-        "containers on the server may be able to reach its IAM role credentials"
-    ),
-    "force destroy": "the bucket can be deleted even when it holds objects",
-    "object lock enabled": "object lock protection is switched off or changed",
-    "object lock configuration object lock enabled": "object lock protection is switched off or changed",
-    "logging target bucket": "bucket access logging is switched off or changed",
-    "logging enable": "cluster access logging is switched off",
-    "versioning enabled": "bucket versioning is switched off",
-    "versioning mfa delete": "MFA delete on the bucket is switched off",
-    "lifecycle rule": "bucket lifecycle rules may delete objects earlier",
-    "retention in days": "log retention is shorter",
-    "skip destroy": "the log group can now be deleted by Terraform",
-    "type": "the parameter is no longer stored as an encrypted SecureString",
-    "automated snapshot retention period": "automated snapshots are kept for a shorter time",
-    "replace_triggered_by": "a linked resource changed and may force replacement (replace_triggered_by)",
-    "data protection": "data protection settings changed",
+# What it means when both values are known and the new one protects less.
+PLAIN: dict[str, str] = {
+    "backup_retention_period": "automatic backups are kept for a shorter time",
+    "storage_encrypted": "database encryption is switched off",
+    "deletion_protection": "deletion protection is switched off",
+    "deletion_protection_enabled": "deletion protection is switched off",
+    "skip_final_snapshot": "no final snapshot is taken before the database is deleted",
+    "delete_automated_backups": "automatic backups are deleted together with the database",
+    "iam_database_authentication_enabled": "sign-in to the database with IAM is switched off",
+    "enabled_cloudwatch_logs_exports": "fewer database logs are exported",
+    "enable_key_rotation": "automatic rotation of the key is switched off",
+    "is_enabled": "the key is disabled",
+    "deletion_window_in_days": "the waiting time before the key is deleted is shorter",
+    "rotation_period_in_days": "the key is rotated less often",
+    "sqs_managed_sse_enabled": "queue encryption is switched off",
+    "message_retention_seconds": "messages are kept for a shorter time",
+    "recovery_window_in_days": "a deleted secret can be restored for a shorter time",
+    "block_public_policy": "a public policy on the secret is no longer refused",
+    "point_in_time_recovery.enabled": "point-in-time recovery is switched off",
+    "server_side_encryption.enabled": "encryption with a KMS key is switched off",
+    "image_tag_mutability": "image tags can be overwritten",
+    "image_scanning_configuration.scan_on_push": "new images are no longer scanned",
+    "force_delete": "the repository can be deleted while it holds images",
+    "encryption_configuration.encryption_type": "the repository no longer uses a KMS key for encryption",
+    "encrypted": "disk encryption is switched off",
+    "root_block_device.encrypted": "encryption of the root disk is switched off",
+    "ebs_block_device.encrypted": "encryption of a disk is switched off",
+    "root_block_device.delete_on_termination": "the root disk is deleted when the server is terminated",
+    "ebs_block_device.delete_on_termination": "a disk is deleted when the server is terminated",
+    "final_snapshot": "no final snapshot is taken before the disk is deleted",
+    "metadata_options.http_put_response_hop_limit": "containers on the server may reach the credentials of its role",
+    "force_destroy": "the bucket can be deleted while it holds objects",
+    "object_lock_enabled": "object lock is switched off",
+    "logging.enable": "access logging is switched off",
+    "versioning.enabled": "versioning of the bucket is switched off",
+    "versioning.mfa_delete": "objects can be deleted without MFA",
+    "retention_in_days": "logs are kept for a shorter time",
+    "skip_destroy": "Terraform can now delete the log group",
+    "type": "the parameter is no longer stored encrypted",
+    "automated_snapshot_retention_period": "automatic snapshots are kept for a shorter time",
 }
+_OFF_AT_ZERO = {"backup_retention_period": "automatic backups are switched off",
+                "automated_snapshot_retention_period": "automatic snapshots are switched off"}
 
 
-def explain_reason(reason: str) -> str:
-    return PLAIN_REASON.get(reason, f"{reason} may be weaker")
+def protects_less(rule: tuple[Any, Any], old: Any, new: Any) -> bool:
+    """Whether both values are known and the new one certainly protects less.
+
+    A setting that was removed is not certain: for some of them the provider keeps the last value.
+    """
+    better, default = rule
+    old, new = (_literal(v, better) for v in (old, new))
+    old, new = (v[1:-1] if isinstance(v, str) and v.startswith('"') and v.endswith('"') else v for v in (old, new))
+    old = default if old is None else old
+    if new is None or old is _UNKNOWN:
+        return False
+    if better == _BOOL_REVIEW:
+        return old is True and new is False
+    if isinstance(better, bool):
+        return old is better and new is (not better)
+    if better == "logs":
+        return (isinstance(old, list) and isinstance(new, list)
+                and all(isinstance(v, str) and "${" not in v for v in old + new) and set(new) < set(old))
+    if better in _NUMERIC:
+        if type(old) is not int or type(new) is not int or new < 0:
+            return False
+        if better == "retention":   # zero keeps logs forever
+            return new > 0 and (old == 0 or new < old)
+        shorter = better == "shorter" or better in _BOUNDS and _BOUNDS[better][2] == "shorter"
+        return new > old if shorter else new < old
+    return default != "" and (old, new) in (("IMMUTABLE", "MUTABLE"), ("KMS", "AES256"), ("KMS_DSSE", "AES256"),
+                          ("SecureString", "String"), ("SecureString", "StringList"))
 
 
-def explain_reasons(reasons: list[str]) -> str:
-    unique = list(dict.fromkeys(explain_reason(reason) for reason in reasons))
-    return "; ".join(unique)
+def _plain(path: str, rule: tuple[Any, Any], old: Any, new: Any) -> str:
+    old, new = (_literal(v, rule[0]) for v in (rule[1] if old is None else old, new))
+    if new == 0 and path in _OFF_AT_ZERO:
+        return f"{_OFF_AT_ZERO[path]} (before: {old})"
+    words = PLAIN[path]
+    if rule[0] in _NUMERIC:
+        return words + (f" (now {new}, before without an end)" if rule[0] == "retention" and old == 0 else f" (before {old}, now {new})")
+    return words
+
+
+def explained(kind: str, paths: Iterable[str], before: Mapping[str, Any], after: Mapping[str, Any],
+              unknown: Any = None) -> tuple[list[str], list[str]]:
+    """What is certainly weaker, in plain words, and the settings that a person has to look at."""
+    certain, open_ = [], []
+    for path in paths:
+        rule = SETTINGS.get(kind, {}).get(path)
+        old, new = values(before, path), values(after, path)
+        pairs = [(old.get(key), new.get(key)) for key in new] if rule is not None and not _unknown(unknown, path) else []
+        weak = [pair for pair in pairs if path in PLAIN and rule is not None and protects_less(rule, *pair)]
+        if weak and rule is not None:
+            certain.append(_plain(path, rule, *weak[0]))
+        elif rule is not None and rule[0] == "hops" and any(_literal(n, "hops") == 1 for _, n in pairs):
+            open_.append("the hop limit of 1: containers on the server can no longer reach the instance metadata")
+        elif rule is not None and rule[0] == _BOOL_REVIEW and any(_literal(n, _BOOL_REVIEW) is True for _, n in pairs):
+            open_.append(f"{label(path)}: switching it on can replace or interrupt the resource")
+        else:
+            open_.append(label(path))
+    return certain, open_
+
+
+def weaker_note(address: str, reasons: list[str]) -> Diagnostic:
+    """`compare` turns it into a finding. It is read, so the analysis stays complete."""
+    return Diagnostic(WEAKER_SETTING, "; ".join(dict.fromkeys(reasons)), resource=address)
 
 
 def review_note(address: str, reasons: list[str]) -> Diagnostic:
-    return Diagnostic(CHANGED_SETTING, f"{address}: {explain_reasons(reasons)}. Confirm that this is intended.", resource=address)
+    return Diagnostic(CHANGED_SETTING, f"{address} may lose protection. Check {', '.join(reasons)}.", resource=address)
 
 
 def _first_key(kind: str, path: str, address: str, old: Mapping[str, Any], configuration: PlanReferences) -> bool:
@@ -350,7 +392,8 @@ def _first_key(kind: str, path: str, address: str, old: Mapping[str, Any], confi
         configuration.sources(address, path, _KEY_TYPES, only=("arn", "id", "key_id", "target_key_arn", "target_key_id")))
 
 
-def plan_review(entry: Mapping[str, Any], masks: Mapping[str, list[Any]], configuration: PlanReferences) -> list[str]:
+def _plan_paths(entry: Mapping[str, Any], unknown: Any, configuration: PlanReferences) -> list[str] | None:
+    """The settings of a changed resource that may protect less. None when it cannot be compared."""
     kind, change = str(entry.get("type")), entry.get("change") or {}
     actions = change.get("actions") or []
     if kind not in SETTINGS or entry.get("mode", "managed") != "managed":
@@ -358,17 +401,39 @@ def plan_review(entry: Mapping[str, Any], masks: Mapping[str, list[Any]], config
     if "update" not in actions and not {"create", "delete"} <= set(actions):
         return []
     old, new = change.get("before"), change.get("after")
-    kept = change.get(REVIEW)
     # Older reduced plans only recorded a yes or no for databases.
     if (not isinstance(old, dict) or not isinstance(new, dict) or change.get("blastradius_rds_review") is True
-            or kept == ["data protection"]):
+            or change.get(REVIEW) == ["data protection"]):
+        return None
+    address = str(entry.get("address"))
+    return [path for path in weaker(kind, old, new, unknown)
+            if not (_unknown(unknown, path) and _first_key(kind, path, address, old, configuration))]
+
+
+def _kept(entry: Mapping[str, Any], said: list[str]) -> list[str]:
+    """What a reduced plan recorded. It does not hold the values any more."""
+    kept = (entry.get("change") or {}).get(REVIEW)
+    return [item for item in kept if isinstance(item, str) and item not in said] if isinstance(kept, list) else []
+
+
+def plan_review(entry: Mapping[str, Any], masks: Mapping[str, list[Any]], configuration: PlanReferences) -> list[str]:
+    """The names of these settings, for a reduced plan."""
+    found = _plan_paths(entry, masks.get(str(entry.get("address"))), configuration)
+    if found is None:
         return ["data protection"]
+    names = [label(path) for path in found]
+    names += _kept(entry, names)
+    order = [label(path) for path in SETTINGS.get(str(entry.get("type")), {})]
+    return sorted(names, key=lambda name: order.index(name) if name in order else len(order))
+
+
+def plan_notes(entry: Mapping[str, Any], masks: Mapping[str, list[Any]], configuration: PlanReferences) -> list[Diagnostic]:
     address = str(entry.get("address"))
     unknown = masks.get(address)
-    found = [path for path in weaker(kind, old, new, unknown)
-             if not (_unknown(unknown, path) and _first_key(kind, path, address, old, configuration))]
-    known = [label(path) for path in SETTINGS[kind] if path in found or isinstance(kept, list) and label(path) in kept]
-    extra = [label(path) for path in found if path not in SETTINGS[kind]]
-    if isinstance(kept, list):
-        extra.extend(item for item in kept if isinstance(item, str) and item not in known and item not in extra)
-    return known + extra
+    found = _plan_paths(entry, unknown, configuration)
+    if found is None:
+        return [review_note(address, ["data protection"])]
+    change = entry.get("change") or {}
+    certain, open_ = explained(str(entry.get("type")), found, change.get("before") or {}, change.get("after") or {}, unknown)
+    open_ += _kept(entry, [label(path) for path in found])
+    return [*([weaker_note(address, certain)] if certain else []), *([review_note(address, open_)] if open_ else [])]

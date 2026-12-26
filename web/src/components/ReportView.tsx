@@ -136,7 +136,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
         <p className="muted">{report.decision === 'BLOCK CHANGE'
           ? 'The change is blocked, and the model also could not fully evaluate it — more paths may exist. Counts are lower bounds.'
           : report.decision === 'SAFE TO MERGE'
-            ? 'SAFE for this change. Some existing, unchanged parts were not analyzed. Counts are lower bounds.'
+            ? 'Nothing in your change needs a review. Parts that were already there were not checked. Counts are lower bounds.'
             : 'The decision is REVIEW REQUIRED because the model could not fully evaluate this change. Counts are lower bounds.'}</p>
         <h3>{report.decision === 'BLOCK CHANGE' ? 'Coverage gaps in this analysis' : report.decision === 'SAFE TO MERGE' ? 'Unchanged parts that were not analyzed' : 'Why this needs review'}</h3>
         <ul>

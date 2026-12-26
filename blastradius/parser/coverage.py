@@ -318,7 +318,8 @@ def _ingress_diagnostics(resource: TerraformResource, ingress: object) -> list[D
             except ValueError:
                 findings.append(diagnostic(
                     resource, "INVALID_INGRESS",
-                    "cidr_blocks uses a variable or expression without a known value. Check the real value or use plan JSON.",
+                    f"{name} uses a variable or expression without a known value. Check the real value or use plan JSON."
+                    if not re.fullmatch(r"[0-9A-Fa-f:.]+(/\d+)?", str(cidr)) else f"{name} holds something that is not a valid address range.",
                     name,
                 ))
     if ingress.get("prefix_list_ids"):

@@ -476,7 +476,7 @@ def render_coverage_diagnostics(diff: GraphDiff) -> None:
         st.success("Analysis coverage: complete within documented model")
         return
     if diff.change_complete:
-        st.warning("Analysis coverage: complete for this change only. Some existing, unchanged parts were not analyzed.")
+        st.warning("Analysis coverage: complete for this change only. Parts that were already there were not checked.")
     else:
         st.warning("Analysis coverage: INCOMPLETE")
     for item in coverage_diagnostics(diff):

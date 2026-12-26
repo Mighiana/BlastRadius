@@ -26,7 +26,9 @@ from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeTyp
 from blastradius.parser.program import aws_provider_major
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, switch, with_instance_inputs
 from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
-from blastradius.parser.protection import number, CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
+from blastradius.parser.protection import (
+    CHANGED_SETTING, SETTINGS, WEAKER_SETTING, explained, label, number, review_note, values, weaker, weaker_note,
+)
 from blastradius.parser.other_files import beside_diagnostics, lock_diagnostics, shown
 from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
 from blastradius.parser.tracked import changed_settings
@@ -61,7 +63,8 @@ NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
 EMPTY_BASELINE = "EMPTY_BASELINE"
 VALUES_CAN_DIFFER = "VARIABLE_VALUES_CAN_DIFFER"
 SCRIPT_FILE_NOT_SEEN = "SCRIPT_FILE_NOT_SEEN"
-_ABOUT_A_NEW_RESOURCE = ("UNKNOWN_PLAN_VALUE", "UNRESOLVED_RELATIONSHIP", CHANGED_SETTING)
+_ABOUT_A_NEW_RESOURCE = ("UNKNOWN_PLAN_VALUE", "UNRESOLVED_RELATIONSHIP", CHANGED_SETTING, WEAKER_SETTING)
+_NO_PREVENT_DESTROY = "lifecycle.prevent_destroy is no longer set, so Terraform can delete or replace it"
 
 
 class Verdict(str, Enum):
@@ -1300,16 +1303,20 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         elif "backup_retention_period" in SETTINGS[kind]:
             was, now = _retention_defaults(left, right, was, now, "backup_retention_period", assumed_vars)
         ignored = _ignored_by_both(left[source], right[address])
+        certain, open_ = explained(kind, [path for path in weaker(kind, was, now) if not ignored(path)], was, now)
         paths = [path for path in weaker(kind, was, now) if not ignored(path)]
+        added = []
         for path in (*SETTINGS[kind], *(["lifecycle_rule"] if kind == "aws_s3_bucket" else [])):
             if path in paths or ignored(path):
                 continue
             old_inputs, inputs = (with_instance_inputs({**body, path: values(body, path)}, path) for body in (was, now))
             if reached(inputs, sources) or not same_value(inputs[1:], old_inputs[1:]):
-                paths.append(path)
-        if paths:
-            notes.append(review_note(real, [label(path) for path in paths]))
-        elif assumed_vars:
+                added.append(label(path))
+        if certain:
+            notes.append(weaker_note(real, certain))
+        if open_ or added:
+            notes.append(review_note(real, [*open_, *added]))
+        elif assumed_vars and not certain:
             from blastradius.graph.inherited import UNSEEN_VALUES
             for var_addr in sorted(assumed_vars):
                 named = re.compile(re.escape(var_addr) + r"(?![\w-])")   # `var.days` is not `var.days_long`
@@ -1328,11 +1335,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         new_block = right.get(address)
         if new_block is None or not _has_prevent_destroy(new_block):
             real = before_aliases.get(source, source)
-            notes.append(Diagnostic(
-                CHANGED_SETTING,
-                f"{real} had lifecycle.prevent_destroy = true removed. Terraform can now destroy this resource. Restore prevent_destroy = true unless you intend to delete or replace it.",
-                resource=real,
-            ))
+            notes.append(weaker_note(real, [_NO_PREVENT_DESTROY]))
     for address, block in sorted(right.items()):
         if block.type != "import":
             continue
@@ -1354,49 +1357,23 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     return replace(after, diagnostics=[*after.diagnostics, *notes])
 
 
-def _promote_protection_findings(after: AnalysisResult) -> tuple[AnalysisResult, list[ExposureFinding]]:
-    """Promote named weaker-protection diagnostics to one ExposureFinding per resource."""
-    kept: list[Diagnostic] = []
+def _weaker_settings(after: AnalysisResult) -> tuple[AnalysisResult, list[ExposureFinding]]:
+    """One finding per resource for the settings that are certainly weaker."""
     by_resource: dict[str, list[str]] = {}
-    fixes: dict[str, str] = {}
     for item in after.diagnostics:
-        if item.code == CHANGED_SETTING and item.resource and not item.inherited:
-            msg = item.message
-            prefix = f"{item.resource}: "
-            if msg.startswith(prefix):
-                body = msg[len(prefix):].removesuffix(" Confirm that this is intended.").rstrip(".")
-                by_resource.setdefault(item.resource, []).append(body)
-                fixes.setdefault(item.resource, "Confirm that this is intended.")
-                continue
-            if msg.startswith(f"{item.resource} had lifecycle.prevent_destroy"):
-                by_resource.setdefault(item.resource, []).append(
-                    "lifecycle.prevent_destroy = true was removed (Terraform can now destroy this resource)"
-                )
-                fixes[item.resource] = "Restore prevent_destroy = true unless you intend to delete or replace it."
-                continue
-            if msg.startswith(f"{item.resource} is imported"):
-                by_resource.setdefault(item.resource, []).append("imported from existing AWS infrastructure")
-                fixes[item.resource] = (
-                    "Run terraform plan and confirm Terraform does not modify or replace the existing AWS resource."
-                )
-                continue
-        kept.append(item)
+        if item.code == WEAKER_SETTING:
+            by_resource.setdefault(item.resource, []).append(item.message)
     if not by_resource:
         return after, []
-    promoted = [
+    return replace(after, diagnostics=[d for d in after.diagnostics if d.code != WEAKER_SETTING]), [
         ExposureFinding(
-            kind=WEAKER_PROTECTION,
-            resource=resource,
-            subject=resource,
-            severity=Risk.MEDIUM,
+            kind=WEAKER_PROTECTION, resource=resource, subject=resource, severity=Risk.MEDIUM,
             title=f"{resource}: {'; '.join(dict.fromkeys(parts))}",
-            detail=fixes[resource],
+            detail="The value of this setting is known, and it protects less than before.",
             current=resource,
-            fix=fixes[resource],
-        )
-        for resource, parts in by_resource.items()
-    ]
-    return replace(after, diagnostics=kept), promoted
+            fix="Restore prevent_destroy = true unless you intend to delete or replace it." if parts == [_NO_PREVENT_DESTROY]
+            else "Confirm that this is intended.",
+        ) for resource, parts in by_resource.items()]
 
 
 def _harmless_plan(before: AnalysisResult, after: AnalysisResult) -> bool:
@@ -1544,11 +1521,11 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     gaps.extend(_replaced_groups(before, after, sources))
     if gaps:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
-    diff.after, promoted = _promote_protection_findings(diff.after)
+    diff.after, weakened = _weaker_settings(diff.after)
     previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]
     diff.new_findings = [
         *new_findings(with_new_names(previous, renamed), after.exposures), *paths, *map(marker_removed_finding, unmarked),
-        *removals, *_weakened_findings(before, after), *promoted,
+        *removals, *_weakened_findings(before, after), *weakened,
     ]
     from_files, unseen = _script_file_findings(before, after, files)
     written = {(f.kind, f.subject) for f in diff.new_findings}
@@ -1593,7 +1570,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         diff.summary = ("Every managed resource was removed, so there is nothing left to analyze. "
                         "Removed paths are listed, but an empty configuration is not evidence of safety.")
     if diff.inherited_only:
-        diff.summary += " Some existing, unchanged parts were not analyzed."
+        diff.summary += " Parts that were already there were not checked."
     elif not diff.complete:
         diff.summary += " Analysis is incomplete; absent or removed paths do not establish safety."
     return diff

@@ -50,7 +50,7 @@ def test_transitive_replace_triggered_by_on_database_and_bucket(tmp_path):
     )
     risky = _diff(tmp_path, base, base.replace('Name = "old"', 'Name = "new"'))
     assert decide(risky).decision is Decision.REVIEW
-    triggered = {f.resource for f in risky.new_findings if "replace_triggered_by" in f.title}
+    triggered = {d.resource for d in risky.after.diagnostics if d.code == CHANGED_SETTING and "replace_triggered_by" in d.message}
     assert triggered == {"aws_db_instance.x", "aws_s3_bucket.x"}
 
     # Harmless control: changing an unrelated resource not in the trigger chain stays SAFE.
@@ -278,8 +278,8 @@ def test_import_block_hcl_and_plan(tmp_path):
     imp = 'import {\n  to = aws_db_instance.x\n  id = "prod-db"\n}\n'
     diff = _diff(tmp_path, VPC, VPC + db("") + imp)
     assert decide(diff).decision is Decision.REVIEW
-    assert any("imported" in f.title and f.resource == "aws_db_instance.x"
-               for f in diff.new_findings)
+    assert any(d.code == CHANGED_SETTING and "imported" in d.message and d.resource == "aws_db_instance.x"
+               for d in diff.after.diagnostics)
 
     # Harmless control: existing untouched import block with a harmless tag edit stays SAFE.
     base = VPC + db("") + imp

@@ -407,3 +407,10 @@ def test_a_large_group_that_starts_to_reach_sensitive_data_is_new(tmp_path, monk
     diff = _diff(tmp_path, before, after)
     assert any(d.code == "INGRESS_FACT_LIMIT" for d in diff.before.diagnostics)
     assert 8443 in {i.fact.to_port for i in diff.new_ingress_facts} and decide(diff).decision is Decision.BLOCK
+
+
+@pytest.mark.parametrize("cidr, says", [("0.0.0.0/0", "to the whole internet (0.0.0.0/0)"),
+                                        ("8.0.0.0/7", "to 33,554,432 new public addresses (8.0.0.0/7)")])
+def test_the_text_names_the_range_that_is_open(tmp_path, cidr, says):
+    decision = decide(_diff(tmp_path, group(), group(rule(443, 443, cidr))))
+    assert any(says in note for note in decision.policy_notes)

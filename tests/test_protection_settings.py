@@ -119,7 +119,7 @@ def test_replacement_and_unknown():
     assert decision(plan) is Decision.REVIEW
     assert "private-key-value" not in json.dumps(reduce_plan(plan))
     for item in (plan, reduce_plan(plan)):
-        assert any("aws_ebs_volume.x" in f.title and "KMS" in f.title for f in diff_of(item).new_findings)
+        assert any("aws_ebs_volume.x" in d.message and "KMS key id" in d.message for d in diff_of(item).after.diagnostics)
     for field, expected in (("encrypted", Decision.REVIEW), ("size", Decision.SAFE)):
         mask = {"root_block_device": [{field: True}]}
         assert decision(plan_of("aws_instance", {}, {}, after_unknown=mask)) is expected
@@ -288,12 +288,12 @@ def test_weaker_protection_aggregates_per_resource_and_explains_plainly(tmp_path
     weaker = [f for f in diff.new_findings if f.kind == WEAKER_PROTECTION]
     assert len(weaker) == 1
     assert weaker[0].resource == "aws_db_instance.orders"
-    assert "automatic backups are switched off or kept for a shorter time" in weaker[0].title
+    assert "automatic backups are switched off (before: 7)" in weaker[0].title
     assert "deletion protection is switched off" in weaker[0].title
     comment = build_pr_comment(diff, res)
-    assert "automatic backups are switched off or kept for a shorter time" in comment
+    assert "automatic backups are switched off (before: 7)" in comment
     assert "only for what could be checked" in comment
-    assert "[UNREAD_SETTING_CHANGED]" not in comment
+    assert "[UNREAD_SETTING_CHANGED]" not in comment and diff.complete
     assert "resolve coverage diagnostics" not in comment.lower()
     payload = json_payload(diff, res)
     assert any(f["kind"] == WEAKER_PROTECTION for f in payload["new_findings"])
@@ -324,3 +324,72 @@ def test_preexisting_weaker_protection_is_not_a_new_finding(tmp_path):
     diff = compare(*sides)
     assert not any(f.kind == WEAKER_PROTECTION for f in diff.new_findings)
     assert decide(diff).decision is Decision.SAFE
+
+
+def _files(tmp_path, before: str, after: str):
+    from blastradius.graph.attack_paths import analyze
+    from blastradius.graph.diff_engine import compare
+    from blastradius.graph.graph_builder import build_graph
+    from blastradius.parser.terraform_parser import parse_directory
+
+    sides = []
+    for name, text in (("before", before), ("after", after)):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "main.tf").write_text(text, encoding="utf-8")
+        sides.append(analyze(build_graph(parse_directory(folder)), name))
+    return compare(*sides)
+
+
+LOGS = 'resource "aws_cloudwatch_log_group" "l" {{\n  name = "l"\n  {}\n}}\n'
+
+
+@pytest.mark.parametrize("before, after, says", [
+    ("retention_in_days = 30", "retention_in_days = 7", "logs are kept for a shorter time (before 30, now 7)"),
+    ("retention_in_days = 0", "retention_in_days = 7", "now 7, before without an end"),
+    ("skip_destroy = true", "skip_destroy = false", "Terraform can now delete the log group"),
+])
+def test_a_known_weaker_value_is_a_finding(tmp_path, before, after, says):
+    from blastradius.security.exposures import WEAKER_PROTECTION
+
+    diff = _files(tmp_path, LOGS.format(before), LOGS.format(after))
+    found = [f for f in diff.new_findings if f.kind == WEAKER_PROTECTION]
+    assert len(found) == 1 and says in found[0].title
+    assert diff.complete and diff.verdict.value == "SECURITY REGRESSION"
+
+
+@pytest.mark.parametrize("before, after", [
+    ("retention_in_days = 30", "retention_in_days = var.days"),   # the value is not known
+    ("retention_in_days = 30", ""),                                 # the provider may keep the last value
+    ("retention_in_days = 30", "retention_in_days = 0"),            # kept without an end, not shorter
+    ('kms_key_id = "a"', 'kms_key_id = "b"'),
+])
+def test_an_unknown_effect_is_never_told_as_a_fact(tmp_path, before, after):
+    from blastradius.security.decision import decide
+    from blastradius.security.exposures import WEAKER_PROTECTION
+
+    variable = 'variable "days" {}\n'
+    diff = _files(tmp_path, variable + LOGS.format(before), variable + LOGS.format(after))
+    assert decide(diff).decision is Decision.REVIEW and not diff.complete
+    assert not any(f.kind == WEAKER_PROTECTION for f in diff.new_findings)
+    assert any("may lose protection" in d.message for d in diff.after.diagnostics)
+
+
+def test_a_plan_tells_the_same_as_the_files_and_a_reduced_plan_less(tmp_path):
+    plan = plan_of("aws_db_instance", {"deletion_protection": True}, {"deletion_protection": False})
+    assert any("deletion protection is switched off" in f.title for f in diff_of(plan).new_findings)
+    reduced = diff_of(reduce_plan(plan))
+    assert not reduced.complete and any("may lose protection" in d.message for d in reduced.after.diagnostics)
+    unknown = plan_of("aws_db_instance", {"deletion_protection": True}, {}, after_unknown={"deletion_protection": True})
+    assert any("may lose protection" in d.message for d in diff_of(unknown).after.diagnostics)
+
+
+def test_every_setting_with_a_known_direction_has_plain_words():
+    from blastradius.parser.protection import PLAIN, SETTINGS, protects_less
+
+    values = [True, False, *range(0, 100, 7), "MUTABLE", "IMMUTABLE", "KMS", "AES256", "SecureString", "String", [], ["audit"]]
+    for kind, rules in SETTINGS.items():
+        for path, rule in rules.items():
+            if any(protects_less(rule, a, b) for a in values for b in values):
+                assert path in PLAIN, (kind, path)
+                assert not any(protects_less(rule, a, b) and protects_less(rule, b, a) for a in values for b in values)

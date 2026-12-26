@@ -34,14 +34,14 @@ def test_a_safe_change_beside_old_gaps(tmp_path):
         assert report.count("Not analyzed, and not touched by this change") == 1
         listed = next(line for line in report.splitlines() if "(inherited)" in line)
         assert all(listed.count(name) == 1 for name in ("aws\\_security\\_group.db", "aws\\_ecs\\_cluster"))
-        assert "- before [" not in report and "[PROGRAM_NOT_CHECKED]" not in report
+        assert "In Before files" not in report and "[PROGRAM_NOT_CHECKED]" in report
         assert len(report.splitlines()) < 40
 
 
 def test_a_gap_that_matters_is_not_folded(tmp_path):
     _, comment, _ = _reports(tmp_path, "", 'module "x" {\n  source = "acme/x/aws"\n}\n')
     assert "- In After files, main.tf: The content of module.x was not read" in comment.split("<details>")[0]
-    assert "[UNEXPANDED_MODULE]" not in comment.split("<details>")[0]
+    assert "[UNEXPANDED_MODULE]" in comment.split("<details>")[0]   # to search for it
 
 
 def test_a_strict_policy_says_why_unchanged_parts_need_a_review(tmp_path):

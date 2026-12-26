@@ -28,7 +28,7 @@ from blastradius.security.exposures import (
     PUBLIC_S3_POLICY, PUBLIC_SECRET_POLICY, ExposureFinding,
 )
 from blastradius.parser.values import cidr_intervals, interval_size, subtract_intervals
-from blastradius.security.ingress_facts import NewPublicIngress
+from blastradius.security.ingress_facts import WHOLE, NewPublicIngress
 from blastradius.security.permissions import ACTIONS_NOT_MODELED
 from blastradius.security.rules import public_ingress_findings
 
@@ -185,12 +185,8 @@ def ingress_outcome(item: NewPublicIngress, policy: Policy) -> Decision:
 
 
 def describe_ingress(item: NewPublicIngress) -> str:
-    sources = [s for s in item.fact.sources if s]
-    if "0.0.0.0/0" in sources or "::/0" in sources:
-        wide = ", ".join(s for s in sources if s in ("0.0.0.0/0", "::/0"))
-        return f"{item.fact.group} opens {item.fact.ports} to {wide} (the whole public internet)"
-    if sources and len(sources) <= 3 and "more" not in item.ranges:
-        return f"{item.fact.group} opens {item.fact.ports} to {', '.join(sources)} ({item.addresses:,} new public addresses)"
+    if item.whole_internet:
+        return f"{item.fact.group} opens {item.fact.ports} to the whole internet ({WHOLE[item.fact.family]})"
     ranges = ", ".join(r for r in item.ranges if r != "more") + (" and more" if "more" in item.ranges else "")
     return f"{item.fact.group} opens {item.fact.ports} to {item.addresses:,} new public addresses ({ranges})"
 
@@ -214,25 +210,17 @@ def _some(texts: list[str]) -> str:
     return "; ".join(texts[:3]) + (f"; and {len(texts) - 3} more" if len(texts) > 3 else "")
 
 
-INHERITED_HEADLINE = "Your changed lines look fine, but some unchanged parts could not be checked."
+INHERITED_HEADLINE = "Nothing in your change needs a review. Parts that were already there were not checked"
+LIMITS_NOTE = "Network limits in effect: "
 INHERITED_NOTE = "Not analyzed, and not touched by this change:"
 STRICT_NOTE = "The policy sets strict_coverage, so this still needs review."
 
 
 def _inherited_names(diff: GraphDiff) -> str:
-    parts = list(dict.fromkeys(
-        d.resource or d.message.rsplit(": ", 1)[-1]
-        for d in diff.inherited_diagnostics))
-    if not parts:
-        return "some unchanged parts"
-    return ", ".join(parts[:4]) + (f" and {len(parts) - 4} more" if len(parts) > 4 else "")
-
-
-def _inherited_headline(diff: GraphDiff) -> str:
-    parts = _inherited_names(diff)
-    if parts == "some unchanged parts":
-        return INHERITED_HEADLINE
-    return f"Your changed lines look fine, but {parts} (not changed) could not be checked."
+    """`: a, b and 3 more.`, or a full stop when nothing has a name."""
+    parts = list(dict.fromkeys(d.resource or d.message.rsplit(": ", 1)[-1].rstrip(".") for d in diff.inherited_diagnostics))
+    shown = ", ".join(parts[:4]) + (f" and {len(parts) - 4} more" if len(parts) > 4 else "")
+    return f": {shown}." if shown else "."
 
 
 def _inherited_parts(diff: GraphDiff) -> str:
@@ -334,15 +322,14 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
     if review_ranges:
         notes.append("New public ingress at or above the review limit: " + _some(review_ranges))
     if small_ranges:
-        notes.append("New public ingress below the limits, shown for information: " + _some(small_ranges))
+        notes.append("New public access that the policy allows, for information: " + _some(small_ranges))
     if diff.new_ingress_facts:
         limits = policy.network_limits()
-        if limits != Policy().network_limits() or policy.trusted_cidrs:
-            notes.append("Network limits in effect: " + "; ".join(
-                f"{name} block /{limits[f'block_public_{family}_prefix']}, review "
-                + ("off" if limits[f"review_public_{family}_prefix"] is None else f"/{limits[f'review_public_{family}_prefix']}")
-                for family, name in (("ipv4", "IPv4"), ("ipv6", "IPv6")))
-                + f"; {len(policy.trusted_cidrs)} trusted range(s)")
+        notes.append(LIMITS_NOTE + "; ".join(
+            f"{name} block /{limits[f'block_public_{family}_prefix']}, review "
+            + ("off" if limits[f"review_public_{family}_prefix"] is None else f"/{limits[f'review_public_{family}_prefix']}")
+            for family, name in (("ipv4", "IPv4"), ("ipv6", "IPv6")))
+            + f"; {len(policy.trusted_cidrs)} trusted range(s)")
 
     def ingress_facts(result):
         facts = set()
@@ -396,7 +383,8 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         decision = Decision.REVIEW
         headline = (
             f"{named}. Other parts could not be fully analyzed; manual review is required." if named
-            else _inherited_headline(diff) if diff.inherited_only
+            else "Your policy asks for a review, because parts that were already there were not checked" + _inherited_names(diff)
+            if diff.inherited_only
             else "Parts of this change could not be checked automatically. Review the items below."
         )
     elif findings:
@@ -417,7 +405,7 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
                 "no new exposure introduced."
             )
         if diff.inherited_only:
-            headline = _inherited_headline(diff)
+            headline = INHERITED_HEADLINE + _inherited_names(diff)
             if any(d.code == "PROGRAM_NOT_CHECKED" for d in diff.after.diagnostics):
                 headline += " What the new program does is not checked."
             if any(d.code == "MODULE_VERSION_NOT_FIXED" for d in diff.after.diagnostics):

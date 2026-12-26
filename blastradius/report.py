@@ -15,7 +15,10 @@ from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.security.remediation import guidance
 from blastradius.brand import NAME
-from blastradius.security.decision import INHERITED_NOTE, STRICT_NOTE, Decision, DeploymentDecision, decide, named_findings
+from blastradius.security.decision import (
+    INHERITED_NOTE, LIMITS_NOTE, STRICT_NOTE, Decision, DeploymentDecision, decide, named_findings,
+)
+from blastradius.policy import Policy
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, read_bounded, InputLimitError
 from blastradius.parser.file_names import configuration_files
 from blastradius.parser.local_modules import module_files
@@ -135,10 +138,10 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
             types.setdefault((side, about, item.blocks_analysis), []).append(_safe_markdown(kind))
             continue
         location = ": ".join(part for part in (item.source_file, item.resource, item.attribute) if part)
-        line = f"- {side}" + (f"{_safe_markdown(location)}: " if location else "") + _safe_markdown(item.message)
+        line = f"- {side}" + (f"{_safe_markdown(location)}: " if location else "") + _safe_markdown(item.message) + f" [{item.code}]"
         (gaps if item.blocks_analysis else notes).append(line)
     for (side, about, blocks), kinds in types.items():
-        (gaps if blocks else notes).append(f"- {side}{_safe_markdown(about)}: {', '.join(kinds)}")
+        (gaps if blocks else notes).append(f"- {side}{_safe_markdown(about)}: {', '.join(kinds)} [UNSUPPORTED_RESOURCE]")
     if unchanged:
         notes.insert(0, "- (inherited) Not analyzed, and not touched by this change: " + ", ".join(unchanged))
     return state, gaps, notes
@@ -157,7 +160,11 @@ def coverage_lines(diff: "GraphDiff") -> list[str]:
 def policy_lines(decision: DeploymentDecision) -> list[str]:
     """What the policy says. The unchanged parts are listed with the coverage; here is only why they need a review."""
     lines = []
+    policy, usual = decision.policy, Policy()
+    own_limits = policy is not None and (policy.network_limits() != usual.network_limits() or bool(policy.trusted_cidrs))
     for note in decision.policy_notes:
+        if note.startswith(LIMITS_NOTE) and not own_limits:
+            continue   # the usual limits; JSON has them
         if not note.startswith(INHERITED_NOTE):
             lines.append(note)
         elif note.endswith(STRICT_NOTE):
