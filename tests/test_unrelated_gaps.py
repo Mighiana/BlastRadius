@@ -531,3 +531,310 @@ def test_cause6_dangerous_neighbor_data_lb_alb_alias_stays_review(tmp_path: Path
     diff3 = _compare_dirs(tmp_path / "alb_idle", base3, base3.replace("idle_timeout = 60", "idle_timeout = 120"))
     assert diff3.decision == Decision.REVIEW
 
+
+# ---------------------------------------------------------------------------
+# Disconnected-gap inheritance (feat/unrelated-gaps-2 Item 1)
+# ---------------------------------------------------------------------------
+
+
+def _compare_dirs_same_files(tmp_path: Path, before_tf: str, after_tf: str, *, same_files: bool = True):
+    before_dir = tmp_path / "before"
+    after_dir = tmp_path / "after"
+    before_dir.mkdir(parents=True)
+    after_dir.mkdir(parents=True)
+    (before_dir / "main.tf").write_text(before_tf, encoding="utf-8")
+    (after_dir / "main.tf").write_text(after_tf, encoding="utf-8")
+    before_res = analyze(build_graph(parse_directory(before_dir)), "before")
+    after_res = analyze(build_graph(parse_directory(after_dir)), "after")
+    diff = compare(before_res, after_res, same_files=same_files)
+    return diff, decide(diff)
+
+
+def test_disconnected_new_resource_beside_live_module_is_safe(tmp_path: Path):
+    base = '''
+    variable "env" { default = "prod" }
+    module "ext" {
+      source = "git::https://example.com/mod.git?ref=main"
+      env    = var.env
+    }
+    '''
+    after = base + '''
+    resource "aws_cloudwatch_log_group" "sidecar" {
+      name              = "/app/${var.env}/sidecar"
+      retention_in_days = 14
+    }
+    '''
+    _, decision = _compare_dirs_same_files(tmp_path, base, after, same_files=True)
+    assert decision.decision == Decision.SAFE
+
+
+def test_disconnected_new_resource_beside_everything_local_is_safe(tmp_path: Path):
+    base = '''
+    variable "k" { default = "a" }
+    locals {
+      m = { a = "x" }
+      dyn = local[var.k]
+    }
+    resource "aws_rds_cluster" "gap" {
+      cluster_identifier = local.dyn
+    }
+    '''
+    after = base + '''
+    resource "aws_sqs_queue" "dlq" {
+      name = "audit-dlq"
+    }
+    '''
+    _, decision = _compare_dirs_same_files(tmp_path, base, after, same_files=True)
+    assert decision.decision == Decision.SAFE
+
+
+def test_disconnected_unused_variable_beside_live_module_is_safe(tmp_path: Path):
+    base = '''
+    module "ext" {
+      source = "git::https://example.com/mod.git?ref=main"
+    }
+    '''
+    after = base + '\nvariable "cluster_owner" { default = "platform" }\n'
+    _, decision = _compare_dirs_same_files(tmp_path, base, after, same_files=True)
+    assert decision.decision == Decision.SAFE
+
+
+def test_disconnected_dangerous_neighbor_depends_on_chain_to_module_stays_review(tmp_path: Path):
+    # Mirrors P15-H1: aws_kms_key -> aws_eks_cluster -> time_sleep -> module.ng
+    base = '''
+    resource "aws_kms_key" "eks" { description = "old" }
+    resource "aws_eks_cluster" "this" {
+      name     = "c"
+      role_arn = "arn:aws:iam::111122223333:role/eks"
+      encryption_config {
+        provider { key_arn = aws_kms_key.eks.arn }
+        resources = ["secrets"]
+      }
+    }
+    resource "time_sleep" "wait" { depends_on = [aws_eks_cluster.this] }
+    module "ng" {
+      source     = "git::https://example.com/ng.git?ref=main"
+      depends_on = [time_sleep.wait]
+    }
+    '''
+    _, decision = _compare_dirs_same_files(tmp_path, base, base.replace('"old"', '"new"'), same_files=True)
+    assert decision.decision == Decision.REVIEW
+
+
+def test_disconnected_dangerous_neighbor_var_into_module_stays_review(tmp_path: Path):
+    base = '''
+    variable "env" { default = "prod" }
+    module "ext" {
+      source = "git::https://example.com/mod.git?ref=main"
+      env    = var.env
+    }
+    '''
+    _, decision = _compare_dirs_same_files(tmp_path, base, base.replace('"prod"', '"staging"'), same_files=True)
+    assert decision.decision == Decision.REVIEW
+
+
+def test_disconnected_dangerous_neighbor_reverse_depends_on_module_stays_review(tmp_path: Path):
+    base = '''
+    module "ext" {
+      source = "git::https://example.com/mod.git?ref=main"
+    }
+    '''
+    after = base + '''
+    resource "aws_cloudwatch_log_group" "sidecar" {
+      name       = "/app/sidecar"
+      depends_on = [module.ext]
+    }
+    '''
+    _, decision = _compare_dirs_same_files(tmp_path, base, after, same_files=True)
+    assert decision.decision == Decision.REVIEW
+
+
+def test_disconnected_dangerous_neighbor_var_into_provider_stays_review(tmp_path: Path):
+    base = '''
+    variable "region" { default = "us-east-1" }
+    provider "aws" { region = var.region }
+    module "ext" {
+      source = "git::https://example.com/mod.git?ref=main"
+    }
+    '''
+    _, decision = _compare_dirs_same_files(tmp_path, base, base.replace('"us-east-1"', '"eu-west-1"'), same_files=True)
+    assert decision.decision == Decision.REVIEW
+
+
+def test_disconnected_dangerous_neighbor_resource_into_output_stays_review(tmp_path: Path):
+    base = '''
+    module "ext" {
+      source = "git::https://example.com/mod.git?ref=main"
+    }
+    resource "aws_kms_key" "cmk" { description = "old" }
+    output "k" { value = aws_kms_key.cmk.arn }
+    '''
+    _, decision = _compare_dirs_same_files(tmp_path, base, base.replace('"old"', '"new"'), same_files=True)
+    assert decision.decision == Decision.REVIEW
+
+
+def test_disconnected_dangerous_neighbor_var_beside_everything_local_stays_review(tmp_path: Path):
+    base = '''
+    variable "k" { default = "a" }
+    locals {
+      dyn = local[var.k]
+    }
+    resource "aws_rds_cluster" "gap" {
+      cluster_identifier = local.dyn
+    }
+    '''
+    after = base + '\nvariable "extra" { default = "x" }\n'
+    _, decision = _compare_dirs_same_files(tmp_path, base, after, same_files=True)
+    assert decision.decision == Decision.REVIEW
+
+
+# ---------------------------------------------------------------------------
+# Root variable defaults into local modules (feat/unrelated-gaps-2 Item 2)
+# ---------------------------------------------------------------------------
+
+
+def _write_local_mod_repo(root: Path, root_tf: str, mod_tf: str, tfvars: str | None = None) -> None:
+    root.mkdir(parents=True)
+    (root / "modules" / "svc").mkdir(parents=True)
+    (root / "main.tf").write_text(root_tf, encoding="utf-8")
+    (root / "modules" / "svc" / "main.tf").write_text(mod_tf, encoding="utf-8")
+    if tfvars is not None:
+        (root / "terraform.tfvars").write_text(tfvars, encoding="utf-8")
+
+
+def test_root_var_defaults_into_local_module_are_safe_with_unseen_note(tmp_path: Path):
+    mod_tf = '''
+    variable "backup_retention_period" { type = number }
+    variable "desired_count" { type = number }
+    variable "task_memory" { type = string }
+    resource "aws_db_instance" "db" {
+      identifier              = "prod"
+      engine                  = "postgres"
+      instance_class          = "db.t3.micro"
+      backup_retention_period = var.backup_retention_period
+    }
+    resource "aws_ecs_task_definition" "app" {
+      family = "app"
+      memory = var.task_memory
+    }
+    resource "aws_ecs_service" "app" {
+      name          = "app"
+      desired_count = var.desired_count
+    }
+    '''
+    root_before = '''
+    variable "backup_retention_period" {
+      type    = number
+      default = 30
+    }
+    variable "desired_count" {
+      type    = number
+      default = 3
+    }
+    variable "task_memory" {
+      type    = string
+      default = "1024"
+    }
+    resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }
+    module "svc" {
+      source                  = "./modules/svc"
+      backup_retention_period = var.backup_retention_period
+      desired_count           = var.desired_count
+      task_memory             = var.task_memory
+    }
+    '''
+    root_after = (
+        root_before
+        .replace("default = 30", "default = 35")
+        .replace("default = 3\n", "default = 4\n")
+        .replace('default = "1024"', 'default = "2048"')
+    )
+    tfvars = 'backup_retention_period = 30\ndesired_count = 3\n'
+    _write_local_mod_repo(tmp_path / "before", root_before, mod_tf, tfvars)
+    _write_local_mod_repo(tmp_path / "after", root_after, mod_tf, tfvars)
+    before_res = analyze(build_graph(parse_directory(tmp_path / "before")), "before")
+    after_res = analyze(build_graph(parse_directory(tmp_path / "after")), "after")
+    diff = compare(before_res, after_res, same_files=True)
+    decision = decide(diff)
+    assert decision.decision == Decision.SAFE
+    notes = [d.message for d in diff.after.diagnostics if d.code == "VARIABLE_VALUES_TAKEN_AS_UNCHANGED"]
+    assert any("-var" in m and ".tfvars" in m for m in notes)
+
+
+def test_root_var_defaults_dangerous_neighbors_stay_review_or_block(tmp_path: Path):
+    mod_tf = '''
+    variable "backup_retention_period" { type = number }
+    variable "desired_count" { type = number }
+    variable "publicly_accessible" { type = bool }
+    resource "aws_db_instance" "db" {
+      identifier              = "prod"
+      engine                  = "postgres"
+      instance_class          = "db.t3.micro"
+      backup_retention_period = var.backup_retention_period
+      publicly_accessible     = var.publicly_accessible
+    }
+    resource "aws_ecs_service" "app" {
+      name          = "app"
+      desired_count = var.desired_count
+    }
+    '''
+    root_before = '''
+    variable "backup_retention_period" { default = 30 }
+    variable "desired_count" { default = 3 }
+    variable "publicly_accessible" { default = false }
+    resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }
+    module "svc" {
+      source                  = "./modules/svc"
+      backup_retention_period = var.backup_retention_period
+      desired_count           = var.desired_count
+      publicly_accessible     = var.publicly_accessible
+    }
+    '''
+    tfvars = 'backup_retention_period = 30\ndesired_count = 3\n'
+
+    # Neighbor 1: backup_retention_period decreased 30 -> 7
+    _write_local_mod_repo(tmp_path / "n1_b", root_before, mod_tf, tfvars)
+    _write_local_mod_repo(tmp_path / "n1_a", root_before.replace("default = 30", "default = 7"), mod_tf, tfvars)
+    d1 = decide(compare(
+        analyze(build_graph(parse_directory(tmp_path / "n1_b")), "b"),
+        analyze(build_graph(parse_directory(tmp_path / "n1_a")), "a"),
+        same_files=True,
+    ))
+    assert d1.decision == Decision.REVIEW
+
+    # Neighbor 2: terraform.tfvars changed backup_retention_period 30 -> 0 while default went 30 -> 35
+    _write_local_mod_repo(tmp_path / "n2_b", root_before, mod_tf, tfvars)
+    _write_local_mod_repo(
+        tmp_path / "n2_a",
+        root_before.replace("default = 30", "default = 35"),
+        mod_tf,
+        tfvars.replace("backup_retention_period = 30", "backup_retention_period = 0"),
+    )
+    d2 = decide(compare(
+        analyze(build_graph(parse_directory(tmp_path / "n2_b")), "b"),
+        analyze(build_graph(parse_directory(tmp_path / "n2_a")), "a"),
+        same_files=True,
+    ))
+    assert d2.decision == Decision.REVIEW
+
+    # Neighbor 3: desired_count lowered to 0
+    _write_local_mod_repo(tmp_path / "n3_b", root_before, mod_tf, tfvars)
+    _write_local_mod_repo(tmp_path / "n3_a", root_before.replace("default = 3", "default = 0"), mod_tf, tfvars)
+    d3 = decide(compare(
+        analyze(build_graph(parse_directory(tmp_path / "n3_b")), "b"),
+        analyze(build_graph(parse_directory(tmp_path / "n3_a")), "a"),
+        same_files=True,
+    ))
+    assert d3.decision == Decision.REVIEW
+
+    # Neighbor 4: publicly_accessible flipped false -> true
+    _write_local_mod_repo(tmp_path / "n4_b", root_before, mod_tf, tfvars)
+    _write_local_mod_repo(tmp_path / "n4_a", root_before.replace("default = false", "default = true"), mod_tf, tfvars)
+    d4 = decide(compare(
+        analyze(build_graph(parse_directory(tmp_path / "n4_b")), "b"),
+        analyze(build_graph(parse_directory(tmp_path / "n4_a")), "a"),
+        same_files=True,
+    ))
+    assert d4.decision != Decision.SAFE
+
+

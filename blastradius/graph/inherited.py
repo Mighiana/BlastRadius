@@ -31,6 +31,7 @@ from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
+from blastradius.parser.variable_files import _digest as _var_digest
 
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
 _BY_MODULE = "UNEXPANDED_MODULE"
@@ -349,8 +350,25 @@ def _changed_parts(was: Any, now: Any, sources: set[str]) -> Optional[list[Any]]
     return [*_parts(was), *_parts(now)]
 
 
+def _same_variable_overrides(old: Block, new: Block) -> bool:
+    """Whether `.tfvars` overrides for a variable are effectively unchanged across a default edit.
+
+    `variable_file_values` omits overrides that equal the variable's default; when the default
+    changes and the `.tfvars` file stays the same, one side can be empty while the other holds
+    the hash of the other side's default.
+    """
+    if old.overrides == new.overrides:
+        return True
+    if not old.overrides and new.overrides and isinstance(old.body, dict) and "default" in old.body:
+        return set(new.overrides.values()) == {_var_digest(old.body["default"])}
+    if not new.overrides and old.overrides and isinstance(new.body, dict) and "default" in new.body:
+        return set(old.overrides.values()) == {_var_digest(new.body["default"])}
+    return False
+
+
 def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
-                    before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+                    before: Mapping[str, Block], after: Mapping[str, Block],
+                    assumed_vars: Optional[set[str]] = None) -> bool:
     if kind == "aws_cloudfront_distribution" and name in _VIEWER_BLOCKS:
         return harmless_setting(kind, name, was, now) and not any(
             reached(value, sources) for value in (was, now))
@@ -361,13 +379,24 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
         return True
     if name == "description" and kind in DESCRIPTION_TYPES:
         return _same_description_refs(was, now, sources, before, after)
-    if name in COUNTS.get(kind, ()):
-        # The same variable with another default. What else can set it is the same on both sides.
+    if was == now:
         numbers = [_above_zero(value, side) for value, side in ((was, before), (now, after))]
-        address = f"var.{_WHOLE.fullmatch(now)[2]}" if was == now and None not in numbers else ""   # type: ignore[index]
-        return bool(address) and before[address].overrides == after[address].overrides
-    return name in HARMLESS_SETTINGS.get(kind, ()) and all(
-        v is None or from_inputs(v, side) for part, side in ((was, before), (now, after)) for v in _parts(part))
+        if None not in numbers:
+            address = f"var.{_WHOLE.fullmatch(now)[2]}"   # type: ignore[index]
+            if _same_variable_overrides(before[address], after[address]) and (
+                    name in COUNTS.get(kind, ()) or harmless_setting(kind, name, numbers[0], numbers[1])):
+                if assumed_vars is not None and address in sources:
+                    assumed_vars.add(address)
+                return True
+    if name in HARMLESS_SETTINGS.get(kind, ()) and all(
+            v is None or (from_inputs(v, side) and "provider::" not in str(v) and "%{" not in str(v))
+            for part, side in ((was, before), (now, after)) for v in _parts(part)):
+        if assumed_vars is not None:
+            for address in sources:
+                if address.startswith("var.") and (reached(was, {address}) or reached(now, {address})):
+                    assumed_vars.add(address)
+        return True
+    return False
 
 
 def _text(value: Any) -> Any:
@@ -398,7 +427,8 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
 
 
 def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
-                              programs: Optional[set[str]] = None) -> Optional[bool]:
+                              programs: Optional[set[str]] = None,
+                              assumed_vars: Optional[set[str]] = None) -> Optional[bool]:
     """Whether a neutral change touches tags. None when the change is not neutral.
 
     `programs` receives the resources that run a new version of their program.
@@ -460,7 +490,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             if new.kind == "module":
                 # What the input does is known only for this exact version of this module.
                 sets = harmless_input(_text(new.body.get("source")), _text(new.body.get("version")), name)
-                if sets is None or not _harmless_value(*sets, was, now, sources, before, after):
+                if sets is None or not _harmless_value(*sets, was, now, sources, before, after, assumed_vars):
                     return None
                 settings.add(name)
                 continue
@@ -471,7 +501,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 tags_changed |= moved
                 if moved:
                     retagged_at.add(address)
-            elif _harmless_value(new.type, name, was, now, sources, before, after):
+            elif _harmless_value(new.type, name, was, now, sources, before, after, assumed_vars):
                 settings.add(name)
             elif new_program(new.type, name, was, now, before, after, sources):
                 settings.add(name)
@@ -637,6 +667,43 @@ def _policy_in_sight(address: str, blocks: Mapping[str, Block]) -> bool:
     ) and "%{" not in json.dumps(document.body)
 
 
+def _reverse_refs(blocks: Mapping[str, Block]) -> dict[str, set[str]]:
+    """`{target: {blocks that reference target}}` for every block in `blocks`."""
+    rev: dict[str, set[str]] = {}
+    for address, block in blocks.items():
+        for ref in without_program(block).references:
+            rev.setdefault(ref, set()).add(address)
+    return rev
+
+
+def _reach_forward(blocks: Mapping[str, Block], start: Iterable[str]) -> set[str]:
+    """`start` and every block it directly or transitively depends on."""
+    seen: set[str] = set()
+    pending = list(start)
+    while pending:
+        address = pending.pop()
+        if address in seen:
+            continue
+        seen.add(address)
+        block = blocks.get(address)
+        if block is not None:
+            pending.extend(without_program(block).references)
+    return seen
+
+
+def _reach_reverse(start: Iterable[str], rev: Mapping[str, set[str]]) -> set[str]:
+    """`start` and every block that directly or transitively depends on it."""
+    seen: set[str] = set()
+    pending = list(start)
+    while pending:
+        address = pending.pop()
+        if address in seen:
+            continue
+        seen.add(address)
+        pending.extend(rev.get(address, ()))
+    return seen
+
+
 def mark_inherited(
     before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
     before_diagnostics: list[Diagnostic], after_diagnostics: list[Diagnostic],
@@ -655,7 +722,8 @@ def mark_inherited(
     identical = bool(before) and before is not None and after is not None and _identical(before, after)
     nothing = bool(same_files) and identical
     programs: set[str] = set()
-    tags = plan_tags if plan else False if nothing else _tags_of_a_neutral_change(before, after, programs)
+    assumed_vars: set[str] = set()
+    tags = plan_tags if plan else False if nothing else _tags_of_a_neutral_change(before, after, programs, assumed_vars)
     if tags is None:
         return before_diagnostics, after_diagnostics
 
@@ -667,6 +735,81 @@ def mark_inherited(
     floating = {name for name, body in modules.items() if floating_module(body)}
     used = set(ranged) if nothing else set()
     conditions = {d.resource for d in after_diagnostics if d.code == "UNSUPPORTED_IAM_SEMANTICS"}
+
+    # Precompute bidirectional edit connectivity for disconnected-gap inheritance.
+    can_disconnect = False
+    edited: set[str] = set()
+    edit_deps: set[str] = set()
+    edit_users: set[str] = set()
+    rev_before: dict[str, set[str]] = {}
+    rev_after: dict[str, set[str]] = {}
+    all_new_isolated_resources = False
+    if (not plan and not nothing and not tags and same_files is True and same_commands
+            and before is not None and after is not None):
+        edited = {
+            a for a in before.keys() | after.keys()
+            if a not in before or a not in after
+            or before[a].fingerprint != after[a].fingerprint
+            or before[a].overrides != after[a].overrides
+        }
+        if edited and all(
+            (b := side.get(a)) is None or (
+                b.kind in ("resource", "variable", "local")
+                and not (wb := without_program(b)).everything
+                and not wb.live
+                and not b.duplicate
+            )
+            for a in edited for side in (before, after)
+        ):
+            rev_before, rev_after = _reverse_refs(before), _reverse_refs(after)
+            edit_deps = _reach_forward(before, edited) | _reach_forward(after, edited)
+            edit_users = _reach_reverse(edited, rev_before) | _reach_reverse(edited, rev_after)
+            if not any(
+                (b := side.get(a)) is not None and (
+                    b.kind in ("provider", "terraform", "other")
+                    or without_program(b).everything
+                    or b.duplicate
+                )
+                for a in edit_users for side in (before, after)
+            ):
+                can_disconnect = True
+                all_new_isolated_resources = (
+                    edit_users == edited
+                    and all(a not in before and a in after and after[a].kind == "resource" for a in edited)
+                )
+
+    def _disconnected(owners: list[str]) -> bool:
+        if not can_disconnect or before is None or after is None:
+            return False
+        if not all(
+            o in before and o in after
+            and before[o].fingerprint == after[o].fingerprint
+            and before[o].overrides == after[o].overrides
+            and not before[o].duplicate and not after[o].duplicate
+            for o in owners
+        ):
+            return False
+        gap_deps = _reach_forward(before, owners) | _reach_forward(after, owners)
+        gap_users = _reach_reverse(owners, rev_before) | _reach_reverse(owners, rev_after)
+        if not floating.isdisjoint(gap_deps):
+            return False
+        if not edit_users.isdisjoint(gap_deps) or not gap_users.isdisjoint(edit_deps):
+            return False
+        has_everything = False
+        for a in gap_deps:
+            for side in (before, after):
+                b = side.get(a)
+                if b is None:
+                    continue
+                if b.duplicate:
+                    return False
+                if without_program(b).everything:
+                    has_everything = True
+        if has_everything and not all_new_isolated_resources:
+            return False
+        used.update(ranged & gap_deps)
+        behind.update(name for name in gap_deps if name.startswith("var."))
+        return True
 
     def unchanged(diagnostic: Diagnostic) -> bool:
         if nothing:
@@ -693,11 +836,12 @@ def mark_inherited(
             return False   # it can read tags, or files that are not known
         if not same_commands and new and not ranged.isdisjoint(new):
             return False   # `terraform init -upgrade` loads a newer version
+        if old is None or new is None:
+            return _disconnected(owners)
         used.update(ranged & (new or set()))
         behind.update(name for name in new or () if name.startswith("var."))
         # `neutral_change` compared what is in them. A harmless setting can have moved to another variable.
-        return old is not None and new is not None and all(
-            name.startswith(("var.", "local.")) for name in old ^ new)
+        return all(name.startswith(("var.", "local.")) for name in old ^ new)
 
     shared = ({_same(d) for d in before_diagnostics if d.blocks_analysis}
               & {_same(d) for d in after_diagnostics if d.blocks_analysis})
@@ -718,6 +862,12 @@ def mark_inherited(
         after_diagnostics = [*after_diagnostics, Diagnostic(
             MODULE_VERSION, "Terraform may load a newer version of " + ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
             + ", with or without this change, because the version is a range or not given. An exact version prevents this.", blocks_analysis=False)]
+    if assumed_vars:
+        names = sorted(assumed_vars)
+        after_diagnostics = [*after_diagnostics, Diagnostic(
+            UNSEEN_VALUES, "The default of " + ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
+            + " was used. A -var flag, TF_VAR_ environment variable or .tfvars file can override it.",
+            blocks_analysis=False)]
     if inherited and behind:
         names = sorted(behind)
         after_diagnostics = [*after_diagnostics, Diagnostic(

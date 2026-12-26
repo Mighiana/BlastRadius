@@ -766,16 +766,34 @@ def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[s
     return content(old) == content(new)
 
 
-def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
-    """Keeping logs longer is harmless, also when the number is the default of a variable."""
-    match = re.fullmatch(r"\$\{(var|local)\.([\w-]+)\}", str(body.get("retention_in_days")))
-    source = blocks.get(f"{match[1]}.{match[2]}") if match else None
-    if source is None or source.duplicate or source.overrides:
-        return body
-    value = source.body.get("default") if source.kind == "variable" and isinstance(source.body, dict) else (
-        source.body if source.kind == "local" else None)
-    value = number(value)
-    return {**body, "retention_in_days": value} if type(value) is int else body
+def _retention_defaults(
+    left: Dict[str, Block], right: Dict[str, Block], was: dict, now: dict, attr: str
+) -> Tuple[dict, dict]:
+    """Keeping logs or backups longer is harmless, also when the number is the default of a variable."""
+    from blastradius.graph.inherited import _same_variable_overrides
+
+    raw_was, raw_now = was.get(attr), now.get(attr)
+    if raw_was != raw_now:
+        return was, now
+    match = re.fullmatch(r"\$\{(var|local)\.([\w-]+)\}", str(raw_now))
+    if not match:
+        return was, now
+    address = f"{match[1]}.{match[2]}"
+    old_src, new_src = left.get(address), right.get(address)
+    if old_src is None or new_src is None or old_src.duplicate or new_src.duplicate:
+        return was, now
+    if old_src.kind == "variable" and not _same_variable_overrides(old_src, new_src):
+        return was, now
+    if old_src.kind != "variable" and (old_src.overrides or new_src.overrides):
+        return was, now
+    old_val = old_src.body.get("default") if old_src.kind == "variable" and isinstance(old_src.body, dict) else (
+        old_src.body if old_src.kind == "local" else None)
+    new_val = new_src.body.get("default") if new_src.kind == "variable" and isinstance(new_src.body, dict) else (
+        new_src.body if new_src.kind == "local" else None)
+    old_num, new_num = number(old_val), number(new_val)
+    if type(old_num) is int and type(new_num) is int:
+        return {**was, attr: old_num}, {**now, attr: new_num}
+    return was, now
 
 
 def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:
@@ -806,7 +824,9 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         if not isinstance(was, dict) or not isinstance(now, dict):
             continue
         if kind == "aws_cloudwatch_log_group":
-            was, now = _retention_defaults(left, was), _retention_defaults(right, now)
+            was, now = _retention_defaults(left, right, was, now, "retention_in_days")
+        elif "backup_retention_period" in SETTINGS[kind]:
+            was, now = _retention_defaults(left, right, was, now, "backup_retention_period")
         paths = weaker(kind, was, now)
         for path in (*SETTINGS[kind], *(["lifecycle_rule"] if kind == "aws_s3_bucket" else [])):
             if path in paths:
