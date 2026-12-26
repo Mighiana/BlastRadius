@@ -25,7 +25,7 @@ it('saves the reason of an owner and shows it', async () => {
   expect(await screen.findByText('Nobody has approved it yet.')).toBeVisible();
   const button = await screen.findByRole('button', { name: 'Approve and save the reason' });
   expect(button).toBeDisabled();
-  await user.type(screen.getByLabelText('Why is this change acceptable?'), '  Test network only ');
+  await user.type(screen.getByLabelText('Why is this change acceptable?'), '  Test network{enter}only ');
   await user.click(button);
   expect(await screen.findByText('Dana')).toBeVisible();
   expect(screen.getByText('Test network only')).toBeVisible();

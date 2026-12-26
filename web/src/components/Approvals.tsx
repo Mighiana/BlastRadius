@@ -25,7 +25,7 @@ export function Approvals({ job }: { job: Job }) {
   const mine = list.some(item => item.approved_by.id === session?.user?.id);
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const text = reason.trim();
+    const text = reason.replace(/\s+/g, ' ').trim(); // the server keeps one line
     if (busy || !text) return;
     setBusy(true); setError(null);
     try {
