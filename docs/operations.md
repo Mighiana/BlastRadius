@@ -277,7 +277,7 @@ only. It fails, with one `PROBLEM:` line per finding, when:
 | Check | Fails when |
 |---|---|
 | Readiness | `/health/ready` does not answer `ready` within 3 minutes. The free service sleeps, so the first answer may take a minute |
-| Version | The version in `/health/ready` is not the newest commit on `main`, 15 minutes after the first look. A deploy that is running has that long to finish |
+| Version | The version in `/health/ready` is not the first seven characters of the newest commit on `main`, 15 minutes after the first look. A deploy that is running has that long to finish, and the service must answer `ready` again at the end |
 | Demo | The demo `public_ssh` does not answer `BLOCK CHANGE` for the risky stage or `SAFE TO MERGE` for the safe one |
 | Database end | `DATABASE_ENDS` in the workflow file (now `2027-01-22`) is 14 days away or less. From 2027-01-08 it fails every day until the database is replaced and the value changed |
 

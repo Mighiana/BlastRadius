@@ -1,5 +1,6 @@
 """The daily alarm: what it calls a problem, and that it stays a daily, read-only job."""
 
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -70,10 +71,88 @@ def test_a_running_deploy_gets_patience_and_an_old_version_is_a_problem():
     assert waited == 900
 
 
-@pytest.mark.parametrize("ready", [(200, {"status": "ready"}), (200, {"status": "ready", "version": ""})])
-def test_a_service_without_a_version_is_a_problem(ready):
-    found, _, _ = look({f"{SERVICE}/health/ready": [ready]})
-    assert found == [f"the service runs version {ready[1].get('version')}, the newest commit on main is {MAIN[:7]}"]
+@pytest.mark.parametrize("version", [None, "", "6", "657ba5", MAIN[:8], MAIN, "657BA5C", "657ba5c\n"])
+def test_only_the_seven_characters_of_the_commit_are_a_version(version):
+    ready = (200, {"status": "ready", **({} if version is None else {"version": version})})
+    found, waited, _ = look({f"{SERVICE}/health/ready": [ready]})
+    assert found == [f"/health/ready gives no version of seven characters (it gives {version or ''!r})"]
+    assert waited == 900
+
+
+@pytest.mark.parametrize("later", [
+    (200, {"status": "not_ready", "version": MAIN[:7]}),
+    (503, {"detail": "not_ready"}),
+    (0, None),
+])
+def test_a_service_that_stops_being_ready_during_the_deploy_is_an_outage(later):
+    old = (200, {"status": "ready", "version": "1111111"})
+    found, waited, seen = look({f"{SERVICE}/health/ready": [old, later]})
+    assert found == [f"/health/ready stopped answering ready and did not come back within 900 s (last status {later[0]})"]
+    assert waited == 900 and seen[f"{SERVICE}/api/demo/public_ssh?stage=risky"] == 0
+
+
+def test_the_right_version_does_not_pass_while_the_service_is_not_ready():
+    old = (200, {"status": "ready", "version": "1111111"})
+    not_yet = (200, {"status": "not_ready", "version": MAIN[:7]})
+    found, waited, _ = look({f"{SERVICE}/health/ready": [old, not_yet, not_yet, READY]})
+    assert found == [] and waited == 90
+
+
+def answers(tmp_path, monkeypatch, reply):
+    """What the real `fetch` makes of the bytes a server sends."""
+    import socket
+    import threading
+
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        connection, _ = server.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(reply)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    try:
+        return service_alarm.fetch(f"http://127.0.0.1:{server.getsockname()[1]}/health/ready")
+    finally:
+        thread.join(10)
+        server.close()
+
+
+@pytest.mark.parametrize("reply,expected", [
+    (b'HTTP/1.1 200 OK\r\nContent-Length: 18\r\n\r\n{"status":"ready"}', (200, {"status": "ready"})),
+    (b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n{}", (503, None)),
+    (b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>", (200, None)),
+    (b"this is not HTTP\r\n\r\n", (0, None)),                                  # BadStatusLine
+    (b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{", (200, None)),          # cut off: no body to trust
+    (b"HTTP/1.1 200 OK\r\n" + b"X: y\r\n" * 200 + b"\r\n{}", (0, None)),      # too many headers
+    (b"", (0, None)),                                                            # closed without a word
+])
+def test_the_real_fetch_never_raises(tmp_path, monkeypatch, reply, expected):
+    assert answers(tmp_path, monkeypatch, reply) == expected
+
+
+def test_the_real_fetch_survives_no_server_and_a_bad_address(monkeypatch):
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    assert service_alarm.fetch("http://127.0.0.1:1/health/ready") == (0, None)
+    assert service_alarm.fetch("not an address") == (0, None)
+
+
+def test_the_token_goes_to_github_only(monkeypatch):
+    sent = []
+
+    def urlopen(request, timeout):
+        sent.append((request.full_url, request.get_header("Authorization")))
+        raise OSError
+
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    monkeypatch.setattr(service_alarm.urllib.request, "urlopen", urlopen)
+    service_alarm.fetch("https://api.github.com/repos/o/r/commits/main")
+    service_alarm.fetch("https://api.github.com.evil.example/x")
+    service_alarm.fetch(f"{SERVICE}/health/ready")
+    assert [header for _, header in sent] == ["Bearer t", None, None]
 
 
 def test_main_moves_while_the_deploy_runs():
@@ -137,6 +216,6 @@ def test_the_workflow_is_daily_read_only_and_has_no_secret():
     assert text.count("2027-01-22") == 1
     (job,) = data["jobs"].values()
     uses = [step["uses"] for step in job["steps"] if "uses" in step]
-    assert all(len(use.split("@")[1]) == 40 for use in uses)
+    assert uses and all(re.fullmatch("[0-9a-f]{40}", use.split("@")[1]) for use in uses)
     # ready 3 min + deploy 15 min must fit into the job's limit
-    assert job["timeout-minutes"] >= 20
+    assert 20 <= job["timeout-minutes"] <= 30

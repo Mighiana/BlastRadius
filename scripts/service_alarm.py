@@ -7,8 +7,10 @@ It reads public pages only and needs no secret. Every problem is one
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -19,6 +21,7 @@ from typing import Any
 
 # (scenario, stage) -> the answer the demo must give
 DEMOS = {("public_ssh", "risky"): "BLOCK CHANGE", ("public_ssh", "safe"): "SAFE TO MERGE"}
+VERSION = "[0-9a-f]{7}"  # what /health/ready sends: the first seven characters of the commit
 Fetch = Callable[[str], tuple[int, Any]]
 
 
@@ -30,12 +33,12 @@ def fetch(url: str) -> tuple[int, Any]:
         headers["Authorization"] = f"Bearer {token}"
     try:
         with urllib.request.urlopen(
-            urllib.request.Request(url, headers=headers), timeout=30
+            urllib.request.Request(url, headers=headers), timeout=10
         ) as answer:
             status, text = answer.status, answer.read(1 << 20)
     except urllib.error.HTTPError as error:
         status, text = error.code, b""
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         return 0, None
     try:
         return status, json.loads(text)
@@ -63,10 +66,17 @@ def problems(
             f"the database ends on {database_ends} ({left} days); it must be more than {database_days} days away"
         )
 
+    def ready() -> tuple[int, str | None]:
+        """Status of `/health/ready`, and the version when the service says it is ready."""
+        status, body = get(f"{service}/health/ready")
+        if status != 200 or not isinstance(body, dict) or body.get("status") != "ready":
+            return status, None
+        return status, str(body.get("version") or "")
+
     start = clock()
     while True:
-        status, body = get(f"{service}/health/ready")
-        if status == 200 and isinstance(body, dict) and body.get("status") == "ready":
+        status, version = ready()
+        if version is not None:
             break
         if clock() - start >= ready_seconds:
             found.append(
@@ -75,21 +85,27 @@ def problems(
             return found
         sleep(10)
 
-    # A deploy takes some minutes after a merge, so the version may be behind for a while.
+    # A deploy takes some minutes after a merge: the version may be behind, and the service
+    # restarts in between. Every try asks again whether it is ready.
     start = clock()
     while True:
-        version = body.get("version") if isinstance(body, dict) else None
         code, commit = get(f"https://api.github.com/repos/{repository}/commits/main")
         newest = commit.get("sha") if code == 200 and isinstance(commit, dict) else None
-        if (
-            isinstance(version, str)
-            and version
-            and isinstance(newest, str)
-            and newest.startswith(version)
-        ):
+        whole = version is not None and re.fullmatch(VERSION, version)
+        if whole and isinstance(newest, str) and newest[:7] == version:
             break
         if clock() - start >= deploy_seconds:
-            if not isinstance(newest, str):
+            if version is None:
+                found.append(
+                    f"/health/ready stopped answering ready and did not come back within "
+                    f"{deploy_seconds:.0f} s (last status {status})"
+                )
+                return found
+            if not whole:
+                found.append(
+                    f"/health/ready gives no version of seven characters (it gives {version!r})"
+                )
+            elif not isinstance(newest, str):
                 found.append(f"the newest commit on main could not be read (status {code})")
             else:
                 found.append(
@@ -97,9 +113,7 @@ def problems(
                 )
             break
         sleep(30)
-        status, body = get(f"{service}/health/ready")
-        if status != 200:
-            body = None  # restarting for the deploy
+        status, version = ready()
 
     for (scenario, stage), expected in DEMOS.items():
         status, body = get(f"{service}/api/demo/{scenario}?stage={stage}")
