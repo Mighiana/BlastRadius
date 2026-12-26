@@ -597,13 +597,20 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_db_instance`, `aws_rds_cluster` | `backup_retention_period` increasing between known positive integers up to 35 days; switching `deletion_protection` on |
 | `aws_dynamodb_table` | `read_capacity`, `write_capacity`, switching `billing_mode` between `PROVISIONED` and `PAY_PER_REQUEST` ; switching on `point_in_time_recovery`, `deletion_protection_enabled` or `server_side_encryption` |
 | `aws_kms_key` | switching `enable_key_rotation` on |
+| `aws_ecr_repository` | switching `image_scanning_configuration.scan_on_push` on; `image_tag_mutability` to `IMMUTABLE` |
+| `aws_s3_bucket_versioning` | `versioning_configuration.status` from `Suspended` (or `Disabled`) to `Enabled`, with nothing else in the block changing |
+| `aws_s3_bucket` | inline `versioning.enabled` switched on, with `mfa_delete` unchanged |
+| `aws_s3_bucket_public_access_block`, `aws_s3_account_public_access_block` | any of the four settings switched on |
+| `aws_instance`, `aws_launch_template` | `metadata_options.http_tokens` from `optional` to `required`, with nothing else in the block changing |
+| `aws_sqs_queue` | `sqs_managed_sse_enabled` from `false` to `true` |
+| `aws_cloudtrail` | switching `enable_log_file_validation` on |
 | `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, `maintenance_window`, `snapshot_window` |
 | `aws_lb`, `aws_lb_target_group` | `idle_timeout`, `enable_deletion_protection` when it is switched on; `deregistration_delay`, `slow_start`, `health_check` |
 | `aws_ecs_task_definition` | `cpu`, `memory` |
 | `aws_ecs_service` | `deployment_maximum_percent`, `health_check_grace_period_seconds`, `desired_count` * |
 | `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
 | `aws_appautoscaling_target` | `min_capacity` *, `max_capacity` * |
-| `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks |
+| `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks; as the only change of a behavior, a stricter `viewer_protocol_policy` (`allow-all` < `redirect-to-https` < `https-only`) or a first `trusted_key_groups` where there were no key groups and no trusted signers; a higher `viewer_certificate.minimum_protocol_version` from `SSLv3` up to `TLSv1.2_2021`, with nothing else in the block changing; a new geographic restriction, more blocked countries or fewer allowed ones |
 | `aws_iam_role`, `aws_kms_key` | `description` |
 | every type | `tags` with plain names, unless a policy, a selector or a lookup reads tags |
 
@@ -615,8 +622,10 @@ A **new** resource is also fine when it is empty and gives nobody access:
 |---|---|
 | `aws_s3_bucket`, `aws_sqs_queue`, `aws_sns_topic`, `aws_dynamodb_table`, `aws_cloudwatch_log_group` | a policy, an ACL, a website, copied data, a stream, a tag that marks sensitive data |
 | `aws_s3_bucket_public_access_block` | any of the four settings that is not `true` |
-| `aws_s3_bucket_versioning` | a status that is not `Enabled` |
-| `aws_s3_bucket_server_side_encryption_configuration` | a bucket that is not new in the same change. In a plan its name must be known: write `aws_s3_bucket.x.bucket`, not `.id` |
+| `aws_s3_bucket_versioning` | a status that is not `Enabled`, MFA delete, `count`, `for_each` or `expected_bucket_owner`. In Terraform files it is quiet only while every resource of the type is new |
+| `aws_s3_account_public_access_block` | any of the four settings that is not `true`, or an `account_id` |
+| `aws_cloudfront_origin_access_control` | any setting other than its name, description, origin type and signing settings. Attaching it to an origin needs review |
+| `aws_s3_bucket_server_side_encryption_configuration` | a bucket that is not new in the same change. In a plan its name must be known: write `aws_s3_bucket.x.bucket`, not `.id`. In a plan it may also be for a bucket that stays, when AWS reported that bucket encrypted with S3 keys (`AES256`) and the new rule is the same `AES256` and nothing else |
 | `aws_cloudwatch_metric_alarm` | an action that is not an SNS topic, or in a plan is not known yet |
 | `random_id`, `random_string`, `random_pet`, `random_integer` | `keepers` |
 
@@ -629,7 +638,7 @@ output. A shorter backup period, switching backups on or off, switching deletion
 final snapshot or no automated backups after deletion, and changing encryption need review, also when the value comes
 from `for_each` or `count`, and also for a database that is known to be private, that is renamed
 with a `moved` block, or that a plan replaces (almost always: a plan does not know the key of the new one). CloudFront behaviors are compared
-in order. Adding a behavior or changing its origin, viewer rules or `min_ttl` needs review. The list is `blastradius/parser/harmless.py`.
+in order. Adding a behavior or changing its origin, functions, a key group that was there, trusted signers, `min_ttl`, or the viewer rules in any other way than listed needs review. So does a looser viewer rule, a removed geographic restriction, another certificate, a security policy of 2025 (not yet a proven subset), attaching an origin access control (a bucket policy may already let the distribution read), a web ACL (it can add request headers), MFA delete, a KMS key for a bucket that exists, and `drop_invalid_header_fields` or S3 object ownership (`BucketOwnerEnforced` lets the bucket policy cover objects of other accounts). The list is `blastradius/parser/harmless.py`.
 
 The list is used for Terraform files and for plans. In a plan, all notes about parts that
 were read but are not modeled are covered too, such as an attached policy of AWS or a policy

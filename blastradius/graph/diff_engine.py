@@ -16,7 +16,7 @@ from typing import Dict, List, Optional, Tuple
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of, sensitive_node_id
-from blastradius.graph.inherited import mark_inherited
+from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
@@ -607,6 +607,12 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         created = set(new or {}) - set(old or {})
         after = replace(after, diagnostics=[
             d for d in after.diagnostics if d.resource not in created or d.code not in _ABOUT_A_NEW_RESOURCE])
+        # A type that is not read, of which every resource is new and was judged in full.
+        types = new or {}
+        judged = {kind for kind in JUDGED_WHEN_NEW if all(address in created for address, of in types.items() if of == kind)}
+        after = replace(after, diagnostics=[
+            replace(d, blocks_analysis=False) if d.code == "UNSUPPORTED_RESOURCE" and not d.resource and d.blocks_analysis
+            and d.message.rsplit(": ", 1)[-1] in judged else d for d in after.diagnostics])
     diff = GraphDiff(before=before, after=after)
 
     before_nodes, after_nodes = set(before.graph.nodes), set(after.graph.nodes)

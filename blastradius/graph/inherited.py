@@ -58,6 +58,9 @@ _FROM_A_FILE = re.compile(r"file\w*\s*\(")
 # A setting that is nothing but one variable or local, and a map key that is one.
 _WHOLE = re.compile(r"\$\{\s*(?:base64encode\(\s*)?(var|local)\s*\.\s*([A-Za-z_][\w-]*)([^{}(),?+]*?)\s*\)?\s*\}")
 _VARIABLE_KEY = re.compile(r"\(\s*(?:var|local)\s*\.[^()]*\)\s*[=:]")
+_VIEWER_BLOCKS = ("default_cache_behavior", "ordered_cache_behavior", "viewer_certificate", "restrictions")
+# Types that are not read, but whose new resources are judged in full by `harmless_new`.
+JUDGED_WHEN_NEW = frozenset({"aws_s3_bucket_versioning", "aws_s3_account_public_access_block", "aws_cloudfront_origin_access_control"})
 # What may follow a resource name in an expression: an index or a splat, then one setting.
 _SETTING = re.compile(r"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*([A-Za-z_]\w*)")
 
@@ -179,7 +182,7 @@ def _above_zero(value: Any, blocks: Mapping[str, Block]) -> Optional[int]:
 
 def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
                     before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
-    if kind == "aws_cloudfront_distribution" and name in ("default_cache_behavior", "ordered_cache_behavior"):
+    if kind == "aws_cloudfront_distribution" and name in _VIEWER_BLOCKS:
         return harmless_setting(kind, name, was, now) and not any(
             reached(value, sources) for value in (was, now))
     if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
@@ -389,6 +392,14 @@ def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str], conditio
                                                     for name in (kind, diagnostic.attribute))))
 
 
+def _judged(diagnostic: Diagnostic, before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+    """A type that is not read, of which only new resources exist. A neutral change has judged each of them."""
+    kind = diagnostic.message.rsplit(": ", 1)[-1]
+    owners = _owners(diagnostic, after, {})
+    return (diagnostic.code == _BY_TYPE and not diagnostic.resource and kind in JUDGED_WHEN_NEW and bool(owners)
+            and not _owners(diagnostic, before, {}) and all(not after[a].duplicate for a in owners))
+
+
 def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
     return diagnostic.code, diagnostic.resource, diagnostic.attribute, diagnostic.message
 
@@ -471,6 +482,9 @@ def mark_inherited(
     inherited = {_same(d) for d in after_diagnostics if _same(d) in shared and unchanged(d)}
     # The setting that uses the default is the same on both sides, and so is whatever overrides it.
     assumed = set() if plan else {same for same in shared if same[0] == VARIABLE_DEFAULT}
+    if not plan and not nothing and before is not None and after is not None:
+        # Every resource of the type is new, and was found to be empty and to give nobody access.
+        assumed |= {_same(d) for d in after_diagnostics if d.blocks_analysis and _same(d) not in shared and _judged(d, before, after)}
     if inherited and programs:
         names = sorted(programs)
         after_diagnostics = [*after_diagnostics, Diagnostic(
