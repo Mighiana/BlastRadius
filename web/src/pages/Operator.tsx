@@ -37,7 +37,7 @@ function Health() {
         <div><dt>Database size</dt><dd>{(data.database.size_bytes / 1024 / 1024).toFixed(1)} MB</dd></div>
       </dl>
       <button className="button secondary" onClick={result.reload}>Refresh</button>
-      <p className="footnote">Read at {new Date(data.generated_at * 1000).toLocaleString()}. This page does not see backups, the expiry date of the database or whether the service was asleep, and it sends no alerts.</p>
+      <p className="footnote">Read at {new Date(data.generated_at * 1000).toLocaleString()}. This page does not see backups, how full the database is, the expiry date of the database or whether the service was asleep, and it sends no alerts.</p>
     </>}
   </>;
 }
