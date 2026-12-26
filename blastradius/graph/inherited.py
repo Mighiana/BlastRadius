@@ -302,36 +302,14 @@ _TYPE_ALIASES: Mapping[str, str] = {
 }
 
 
-def _description_interpolations(value: Any) -> Optional[list[str]]:
-    """Every `${...}` interpolation in a description, or None when it cannot be read completely."""
+def _plain_description(value: Any) -> bool:
+    """Whether a description is absent or plain text with no `${` or `%{` (after removing `$${`/`%%{`)."""
     if value is None:
-        return []
+        return True
     if not isinstance(value, str):
-        return None
-    if "%{" in value or "provider::" in value or _FROM_A_FILE.search(value) or "templatefile" in value:
-        return None
-    if "${" not in value:
-        return []
-    found = re.findall(r"\$\{[^{}]*\}", value)
-    if "${" in re.sub(r"\$\{[^{}]*\}", "", value):
-        return None
-    return found
-
-
-def _same_description_refs(was: Any, now: Any, sources: set[str],
-                           before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
-    """Free-text description on DESCRIPTION_TYPES: no `${`/`%{` at all, or identical simple interpolations."""
-    refs_was = _description_interpolations(was)
-    refs_now = _description_interpolations(now)
-    if refs_was is None or refs_now is None:
         return False
-    if not refs_was and not refs_now:
-        return True
-    if all(v is None or from_inputs(v, side) for v, side in ((was, before), (now, after))):
-        return True
-    if any(reached(v, sources) for v in (was, now)):
-        return False
-    return refs_was == refs_now
+    unescaped = value.replace("$${", "").replace("%%{", "")
+    return "${" not in unescaped and "%{" not in unescaped
 
 
 def _changed_parts(was: Any, now: Any, sources: set[str]) -> Optional[list[Any]]:
@@ -378,7 +356,7 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
             v is None or _literal(v) for v in (_changed_parts(was, now, sources) or ())):
         return True
     if name == "description" and kind in DESCRIPTION_TYPES:
-        return _same_description_refs(was, now, sources, before, after)
+        return _plain_description(was) and _plain_description(now)
     if was == now:
         numbers = [_above_zero(value, side) for value, side in ((was, before), (now, after))]
         if None not in numbers:

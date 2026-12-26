@@ -175,18 +175,17 @@ def test_cause1_p08_real_edit_beside_tf_symlink_stays_review(tmp_path: Path):
 
 def test_cause3_kms_and_role_description_with_unrelated_description_ref_is_safe(tmp_path: Path):
     base = '''
-    variable "name" { default = "prod" }
     resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }
     resource "aws_secretsmanager_secret" "other" {
       name        = "other"
       description = "other secret"
     }
     resource "aws_kms_key" "cmk" {
-      description = "old cmk for ${var.name}"
+      description = "old cmk literal $${escaped}"
     }
     resource "aws_iam_role" "app" {
       name               = "app"
-      description        = "old role for ${aws_secretsmanager_secret.other.name}"
+      description        = "old role literal %%{escaped}"
       assume_role_policy = jsonencode({
         Version = "2012-10-17"
         Statement = [{ Effect = "Allow", Principal = { Service = "ecs-tasks.amazonaws.com" }, Action = "sts:AssumeRole" }]
@@ -194,9 +193,9 @@ def test_cause3_kms_and_role_description_with_unrelated_description_ref_is_safe(
     }
     output "other_desc" { value = aws_secretsmanager_secret.other.description }
     '''
-    after = base.replace("old cmk for ${var.name}", "new cmk for ${var.name}").replace(
-        "old role for ${aws_secretsmanager_secret.other.name}",
-        "new role for ${aws_secretsmanager_secret.other.name}",
+    after = base.replace("old cmk literal $${escaped}", "new cmk literal $${escaped}").replace(
+        "old role literal %%{escaped}",
+        "new role literal %%{escaped}",
     )
     diff = _compare_dirs(tmp_path, base, after)
     assert diff.decision == Decision.SAFE
@@ -447,6 +446,31 @@ def test_cause7_dangerous_neighbor_retention_read_or_kms_removed_stays_review(tm
 # ---------------------------------------------------------------------------
 # Fail-closed review fixes: nested-brace / provider:: descriptions & type aliases
 # ---------------------------------------------------------------------------
+
+
+def test_cause3_dangerous_neighbor_description_quoted_brace_stays_review(tmp_path: Path):
+    base = '''
+    resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }
+    resource "aws_kms_key" "cmk" {
+      description = "${replace(aws_rds_cluster.gap.cluster_identifier, "}", aws_rds_cluster.gap.id)}"
+    }
+    '''
+    after = base.replace("aws_rds_cluster.gap.id", "aws_rds_cluster.gap.arn")
+    diff = _compare_dirs(tmp_path, base, after)
+    assert diff.decision == Decision.REVIEW
+
+
+def test_cause3_dangerous_neighbor_description_any_interpolation_stays_review(tmp_path: Path):
+    base = '''
+    variable "env" { default = "prod" }
+    resource "aws_rds_cluster" "gap" { cluster_identifier = "c" }
+    resource "aws_kms_key" "cmk" {
+      description = "old cmk for ${var.env}"
+    }
+    '''
+    after = base.replace("old cmk for ${var.env}", "new cmk for ${var.env}")
+    diff = _compare_dirs(tmp_path, base, after)
+    assert diff.decision == Decision.REVIEW
 
 
 def test_cause3_dangerous_neighbor_description_nested_braces_stays_review(tmp_path: Path):
