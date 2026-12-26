@@ -47,6 +47,7 @@ from blastradius.server.models import (
 from blastradius.server.failures import FailureCode
 from blastradius.server.operator import FAILURE_CODES, RESOURCES
 from test_server import identity_client, login, project, submit, terminal
+from tests.oauth_http import oauth_transport
 
 backend_client = test_server.backend_client
 demo_results = test_server.demo_results
@@ -483,7 +484,7 @@ def test_signed_oidc_callback_is_required_for_operator_capability(operator_clien
             },
         )
 
-    app.state.oauth.create_client("oidc").client_kwargs["transport"] = httpx.MockTransport(provider)
+    app.state.oauth.create_client("oidc").client_kwargs["transport"] = oauth_transport(provider)
     for valid_signature in (False, True):
         response = client.get("/api/auth/login", follow_redirects=False)
         authorization.update(parse_qs(urlsplit(response.headers["location"]).query))
@@ -538,7 +539,7 @@ def test_oidc_token_response_cannot_supply_unsigned_operator_claims(operator_cli
             },
         )
 
-    app.state.oauth.create_client("oidc").client_kwargs["transport"] = httpx.MockTransport(provider)
+    app.state.oauth.create_client("oidc").client_kwargs["transport"] = oauth_transport(provider)
     response = client.get("/api/auth/login", follow_redirects=False)
     authorization.update(parse_qs(urlsplit(response.headers["location"]).query))
     response = client.get(

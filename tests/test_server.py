@@ -69,6 +69,7 @@ from blastradius.server.quotas import (
 )
 from blastradius.server.retention import run_retention_sweep
 from blastradius.server.schemas import AnalysisInput, EnterpriseLimits
+from tests.oauth_http import oauth_transport
 
 
 @pytest.fixture(scope="session")
@@ -739,7 +740,7 @@ def test_oidc_callback_verifies_signed_claims(settings, demo_results, monkeypatc
         )
 
     app = create_app(settings)
-    app.state.oauth.create_client("oidc").client_kwargs["transport"] = httpx.MockTransport(
+    app.state.oauth.create_client("oidc").client_kwargs["transport"] = oauth_transport(
         transport
     )
     with TestClient(app) as client:
