@@ -754,7 +754,7 @@ class GitHubService:
                         base_label=pull.base.ref,
                         candidate_label=pull.head.ref,
                         same_files=same_files,
-                        values_can_differ=not same_files and any("variable" in text for files in (before, after) for text in files.values())
+                        values_can_differ=not same_files and any(word in text for files in (before, after) for text in files.values() for word in ("variable", "module"))
                         and api.values_can_differ(token, repository, pull.base.sha, pull.head.sha, root, blobs),
                     )
                     if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:

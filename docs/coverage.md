@@ -598,7 +598,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_dynamodb_table` | `read_capacity`, `write_capacity`, switching `billing_mode` between `PROVISIONED` and `PAY_PER_REQUEST` ; switching on `point_in_time_recovery`, `deletion_protection_enabled` or `server_side_encryption` |
 | `aws_kms_key` | switching `enable_key_rotation` on |
 | `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, `maintenance_window`, `snapshot_window` |
-| `aws_lb`, `aws_lb_target_group` | `idle_timeout`; `deregistration_delay`, `slow_start`, `health_check` |
+| `aws_lb`, `aws_lb_target_group` | `idle_timeout`, `enable_deletion_protection` when it is switched on; `deregistration_delay`, `slow_start`, `health_check` |
 | `aws_ecs_task_definition` | `cpu`, `memory` |
 | `aws_ecs_service` | `deployment_maximum_percent`, `health_check_grace_period_seconds`, `desired_count` * |
 | `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
@@ -692,7 +692,7 @@ both sides apart from the listed settings. It is **not** inherited when that cha
   attribute name and also in a local. A file name held in a local, a variable or a module output counts.
   Settings of AWS resources that never name a file, such as the `path` of a health check or a `source_arn`, do not;
 * contains a reference the reader cannot follow (it is treated as referring to everything);
-* contains a module call that is not pinned.
+* contains a module call that is not pinned and has no version range within one major version.
 
 The program of a function (`filename` and `source_code_hash` of `aws_lambda_function` and
 `aws_lambda_layer_version`) is not part of this chain, because it does not decide who may reach
@@ -703,9 +703,18 @@ what. The same is true for what an uploaded file holds (`source`, `content`, `et
 |---|---|
 | Registry with an exact version (`version = "5.1.0"`) | yes |
 | Git with a full 40-character commit (`?ref=<sha>`) | yes |
-| Registry with no version or a range (`~> 5.1`, `>= 5.1.0`) | no |
+| Registry with a range within one major version (`~> 5.1`, `>= 5.1, < 6.0`) | yes, with the note `MODULE_VERSION_NOT_FIXED` |
+| Registry with no version or a range that can reach another major version (`~> 5`, `>= 5.1.0`) | no |
 | Git with a tag, a branch or no ref | no |
 | Local path (`./modules/x`) | no, if the call [could not be read](#local-modules-in-source-files). A module that is read is compared like the root folder |
+
+**A version range.** Terraform can load a newer version of such a module at any time, also without
+this change. Both sides are compared at the same moment, so what the module allows is taken to be the same.
+The answer says that the version can change, and names the modules. A new name for the call, another
+source, another range or a changed input needs review. So does a change that also touches a file that can
+run Terraform differently, such as a workflow with `terraform init -upgrade` (only with `--repo` and in the
+GitHub App, with the limits described below). Write an exact version, or set
+`gate.strict_coverage: true`, when this is not enough.
 
 **Values set outside the files.** `-var`, `TF_VAR_` settings and workspace variables are not
 seen. They are taken to be the same before and after the change, because a pull request cannot
@@ -718,7 +727,8 @@ variables keeps REVIEW, and no default counts as unchanged, when the same change
 file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
 
 * a `.tfvars`, `.vars`, `.hcl` or `.env` file, a link or a submodule;
-* any file that mentions `TF_VAR_`, `-var`, `tfvars`, `terraform`, `tofu` or `terragrunt` before
+* `atlantis.yaml`, `.terraform-version` and `.terraformrc`, in any folder;
+* any file that mentions `init … -upgrade`, `TF_VAR_`, `-var`, `tfvars`, `terraform`, `tofu` or `terragrunt` before
   or after the change, such as a workflow or a script;
 * a YAML, JSON or TOML file in a repository that uses Terragrunt;
 * any other `.tf` file, when the analyzed folder is called as a local module (`source = "../app"`).
@@ -757,14 +767,14 @@ gap needs review:
 
 A registry module that looks for documents in your repository by itself, or a program of a function
 that uses its own `README.md`, is not noticed. When only Terraform files changed, we also take for
-granted that no template, program or module reads those `.tf` files as its data. A module that is not pinned, a `provisioner` and a data
+granted that no template, program or module reads those `.tf` files as its data. A module without an exact version or a range within one major version, a `provisioner` and a data
 source that runs a program or fetches a URL are never inherited this way. When the Terraform code did
 not change either, every gap is inherited, unless an override file or a second block for the same
 thing takes part, or a file of a local module that is not put in place (for example because it uses
 `count`) changed.
 
 A pinned module that gets a path starting with `./` or `../` depends on files that are not read. It is
-inherited only with this certainty. With `--repo` and in the GitHub App: when the code is the
+inherited only with this certainty. The same is true for a module with a version range. With `--repo` and in the GitHub App: when the code is the
 same on both sides and another file changed, a pinned module needs review too, because it can use that
 file. When you compare two folders or upload files, we do not know what else changed.
 
@@ -775,6 +785,7 @@ What it allows is not known, but it allows the same before and after.
 
 A change of tags is different, because a policy can give access to everything with a certain tag.
 Beside such a change a policy that could not be read, or that is attached by its ARN, keeps REVIEW.
+A policy with `count` or `for_each` does not, when an `aws_iam_policy_document` in the files holds all of it.
 Nine common AWS policies that say nothing about tags, such as `AmazonSSMManagedInstanceCore`, are
 the exception. This also holds for plans.
 
@@ -794,6 +805,7 @@ as they are:
 | The image of an ECS task or of a function | same registry and repository, only the tag or the digest; everything else in `container_definitions` is equal |
 | `runtime`, `filename`, `source_code_hash`, `s3_key`, `s3_object_version` of a function | the role, the handler and the layers stay the same |
 | An environment value of a function | written out in the file, and its name does not sound like a secret (`API_KEY`, `DB_PASSWORD`) |
+| `image_id` of a launch template or a launch configuration | an AMI ID in the file, or from a variable or a local. Not from a data source that changes, and not `ami` of an `aws_instance`, because Terraform then deletes the server |
 | `version` of `hashicorp/aws` in `required_providers`, and its entry in `.terraform.lock.hcl` | the same major version, and nothing else in the `terraform` block |
 
 **What a new program does is not checked.** It can use every right that is already there. The

@@ -114,6 +114,7 @@ _INPUTS = {
     "VARIABLE_VALUES_CAN_DIFFER": "Another file in this change can give the variables other values.",
     "VARIABLE_VALUES_TAKEN_AS_UNCHANGED": "Values of variables that are set outside the files were taken to be unchanged.",
     "PROGRAM_NOT_CHECKED": "A program has a new version or setting. What it does is not checked.",
+    "MODULE_VERSION_NOT_FIXED": "Terraform may load a newer version of a module, with or without this change.",
     "VARIABLE_DEFAULT_ASSUMED": "The analysis assumed a default value for a variable.",
     "UNKNOWN_PLAN_VALUE": "The plan leaves a setting’s value unknown.",
     "UNKNOWN_VALUE": "A setting has an unknown or missing value.",
