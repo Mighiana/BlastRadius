@@ -31,7 +31,6 @@ CASES = {
     "json-override": ("main_override.tf.json", HIDDEN, "UNSUPPORTED_HCL_JSON"),
     "name-with-space": ("my file.tf", b'resource "aws_s3_bucket" "x" {}\n', "TERRAFORM_FILE_NOT_READ"),
     "name-not-ascii": ("r\u00e9seau.tf", b'resource "aws_s3_bucket" "x" {}\n', "TERRAFORM_FILE_NOT_READ"),
-    "name-hidden": (".old.tf", b'resource "aws_s3_bucket" "x" {}\n', "TERRAFORM_FILE_NOT_READ"),
     "lfs": ("big.tf", LFS, "TERRAFORM_FILE_NOT_READ"),
 }
 
@@ -69,6 +68,13 @@ def test_a_harmless_edit_beside_the_file_gets_review_with_the_file_named(harness
 def test_the_same_edit_without_such_a_file_is_safe(harness):  # noqa: F811
     job, body, _ = check(harness, SAFE, RENAMED, [], [])
     assert job["decision"] == "SAFE TO MERGE", body
+
+
+@pytest.mark.parametrize("name", [".old.tf", ".old.tf.json", "#main.tf#", "main.tf~"])
+def test_a_file_that_terraform_leaves_out_is_no_gap(harness, name):  # noqa: F811
+    job, body, _ = check(harness, SAFE, RENAMED, [], [(name, b"not Terraform {")])
+    assert job["decision"] == "SAFE TO MERGE", body
+    assert not any(file == name for _, file in gaps(job))
 
 
 @pytest.mark.parametrize("case", CASES)
@@ -139,7 +145,7 @@ def test_each_left_out_file_is_named_once_and_the_rest_is_read():
     ], tree=[("service/folder.tf", "040000", "tree")])
     assert sorted(files) == ["main.tf", "prog.tf"]
     assert sorted((d["code"], d["source_file"]) for d in found) == [
-        (FILE_NOT_READ, "service/big.tf"), (FILE_NOT_READ, "service/folder.tf"),
+        (FILE_NOT_READ, "service/big.tf"),
         (FILE_NOT_READ, "service/my file.tf"), ("UNSUPPORTED_HCL_JSON", "service/extra.tf.json")]
     assert all(set(d) == {"code", "message", "source_file"} and len(d["message"]) <= 512 for d in found)
 
