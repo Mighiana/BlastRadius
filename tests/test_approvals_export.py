@@ -14,6 +14,7 @@ from test_server import identity_client
 
 from blastradius.server.approvals import ACTION
 from blastradius.server.approvals_export import COLUMNS, EXPORT_LIMIT
+from blastradius.server.approvals_export import _cell
 from blastradius.server.models import Analysis, AuditEvent, Organization, Project, User
 
 backend_client = test_server.backend_client
@@ -54,7 +55,7 @@ def test_json_and_csv_hold_the_same_record(backend_client):
     approval = approve(client, analysis_id, 'Agreed, with ops; "quoted"')
     with app.state.db.session() as session:
         project_id = session.get(Analysis, analysis_id).project_id
-    link = f"{app.state.settings.public_url.rstrip('/')}/dashboard?project={project_id}&analysis={analysis_id}"
+    link = f"{app.state.settings.public_url.rstrip('/')}/dashboard?organization={me['organizations'][0]['id']}&project={project_id}&analysis={analysis_id}"
     answer = client.get(path)
     assert answer.status_code == 200
     assert answer.json() == {
@@ -283,3 +284,12 @@ def test_only_approvals_and_a_bounded_number_of_reads(backend_client):
     assert len(counted) == 5  # count, page, people, analyses, projects: not one per record
     with app.state.db.session() as session:
         assert session.query(AuditEvent).count() > 6
+
+
+@pytest.mark.parametrize("name", [" =1+1", "\n=1+1", " \t@SUM(A1)", "=1+1"])
+def test_a_formula_behind_blanks_is_text_too(name):
+    assert _cell(name) == "'" + name
+
+
+def test_plain_text_is_not_changed():
+    assert _cell("a = b, 1-2") == "a = b, 1-2"

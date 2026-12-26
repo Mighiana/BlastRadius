@@ -42,7 +42,7 @@ _FORMULA = ("=", "+", "-", "@", "\t", "\r")
 
 def _cell(value: object) -> str:
     text = "" if value is None else str(value)
-    return "'" + text if text.startswith(_FORMULA) else text
+    return "'" + text if text.startswith(_FORMULA) or text.lstrip().startswith(_FORMULA) else text
 
 
 def _rows(db: Session, org: Organization, events: list[AuditEvent], public_url: str) -> list[dict]:
@@ -93,7 +93,7 @@ def _rows(db: Session, org: Organization, events: list[AuditEvent], public_url: 
                 "candidate_sha": event.details.get("candidate_sha"),
                 "created_at": event.created_at,
                 "link": (
-                    f"{public_url}/dashboard?project={analyses[event.target_id]}"
+                    f"{public_url}/dashboard?organization={org.id}&project={analyses[event.target_id]}"
                     f"&analysis={event.target_id}"
                     if event.target_id in analyses
                     else None
