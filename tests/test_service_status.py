@@ -171,7 +171,9 @@ def test_status_endpoint_needs_a_platform_administrator_and_is_audited(operator_
     response = client.get("/api/admin/status")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    assert set(response.json()) == {"generated_at", "queue", "analyses", "github", "database"}
+    body = response.json()
+    assert set(body) == {"generated_at", "queue", "analyses", "github", "database", "problems"}
+    assert body["problems"] == []
     with app.state.db.session() as session:
         event = session.scalars(select(AuditEvent).where(AuditEvent.target_id == "status")).one()
         assert (event.organization_id, event.actor, event.action) == (

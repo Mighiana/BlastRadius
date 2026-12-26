@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ApiError, plansSchema } from '../api';
-import { eventSummarySchema, operatorSchemas, type OperatorList } from '../operator-api';
+import { eventSummarySchema, healthSchema, operatorSchemas, type OperatorList } from '../operator-api';
 import { useResource } from '../hooks';
 import { useSession } from '../session';
 import { AuthGate } from '../components/AuthGate';
@@ -11,6 +11,34 @@ function Events() {
   return <><ErrorNotice error={result.error} retry={result.reload} />{result.loading && <Loading>Loading activity summary…</Loading>}
     {result.data && <><dl className="facts"><div><dt>Active workspaces</dt><dd>{result.data.active_workspaces}</dd></div>{Object.entries(result.data.counts).map(([name, count]) => <div key={name}><dt>{name.replaceAll('_', ' ')}</dt><dd>{count}</dd></div>)}</dl>
       <p>Activity within {result.data.retention_days} days, capped at {result.data.max_records.toLocaleString()} events. Active workspaces have at least one retained event. Oldest events can be evicted at capacity; these counts are not a durable accounting ledger or evidence of willingness to pay.</p></>}
+  </>;
+}
+function duration(seconds: number) {
+  if (seconds < 60) return `${seconds} s`;
+  return seconds < 3600 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
+}
+function Health() {
+  const result = useResource('/api/admin/status', healthSchema);
+  const data = result.data;
+  const waiting = (number: number, oldest: number) => number ? `${number}, the oldest for ${duration(oldest)}` : 'None';
+  return <><ErrorNotice error={result.error} retry={result.reload} />{result.loading && <Loading>Loading service health…</Loading>}
+    {data && <>
+      {data.problems.length
+        ? <div className="notice error" role="alert"><div><strong>Needs attention</strong><ul>{data.problems.map(line => <li key={line}>{line}</li>)}</ul></div></div>
+        : <div className="notice" role="status"><p><strong>No problem found.</strong> Nothing is stuck and the database fits this release.</p></div>}
+      <dl className="facts">
+        <div><dt>Checks waiting</dt><dd>{waiting(data.queue.queued, data.queue.oldest_queued_seconds)}</dd></div>
+        <div><dt>Checks running</dt><dd>{waiting(data.queue.running, data.queue.longest_running_seconds)}</dd></div>
+        <div><dt>Checks in the last hour</dt><dd>{data.analyses.last_hour.succeeded} finished, {data.analyses.last_hour.failed} failed</dd></div>
+        <div><dt>Checks in the last day</dt><dd>{data.analyses.last_day.succeeded} finished, {data.analyses.last_day.failed} failed</dd></div>
+        {Object.entries(data.analyses.last_day.failures).map(([name, number]) => <div key={name}><dt>Failed in the last day: {name.replaceAll('_', ' ')}</dt><dd>{number}</dd></div>)}
+        <div><dt>GitHub messages waiting</dt><dd>{waiting(data.github.waiting, data.github.oldest_waiting_seconds)}</dd></div>
+        <div><dt>GitHub messages refused in the last day</dt><dd>{data.github.rejected_last_day}</dd></div>
+        <div><dt>Database size</dt><dd>{(data.database.size_bytes / 1024 / 1024).toFixed(1)} MB</dd></div>
+      </dl>
+      <button className="button secondary" onClick={result.reload}>Refresh</button>
+      <p className="footnote">Read at {new Date(data.generated_at * 1000).toLocaleString()}. This page does not see backups, the expiry date of the database or whether the service was asleep, and it sends no alerts.</p>
+    </>}
   </>;
 }
 function Plans() {
@@ -48,17 +76,17 @@ function Records({ resource }: { resource: OperatorList }) {
 }
 function OperatorContent() {
   const { session } = useSession();
-  const [resource, setResource] = useState<OperatorList | 'events' | 'plans'>('events');
+  const [resource, setResource] = useState<OperatorList | 'events' | 'plans' | 'health'>('events');
   if (session?.capabilities?.platform_admin !== true) return <ErrorNotice error={new ApiError(403, 'platform_admin_required', null)} />;
   const privateReview = resource === 'beta-requests' || resource === 'feedback';
   return <section className="panel operator-panel">
     <p>Read-only inspection. Every request is independently authorized and audited by the server. Workspace owner/admin roles do not grant platform access. Ordinary inspection excludes Terraform, report evidence and account display names.</p>
     <label>Operator view<select value={resource} onChange={e => setResource(e.target.value as typeof resource)}>
-      <optgroup label="Operational inspection">{(['events', 'users', 'organizations', 'projects', 'plans', 'usage', 'failures'] as const).map(value => <option key={value} value={value}>{value === 'events' ? 'Activity summary' : value}</option>)}</optgroup>
+      <optgroup label="Operational inspection"><option value="health">Service health</option>{(['events', 'users', 'organizations', 'projects', 'plans', 'usage', 'failures'] as const).map(value => <option key={value} value={value}>{value === 'events' ? 'Activity summary' : value}</option>)}</optgroup>
       <optgroup label="Private review"><option value="beta-requests">Beta requests · private</option><option value="feedback">Analysis feedback · private</option></optgroup>
     </select></label>
     {privateReview && <div className="notice">Private operator review: submitted identity details or feedback text may be sensitive. Do not copy them into telemetry, URLs, logs or public issues. Records older than 90 days are hidden; physical cleanup requires the operator’s scheduled procedure.</div>}
-    {resource === 'events' ? <Events /> : resource === 'plans' ? <Plans /> : <Records key={resource} resource={resource} />}
+    {resource === 'health' ? <Health /> : resource === 'events' ? <Events /> : resource === 'plans' ? <Plans /> : <Records key={resource} resource={resource} />}
   </section>;
 }
 export default function Operator() {

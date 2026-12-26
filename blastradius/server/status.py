@@ -31,6 +31,10 @@ from blastradius.server.operator import is_platform_admin
 from blastradius.server.persistence import audit
 
 FAILURE_CODES = frozenset(FailureCode)
+# Starting points of `--check`, and the limits of the operator page.
+MAX_QUEUE_SECONDS = MAX_RUNNING_SECONDS = 900
+MAX_FAILURES_HOUR = 10
+MAX_DELIVERY_SECONDS = 3600
 WAITING = (DeliveryStatus.PENDING, DeliveryStatus.QUEUED, DeliveryStatus.RETRYABLE)
 
 
@@ -146,10 +150,10 @@ def service_status(session: Session, now: float | None = None) -> dict:
 def problems(
     status: dict,
     *,
-    max_queue_seconds: int,
-    max_running_seconds: int,
-    max_failures_hour: int,
-    max_delivery_seconds: int,
+    max_queue_seconds: int = MAX_QUEUE_SECONDS,
+    max_running_seconds: int = MAX_RUNNING_SECONDS,
+    max_failures_hour: int = MAX_FAILURES_HOUR,
+    max_delivery_seconds: int = MAX_DELIVERY_SECONDS,
     max_database_bytes: int | None = None,
     max_database_percent: int = 80,
 ) -> list[str]:
@@ -189,7 +193,8 @@ def status_router(db: Database, settings: Settings) -> APIRouter:
             if not is_platform_admin(user, current_session(request, session), settings):
                 raise HTTPException(403, "platform_admin_required")
             audit(session, None, user.id, "operator.inspect", "status", {})
-            return service_status(session)
+            state = service_status(session)
+            return {**state, "problems": problems(state)}
 
     return router
 
@@ -212,10 +217,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Operational state; counts, ages and sizes only.")
     parser.add_argument("--check", action="store_true", help="exit 1 when a limit is exceeded")
     parser.add_argument("--ready-url", help="also require HTTP 200 from this /health/ready address")
-    parser.add_argument("--max-queue-seconds", type=int, default=900)
-    parser.add_argument("--max-running-seconds", type=int, default=900)
-    parser.add_argument("--max-failures-hour", type=int, default=10)
-    parser.add_argument("--max-delivery-seconds", type=int, default=3600)
+    parser.add_argument("--max-queue-seconds", type=int, default=MAX_QUEUE_SECONDS)
+    parser.add_argument("--max-running-seconds", type=int, default=MAX_RUNNING_SECONDS)
+    parser.add_argument("--max-failures-hour", type=int, default=MAX_FAILURES_HOUR)
+    parser.add_argument("--max-delivery-seconds", type=int, default=MAX_DELIVERY_SECONDS)
     parser.add_argument("--max-database-bytes", type=int, help="storage limit of the database plan")
     parser.add_argument("--max-database-percent", type=int, default=80)
     args = parser.parse_args(argv)

@@ -12,6 +12,16 @@ export const eventSummarySchema = z.object({
   active_workspaces: z.number().int().nonnegative(),
   counts: z.record(z.enum(eventNames), z.number().int().nonnegative()),
 });
+const count = z.number().int().nonnegative();
+const finished = z.object({ succeeded: count, failed: count, failures: z.record(z.string(), count) });
+export const healthSchema = z.object({
+  generated_at: z.number(),
+  problems: z.array(z.string()),
+  queue: z.object({ queued: count, oldest_queued_seconds: count, running: count, longest_running_seconds: count }),
+  analyses: z.object({ last_hour: finished, last_day: finished }),
+  github: z.object({ waiting: count, retrying: count, oldest_waiting_seconds: count, most_attempts: count, rejected_last_day: count }),
+  database: z.object({ size_bytes: count, migration_head: z.string().nullable(), expected_migration_head: z.string().nullable() }),
+});
 export type OperatorPage = {
   items: Record<string, unknown>[]; limit: number; offset: number; next_offset: number | null;
 };
