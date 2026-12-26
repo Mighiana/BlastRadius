@@ -18,8 +18,8 @@ const states = {
 };
 
 /** The GitHub accounts of a workspace, and the steps to add one without the operator. */
-export function GitHubAccounts({ org, installUrl, installations, reload, go = url => window.location.assign(url) }: {
-  org: Organization; installUrl: string | null; installations: Installation[]; reload: () => void; go?: (url: string) => void;
+export function GitHubAccounts({ org, installUrl, installations, reload, connectedCount = 0, go = url => window.location.assign(url) }: {
+  org: Organization; installUrl: string | null; installations: Installation[]; reload: () => void; connectedCount?: number; go?: (url: string) => void;
 }) {
   const [params, setParams] = useSearchParams();
   const result = params.get('github');
@@ -46,7 +46,7 @@ export function GitHubAccounts({ org, installUrl, installations, reload, go = ur
   return <section className="panel" aria-labelledby="github-accounts"><h2 id="github-accounts">GitHub account</h2>
     {active.length > 0 && <ul className="account-list">{active.map(item => <li key={item.id}><strong>{item.account_login}</strong> <span className="tag">Connected</span></li>)}</ul>}
     {result && results[result] && <p className="notice warning" role="status">{results[result]}</p>}
-    <ErrorNotice error={action.error} />{action.notice && <p role="status" className="notice ok">{action.notice}</p>}
+    <ErrorNotice error={action.error} />{action.notice && !connectedCount && <p role="status" className="notice ok">{action.notice}</p>}
     {!manager ? <p className="notice">Only owners and admins of this workspace can connect a GitHub account.</p>
       : result === 'choose' ? <><ErrorNotice error={found.error} retry={found.reload} />{found.loading && <Loading>Reading your GitHub accounts…</Loading>}
         {found.data && !found.data.verified && <><p className="notice warning" role="status">{results.expired}</p>{signIn}</>}

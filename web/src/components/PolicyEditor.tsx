@@ -58,7 +58,9 @@ export function PolicyEditor({ organization, projectId, onChange }: { organizati
     <ErrorNotice error={policy.error} retry={policy.reload} />{policy.loading && <Loading>Loading policy…</Loading>}
     {policy.data && <><p className="tag">Stored version {policy.data.version}{policy.data.effective ? ` · Effective: ${policy.data.effective.source} v${policy.data.effective.version}` : ''}</p>
       {!policy.data.policy && <p className="muted">{policy.data.effective?.rules ? 'No own rules are saved here. These are the rules of the workspace.' : editable ? 'No own rules are saved, so the built-in rules are used. The form shows a suggestion. Save it to use it.' : 'No own rules are saved, so the built-in rules are used. The form is an example of what can be set.'}</p>}
-      <PolicyForm key={`${url}-${policy.data.version}`} url={url} initial={policy.data.policy ?? policy.data.effective?.rules ?? explicitPolicy} editable={editable} reload={() => { policy.reload(); onChange?.(); }} />
+      {editable
+        ? <PolicyForm key={`${url}-${policy.data.version}`} url={url} initial={policy.data.policy ?? policy.data.effective?.rules ?? explicitPolicy} editable reload={() => { policy.reload(); onChange?.(); }} />
+        : <details><summary>{policy.data.policy || policy.data.effective?.rules ? 'View active rules' : 'View built-in rules'}</summary><PolicyForm key={`${url}-${policy.data.version}`} url={url} initial={policy.data.policy ?? policy.data.effective?.rules ?? explicitPolicy} editable={false} reload={() => { policy.reload(); onChange?.(); }} /></details>}
     </>}
   </section>;
 }

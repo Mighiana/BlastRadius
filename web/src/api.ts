@@ -282,6 +282,7 @@ const errorMessages: Record<string, string> = {
   nothing_to_approve: 'This result needs no approval.',
   analysis_not_finished: 'This check is not finished yet.',
   not_found: 'This item is unavailable or you no longer have access.',
+  member_limit_reached: 'All seats of this workspace are taken. Ask an owner to free a seat.',
   analysis_timeout: 'The analysis exceeded its time limit. Try a smaller Terraform scope.',
   resource_limit_exceeded: 'The input exceeds the resource limit. Split it into smaller scopes.',
   invalid_analysis_input: 'The engine could not analyze this input. Check your HCL or Terraform plan.',
@@ -416,6 +417,25 @@ export function download(content: BlobPart, filename: string, type = 'applicatio
 export async function exportReport(id: string, format: 'json' | 'markdown' | 'sarif') {
   const res = await response(`/api/analyses/${encodeURIComponent(id)}/report?format=${format}`);
   download(await res.blob(), `blastradius.${format === 'markdown' ? 'md' : format}`);
+}
+const APPROVALS_PER_REQUEST = 1000;
+/** All approvals of a workspace, oldest first, in one file. Returns how many. */
+export async function exportApprovals(organizationId: string, format: 'csv' | 'json') {
+  const parts: string[] = [];
+  const records: unknown[] = [];
+  let total = 0;
+  for (let offset = 0; offset === 0 || offset < total; offset += APPROVALS_PER_REQUEST) {
+    const res = await response(`/api/organizations/${encodeURIComponent(organizationId)}/approvals?format=${format}&limit=${APPROVALS_PER_REQUEST}&offset=${offset}`);
+    total = Number(res.headers.get('X-Total-Count'));
+    if (format === 'json') records.push(...z.object({ approvals: z.array(z.unknown()) }).parse(await res.json()).approvals);
+    else {
+      const text = (await res.text()).replace(/^\uFEFF/, '');
+      parts.push(offset ? text.slice(text.indexOf('\n') + 1) : text);   // the column names only once
+    }
+  }
+  if (format === 'json') download(JSON.stringify({ approvals: records, total: records.length }, null, 2), 'approvals.json');
+  else download('\uFEFF' + parts.join(''), 'approvals.csv', 'text/csv');   // the mark tells a spreadsheet that this is UTF-8
+  return total;
 }
 export function safeGitHubUrl(value: string) {
   const url = new URL(value);

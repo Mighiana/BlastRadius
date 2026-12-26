@@ -50,8 +50,8 @@ test('feedback persists on a real completed analysis and a tenant owner cannot i
   await page.getByRole('button', { name: 'Create local demo workspace' }).click();
   await page.getByLabel('Project name').fill('Feedback acceptance');
   await page.getByRole('button', { name: 'Create project', exact: true }).click();
-  await page.getByLabel('Baseline Terraform files').setInputFiles(new URL('../../examples/safe/main.tf', import.meta.url).pathname);
-  await page.getByLabel('Candidate Terraform files').setInputFiles(new URL('../../examples/vulnerable/main.tf', import.meta.url).pathname);
+  await page.getByLabel('Before (current files) Terraform files').setInputFiles(new URL('../../examples/safe/main.tf', import.meta.url).pathname);
+  await page.getByLabel('After (your change) Terraform files').setInputFiles(new URL('../../examples/vulnerable/main.tf', import.meta.url).pathname);
   await page.getByRole('button', { name: 'Analyze change' }).click();
   await expect(page.getByLabel('Analysis decision').getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Give feedback' }).click();

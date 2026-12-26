@@ -1,4 +1,4 @@
-import { Fragment, type KeyboardEvent } from 'react';
+import { Fragment, useState, type KeyboardEvent } from 'react';
 import { ArrowRight, Tag, Unlink } from 'lucide-react';
 import { certainty, linkLabel, nodeLabel, type PathLink, type PathStep } from './pathModel';
 
@@ -21,42 +21,53 @@ export function PathMap({ steps, links, selected, unreachable, onSelect }: {
   steps: PathStep[]; links: PathLink[]; selected: Selection | null; unreachable: string;
   onSelect: (selection: Selection, opener: HTMLElement) => void;
 }) {
+  const [active, setActive] = useState(0);
+  const total = steps.length + steps.filter((_, index) => links[index] && steps[index + 1]).length;
+  const activeIndex = active < total ? active : 0;
   function moveFocus(event: KeyboardEvent<HTMLDivElement>) {
     const items = [...event.currentTarget.querySelectorAll('button')];
     const index = items.indexOf(event.target as HTMLButtonElement);
     const target = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 }[event.key];
-    if (target === undefined || index < 0) return;
+    if (target === undefined || index < 0 || !items[target]) return;
     event.preventDefault();
-    items[target]?.focus();
+    setActive(target);
+    items[target].focus();
   }
+  let slot = 0;
   return <div className="wb-path" role="group" aria-label="Attack path" onKeyDown={moveFocus} style={{ '--steps': steps.length } as React.CSSProperties}>
     {steps.map((step, index) => {
       const link = links[index];
       const next = steps[index + 1];
       const isSelected = sameSelection(selected, { kind: 'step', index });
+      const stepSlot = slot++;
+      const linkSlot = link && next ? slot++ : -1;
+      const isMarker = step.type === 'SENSITIVE_DATA';
+      const caption = isMarker ? 'Sensitive tag' : step.name;
       return <Fragment key={step.id}>
-        <button type="button" className={`wb-step${step.reachable ? '' : ' muted'}${isSelected ? ' selected' : ''}`} aria-expanded={isSelected}
+        <button type="button" tabIndex={stepSlot === activeIndex ? 0 : -1} className={`wb-step${step.reachable ? '' : ' muted'}${isSelected ? ' selected' : ''}`} aria-expanded={isSelected}
+          onFocus={() => setActive(stepSlot)}
           onClick={event => onSelect({ kind: 'step', index }, event.currentTarget)}>
           <span className="wb-art"><NodeArt type={step.type} /></span>
           <span className="wb-caption">
-            <span className="wb-name">{step.name}</span>
+            <span className="wb-name">{caption}</span>
             <span className={`wb-hint${step.sensitive && step.reachable ? ' sensitive' : ''}`}>{!step.reachable
               ? <>{unreachable}{step.sensitive && <span className="sr-only">. Sensitive.</span>}</>
-              : step.sensitive ? <><Tag size={14} aria-hidden="true" />Sensitive</> : nodeLabel(step.type)}</span>
+              : isMarker ? <><Tag size={14} aria-hidden="true" />Marked sensitive</> : step.sensitive ? <><Tag size={14} aria-hidden="true" />Sensitive</> : nodeLabel(step.type)}</span>
           </span>
         </button>
         {link && next && <LinkButton link={link} from={step.name} to={next.name} selected={sameSelection(selected, { kind: 'link', index })}
+          tabIndex={linkSlot === activeIndex ? 0 : -1} onFocus={() => setActive(linkSlot)}
           onClick={opener => onSelect({ kind: 'link', index }, opener)} />}
       </Fragment>;
     })}
   </div>;
 }
 
-function LinkButton({ link, from, to, selected, onClick }: { link: PathLink; from: string; to: string; selected: boolean; onClick: (opener: HTMLElement) => void }) {
+function LinkButton({ link, from, to, selected, tabIndex, onFocus, onClick }: { link: PathLink; from: string; to: string; selected: boolean; tabIndex: number; onFocus: () => void; onClick: (opener: HTMLElement) => void }) {
   const gone = link.state === 'removed' || link.state === 'absent';
   const label = link.state === 'removed' ? 'Link removed' : link.state === 'absent' ? 'No link' : linkLabel(link.edge);
   const assumed = !gone && !certainty(link.edge).certain;
-  return <button type="button" aria-expanded={selected}
+  return <button type="button" tabIndex={tabIndex} aria-expanded={selected} onFocus={onFocus}
     className={`wb-link${assumed ? ' assumed' : ''}${gone ? ' broken' : link.state === 'new' ? ' new' : link.reachable ? '' : ' muted'}${selected ? ' selected' : ''}`}
     aria-label={`${from} to ${to}. ${link.state === 'new' ? 'New link. ' : ''}${label}${gone ? '' : `. ${link.edge.severity}`}${assumed ? `. ${certainty(link.edge).label}` : ''}`}
     onClick={event => onClick(event.currentTarget)}>
