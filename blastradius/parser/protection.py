@@ -1,0 +1,131 @@
+"""Protection of data on resources that stay. Reduced plans keep only the review reasons."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Mapping
+
+from blastradius.parser.models import Diagnostic
+
+CHANGED_SETTING = "UNREAD_SETTING_CHANGED"
+REVIEW = "blastradius_protection_review"
+_UNKNOWN = object()
+_KEY = ("key", "")
+_DISK = {"encrypted": (True, _UNKNOWN), "kms_key_id": _KEY}
+# Path -> stronger value or direction, provider default. Disk encryption can depend on the account or image.
+SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
+    "aws_db_instance": {
+        "backup_retention_period": ("backups", 0), "storage_encrypted": (True, False),
+        "deletion_protection": (True, False), "kms_key_id": _KEY,
+        "skip_final_snapshot": (False, False), "delete_automated_backups": (False, True),
+        "iam_database_authentication_enabled": (True, False), "enabled_cloudwatch_logs_exports": ("logs", []),
+    },
+    "aws_kms_key": {"enable_key_rotation": (True, False), "is_enabled": (True, True),
+                    "deletion_window_in_days": ("longer", 30), "rotation_period_in_days": ("shorter", 365)},
+    "aws_kms_alias": {"target_key_id": _KEY},
+    "aws_sqs_queue": {"kms_master_key_id": _KEY, "sqs_managed_sse_enabled": (True, True)},
+    "aws_sns_topic": {"kms_master_key_id": _KEY},
+    "aws_secretsmanager_secret": {"recovery_window_in_days": ("longer", 30), "kms_key_id": _KEY},
+    "aws_secretsmanager_secret_policy": {"block_public_policy": (True, False)},
+    "aws_ecr_repository": {
+        "image_tag_mutability": ("IMMUTABLE", "MUTABLE"), "image_scanning_configuration.scan_on_push": (True, False),
+        "force_delete": (False, False), "encryption_configuration.encryption_type": ("KMS", "AES256"),
+        "encryption_configuration.kms_key": _KEY,
+    },
+    "aws_ebs_volume": _DISK,
+    "aws_instance": {f"{block}.{key}": rule for block in ("root_block_device", "ebs_block_device")
+                     for key, rule in {**_DISK, "delete_on_termination": (False, True)}.items()},
+    "aws_s3_bucket": {"force_destroy": (False, False), "object_lock_enabled": (True, False),
+                      "versioning.enabled": (True, False), "versioning.mfa_delete": (True, False)},
+    "aws_cloudwatch_log_group": {"kms_key_id": _KEY, "retention_in_days": ("retention", 0),
+                                 "skip_destroy": (True, False)},
+    "aws_ssm_parameter": {"type": ("SecureString", _UNKNOWN), "key_id": _KEY},
+    "aws_redshift_cluster": {"encrypted": (True, _UNKNOWN), "kms_key_id": _KEY,
+                             "automated_snapshot_retention_period": ("longer", 1), "skip_final_snapshot": (False, False)},
+}
+
+
+def keeps_more(rule: tuple[Any, Any], old: Any, new: Any) -> bool:
+    better, default = rule
+    old, new = (v[1:-1] if isinstance(v, str) and v.startswith('"') and v.endswith('"') else v for v in (old, new))
+    old, new = (default if value is None else value for value in (old, new))
+    if type(old) is type(new) and old == new:
+        return True
+    if old is _UNKNOWN or new is _UNKNOWN:
+        return new == better   # the best there is, whatever it was
+    if better == "key":
+        return old == "" and isinstance(new, str) and bool(new) and (
+            "${" not in new or bool(re.fullmatch(r"\$\{aws_kms_(key|alias)\.[\w-]+\.(id|arn|key_id)\}", new)))
+    if better == "logs":
+        return (isinstance(old, list) and isinstance(new, list)
+                and all(isinstance(v, str) and "${" not in v for v in old + new) and set(old) <= set(new))
+    if type(old) is int and type(new) is int:
+        if better == "retention":   # zero keeps logs forever
+            return old > 0 and (new == 0 or new > old)
+        if better == "backups":
+            return 0 <= old < new <= 35
+        return better == "longer" and old < new or better == "shorter" and old > new
+    if isinstance(better, bool):
+        return new is better and isinstance(old, bool)
+    if better == "KMS":
+        return (old, new) in (("AES256", "KMS"), ("AES256", "KMS_DSSE"), ("KMS", "KMS_DSSE"))
+    return better in ("IMMUTABLE", "SecureString") and new == better
+
+
+def values(body: Mapping[str, Any], path: str) -> dict[Any, Any]:
+    """Match extra disks by device name, even if Terraform changes their order."""
+    name, _, field = path.partition(".")
+    value = body.get(name)
+    # SQS-managed encryption and a KMS key are mutually exclusive.
+    if name == "sqs_managed_sse_enabled" and body.get("kms_master_key_id") not in (None, "", '""'):
+        value = True
+    if not field or value is None:
+        return {0: value}
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        return {0: value}
+    return {(str(item["device_name"]) if name == "ebs_block_device" and "device_name" in item else i): item.get(field)
+            for i, item in enumerate(value)}
+
+
+def _unknown(mask: Any, path: str) -> bool:
+    if isinstance(mask, list):
+        return any(_unknown(item, path) for item in mask)
+    if isinstance(mask, dict):
+        name, _, rest = path.partition(".")
+        return _unknown(mask.get(name), rest) if path else any(_unknown(item, "") for item in mask.values())
+    return bool(mask)
+
+
+def weaker(kind: str, before: Mapping[str, Any], after: Mapping[str, Any], unknown: Any = None) -> list[str]:
+    found = []
+    for path, rule in SETTINGS.get(kind, {}).items():
+        old, new = values(before, path), values(after, path)
+        if _unknown(unknown, path) or any(not keeps_more(rule, old.get(k), new.get(k)) for k in old.keys() | new.keys()):
+            found.append(path)
+    return found
+
+
+def label(path: str) -> str:
+    words = path.replace("_", " ").replace(".", " ").replace("kms", "KMS").replace("iam ", "IAM ")
+    return words.replace("is enabled", "whether the key is enabled").replace("sqs managed sse", "SQS managed encryption")
+
+
+def review_note(address: str, reasons: list[str]) -> Diagnostic:
+    return Diagnostic(CHANGED_SETTING, f"{address} may lose protection. Check {', '.join(reasons)}.", resource=address)
+
+
+def plan_review(entry: Mapping[str, Any], masks: Mapping[str, list[Any]]) -> list[str]:
+    kind, change = str(entry.get("type")), entry.get("change") or {}
+    actions = change.get("actions") or []
+    if kind not in SETTINGS or entry.get("mode", "managed") != "managed":
+        return []
+    if "update" not in actions and not {"create", "delete"} <= set(actions):
+        return []
+    old, new = change.get("before"), change.get("after")
+    kept = change.get(REVIEW)
+    # Older reduced plans only recorded a yes or no for databases.
+    if (not isinstance(old, dict) or not isinstance(new, dict) or change.get("blastradius_rds_review") is True
+            or kept == ["data protection"]):
+        return ["data protection"]
+    found = weaker(kind, old, new, masks.get(str(entry.get("address"))))
+    return [label(path) for path in SETTINGS[kind] if path in found or isinstance(kept, list) and label(path) in kept]

@@ -1,0 +1,181 @@
+"""The same change to a resource in files, a saved plan and its reduced copy."""
+
+import copy
+import json
+
+import pytest
+
+from blastradius.parser.protection import SETTINGS
+from blastradius.plan_export import reduce_plan
+from blastradius.security.decision import Decision
+from tests.test_harmless_changes import PLAN, added, decision, diff_of, quiet
+from tests.test_indirect_protection import answer
+
+
+def plan_of(kind, old, new, **change):
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    added(plan, kind, old, new, **change)
+    for root in (plan["planned_values"], plan["prior_state"]["values"]):
+        root["root_module"] = {"resources": root["root_module"]["resources"][-1:]}
+    plan["resource_changes"] = plan["resource_changes"][-1:]
+    if kind == "aws_secretsmanager_secret_policy":
+        added(plan, "aws_secretsmanager_secret", {"arn": "example"}, {"arn": "example"}, actions=["no-op"])
+    return plan
+
+
+def settings(kind, path, value):
+    body = {}
+    if kind in ("aws_db_instance", "aws_redshift_cluster"):
+        body["publicly_accessible"] = False
+    if kind == "aws_secretsmanager_secret_policy":
+        body["secret_arn"] = "example"
+        body["policy"] = json.dumps({"Statement": [{"Effect": "Allow", "Principal": {"Service": "events.amazonaws.com"},
+                                                    "Action": "*", "Resource": "*"}]})
+    if kind == "aws_instance":
+        body["associate_public_ip_address"] = False
+    if value is not None:
+        name, _, field = path.partition(".")
+        body[name] = [{field: value}] if field else value
+    return body
+
+
+def resource(kind, body):
+    prefix = ""
+    if kind == "aws_secretsmanager_secret_policy":
+        prefix = 'resource "aws_secretsmanager_secret" "x" {}\n'
+        body = {**body, "secret_arn": "${aws_secretsmanager_secret.x.arn}"}
+    lines = []
+    for key, value in body.items():
+        if isinstance(value, list) and value and isinstance(value[0], dict):
+            field, item = next(iter(value[0].items()))
+            lines.append(f"{key} {{ {field} = {json.dumps(item)} }}")
+        else:
+            lines.append(f"{key} = {json.dumps(value)}")
+    return prefix + f'resource "{kind}" "x" {{\n' + "\n".join(lines) + "\n}\n"
+
+
+PAIRS = {"key": ("private-key-value", None), "logs": (["audit", "error"], ["error"]),
+         "IMMUTABLE": ("IMMUTABLE", "MUTABLE"), "KMS": ("KMS", "AES256"), "SecureString": ("SecureString", "String"),
+         "longer": (30, 7), "shorter": (90, 365), "retention": (30, 7), "backups": (14, 7),
+         True: (True, False), False: (False, True)}
+
+
+@pytest.mark.parametrize("kind,path", [(kind, path) for kind, rules in SETTINGS.items() for path in rules])
+def test_directions(tmp_path, kind, path):
+    direction, default = SETTINGS[kind][path]
+    strong, weak = [settings(kind, path, v) for v in PAIRS[direction]]
+    cases = [(strong, weak, Decision.REVIEW), (weak, strong, Decision.SAFE),
+             (strong, {**strong, "tags": {"Name": "new"}}, Decision.SAFE)]
+    if isinstance(default, (bool, int, str, list)):
+        cases.append((settings(kind, path, None), settings(kind, path, default), Decision.SAFE))
+    for old, new, expected in cases:
+        assert answer(tmp_path, resource(kind, old), resource(kind, new)) is expected
+        plan = plan_of(kind, old, new)
+        assert decision(plan) is expected
+        assert "private-key-value" not in json.dumps(reduce_plan(plan))
+
+
+@pytest.mark.parametrize("head,value", [
+    ("variable \"on\" { default = FLAG }\n", "var.on"),
+    ("locals { on = FLAG }\n", "local.on"),
+    ("for_each = { prod = FLAG }", "each.value"),
+    ("count = FLAG ? 1 : 2", "count.index == 0"),
+])
+def test_indirect(tmp_path, head, value):
+    body = 'resource "aws_kms_key" "x" {\n'
+    text = (head + body if head.endswith("\n") else body + head) + f"\nenable_key_rotation = {value}\n}}"
+    old = text.replace("FLAG", "true")
+    assert answer(tmp_path, old, text.replace("FLAG", "false")) is Decision.REVIEW
+    assert answer(tmp_path, old, old.replace("enable_key", 'description = "new"\nenable_key')) is Decision.SAFE
+
+
+def test_moved_into_module(tmp_path):
+    folder = tmp_path / "after" / "keys"
+    folder.mkdir(parents=True)
+    (folder / "main.tf").write_text('resource "aws_kms_key" "y" { is_enabled = false }')
+    new = 'module "keys" { source = "./keys" }\nmoved {\n from = aws_kms_key.x\n to = module.keys.aws_kms_key.y\n}'
+    assert answer(tmp_path, 'resource "aws_kms_key" "x" { is_enabled = true }', new) is Decision.REVIEW
+
+
+def test_replacement_and_unknown():
+    old = {"kms_key_id": "private-key-value"}
+    plan = plan_of("aws_ebs_volume", old, {"kms_key_id": "other"}, actions=["delete", "create"])
+    assert decision(plan) is Decision.REVIEW
+    assert "private-key-value" not in json.dumps(reduce_plan(plan))
+    for item in (plan, reduce_plan(plan)):
+        assert any("aws_ebs_volume.x" in d.message and "KMS key id" in d.message for d in diff_of(item).after.diagnostics)
+    for field, expected in (("encrypted", Decision.REVIEW), ("size", Decision.SAFE)):
+        mask = {"root_block_device": [{field: True}]}
+        assert decision(plan_of("aws_instance", {}, {}, after_unknown=mask)) is expected
+
+
+def test_disk_order_and_unknown_default(tmp_path):
+    def disk(name, encrypted):
+        return f'ebs_block_device {{\n device_name = "{name}"\n encrypted = {encrypted}\n}}\n'
+
+    def instance(body):
+        return 'resource "aws_instance" "x" {\n associate_public_ip_address = false\n' + body + '}'
+
+    left, right = disk("a", "true"), disk("b", "false")
+    assert answer(tmp_path, instance(left + right), instance(right + left)) is Decision.SAFE
+    assert answer(tmp_path, instance(left + right), instance(right + disk("a", "false"))) is Decision.REVIEW
+    assert decision(plan_of("aws_ebs_volume", {}, {"encrypted": False})) is Decision.REVIEW
+
+
+def test_only_changes_to_the_input_matter(tmp_path):
+    old = '''variable "on" { default = true }
+variable "size" { default = 10 }
+locals { encrypt = var.on }
+resource "aws_instance" "x" {
+  associate_public_ip_address = false
+  root_block_device {
+    encrypted = local.encrypt
+    volume_size = var.size
+  }
+}'''
+    assert answer(tmp_path, old, old.replace("10", "20")) is Decision.SAFE
+    assert answer(tmp_path, old, old.replace("true", "false")) is Decision.REVIEW
+
+
+def test_duplicate_and_renamed(tmp_path):
+    old = 'resource "aws_kms_key" "x" { enable_key_rotation = true }\n'
+    weak = old.replace("true", "false")
+    assert answer(tmp_path, old + old, weak + old) is Decision.REVIEW
+    move = 'moved {\n from = aws_kms_key.x\n to = aws_kms_key.y\n}\n'
+    assert answer(tmp_path, old, move + weak.replace('"x"', '"y"')) is Decision.REVIEW
+
+
+def test_unknown_in_proposed_values():
+    plan = plan_of("aws_kms_key", {}, {})
+    plan["proposed_unknown"] = copy.deepcopy(plan["planned_values"])
+    plan["proposed_unknown"]["root_module"]["resources"][0]["values"] = {"is_enabled": True}
+    assert decision(plan) is Decision.REVIEW
+
+
+def test_no_review_for_a_new_or_removed_resource():
+    for actions in (["create"], ["delete"]):
+        plan = plan_of("aws_kms_key", {"is_enabled": True}, {"is_enabled": False}, actions=actions)
+        assert "blastradius_protection_review" not in json.dumps(reduce_plan(plan))
+
+
+def test_retention_defaults(tmp_path):
+    text = '''variable "days" { default = 14 }
+resource "aws_cloudwatch_log_group" "x" { retention_in_days = var.days }'''
+    assert answer(tmp_path, text, text.replace("14", "30")) is Decision.SAFE
+    assert answer(tmp_path, text, text.replace("14", "7")) is Decision.REVIEW
+    assert decision(plan_of("aws_cloudwatch_log_group", {}, {"retention_in_days": 30})) is Decision.REVIEW
+
+
+def test_a_key_reference_can_be_added(tmp_path):
+    old = 'resource "aws_kms_key" "k" {}\nresource "aws_sns_topic" "x" {}'
+    new = old[:-1] + ' kms_master_key_id = aws_kms_key.k.id }'
+    assert answer(tmp_path, old, new) is Decision.SAFE
+    assert answer(tmp_path, new, old) is Decision.REVIEW
+
+
+def test_queue_switches_to_kms():
+    old = {"sqs_managed_sse_enabled": True}
+    new = {"sqs_managed_sse_enabled": False, "kms_master_key_id": "alias/queue"}
+    assert decision(plan_of("aws_sqs_queue", old, new)) is Decision.SAFE
+    assert decision(plan_of("aws_sqs_queue", new, old)) is Decision.REVIEW

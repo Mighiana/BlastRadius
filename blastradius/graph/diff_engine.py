@@ -21,7 +21,8 @@ from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.traced import changed_sources, reached, with_instance_inputs
-from blastradius.parser.tracked import RDS_SETTINGS, changed_database, changed_settings
+from blastradius.parser.protection import CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
+from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
 from blastradius.security.exposures import (
@@ -45,7 +46,6 @@ from blastradius.security.exposures import (
 
 NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
 EMPTY_BASELINE = "EMPTY_BASELINE"
-CHANGED_SETTING = "UNREAD_SETTING_CHANGED"
 VALUES_CAN_DIFFER = "VARIABLE_VALUES_CAN_DIFFER"
 _ABOUT_A_NEW_RESOURCE = ("UNKNOWN_PLAN_VALUE", "UNRESOLVED_RELATIONSHIP", CHANGED_SETTING)
 
@@ -352,31 +352,57 @@ def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[s
     return content(old) == content(new)
 
 
+def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
+    """A longer log or message lifetime is harmless even when written as a plain numeric default."""
+    for name in ("retention_in_days", "message_retention_seconds"):
+        match = re.fullmatch(r"\$\{var\.([\w-]+)\}", str(body.get(name)))
+        variable = blocks.get("var." + match[1]) if match else None
+        if (variable and not variable.duplicate and not variable.overrides and isinstance(variable.body, dict)
+                and type(variable.body.get("default")) is int):
+            return {**body, name: variable.body["default"]}
+    return body
+
+
 def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:
     old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
     changed = changed_settings(
         before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed)
-    # A known private address settles public exposure, but says nothing about data protection.
     left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
     sources = changed_sources(left, right)
     short = _short_names(before, after)
     names = {short.get(was, was): short.get(now, now) for was, now in renamed.items()}
+    notes = [Diagnostic(
+        CHANGED_SETTING, "This change alters or removes a resource whose settings are not evaluated, such as how data is encrypted, kept or deleted.",
+        resource=address) for address in changed]
+    aliases = after.graph.graph.get("aliases") or {}
     for source in sorted(left):
         address = names.get(source, source)
-        if address not in right or right[address].type != "aws_db_instance":
+        if address not in right or right[address].type not in SETTINGS or right[address].kind != "resource":
             continue
         was, now = left[source].body, right[address].body
-        if isinstance(was, dict) and isinstance(now, dict) and (
-                changed_database(was, now) or any(
-                    reached(inputs, sources) or len(inputs) > 1 and inputs != with_instance_inputs(was, key)
-                    for key in RDS_SETTINGS for inputs in [with_instance_inputs(now, key)])):
-            changed.append((after.graph.graph.get("aliases") or {}).get(address, address))
-    if not changed:
+        kind = right[address].type
+        real = aliases.get(address, address)
+        if left[source].duplicate or right[address].duplicate:
+            if left[source].fingerprint != right[address].fingerprint or right[address].references & sources:
+                notes.append(review_note(real, ["data protection"]))
+            continue
+        if not isinstance(was, dict) or not isinstance(now, dict):
+            continue
+        if kind in ("aws_cloudwatch_log_group", "aws_sqs_queue"):
+            was, now = _retention_defaults(left, was), _retention_defaults(right, now)
+        paths = weaker(kind, was, now)
+        for path in SETTINGS[kind]:
+            if path in paths:
+                continue
+            old_inputs, inputs = (with_instance_inputs({**body, path: values(body, path)}, path) for body in (was, now))
+            if reached(inputs, sources) or inputs[1:] != old_inputs[1:]:
+                paths.append(path)
+        if paths:
+            notes.append(review_note(real, [label(path) for path in paths]))
+    if not notes:
         return after
-    return replace(after, diagnostics=[*after.diagnostics, *(Diagnostic(
-        CHANGED_SETTING, "This change alters or removes a resource whose settings are not evaluated, such as how data is encrypted, kept or deleted.",
-        resource=address) for address in changed)])
+    return replace(after, diagnostics=[*after.diagnostics, *notes])
 
 
 def _harmless_plan(before: AnalysisResult, after: AnalysisResult) -> bool:
