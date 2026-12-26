@@ -727,7 +727,8 @@ variables keeps REVIEW, and no default counts as unchanged, when the same change
 file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
 
 * a `.tfvars`, `.vars`, `.hcl` or `.env` file, a link or a submodule;
-* any file that mentions `TF_VAR_`, `-var`, `tfvars`, `terraform`, `tofu` or `terragrunt` before
+* `atlantis.yaml`, `.terraform-version` and `.terraformrc`, in any folder;
+* any file that mentions `init … -upgrade`, `TF_VAR_`, `-var`, `tfvars`, `terraform`, `tofu` or `terragrunt` before
   or after the change, such as a workflow or a script;
 * a YAML, JSON or TOML file in a repository that uses Terragrunt;
 * any other `.tf` file, when the analyzed folder is called as a local module (`source = "../app"`).

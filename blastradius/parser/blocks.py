@@ -38,8 +38,8 @@ _MANAGED = re.compile(r'\$\{[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:[.\[][\
 _LOCAL_DATA = re.compile(r"(?:local|external|archive|template|http|null|terraform)(?:_|$)")
 _FILE_DATA = re.compile(r"(?:local|archive|template)(?:_|$)")
 _OVERRIDE = re.compile(r"(?:^|_)override\.tf(?:\.json)?$")
-_EXACT_VERSION = re.compile(r"(?:=\s*)?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?")   # `5.1` is 5.1.0
-_LIMIT = re.compile(r"(~>|>=|<=|!=|<|>|=)?\s*(\d+)((?:\.\d+){0,2})")
+_EXACT_VERSION = re.compile(r"(?:=\s*)?v?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?")   # `5.1` is 5.1.0
+_LIMIT = re.compile(r"(~>|>=|<=|!=|<|>|=)?\s*v?(\d+)((?:\.\d+){0,2})")
 _REGISTRY = re.compile(r"(?:[a-z0-9.-]+/)?[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[a-z0-9]+(?://[A-Za-z0-9_./-]+)?")
 _COMMIT_REF = re.compile(r"[?&]ref=[0-9a-f]{40}(?:&|$)")
 

@@ -324,7 +324,7 @@ def test_a_computed_module_source_is_not_pinned():
 
 @pytest.mark.parametrize("version, one_major", [
     ("~> 5.0", True), ("~> 5.1.2", True), ("~> 0.3", True), (">= 5.1, < 6.0", True), (">= 5.1, < 6", True), (">= 5, <= 5.9", True),
-    (">= 5.0, ~> 5.2", True), ("~> 5.0, != 5.3.0", True), ("= 5.1.0", True), ("5.1", True),
+    (">= 5.0, ~> 5.2", True), ("~> 5.0, != 5.3.0", True), ("= 5.1.0", True), ("5.1", True), ("~> v2.0", True), ("v5.1.0", True), ("~> v2", False),
     ("~> 5", False), (">= 5.0", False), ("< 6.0", False), (">= 4.0, < 6.0", False), (">= 5.1, < 6.1", False), ("!= 5.1", False),
     (">= 6.0, ~> 5.2", False), ("~> 5.0-beta", False), ("latest", False), ("", False), ("${var.v}", False)])
 def test_a_range_within_one_major_version(version, one_major):

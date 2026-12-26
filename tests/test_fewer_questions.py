@@ -35,7 +35,7 @@ def test_a_harmless_edit_beside_a_module_with_a_version_range(tmp_path, after):
     assert result.headline in build_pr_comment(diff, result).replace("\\", "").split("<details>")[0]
 
 
-@pytest.mark.parametrize("version", ["5.1.0", "= 5.1.0", "5.1"])
+@pytest.mark.parametrize("version", ["5.1.0", "= 5.1.0", "5.1", "v5.1.0"])
 def test_an_exact_version_needs_no_note(tmp_path, version):
     result, diff = _answer(tmp_path, _module(version) + BUCKET, _module(version) + TAGGED)
     assert result.decision is Decision.SAFE and CODE not in [d.code for d in diff.after.diagnostics]
@@ -69,9 +69,13 @@ def test_a_change_of_the_module_itself_needs_review(tmp_path, before, after):
     ("src/app.py", "print(1)", "print(2)", True),
     (".github/workflows/deploy.yml", "run: terraform init", "run: terraform init -upgrade", False),
     ("deploy.sh", "terraform init", "rm -r .terraform; terraform init", False),
+    ("Makefile", "init:\n\t./tf.sh init", "init:\n\t./tf.sh init -upgrade", False),
+    ("atlantis.yaml", "version: 3", "version: 3\nworkflows: {}", False),
+    (".terraform-version", "1.5.0", "1.9.0", False),
+    (".github/workflows/test.yml", "run: pip install x", "run: pip install --upgrade x", True),
     ("infra/.terraform/modules/vpc/main.tf", "# a", "# b", False),
     ("infra/policy.json", "{}", '{"a": 1}', False),
-], ids=["alone", "readme", "code", "workflow", "script", "copied-module", "file-beside-it"])
+], ids=["alone", "readme", "code", "workflow", "script", "makefile", "atlantis", "terraform-version", "another-upgrade", "copied-module", "file-beside-it"])
 @pytest.mark.parametrize("version", ["~> 5.0", ">= 5.1, < 6.0"])
 def test_what_else_the_change_touches(tmp_path, path, old, new, safe, version):
     before, after = ({"infra/main.tf": _module(version) + text} for text in (BUCKET, TAGGED))
