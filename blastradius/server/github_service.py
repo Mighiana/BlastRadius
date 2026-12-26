@@ -736,6 +736,8 @@ class GitHubService:
                     except GitHubError as exc:
                         if exc.code != "github_no_terraform":
                             raise
+                        # Says the same when this folder is empty after the change too: then nothing moved here.
+                        api.snapshot(token, repository, pull.head.sha, root, blobs)
                         if api.changes_other_terraform(token, repository, pull.base.sha, pull.head.sha):
                             raise GitHubError(MOVED) from None
                         # The first Terraform files of this folder: everything in the change is new.

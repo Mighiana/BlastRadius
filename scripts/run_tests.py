@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -31,19 +32,29 @@ def summary_of(output: str) -> str:
     return lines[-1] if lines else ""
 
 
+def _stop(process: subprocess.Popen[str]) -> None:
+    """Also what the test started: it would keep the output open."""
+    if sys.platform == "win32":
+        process.kill()
+    else:
+        os.killpg(process.pid, signal.SIGKILL)
+
+
 def run(file: Path) -> tuple[Path, int, str]:
     with tempfile.TemporaryDirectory() as folder:
         # The demo storage has one owner at a time, so each process gets its own.
         with subprocess.Popen(
-            [sys.executable, "-m", "pytest", "-q", "-o", "addopts=", "-p", "no:cacheprovider", str(file)],
+            [sys.executable, "-m", "pytest", "-q", "-o", "addopts=", "-p", "no:cacheprovider",
+             "--color=no", str(file)],
             cwd=ROOT, env={**os.environ, "BLASTRADIUS_DEMO_STORAGE_ROOT": folder},
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+            start_new_session=True,
         ) as process:
             try:
                 output, _ = process.communicate(timeout=SECONDS)
                 code = process.returncode
             except subprocess.TimeoutExpired:
-                process.kill()
+                _stop(process)
                 output, _ = process.communicate()
                 return file, 1, f"{output}\nstopped after {SECONDS} s"
     # pytest says 5 when it ran no test; that is fine only if the file skipped itself. A process
@@ -59,7 +70,7 @@ def run(file: Path) -> tuple[Path, int, str]:
 def main(arguments: list[str]) -> int:
     folder = Path(arguments[0]).resolve() if arguments else ROOT / "tests"
     # The largest files first, so that a long one does not run alone at the end.
-    files = sorted(folder.rglob("test_*.py"), key=lambda file: -file.stat().st_size)
+    files = sorted({*folder.rglob("test_*.py"), *folder.rglob("*_test.py")}, key=lambda file: -file.stat().st_size)
     if not files:
         print(f"No test files in {folder}")
         return 1

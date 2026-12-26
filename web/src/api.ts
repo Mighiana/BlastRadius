@@ -264,7 +264,7 @@ const errorMessages: Record<string, string> = {
   github_terraform_moved: 'The target branch has no .tf file in the folder of this project, and the change also changes or removes Terraform files in another place. Parts may have moved, so a comparison with an empty folder could miss what gets weaker. Add the new folder in a pull request of its own, or check a saved plan by upload or with the GitHub Action.',
   github_unsupported_terraform: 'The folder, or a local module it calls, contains a .tf.json file, a .tf file with an unusual name, or one that is stored with Git LFS. These cannot be read from GitHub. Change that file, or check a saved plan by upload or with the GitHub Action.',
   github_blob_invalid: 'A .tf file of this project is not plain UTF-8 text. Save it as UTF-8 and push again.',
-  github_unsupported_tree: 'A .tf file in the folder is a symbolic link, which is not followed. Use a normal file there, or check a saved plan by upload or with the GitHub Action.',
+  github_unsupported_tree: 'The folder, or something in it that ends in .tf, is a symbolic link or a Git submodule, which is not followed. Use normal files there, or check a saved plan by upload or with the GitHub Action.',
   github_unsafe_tree: 'A file or folder name in the repository has a form that is not accepted, for example a backslash. Rename it and push again.',
   github_source_limit: 'There are too many files in the folder of this project, or they are too large, for a check from GitHub. Choose a smaller folder in the project settings, or use the GitHub Action.',
   github_response_limit: 'The repository has a file or a list of files that is too large to read from GitHub. Use the GitHub Action instead.',

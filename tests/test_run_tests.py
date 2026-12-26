@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,23 @@ def test_a_file_that_ends_early_or_hangs_fails(tmp_path, monkeypatch):
     assert code == 1
     assert "FAILED test_ends.py" in output and "FAILED test_hangs.py" in output
     assert "stopped after 6 s" in output and "test_good.py: 1 passed" in output
+
+
+def test_the_other_file_name_that_pytest_knows(tmp_path):
+    (tmp_path / "billing_test.py").write_text("def test_two():\n    assert False\n", encoding="utf-8")
+    code, output = run(tmp_path, good=GOOD)
+    assert code == 1 and "FAILED billing_test.py" in output
+
+
+def test_colors_and_a_program_that_a_test_leaves_behind(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--color=yes")
+    monkeypatch.setenv("BR_TEST_FILE_SECONDS", "6")
+    started = time.monotonic()
+    code, output = run(tmp_path, good=GOOD, child=(
+        "import subprocess, sys, time\ndef test_three():\n"
+        "    subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(50)'])\n    time.sleep(50)\n"))
+    assert code == 1 and "test_good.py: 1 passed" in output and "stopped after 6 s" in output
+    assert time.monotonic() - started < 40
 
 
 def test_a_folder_without_tests_fails(tmp_path):
