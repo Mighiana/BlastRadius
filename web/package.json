@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "social-card": "node scripts/social-card.mjs",
     "setup": "bash scripts/setup.sh"
   },
   "dependencies": {

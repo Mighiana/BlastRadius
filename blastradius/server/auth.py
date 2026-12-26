@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
 import time
+from typing import TYPE_CHECKING
 
-from authlib.integrations.starlette_client import OAuth, StarletteOAuth2App
 from fastapi import HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -14,17 +15,46 @@ from blastradius.server.events import record_event
 from blastradius.server.models import LoginSession, Membership, Organization, User
 from blastradius.server.schemas import email_identity
 
+if TYPE_CHECKING:  # pragma: no cover
+    from authlib.integrations.starlette_client import OAuth
+
 COOKIE = "br_session"
 
 
-class OIDCClient(StarletteOAuth2App):
-    async def fetch_access_token(self, redirect_uri: str | None = None, **kwargs: object) -> dict:
-        token = await super().fetch_access_token(redirect_uri=redirect_uri, **kwargs)
-        token.pop("userinfo", None)
-        return token
+class LazyOAuth:
+    """The OIDC client, built at the first sign-in.
+
+    The sign-in library is slow to import on a small machine, and a start of the
+    service does not need it.
+    """
+
+    def __init__(self, settings: Settings):
+        self._settings = settings
+        self._oauth: OAuth | None = None
+        self._lock = threading.Lock()
+
+    def create_client(self, name: str):
+        with self._lock:
+            if self._oauth is None:
+                self._oauth = _build_oauth(self._settings)
+        return self._oauth.create_client(name)
 
 
-def oauth_client(settings: Settings) -> OAuth:
+def oauth_client(settings: Settings) -> LazyOAuth:
+    return LazyOAuth(settings)
+
+
+def _build_oauth(settings: Settings) -> OAuth:
+    from authlib.integrations.starlette_client import OAuth, StarletteOAuth2App
+
+    class OIDCClient(StarletteOAuth2App):
+        async def fetch_access_token(
+            self, redirect_uri: str | None = None, **kwargs: object
+        ) -> dict:
+            token = await super().fetch_access_token(redirect_uri=redirect_uri, **kwargs)
+            token.pop("userinfo", None)
+            return token
+
     oauth = OAuth()
     if settings.auth_mode == "oidc":
         oauth.register(

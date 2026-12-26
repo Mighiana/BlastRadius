@@ -16,7 +16,6 @@ from collections.abc import Callable, Mapping
 from typing import TypeVar
 
 import httpx
-from authlib.jose import jwt
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
 from blastradius.parser.local_modules import called_folders
@@ -231,6 +230,9 @@ class GitHubAPI:
                 key = pem.read(16385)
                 if len(key) > 16384:
                     raise GitHubError("github_key_unavailable")
+            # Loaded here: the import is slow, and a start of the service does not need it.
+            from authlib.jose import jwt
+
             now = int(time.time())
             encoded = jwt.encode(
                 {"alg": "RS256"},

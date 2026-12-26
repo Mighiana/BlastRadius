@@ -22,6 +22,7 @@ const audience: Record<string, string> = {
 export function PlanCards() {
   const catalog = useResource('/api/plans', plansSchema);
   const { session, originMismatch } = useSession();
+  const limit = (value: number, agreed: boolean) => agreed ? 'By agreement' : value.toLocaleString('en-US');
   return <>
     <ErrorNotice error={catalog.error} retry={catalog.reload} />
     {catalog.loading && <Loading>Loading plans…</Loading>}
@@ -38,12 +39,12 @@ export function PlanCards() {
         <h2 id={id}>{plan.code}</h2>
         <p className="plan-price"><strong>{plan.monthly_price_usd === null ? 'By agreement' : `$${plan.monthly_price_usd}`}</strong>
           <span>{plan.assignment === 'signup' ? 'Available now' : plan.monthly_price_usd === null ? 'Not on sale yet' : 'a month, proposed price'}</span></p>
-        <p className="plan-for">{audience[plan.code]}{plan.configurable && ' These limits can be changed.'}</p>
+        <p className="plan-for">{audience[plan.code]}</p>
         <dl>
-          <div><dt>Checks a month</dt><dd>{plan.limits.analyses_per_month.toLocaleString('en-US')}</dd></div>
-          <div><dt>Projects</dt><dd>{plan.limits.projects.toLocaleString('en-US')}</dd></div>
-          <div><dt>Members</dt><dd>{plan.limits.members.toLocaleString('en-US')}</dd></div>
-          <div><dt>Results kept</dt><dd>{plan.limits.retention_days} days</dd></div>
+          <div><dt>Checks a month</dt><dd>{limit(plan.limits.analyses_per_month, plan.configurable)}</dd></div>
+          <div><dt>Projects</dt><dd>{limit(plan.limits.projects, plan.configurable)}</dd></div>
+          <div><dt>Members</dt><dd>{limit(plan.limits.members, plan.configurable)}</dd></div>
+          <div><dt>Results kept</dt><dd>{plan.configurable ? 'By agreement' : `${plan.limits.retention_days} days`}</dd></div>
         </dl>
         {extras.length > 0 ? <ul>{extras.map(text => <li key={text}><Check size={17} aria-hidden="true" />{text}</li>)}</ul>
           : <p className="plan-basic">The same checks and verdicts as every other plan.</p>}

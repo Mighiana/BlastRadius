@@ -49,7 +49,13 @@ case "${1:-serve}" in
     run_migrations
     ;;
   migrate-serve)
-    run_migrations
+    # A start with the newest schema already in place skips Alembic, whose start is
+    # slow on a small machine. Any doubt runs the migration step as before.
+    if python -I -m blastradius.server.schema_head; then
+      echo "Database schema is at the newest migration; nothing to migrate."
+    else
+      run_migrations
+    fi
     serve_app
     ;;
   *)
