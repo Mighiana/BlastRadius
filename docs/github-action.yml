@@ -28,7 +28,7 @@ concurrency:
 env:
   # Directory holding the .tf files to analyze (repo-relative).
   TERRAFORM_DIR: ${{ vars.BLASTRADIUS_TERRAFORM_DIR }}
-  BLASTRADIUS_REVISION: ${{ vars.BLASTRADIUS_REVISION || '78708ac44e3368008b4a75cc0625d7ce6fb36bbc' }}
+  BLASTRADIUS_REVISION: ${{ vars.BLASTRADIUS_REVISION || 'c4835fb7efec47f89367c78e147cccd82aee35f9' }}
   BASE_SHA: ${{ github.event.pull_request.base.sha }}
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
   PR_NUMBER: ${{ github.event.pull_request.number }}
