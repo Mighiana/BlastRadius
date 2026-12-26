@@ -94,6 +94,7 @@ details>code{display:block;padding-top:12px}
 .panel>h3{margin-top:20px;margin-bottom:12px;font-size:1rem}
 .panel>p{font-size:0.9375rem;margin-bottom:16px}
 .panel-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:15px}
+.panel-heading .button{white-space:nowrap;flex-shrink:0}
 .panel-heading h2{margin:0}
 .panel-heading h2 svg{margin-right:7px}
 .panel-heading .eyebrow{margin-bottom:6px}
@@ -598,8 +599,8 @@ details[open]>summary:not(.evidence-item>summary)::after{transform:rotate(225deg
   .workspace-navigation.panel{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
   .workspace-navigation>label{flex:none;padding:0}
   .workspace-navigation>.notice{order:0}
-  .workspace-navigation nav{flex:none;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-right:32px;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
-  .workspace-navigation nav a{flex:none}
+  .workspace-navigation nav{flex:none;flex-wrap:wrap;gap:0 16px;overflow-x:visible;padding-right:0;-webkit-mask-image:none;mask-image:none}
+  .workspace-navigation nav a{flex:none;min-height:44px}
   .auth-card{padding:32px 22px}
   .landing-end{padding-block:20px 72px}
 }

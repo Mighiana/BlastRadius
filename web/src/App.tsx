@@ -107,10 +107,13 @@ function Header() {
       document.body.style.top = '';
       return;
     }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', onKey);
     const y = window.scrollY;
     document.body.classList.add('nav-open');
     document.body.style.top = `-${y}px`;
     return () => {
+      window.removeEventListener('keydown', onKey);
       document.body.classList.remove('nav-open');
       document.body.style.top = '';
       window.scrollTo({ top: y, behavior: 'instant' });

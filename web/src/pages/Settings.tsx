@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { canManage, mutate, type Organization, type Project } from '../api';
 import { useAction } from '../hooks';
 import { useOrganization, useSession } from '../session';
@@ -60,6 +60,8 @@ function ProjectSettings({ project, editable, reload, onSaveStart, onSaved }: { 
 }
 function SettingsContent() {
   const { organization } = useOrganization();
+  const [params] = useSearchParams();
+  const requested = params.get('organization');
   const selection = useProjectSelection(organization);
   const [policyRevision, setPolicyRevision] = useState(0);
   const [savedProjectId, setSavedProjectId] = useState<string | null>(null);
@@ -68,7 +70,7 @@ function SettingsContent() {
     <PolicyEditor key={`org-${organization.id}`} organization={organization} onChange={() => setPolicyRevision(value => value + 1)} />
     <ProjectPicker selection={selection} />
     {selection.project && <><ProjectSettings key={`${selection.project.id}-${selection.project.updated_at}`} project={selection.project} editable={canManage(organization.role)} reload={selection.projects.reload} onSaveStart={() => setSavedProjectId(null)} onSaved={setSavedProjectId} />{savedProjectId === selection.project.id && <p role="status">Project saved.</p>}<PolicyEditor key={`${selection.project.id}-${policyRevision}`} organization={organization} projectId={selection.project.id} /></>}
-  </div> : <p className="notice">Create a workspace to manage settings.</p>}</>;
+  </div> : requested ? null : <p className="notice">Create a workspace to manage settings.</p>}</>;
 }
 export default function Settings() {
   return <div className="container page"><PageHeading title="Settings">Your workspace, projects and blocking rules.</PageHeading><AuthGate><SettingsContent /></AuthGate></div>;

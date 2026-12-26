@@ -290,8 +290,20 @@ describe('team management', () => {
   it('keeps Free member visibility but gates invitation and role creation', async () => {
     mockApi(account, url => url.endsWith('/members') ? { members } : { invitations: [] });
     mount(<Team />, '/team');
-    expect(await screen.findByLabelText('Role for Reader')).toBeDisabled();
+    expect(await screen.findByText('Reader')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Role for Reader')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Invite email')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Request early access' })[0]).toHaveAttribute('href', '/beta');
+  });
+  it('shows only Workspace unavailable on /settings and /team for an unknown workspace', async () => {
+    mockApi(account, () => ({}));
+    const { unmount } = mount(<Settings />, '/settings?organization=unknown');
+    expect(await screen.findByText('Workspace unavailable. Choose a workspace you can access.')).toBeInTheDocument();
+    expect(screen.queryByText('Create a workspace to manage settings.')).not.toBeInTheDocument();
+    unmount();
+    mount(<Team />, '/team?organization=unknown');
+    expect(await screen.findByText('Workspace unavailable. Choose a workspace you can access.')).toBeInTheDocument();
+    expect(screen.queryByText('Member management is available to workspace owners and admins.')).not.toBeInTheDocument();
   });
   it('does not request manager APIs for a viewer', async () => {
     const fetcher = mockApi({ ...account, organizations: [{ ...organization, role: 'viewer' }] }, () => { throw Error('Manager API must not be requested'); });
