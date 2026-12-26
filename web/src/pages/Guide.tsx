@@ -94,6 +94,7 @@ const REFERENCE: Guide[] = [
   { id: 'privacy', title: 'Where your data goes', body: <>
     <table className="exit-codes"><thead><tr><th scope="col">You use</th><th scope="col">Your Terraform</th></tr></thead><tbody>
       <tr><td>Command line</td><td>Stays on your machine</td></tr><tr><td>GitHub Actions</td><td>Stays in your GitHub account</td></tr><tr><td>AI assistant</td><td>Is read on your machine. The report goes to your assistant.</td></tr><tr><td>Workspace or GitHub App</td><td>Is sent to this service. Reports are stored and can include parts of it.</td></tr><tr><td>Public demo</td><td>None. It uses fixed examples.</td></tr></tbody></table>
+    <p>Workspace owners can delete a workspace permanently at the end of <Link className="inline-link" to="/settings">Settings</Link>.</p>
     <Link className="text-link" to="/privacy">Privacy and deletion</Link></> },
   { id: 'help', title: 'Troubleshooting', body: <>
     <dl className="guide-help"><div><dt>Everything is REVIEW REQUIRED</dt><dd>Open “Coverage” in the report. It names the value or module that could not be read. A saved plan often resolves variables.</dd></div>
