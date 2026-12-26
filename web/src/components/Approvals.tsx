@@ -12,7 +12,8 @@ const approvalSchema = z.object({
 const approvalsSchema = z.object({ approvals: z.array(approvalSchema) });
 const savedSchema = z.object({ approval: approvalSchema });
 
-const explains = (text: string) => /[\p{L}\p{N}]/u.test(text); // the server wants a letter or number
+// The server wants a letter or number that can be seen: Hangul fillers are letters without a shape.
+const explains = (text: string) => /[\p{L}\p{N}]/u.test(text.replace(/[\u115f\u1160\u3164\uffa0]/g, ''));
 const LIMIT = 20; // the server keeps no more per check
 
 /** Who accepted a result that needs a person, and why. It never changes the result. */
@@ -43,7 +44,7 @@ export function Approvals({ job }: { job: Job }) {
     }
     finally { setBusy(false); }
   }
-  if (!needed && !list.length) return null;
+  if (!needed && !list.length && !approvals.error) return null;
   return <section className="panel" aria-label="Approvals"><h2>Who approved this change</h2>
     <p>This keeps a record of who accepted the risk, and why. The result and the check on GitHub stay the same.</p>
     <ErrorNotice error={approvals.error} retry={approvals.reload} />

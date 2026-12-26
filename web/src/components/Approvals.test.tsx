@@ -58,10 +58,10 @@ it('offers no form when no more approvals are kept', async () => {
   expect(await screen.findByText(/This check has 20 approvals/)).toBeVisible();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
-it('needs a word in the reason', async () => {
+it.each(['...', '\u3164'])('needs a word in the reason, not %j', async text => {
   const user = userEvent.setup();
   mount('owner', [[]]);
-  await user.type(await screen.findByLabelText('Why is this change acceptable?'), '...');
+  await user.type(await screen.findByLabelText('Why is this change acceptable?'), text);
   expect(screen.getByRole('button', { name: 'Approve and save the reason' })).toBeDisabled();
 });
 it('keeps earlier approvals readable when the result is now SAFE, without a form', async () => {
@@ -73,4 +73,11 @@ it('says nothing about approvals for a SAFE result that never had one', async ()
   const fetcher = mount('owner', [[]], undefined, safeJob);
   await waitFor(() => expect(fetcher).toHaveBeenCalledWith(`/api/analyses/${queued.id}/approvals`, expect.anything()));
   expect(screen.queryByText('Who approved this change')).not.toBeInTheDocument();
+});
+it('says that the approvals of a SAFE result could not be read', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/me'
+    ? new Response(JSON.stringify(account)) : new Response('{}', { status: 500 })));
+  render(<MemoryRouter><SessionProvider><Approvals job={safeJob} /></SessionProvider></MemoryRouter>);
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(screen.queryByText(/Nobody has approved/)).not.toBeInTheDocument();
 });
