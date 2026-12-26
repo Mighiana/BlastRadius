@@ -710,21 +710,28 @@ top folders `docs/` and `.github/`. Any other `.md` file can be data and counts.
 With `--before`/`--after` folders and uploads
 other files are not compared, so the rules above are the only protection there.
 
-With `--repo` and in the GitHub App, BlastRadius can also see that a change touches no other
-file at all, apart from these documents. What Terraform reads from a file of the repository is then the same as before, so
-`file()`, `path.module` and data sources that read files do not stop a gap from being inherited.
-This needs proof that Terraform uses no `.md`, `.tf` or `.tfvars` file as data. Every file that the
-code reads must have its full name written there (`file("${path.module}/policy.json")`), and that
-name must not be one of these. `fileset`, `templatefile`, a name that is put together, a folder
-(`"${path.module}/policies"`), a `provisioner`, a data source or resource of another provider than
-AWS (`random`, `tls`, `time`, `null` and `archive_file` are accepted), a link or submodule in the
-repository, or Terraform code in `docs/` leaves it unproven, and the gap needs review. A module from a registry that looks for
-documents in your repository by itself, or a program of a function that uses its own `README.md`,
-is not noticed. A
-module that is not pinned, a `provisioner` and a data source that runs a program or fetches a URL
-still do. When the Terraform code did not change either, every gap is inherited, unless an override
-file or a second block for the same thing takes part, or a file of a local module that is not put in
-place (for example because it uses `count`) changed.
+With `--repo` and in the GitHub App, BlastRadius can also see that a change touches only Terraform
+files that it read, and documents. What Terraform reads from a file of the repository is then the same
+as before, so `file()`, `path.module` and data sources that read files do not stop a gap from being
+inherited. This needs proof that no changed file is used as data. What leaves it unproven, so that the
+gap needs review:
+
+* always: a file whose name is not written in full (`file(var.name)`, `fileset`), the name of a `.tf`
+  or `.tfvars` file, a data source of another provider than AWS (`random`, `tls`, `time`, `null` and
+  `archive_file` are accepted), and a link or submodule in the repository;
+* when a document changed, also: the name of an `.md` file, `templatefile`, a folder
+  (`"${path.module}/policies"`, `"../policies"`), a `provisioner`, a resource of another provider, and
+  Terraform code in `docs/`.
+
+A registry module that looks for documents in your repository by itself, or a program of a function
+that uses its own `README.md`, is not noticed. A module that is not pinned, a `provisioner` and a data
+source that runs a program or fetches a URL are never inherited this way. When the Terraform code did
+not change either, every gap is inherited, unless an override file or a second block for the same
+thing takes part, or a file of a local module that is not put in place (for example because it uses
+`count`) changed.
+
+A pinned module that gets a path starting with `./` or `../` depends on files that are not read. It is
+inherited only with this proof.
 
 A part that is not read as a whole can be inherited (`UNSUPPORTED_RESOURCE`,
 `UNEXPANDED_MODULE`), and so can a single value of a resource that could not be read: an address

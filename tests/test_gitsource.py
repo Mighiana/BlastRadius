@@ -405,9 +405,15 @@ resource "aws_lb" "x" {
     # A program gets a whole folder.
     ({"main.tf": 'data "archive_file" "z" {\n  type = "zip"\n  source_dir = "app"\n  output_path = "z.zip"\n}\n'
                  'resource "aws_iot_policy" "p" {\n  name = "p"\n  policy = data.archive_file.z.output_md5\n}\n',
-      "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+      "app/range.md": "10.0.0.0/8"}, {"app/range.md": "0.0.0.0/0"}),
     ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "policies"\n}\n', "read.md": "a"},
      {"read.md": "b"}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "../../docs"\n}\n', "../../docs/read.md": "a"},
+     {"../../docs/read.md": "b"}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "../../docs"\n}\n'
+                 'resource "aws_vpc" "v" {\n  tags = { Name = "a" }\n}\n', "../../docs/read.json": "a"},
+     {"../../docs/read.json": "b", "main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "../../docs"\n}\n'
+      'resource "aws_vpc" "v" {\n  tags = { Name = "b" }\n}\n'}),
     # A module of this project that is not put in place.
     ({"main.tf": 'module "m" {\n  source = "./mod"\n  count = 1\n}\n', "mod/main.tf": OPEN % '"10.0.0.0/8"'},
      {"mod/main.tf": OPEN % '"0.0.0.0/0"'}),
@@ -416,6 +422,7 @@ resource "aws_lb" "x" {
     # The override file decides, and both files together still hold the same two blocks.
     ({"main.tf": LB % "false", "override.tf": LB % "true"}, {"main.tf": LB % "true", "override.tf": LB % "false"}),
 ], ids=["terraform-as-data", "terraform-as-data-and-more", "pattern", "name-in-parts", "template", "link", "data-source", "program", "archive", "folder-for-a-module",
+        "documents-for-a-module", "folder-outside-and-a-tag",
         "module-with-count", "module-with-override", "override"])
 def test_a_changed_file_that_terraform_can_read(modules, before, changed):
     root, commit = modules
@@ -470,6 +477,23 @@ def test_what_proves_that_terraform_reads_no_document(text, proven):
 ])
 def test_what_is_a_document(path, mode, expected):
     assert gitsource.is_document(path, mode) is expected
+
+
+@pytest.mark.parametrize(("text", "proven"), [
+    ('provisioner "local-exec" {}', True),
+    ('source_dir = "${path.module}/src"', True),
+    ('x = templatefile("${path.module}/a.tftpl", { a = 1 })', True),
+    ('resource "local_file" "r" {}', True),
+    ('x = file("README.md")', True),
+    ('x = file("main.tf")', False),
+    ('x = file(var.x)', False),
+    ('x = templatefile(var.x, {})', False),
+    ('x = fileset(".", "*")', False),
+    ('data "local_file" "r" {}', False),
+])
+def test_what_proves_that_no_terraform_file_is_data(text, proven):
+    """Enough when no document changes."""
+    assert gitsource.reads_other_files_only([text], [("a.tf", "100644")], documents=False) is proven
 
 
 def test_terraform_code_beside_the_documents():

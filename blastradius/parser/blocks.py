@@ -159,6 +159,13 @@ def names_a_file(value: Any, key: str = "", aws: bool = False) -> bool:
                 and not _MANAGED.fullmatch(text) and not (text.startswith("/") and text.endswith("/")))
 
 
+def _names_a_folder(value: Any) -> bool:
+    """A path of the project that a module gets, such as `"../policies"`."""
+    if isinstance(value, (dict, list)):
+        return any(map(_names_a_folder, value.values() if isinstance(value, dict) else value))
+    return isinstance(value, str) and (_unquote(value) + "/").startswith(("./", "../", "~/"))
+
+
 def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> Block:
     body = _strip(raw)
     whole = json.dumps(body, sort_keys=True, default=str)
@@ -175,6 +182,8 @@ def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> B
             or (isinstance(body, dict) and bool({"provisioner", "connection"} & body.keys())))
     outside = (live or bool(_OUTSIDE.search(text) or _PATH.search(text))
                or (kind == "data" and bool(_LOCAL_DATA.match(type_)))
+               or (kind == "module" and isinstance(body, dict)
+                   and _names_a_folder([item for key, item in body.items() if _unquote(key) != "source"]))
                or (kind in ("resource", "data", "local", "variable") and names_a_file(value, aws=kind == "resource" and type_.startswith("aws_"))))
     return Block(address, kind, type_, source_file, hashlib.sha256(whole.encode()).hexdigest(),
                  frozenset(names | data | resources) - {address}, not readable, outside, live=live, body=body)

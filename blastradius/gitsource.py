@@ -310,8 +310,8 @@ def values_can_differ(repo: Path, base_sha: str, head_sha: str, directory: str) 
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
-                           head_modules: Collection[str]) -> bool:
-    """Whether the analysis read every changed file of the repository itself, apart from documents.
+                           head_modules: Collection[str], documents: bool) -> bool:
+    """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out.
 
     A module folder can be read on one side only, for example because a link was added to it.
     """
@@ -324,7 +324,7 @@ def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: 
     root, sides = from_top(directory), [{from_top(m) for m in modules} for modules in (base_modules, head_modules)]
     fields = _run(top, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", base_sha, head_sha]).split("\0")
     return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
-               or is_document(path, mode)
+               or documents and is_document(path, mode)
                for details, path in zip(fields[::2], fields[1::2])
                for mode, modules in zip(details.lstrip(":").split(" ")[:2], sides))
 
@@ -345,31 +345,45 @@ def is_document(path: str, mode: str) -> bool:
 _READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|md5|sha\w+)?)\s*(?=[(#/])")
 _NAME = r'(?:\$\{\s*path\.(?:module|root|cwd)\s*\}/)?[^"$%\\]*\.\w+"'
 _READS_ONE = re.compile(rf'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*"{_NAME}\s*\)')
+_READS_TEMPLATE = re.compile(rf'\btemplatefile\s*\(\s*"{_NAME}\s*,')
 _FOLDER = re.compile(r"\bpath\s*\.\s*(?:module|root|cwd)\b")
 _IN_A_NAME = re.compile(rf'"\$\{{\s*path\.(?:module|root|cwd)\s*\}}/[^"$%\\]*\.\w+"')
-# Files that the analysis reads or leaves out, named in the code, and functions of a provider.
-_ITSELF = re.compile(r'\.md\b|\.tf(?:vars)?(?:\.json)?"|provider::', re.IGNORECASE)
+# A Terraform file that is named in the code, and functions of a provider.
+_CODE_AS_DATA = re.compile(r'\.tf(?:vars)?(?:\.json)?"|provider::', re.IGNORECASE)
+_A_DOCUMENT = re.compile(r"\.md\b", re.IGNORECASE)
 # `"./policies"`, but not `source = "./module"` or `"./policy.json"`.
 _A_FOLDER = re.compile(r'(?<!source)(?<!source")(?<!\s)\s*[=:,(\[]\s*"\.{1,2}(?:/(?![^"]*\.\w+")[^"]*)?"')
 # Every other type can read a file or run a program that does. A block starts on a new line or after a comment.
-_CAN_READ = re.compile(r'(?:^|\*/)[ \t]*(?:provisioner\b|(?:data|resource)[ \t]*(?:/\*|(?:"|(?<=[ \t])(?=\w))'
-                       r'(?!(?:aws|awscc|random|tls|time|null)_|terraform_data\b|archive_file\b)))', re.MULTILINE)
+_OTHER_TYPE = (r'[ \t]*(?:/\*|(?:"|(?<=[ \t])(?=\w))'
+               r'(?!(?:aws|awscc|random|tls|time|null)_|terraform_data\b|archive_file\b))')
+_OTHER_DATA = re.compile(rf"(?:^|\*/)[ \t]*data{_OTHER_TYPE}", re.MULTILINE)
+_CAN_READ = re.compile(rf"(?:^|\*/)[ \t]*(?:provisioner\b|resource{_OTHER_TYPE})", re.MULTILINE)
 
 
-def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, str]]) -> bool:
-    """Whether Terraform certainly uses no document, and no Terraform file as data.
+def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, str]], documents: bool = True) -> bool:
+    """Whether Terraform certainly uses no Terraform file as data and, with `documents`, no document.
 
     Every file that the code (`texts`) reads must have its name written there, and that name must
-    not be one of these. A template can read files itself, and so can a program or another provider.
+    not be one of these. A data source of another provider can read any file. So can a program, a
+    template or a module that gets a folder; for them only documents are thought of, because
+    nobody keeps values for them in a `.tf` file.
     Behind a link (`entries` holds the path and mode of every file in the repository) can be any
     file, but a link that is a document has the name of one. Terraform code in `docs/` can use its texts.
     """
-    if any(not mode.startswith("100") and not path.endswith(".md") or path.startswith("docs/") and path.endswith((".tf", ".tf.json"))
-           for path, mode in entries):
+    if any(not mode.startswith("100") and not path.endswith(".md")
+           or documents and path.startswith("docs/") and path.endswith((".tf", ".tf.json")) for path, mode in entries):
         return False
-    return not any(_ITSELF.search(text) or _CAN_READ.search(text) or _A_FOLDER.search(text)
-                   or len(_READS.findall(text)) != len(_READS_ONE.findall(text))
-                   or len(_FOLDER.findall(text)) != len(_IN_A_NAME.findall(text)) for text in texts)
+
+    def certain(text: str) -> bool:
+        reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
+        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(text):
+            return False
+        if not documents:
+            return reads == named + len(_READS_TEMPLATE.findall(text))
+        return reads == named and len(_FOLDER.findall(text)) == len(_IN_A_NAME.findall(text)) and not any(
+            pattern.search(text) for pattern in (_A_DOCUMENT, _A_FOLDER, _CAN_READ))
+
+    return all(map(certain, texts))
 
 
 def _searched(top: Path, sha: str, pattern: str) -> list[str]:
@@ -488,10 +502,10 @@ def prepare_comparison(
     base_modules, head_modules = (module_folders(repository, sha, directory) for sha in (base_sha, head_sha))
     modules = base_modules | head_modules
     top = Path(_run(repository, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
-    documents = reads_other_files_only(
-        (path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file()),
-        ((entry.partition("\t")[2], entry[:6]) for sha in (base_sha, head_sha)
-         for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0") if entry))
+    texts = [path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file()]
+    entries = [(entry.partition("\t")[2], entry[:6]) for sha in (base_sha, head_sha)
+               for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0") if entry]
+    documents = reads_other_files_only(texts, entries)
     return GitComparison(
         repo=repository,
         base_ref=base_ref,
@@ -506,6 +520,6 @@ def prepare_comparison(
         other_files_changed=(other_files(repository, base_sha, directory, modules, documents)
                              != other_files(repository, head_sha, directory, modules, documents)),
         values_can_differ=values_can_differ(repository, base_sha, head_sha, directory),
-        same_files=documents and only_read_files_differ(
-            repository, base_sha, head_sha, directory, base_modules, head_modules),
+        same_files=reads_other_files_only(texts, entries, documents=False) and only_read_files_differ(
+            repository, base_sha, head_sha, directory, base_modules, head_modules, documents),
     )
