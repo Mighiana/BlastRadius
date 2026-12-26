@@ -61,103 +61,50 @@ def resolve_link(
     if folders is None or tf_folders is None:
         folders, tf_folders = tree_folders(entries.keys())
 
+    def not_followed(why: str) -> tuple[None, str]:
+        return None, f"Link {link_path} {why} and was not followed."
+
+    # One part of the path at a time, as the operating system does: a link is replaced by its target
+    # before the next part counts, so that `..` leaves the folder that the link led to.
+    parent, _, name = link_path.rpartition("/")
+    done = parent.split("/") if parent else []   # always a folder of this commit
+    waiting = [name]
+    seen: set[tuple[str, tuple[str, ...]]] = set()
     hops = 0
-
-    def walk(current: str, visited: set[str]) -> tuple[Optional[str], Optional[str]]:
-        nonlocal hops
-        while True:
-            raw = read_target(current)
-            target, error = _decode_target(raw, link_path)
-            if error or target is None:
+    while waiting:
+        part = waiting.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not done:
+                return not_followed("leaves the repository")
+            done.pop()
+            continue
+        path = "/".join([*done, part])
+        mode = entries.get(path)
+        if mode == "120000":
+            if (path, tuple(waiting)) in seen:
+                return not_followed("makes a circle")
+            seen.add((path, tuple(waiting)))
+            hops += 1
+            if hops > MAX_LINK_HOPS:
+                return not_followed("follows too many links")
+            target, error = _decode_target(read_target(path), link_path)
+            if target is None:
                 return None, error
-
-            parent = posixpath.dirname(current)
-            parts = parent.split("/") if parent else []
-            segments = [seg for seg in target.split("/") if seg not in ("", ".")]
-            resolved_dir_parts: list[str] = list(parts)
-
-            for index, seg in enumerate(segments):
-                if seg == "..":
-                    if not resolved_dir_parts:
-                        return None, f"Link {link_path} leaves the repository and was not followed."
-                    resolved_dir_parts.pop()
-                    continue
-                resolved_dir_parts.append(seg)
-                prefix = "/".join(resolved_dir_parts)
-                is_last = index == len(segments) - 1
-                if not is_last:
-                    prefix_mode = entries.get(prefix)
-                    if prefix_mode == "160000":
-                        return None, f"Link {link_path} points into a Git submodule and was not followed."
-                    if prefix_mode == "120000":
-                        if prefix in visited:
-                            return None, f"Link {link_path} makes a circle and was not followed."
-                        hops += 1
-                        if hops > MAX_LINK_HOPS:
-                            return None, f"Link {link_path} follows too many links and was not followed."
-                        dir_target, dir_error = _resolve_dir_link(prefix, visited | {prefix})
-                        if dir_error is not None:
-                            return None, dir_error
-                        resolved_dir_parts = dir_target.split("/") if dir_target else []
-
-            resolved = "/".join(resolved_dir_parts)
-            if not resolved or resolved in folders:
-                folder_key = resolved or "."
-                if folder_key in tf_folders:
-                    return None, f"Link {link_path} points to a folder of .tf files and was not followed."
-                return None, f"Link {link_path} points to a folder and was not followed."
-            if resolved in visited:
-                return None, f"Link {link_path} makes a circle and was not followed."
-            mode = entries.get(resolved)
-            if mode is None:
-                return None, f"Link {link_path} points to a missing file and was not followed."
-            if mode == "160000":
-                return None, f"Link {link_path} points to a Git submodule and was not followed."
-            if mode == "120000":
-                hops += 1
-                if hops > MAX_LINK_HOPS:
-                    return None, f"Link {link_path} follows too many links and was not followed."
-                visited = visited | {resolved}
-                current = resolved
-                continue
+            waiting = target.split("/") + waiting
+        elif mode == "160000":
+            return not_followed("points into a Git submodule" if waiting else "points to a Git submodule")
+        elif mode is not None:
+            if waiting:   # `file.tf/` and `file.tf/..` are not files
+                return not_followed("points to a missing file")
             if mode.startswith("100"):
-                return resolved, None
-            return None, f"Link {link_path} does not point to a regular file and was not followed."
-
-    def _resolve_dir_link(dir_link: str, visited: set[str]) -> tuple[Optional[str], Optional[str]]:
-        nonlocal hops
-        current = dir_link
-        while True:
-            raw = read_target(current)
-            target, error = _decode_target(raw, link_path)
-            if error or target is None:
-                return None, error
-            parent = posixpath.dirname(current)
-            parts = parent.split("/") if parent else []
-            for seg in target.split("/"):
-                if seg in ("", "."):
-                    continue
-                if seg == "..":
-                    if not parts:
-                        return None, f"Link {link_path} leaves the repository and was not followed."
-                    parts.pop()
-                else:
-                    parts.append(seg)
-            resolved = "/".join(parts)
-            if resolved in visited:
-                return None, f"Link {link_path} makes a circle and was not followed."
-            mode = entries.get(resolved)
-            if mode == "160000":
-                return None, f"Link {link_path} points into a Git submodule and was not followed."
-            if mode == "120000":
-                hops += 1
-                if hops > MAX_LINK_HOPS:
-                    return None, f"Link {link_path} follows too many links and was not followed."
-                visited = visited | {resolved}
-                current = resolved
-                continue
-            if not resolved or resolved in folders:
-                return resolved, None
-            return None, f"Link {link_path} points to a missing folder and was not followed."
-
-    return walk(link_path, {link_path})
+                return path, None
+            return not_followed("does not point to a regular file")
+        elif path in folders:
+            done.append(part)
+        else:
+            return not_followed("points to a missing folder" if waiting else "points to a missing file")
+    if ("/".join(done) or ".") in tf_folders:
+        return not_followed("points to a folder of .tf files")
+    return not_followed("points to a folder")

@@ -192,7 +192,7 @@ def materialize(
             anc_mode = modes.get(ancestor)
             if anc_mode == "120000":
                 _, reason = resolve_link(ancestor, modes, read_link, folders=folders, tf_folders=tf_folders)
-                message = reason or f"Link {ancestor} points to a folder and was not followed."
+                message = reason or f"Link {ancestor} points to a file, not to a folder, and was not followed."
                 if diagnostics is not None:
                     diagnostics.append(Diagnostic(UNFOLLOWED_LINK, message, source_file=ancestor, blocks_analysis=True))
                 (target / "_unfollowed_link.tf").write_bytes(b"")
@@ -205,11 +205,12 @@ def materialize(
                 (target / "_unfollowed_link.tf").write_bytes(b"")
                 return ["_unfollowed_link.tf"]
 
-    tf_paths = sorted(set(list_terraform_files(repo, ref)) | {p for p in modes if p.endswith(".tf")})
+    tf_paths = sorted(path for path in set(list_terraform_files(repo, ref)) | {p for p in modes if p.endswith(".tf")}
+                      if (posixpath.dirname(path) or ".") == directory)
+    if len(tf_paths) > MAX_FILES:
+        raise InputLimitError(f"Input exceeds {MAX_FILES} Terraform files")
+    total = 0
     for path in tf_paths:
-        parent = posixpath.dirname(path) or "."
-        if parent != directory:
-            continue
         name = posixpath.basename(path)
         if "\\" in name or ":" in name or name in (".", ".."):
             raise GitAnalysisError(f"Unsafe snapshot filename: {path!r}")
@@ -232,13 +233,14 @@ def materialize(
             unfollowed.append(name)
             continue
 
-        if len(written) >= MAX_FILES:
-            raise InputLimitError(f"Input exceeds {MAX_FILES} files")
         if sizes.get(source_path, 0) > MAX_INPUT_BYTES:
             raise InputLimitError(f"Input exceeds {MAX_INPUT_BYTES} bytes: {name}")
+        if total + sizes.get(source_path, 0) > MAX_INPUT_BYTES:   # the parser's limit, before the copy
+            raise InputLimitError(f"Terraform root exceeds {MAX_INPUT_BYTES} bytes")
         content = _run(repo, ["show", f"{ref}:{source_path}"], binary=True)
         if len(content) > MAX_INPUT_BYTES:
             raise InputLimitError(f"Input exceeds {MAX_INPUT_BYTES} bytes: {name}")
+        total += len(content)
         (target / name).write_bytes(content)
         written.append(name)
 
