@@ -41,6 +41,17 @@ describe('API-backed plans and retention', () => {
     expect(screen.getByRole('progressbar', { name: 'Monthly analysis usage' })).toHaveAttribute('value', '12');
     expect(screen.getByText(/Payments are switched off/)).toBeInTheDocument();
   });
+  it('shows no Get started button on the Free card for a paid workspace', async () => {
+    const proOrg = { ...organization, plan: 'pro' as const, usage: { ...organization.usage, plan: 'pro' as const } };
+    const proAccount = { ...account, organizations: [proOrg] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? proAccount : url === '/api/plans' ? catalog : proOrg.usage))));
+    mount(<Billing />);
+    const freeCard = (await screen.findByRole('heading', { name: 'free' })).closest('article')!;
+    expect(within(freeCard).queryByRole('link', { name: /Get started/ })).not.toBeInTheDocument();
+    expect(within(freeCard).queryByRole('button')).not.toBeInTheDocument();
+    const proCard = screen.getByRole('heading', { name: 'pro' }).closest('article')!;
+    expect(within(proCard).getByRole('button', { name: 'Current plan' })).toBeDisabled();
+  });
 });
 
 describe('GitHub connection status', () => {

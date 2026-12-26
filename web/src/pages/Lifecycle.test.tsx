@@ -346,4 +346,13 @@ describe('invitation acceptance', () => {
     expect(window.location.hash).toBe('');
     expect(fetcher.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
   });
+
+  it('labels read-only policy disclosure View active rules when custom rules exist', async () => {
+    const viewerOrg = { ...organization, role: 'viewer' as const };
+    const customPolicy = { version: 1, gate: { block_new_critical_paths: true, block_new_sensitive_exposure: true, block_public_admin_ports: true }, allowed: { public_https: true }, thresholds: { minimum_security_score: null } };
+    mockApi({ ...account, organizations: [viewerOrg] }, url => url.endsWith('/policy') ? { policy: customPolicy, effective: { source: 'organization', version: 2, rules: customPolicy }, version: 2 } : { projects: [] });
+    mount(<Settings />, '/settings');
+    expect(await screen.findByText('View active rules')).toBeInTheDocument();
+    expect(screen.queryByText('View built-in rules')).not.toBeInTheDocument();
+  });
 });

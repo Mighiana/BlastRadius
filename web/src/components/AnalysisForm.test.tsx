@@ -55,20 +55,36 @@ describe('AnalysisForm public example loader', () => {
     expect(screen.queryByLabelText('After (your change) HCL')).not.toBeInTheDocument();
   });
 
-  it('blocks submission when neither version has a resource or module block', async () => {
+  it('shows a non-blocking notice without resource/module/data blocks and accepts data blocks', async () => {
     const empty = { ...example, before_files: { 'main.tf': 'variable "region" {}' }, after_files: { 'main.tf': '# nothing' } };
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(empty))));
+    const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/analyses' ? queued : empty), { status: url === '/api/analyses' ? 201 : 200 }));
+    vi.stubGlobal('fetch', fetcher);
+    const onSubmitted = vi.fn();
     const user = userEvent.setup();
-    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    render(<AnalysisForm projectId="project" onSubmitted={onSubmitted} />);
     expect(screen.queryByRole('status')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Load an example' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('no Terraform resources');
-    expect(screen.getByRole('button', { name: 'Analyze change' })).toBeDisabled();
-
-    await user.type(screen.getByLabelText('After (your change) HCL'), '{enter}module "net" {{}');
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(await screen.findByRole('status')).toHaveTextContent(/No resource, module, or data block/);
     expect(screen.getByRole('button', { name: 'Analyze change' })).toBeEnabled();
+
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
+
+    await user.type(screen.getByLabelText('After (your change) HCL'), '{enter}data "aws_iam_policy_document" "p" {{}');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('keeps Analyze change enabled on an empty Plan JSON tab and explains what is missing on click', async () => {
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Plan JSON' }));
+    const submit = screen.getByRole('button', { name: 'Analyze change' });
+    expect(submit).toBeEnabled();
+
+    await user.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose or paste a Terraform plan JSON file first.');
   });
 
   it('warns on identical sides and offers Analyze anyway', async () => {

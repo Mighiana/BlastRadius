@@ -77,7 +77,7 @@ function FileEditor({ title, files, setFiles, disabled }: {
     <ErrorNotice error={error} />
   </fieldset>;
 }
-const RESOURCE_BLOCK = /^\s*(resource|module)\s+"/m;
+const RESOURCE_BLOCK = /^\s*(resource|module|data)\s+"/m;
 const hasBlocks = (files: Record<string, string>) => Object.values(files).some(text => RESOURCE_BLOCK.test(text));
 function sameFiles(a: Record<string, string>, b: Record<string, string>) {
   const keysA = Object.keys(a);
@@ -135,10 +135,10 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       let payload: AnalysisInput;
       if (mode === 'hcl') {
         validateFiles(before); validateFiles(after);
-        if (!hasBlocks(before) && !hasBlocks(after)) throw new Error('These files contain no Terraform resources. Add at least one resource or module block before running a check.');
-        if (!allowIdentical && sameFiles(before, after)) return;
+        if (!allowIdentical && identical) return;
         payload = { ...labels, before_files: before, after_files: after };
       } else {
+        if (!plan.trim()) throw new Error('Choose or paste a Terraform plan JSON file first.');
         payload = { ...labels, plan: validatePlan(plan) };
       }
       const body = JSON.stringify(payload);
@@ -167,9 +167,9 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
           <label htmlFor="terraform-plan">Plan JSON</label><textarea id="terraform-plan" rows={12} spellCheck={false} value={plan} onChange={e => setPlan(e.target.value)} placeholder="Paste terraform show -json output" />
           <p className="muted">The plan contains both prior and proposed state. Source patch generation is unavailable for plan input.</p></div>}
     </fieldset>
-    {nothingToAnalyze && <p className="notice warning" role="status">These files contain no Terraform resources. Add at least one <code>resource</code> or <code>module</code> block before running a check.</p>}
+    {nothingToAnalyze && <p className="notice warning" role="status">No <code>resource</code>, <code>module</code>, or <code>data</code> block was found in these files. You can still run the check, and the server will decide.</p>}
     {identical && <div className="notice warning" role="status"><span>Both sides are identical. Choose the changed file on the After side, or run it anyway.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={() => { void runSubmit(true); }}>Analyze anyway</button></div>}
     <ErrorNotice error={error} />
-    <div className="submit-row"><span className="muted">Up to 1 MiB and 300 resources per version</span><button className="button primary" disabled={busy || reading || nothingToAnalyze || identical || (mode === 'plan' && !plan.trim())} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
+    <div className="submit-row"><span className="muted">Up to 1 MiB and 300 resources per version</span><button className="button primary" disabled={busy || reading || identical} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
   </form>;
 }

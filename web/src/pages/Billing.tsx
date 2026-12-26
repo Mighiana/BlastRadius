@@ -50,7 +50,8 @@ export function PlanCards({ currentPlan }: { currentPlan?: string }) {
           : <p className="plan-basic">The same checks and verdicts as every other plan.</p>}
         {currentPlan === plan.code
           ? <button type="button" className="button secondary" disabled>Current plan</button>
-          : plan.assignment === 'signup' ? originMismatch && session ? <a className="button primary" href={`${new URL(session.auth.public_url).origin}/dashboard`}>Get started at configured origin</a> : <Link className="button primary" to="/dashboard">Get started</Link>
+          : plan.assignment === 'signup'
+            ? (currentPlan ? null : originMismatch && session ? <a className="button primary" href={`${new URL(session.auth.public_url).origin}/dashboard`}>Get started at configured origin</a> : <Link className="button primary" to="/dashboard">Get started</Link>)
             : <Link className="button secondary" aria-describedby={id} to="/beta">Request early access</Link>}
       </article>;
     })}</div>}
