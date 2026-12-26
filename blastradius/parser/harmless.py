@@ -18,7 +18,7 @@ from typing import Any, Iterable, Iterator, Mapping
 
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.provider_tags import marks_data
-from blastradius.parser.protection import SETTINGS, keeps_more, number, weaker
+from blastradius.parser.protection import SETTINGS, equal_setting, keeps_more, number, weaker
 from blastradius.parser.tracked import TRACKED_SETTINGS
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
@@ -138,8 +138,11 @@ LB_ALIASES: Mapping[str, str] = {f"aws_alb{rest}": f"aws_lb{rest}" for rest in (
 def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     """Whether this setting of this type can go from `old` to `new` without any effect on reachability."""
     kind = LB_ALIASES.get(kind, kind)
+    if old != new and equal_setting(kind, name, old, new):
+        return True
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "backup_retention_period":
-        return type(old) is int and old > 0 and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
+        old, new = map(number, (old, new))
+        return type(old) is int and old > 0 and type(new) is int and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "deletion_protection":
         return keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if kind == "aws_lb" and name == "enable_deletion_protection":

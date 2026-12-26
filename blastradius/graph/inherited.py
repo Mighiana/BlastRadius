@@ -30,6 +30,7 @@ from blastradius.parser.harmless import (
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
+from blastradius.parser.protection import equal_setting
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
@@ -428,7 +429,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             return None
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
-            if same_value(was, now) and not reached(now, sources):
+            if (same_value(was, now) or equal_setting(new.type, name, was, now)) and not reached(now, sources):
                 continue
             changed.setdefault(address, set()).add(name)
             if new.kind == "module":
