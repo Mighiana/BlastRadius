@@ -372,6 +372,11 @@ def _has_variables(result: AnalysisResult) -> bool:
     return any(block.kind == "variable" for block in (result.graph.graph.get("blocks") or {}).values())
 
 
+def _block_names(side: AnalysisResult) -> set[str]:
+    aliases = side.graph.graph.get("aliases") or {}
+    return {aliases.get(address, address) for address in side.graph.graph.get("blocks") or {}}
+
+
 def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True, same_values: bool = True) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
@@ -468,7 +473,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     paths, gaps = network.changes(
         before.graph.graph.get("network", {}), after.graph.graph.get("network", {}), renamed,
         changed=changed_sources(before.graph.graph.get("blocks") or {}, after.graph.graph.get("blocks") or {}),
-        plan=after.graph.graph.get("blocks") is None, existing=set(before.graph.graph.get("blocks") or {}))
+        plan=after.graph.graph.get("blocks") is None, existing=_block_names(before))
     if gaps:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
     previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]

@@ -33,6 +33,7 @@ class Settings:
     created: bool = False      # a plan shows that the table or server is new
     server: str = ""
     association: dict[str, str] | None = None
+    targets: dict[str, str] = field(default_factory=dict)   # what an Elastic IP is attached to
     unchecked: dict[str, object] = field(default_factory=dict)
     sources: dict[str, list[object]] = field(default_factory=dict)
 
@@ -60,6 +61,8 @@ def _owner(value: object, resource: TerraformResource, types: tuple[str, ...], d
     if "each.value" in text:
         text += f" {resource.get('for_each')}"
     if re.search(r"(?<![\w.])(?:data|var|local|module|path|terraform)\.", text):
+        return ""
+    if '"' in re.sub(r'\[[^\[\]]*\]|""', "", text):   # `try(aws_route_table.t[0].id, "rtb-1")`
         return ""
     names = set(_RESOURCE.findall(text))
     owner = names.pop() if len(names) == 1 else ""
@@ -168,6 +171,7 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
             elif r.type == "aws_eip":
                 known = _reference(value) or re.fullmatch(r"(?:i|eni)-[\w-]+", str(value))
                 state.values[key] = False if not value else True if known else None
+                state.targets[key] = state.server if key == "instance" and state.server else str(value) if known else ""
             else:
                 state.values[key] = False if value is None else {"true": True, "false": False}.get(str(value).lower())
     for address, entries in routes.items():
@@ -238,7 +242,7 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
             if value is None and (previous is False or previous is None and reached(state.sources.get(attr), changed)):
                 gaps.append(Diagnostic(code, "Internet access cannot be determined for the changed setting.",
                                        resource=address, attribute=attr))
-            elif value and previous is False:
+            elif value and (previous is False or state.targets.get(key, "") != renamed.get(prior.targets.get(key, ""), prior.targets.get(key, ""))):
                 findings.append(_finding(address, key))
             elif value and state.route_resource and not state.owner and reached(state.sources["route"], changed):
                 gaps.append(Diagnostic(code, "The route may now belong to another table.", resource=address, attribute="route"))

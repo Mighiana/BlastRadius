@@ -207,6 +207,8 @@ needs REVIEW. Attaching it to a new instance can be SAFE. Changing an associatio
 attached Elastic IP that cannot be matched to an instance in the input, including an
 interface target. A route table that is not in the input counts as existing,
 and so does a default route table, unless its VPC is new in the same change.
+In a plan, an ID that is not known yet counts as new only when the configuration leads to a server,
+table or VPC that the plan creates. Moving an attached Elastic IP to another server needs REVIEW too.
 
 A disabled network setting that becomes unreadable needs REVIEW. An enabled
 setting becoming unreadable adds no exposure. When both values are unreadable,
