@@ -33,7 +33,7 @@ One service answers everything on one address (`BR_PUBLIC_URL`):
 | Protection of changes (CSRF) | `server/auth.py` | The `Origin` header must equal `BR_PUBLIC_URL`, plus a token header |
 | Sign-in callbacks | `app.py`, `github_connect.py` | `BR_PUBLIC_URL` + `/api/auth/callback` and `/api/github/callback`, registered at the provider and in the GitHub App |
 | Host check | `app.py` | Only the host name of `BR_PUBLIC_URL` is accepted |
-| Demo | `/api/demo/...` | Computed by the engine at each start, then served from memory |
+| Demo | `/api/demo/...` | Computed by the engine when the image is built (`Dockerfile`, `demo-cache.json`); a start only loads the file into memory. The engine runs at a start only when the file is missing or does not fit |
 | Plans on the pricing page | `/api/plans` (`web/src/pages/Billing.tsx`) | Read from the plan list in the code |
 | Website calls | `web/src/api.ts` | Relative `/api/...`, `credentials: 'same-origin'` |
 
@@ -128,7 +128,10 @@ goes away only with C, D or B.
 No database change. Rule for the rewrites: Render does not apply a rule when a
 file exists at that path, and no rule can be set on the root; neither is in our way.
 
-## What the trial must answer (before any code)
+## What the trial must answer (before production code)
+
+The only code the trial needs is one log line on a throw-away branch (see the
+header row below). It is never merged.
 
 The trial does not use the production service. That service accepts only the
 host name in `BR_PUBLIC_URL` and builds both callbacks from it
@@ -136,7 +139,7 @@ host name in `BR_PUBLIC_URL` and builds both callbacks from it
 setting would break the live site. The trial therefore needs three throw-away
 things, all free and all removed afterwards:
 
-- a second web service from the same image, with `BR_PUBLIC_URL` set to the
+- a second web service from the same code, plus one log line for the header row below, with `BR_PUBLIC_URL` set to the
   trial static site's address and its own session secret;
 - its own empty PostgreSQL database (a free one; the production settings
   refuse anything else), never the production one;
@@ -151,9 +154,11 @@ No production setting, callback address or database changes for the trial.
 | Does `POST` reach the service with body and headers? | `curl -X POST` through the static site |
 | Do request cookies and `Set-Cookie` pass? | sign in through the static site |
 | Do the redirects pass unchanged: the 302 to the provider before the callback, and the 303 after it? | the same sign-in, also "Connect GitHub" |
-| Does `Origin` arrive unchanged? | read it in the service's log for one `POST` |
+| Which `Host`, `Origin` and client-address header does the rewrite send to the service? | They must be seen at the trial service itself, behind the rewrite that the trial uses. A page elsewhere that sends headers back would show what the rewrite sends to that other address, which can differ (the `Host` above all). The service's request log cannot answer it either: it holds the method, the path, the status and the duration. So the trial service is built from a throw-away branch that differs from `main` in one thing: for requests to one path under `/api` it writes these three headers into its log, and the names (not the values) of all other headers. That branch is never merged and is deleted with the service. One `curl` through the static site before any sign-in, so no cookie and no secret is in that request. Write down: the `Host`, whether `Origin` is the static site's address, and which header holds the caller's address (and whether a value sent by the caller in that header is replaced or kept) |
+| Does the service accept that `Host`? | `curl` one `GET /api/plans` through the static site, before any sign-in. The service accepts only the host name of `BR_PUBLIC_URL` and answers every other one with 400 "Invalid host header", before sign-in. The 400 alone does not say which name arrived; the row above does. If it was the service's own name, note it as its own result and stop, because every later row would fail for the same reason. Way C then needs either a host that can keep the name or a second accepted host name in the service, which is a code change and a new decision |
+| Does the service accept that `Origin`? | one signed-in `POST` with the page's own `Origin` must not answer 403 `invalid_origin`; the same `POST` with another `Origin` must |
+| Is the caller's address the one the limits count? | set `BR_CLIENT_ADDRESS_HEADER` on the trial service to the header found above; requests over the limit from one address get 429 while a second address is still served. If the header keeps a value sent by the caller, it must not be used |
 | Does a signed-in change with the CSRF token work? | create a project, then sign out |
-| Which `Host` and which client-address header arrive? | one request, read in the service's log |
 | What does a call get while the service sleeps, and after how long? | wait 15 minutes, then one call |
 | Is there a time limit for a long call (a check runs up to 30 s)? | one upload check |
 
@@ -166,7 +171,7 @@ In this order:
    how the data is carried over.
 2. **Stay on A** while there are few visitors.
 3. **Parts 1 to 3.** No new service, each one its own small pull request.
-4. **The trial of C** on a throw-away static site and service. If all nine answers are good,
+4. **The trial of C** on a throw-away static site and service. If all answers are good,
    parts 4 to 6. If not, stay on A; D only with the owner's yes to a new account.
 5. **B** when there is money for it: $7 more a month, $13 in total. It solves
    more than C and needs no code.
