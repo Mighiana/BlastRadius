@@ -92,7 +92,7 @@ def test_hosted_acceptance_uses_pinned_production_path():
     assert 'working-directory' not in data['jobs']['blast-radius']['defaults']['run']
     assert all(s.get('working-directory') == '${{ runner.temp }}' for s in steps if 'run' in s)
     ci = yaml.safe_load((ROOT / '.github/workflows/blastradius.yml').read_text(encoding='utf-8'))
-    assert any(s.get('run') == 'python -m pytest -q' for s in ci['jobs']['tests']['steps'])
+    assert any(s.get('run') == 'python scripts/run_tests.py' for s in ci['jobs']['tests']['steps'])
 
 
 def test_failed_report_write_is_not_a_pass(tmp_path):
