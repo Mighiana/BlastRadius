@@ -142,7 +142,9 @@ export function AnalysisForm({ projectId, createProject, onSubmitted }: { projec
   async function runSubmit(allowIdentical = false) {
     setError(null); setBusy(true);
     try {
-      const labels = { project_id: projectId ?? '', base_label: baseLabel.trim(), candidate_label: candidateLabel.trim() };
+      if (!baseLabel.trim() || !candidateLabel.trim()) throw new Error('Give both sides a label.');
+      // A project id has 36 characters. The size is checked with one, before a project is made.
+      const labels = { project_id: projectId ?? '0'.repeat(36), base_label: baseLabel.trim(), candidate_label: candidateLabel.trim() };
       let payload: AnalysisInput;
       if (mode === 'hcl') {
         validateFiles(before); validateFiles(after);

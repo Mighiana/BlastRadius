@@ -167,17 +167,17 @@ const historyPage = { analyses: [], total: 0, limit: 50, offset: 0 };
 
 describe('the first check without a project', () => {
   /** A small server: it holds the project once it is made, and refuses the first `refusals` checks. */
-  function server(role: 'owner' | 'developer' = 'owner', refusals = 0) {
+  function server(role: 'owner' | 'developer' = 'owner', refusals = 0, wait: { project?: Promise<void>; list?: () => Promise<void> } = {}) {
     const made: string[] = [], checks: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
-      if (url === '/api/projects') { made.push(options?.body as string); return reply({ ...project, name: 'My first project' }, 201); }
+      if (url === '/api/projects') { made.push(options?.body as string); await wait.project; return reply({ ...project, name: 'My first project' }, 201); }
       if (url === '/api/analyses') {
         checks.push(options?.body as string);
         return checks.length <= refusals ? reply({ detail: 'job_capacity_exceeded' }, 429) : reply(queued, 202);
       }
       if (url === '/api/me') return reply({ ...account, organizations: [{ ...account.organizations[0]!, role }] });
       if (url.startsWith('/api/demo/')) return reply({ scenario_id: 'public_ssh', title: 'Example', before_files: { 'main.tf': 'resource "a" "b" {}' }, after_files: { 'main.tf': 'resource "a" "c" {}' } });
-      if (url.startsWith('/api/projects?')) return reply({ projects: made.length ? [{ ...project, name: 'My first project' }] : [] });
+      if (url.startsWith('/api/projects?')) { await wait.list?.(); return reply({ projects: made.length ? [{ ...project, name: 'My first project' }] : [] }); }
       if (url === '/api/analyses/job') return reply(queued);
       return reply(historyPage);
     }));
@@ -223,6 +223,51 @@ describe('the first check without a project', () => {
     expect(screen.getByLabelText('After (your change) HCL')).toHaveValue('resource "a" "c" {}');
     expect(screen.queryByText(/also creates a project/)).not.toBeInTheDocument();
   });
+  it('makes one project when both buttons are used quickly', async () => {
+    const user = userEvent.setup();
+    let finish = () => {};
+    const { made, checks } = server('owner', 0, { project: new Promise(resolve => { finish = resolve; }) });
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
+    await user.type(screen.getByLabelText('Project name'), 'Payments');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    expect(screen.getByRole('button', { name: 'Create project' })).toBeDisabled();
+    finish();
+    await waitFor(() => expect(checks).toHaveLength(1));
+    expect(made).toEqual([JSON.stringify({ organization_id: 'org', name: 'Payments' })]);
+    expect((JSON.parse(checks[0]!) as { project_id: string }).project_id).toBe('project');
+  });
+  it('uses the known project while the list is read again', async () => {
+    const user = userEvent.setup();
+    let blocked = false;
+    const { made, checks } = server('owner', 0, { list: () => (blocked ? new Promise(() => {}) : Promise.resolve()) });
+    made.push('earlier');
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
+    blocked = true;
+    await user.click(screen.getByRole('button', { name: 'Refresh projects' }));
+    expect(await screen.findByText('Loading projects…')).toBeVisible();
+    expect(screen.queryByText(/also creates a project/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(checks).toHaveLength(1));
+    expect((JSON.parse(checks[0]!) as { project_id: string }).project_id).toBe('project');
+    expect(made).toEqual(['earlier']);
+  });
+  it('makes no project for a label of spaces', async () => {
+    const user = userEvent.setup();
+    const { made, checks } = server();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
+    await user.clear(screen.getByLabelText('Before label'));
+    await user.type(screen.getByLabelText('Before label'), '  ');
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Give both sides a label.');
+    expect([...made, ...checks]).toEqual([]);
+  });
   it('offers no upload to someone who may not create the project', async () => {
     server('developer');
     mount();
@@ -251,6 +296,7 @@ describe('deleting an opened result', () => {
     await user.click(await screen.findByRole('button', { name: 'Delete this result' }));
     expect(deleted).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.getByRole('button', { name: 'Delete this result' })).toHaveFocus();
     await user.click(screen.getByRole('button', { name: 'Delete this result' }));
     await user.click(screen.getByRole('button', { name: 'Yes, delete it' }));
     expect(await screen.findByText('The result was deleted.')).toBeVisible();

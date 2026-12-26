@@ -19,11 +19,12 @@ const INTERRUPTED = ['server_restarted', 'service_lease_lost'];
 
 function DeleteReport({ job, onDeleted }: { job: Job; onDeleted: (job: Job) => void }) {
   const [asked, setAsked] = useState(false);
+  const [kept, setKept] = useState(false);   // the focus goes back to where it was
   const { busy, error, run } = useAction();
-  if (!asked) return <p><button className="button secondary" onClick={() => setAsked(true)}><Trash2 size={16} aria-hidden="true" />Delete this result</button></p>;
+  if (!asked) return <p><button className="button secondary" autoFocus={kept} onClick={() => setAsked(true)}><Trash2 size={16} aria-hidden="true" />Delete this result</button></p>;
   return <><ErrorNotice error={error} /><div className="confirm-delete" role="group" aria-label="Delete this result"><span>Delete this result and its report for everyone in the workspace? It cannot be brought back. The check still counts.</span>
     <button className="button danger" disabled={busy} onClick={() => { void run(async () => { await mutate(`/api/analyses/${encodeURIComponent(job.id)}`, 'DELETE'); onDeleted(job); }); }}>Yes, delete it</button>
-    <button className="button secondary" autoFocus disabled={busy} onClick={() => setAsked(false)}>Keep it</button></div></>;
+    <button className="button secondary" autoFocus disabled={busy} onClick={() => { setKept(true); setAsked(false); }}>Keep it</button></div></>;
 }
 function JobView({ id, onComplete, sendAgain, onDeleted }: { id: string; onComplete: () => void; sendAgain: (id: string, signal: AbortSignal) => Promise<boolean>; onDeleted: (job: Job) => void }) {
   const { session } = useSession();
@@ -109,46 +110,48 @@ function WorkspaceContent() {
   // Someone who may create projects can check right away: the first check creates the project.
   // The form stays the same one while that project appears, so that its files are not lost.
   const firstRun = !!org && canManage(org.role) && !selection.page && !params.get('project') && projects.data?.projects.length === 0;
-  const [first, setFirst] = useState({ org: '', project: '' });
-  const orgId = org?.id, shownProject = project?.id;
-  useEffect(() => {
-    if (!orgId || (!firstRun && !shownProject)) return;
-    setFirst(old => {
-      if (firstRun) return old.org === orgId && !old.project ? old : { org: orgId, project: '' };
-      return old.org === orgId && !old.project ? { org: orgId, project: shownProject ?? '' } : old;
-    });
-  }, [orgId, firstRun, shownProject]);
-  const appearing = !!org && first.org === org.id && !project && !projects.data;
-  const showForm = !historyOnly && canWrite && (project ? !project.archived_at : firstRun || appearing || (first.org === orgId && linkedProject.loading));
-  const formKey = project && (first.org !== org?.id || (first.project && first.project !== project.id)) ? project.id : 'first';
-  const made = useRef<{ org: string; id: string } | null>(null);
+  const [form, setForm] = useState({ org: '', project: '', key: '' });
+  const orgId = org?.id ?? '', selected = params.get('project');
+  let current = { org: '', project: '', key: '' };
+  if (firstRun) current = { org: orgId, project: '', key: 'first' };
+  else if (project && org) current = form.org === orgId && (form.project === project.id || (form.key === 'first' && !form.project))
+    ? { ...form, project: project.id } : { org: orgId, project: project.id, key: project.id };
+  else if (org && form.org === orgId && (!projects.data || linkedProject.loading) && (!selected || !form.project || selected === form.project)) current = form;   // the list is being read again
+  const { org: formOrg, project: formProject, key: formKey } = current;
+  useEffect(() => { if (formOrg) setForm({ org: formOrg, project: formProject, key: formKey }); }, [formOrg, formProject, formKey]);
+  const showForm = !historyOnly && canWrite && !!formKey && !project?.archived_at;
+  // Both ways to make a project use this, so that a quick second click never makes another one.
+  const making = useRef<{ org: string; id: Promise<string> } | null>(null);
+  useEffect(() => { if (firstRun) making.current = null; }, [firstRun, orgId]);
   useEffect(() => { setHistoryPage(0); setConfirmDelete(''); }, [org?.id]);
   const workspaceLimitReached = (session?.organizations.filter(item => item.role === 'owner').length ?? 0) >= 5;
   const complete = useCallback(() => { reloadHistory(); void refresh(); }, [reloadHistory, refresh]);
   function selectProject(id: string) {
-    setParams({ organization: org?.id ?? '', project: id }); setHistoryPage(0); setConfirmDelete('');
+    setParams({ organization: org?.id ?? '', project: id }); setHistoryPage(0); setConfirmDelete(''); setNotice('');
+  }
+  function makeProject(organizationId: string, name: string) {
+    const id = request('/api/projects', projectSchema, { method: 'POST', body: JSON.stringify({ organization_id: organizationId, name }) }).then(created => created.id);
+    const entry = { org: organizationId, id };
+    making.current = entry;
+    setBusy(true);
+    id.then(() => { projects.reload(); void refresh(); }, () => { if (making.current === entry) making.current = null; }).finally(() => setBusy(false));
+    return id;
   }
   async function createFirstProject() {
     if (!org) throw new Error('Choose a workspace first.');
-    if (made.current?.org !== org.id) {
-      const created = await request('/api/projects', projectSchema, { method: 'POST', body: JSON.stringify({ organization_id: org.id, name: FIRST_PROJECT }) });
-      made.current = { org: org.id, id: created.id };
-      projects.reload(); void refresh();
-    }
-    return made.current.id;
+    return making.current?.org === org.id ? making.current.id : makeProject(org.id, FIRST_PROJECT);
   }
   function deleted(job: Job) {
     setParams({ organization: job.organization_id, project: job.project_id }); setNotice('The result was deleted.'); history.reload();
   }
   async function createProject(event: FormEvent) {
     event.preventDefault();
-    if (!org) return;
-    setBusy(true); setError(null);
+    if (!org || busy) return;
+    setError(null);
     try {
-      const created = await request('/api/projects', projectSchema, { method: 'POST', body: JSON.stringify({ organization_id: org.id, name: projectName.trim() }) });
-      setProjectName(''); projects.reload(); selectProject(created.id); void refresh();
+      const id = await makeProject(org.id, projectName.trim());
+      setProjectName(''); selectProject(id);
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not create project.')); }
-    finally { setBusy(false); }
   }
   async function createOrganization(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(null);
@@ -211,7 +214,7 @@ function WorkspaceContent() {
         {project && <>
           {project.archived_at && <p className="notice">This project is archived. Retained history remains available. An owner or admin can restore it in settings.</p>}
         </>}
-        {showForm && <AnalysisForm key={`${org?.id}-${formKey}`} projectId={project?.id} createProject={createFirstProject} onSubmitted={submitted} />}
+        {showForm && <AnalysisForm key={`${orgId}-${formKey}`} projectId={formProject || undefined} createProject={createFirstProject} onSubmitted={submitted} />}
         {project && <>
           {!canWrite && <div className="notice">Viewer access: you can read and export analyses. Ask a workspace owner for write access.</div>}
           <section className="panel history-panel"><div className="panel-heading"><div><p className="eyebrow">{project.name}</p><h2>Analysis history</h2></div><button className="button secondary" onClick={history.reload}><RefreshCw size={15} aria-hidden="true" />Refresh</button></div>
