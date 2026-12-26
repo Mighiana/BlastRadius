@@ -7,7 +7,7 @@ import { WorkspaceNav } from '../components/WorkspaceNav';
 import { ErrorNotice, Loading, PageHeading } from '../components/UI';
 
 function AccountContent() {
-  const { session, refresh } = useSession();
+  const { session, signedOut } = useSession();
   const sessions = useResource('/api/account/sessions', sessionsSchema);
   const action = useAction();
   const [confirmAll, setConfirmAll] = useState(false);
@@ -23,11 +23,11 @@ function AccountContent() {
       <div><strong>{item.current ? 'This session' : 'Another session'}</strong><p>Created {item.created_at ? new Date(item.created_at * 1000).toLocaleString() : 'before session tracking was added'}<br />Expires {new Date(item.expires_at * 1000).toLocaleString()}</p></div>
       <button className="button secondary" disabled={action.busy} onClick={() => { void action.run(async () => {
         await mutate(`/api/account/sessions/${encodeURIComponent(item.id)}`, 'DELETE');
-        if (item.current) await refresh(); else sessions.reload();
+        if (item.current) await signedOut(); else sessions.reload();
       }, 'Session revoked.'); }}>{item.current ? 'Sign out this session' : 'Revoke session'}</button>
     </article>)}</div>
     {sessions.data?.sessions.length === 0 && <p>No active sessions.</p>}
-    {confirmAll ? <div className="notice confirm-delete"><span>This signs you out on every device, including here.</span><button className="button danger" disabled={action.busy} onClick={() => { void action.run(async () => { await mutate('/api/account/sessions', 'DELETE'); await refresh(); }); }}>Confirm sign out everywhere</button><button className="button secondary" onClick={() => setConfirmAll(false)}>Cancel</button></div>
+    {confirmAll ? <div className="notice confirm-delete"><span>This signs you out on every device, including here.</span><button className="button danger" disabled={action.busy} onClick={() => { void action.run(async () => { await mutate('/api/account/sessions', 'DELETE'); await signedOut(); }); }}>Confirm sign out everywhere</button><button className="button secondary" onClick={() => setConfirmAll(false)}>Cancel</button></div>
       : <button className="button danger" disabled={action.busy} onClick={() => setConfirmAll(true)}>Sign out everywhere</button>}
   </section></>;
 }

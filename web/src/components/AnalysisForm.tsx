@@ -70,7 +70,7 @@ const RESOURCE_BLOCK = /^\s*(resource|module)\s+"/m;
 const hasBlocks = (files: Record<string, string>) => Object.values(files).some(text => RESOURCE_BLOCK.test(text));
 const hasText = (files: Record<string, string>) => Object.values(files).some(text => text.trim());
 
-export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; onSubmitted: (job: Job) => void }) {
+export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; onSubmitted: (job: Job, body: string) => void }) {
   const [mode, setMode] = useState<'hcl' | 'plan'>('hcl');
   const [before, setBefore] = useState<Record<string, string>>({});
   const [after, setAfter] = useState<Record<string, string>>({});
@@ -123,7 +123,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       if (new TextEncoder().encode(body).length > 1_048_576) throw new Error('The full request exceeds 1 MiB. Use a smaller Terraform scope.');
       const job = await request('/api/analyses', jobSchema, { method: 'POST', body });
       setTyped({});
-      onSubmitted(job);
+      onSubmitted(job, body);
     } catch (err) { setError(err instanceof Error ? err : new Error('Submission failed.')); }
     finally { setBusy(false); }
   }
