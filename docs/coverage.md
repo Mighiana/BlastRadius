@@ -319,9 +319,15 @@ encryption, or object lock), removes an IAM `Deny` policy or `permissions_bounda
 databases (`aws_db_instance`, `aws_rds_cluster`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
 DynamoDB tables, Kinesis streams, SQS queues, ECR repositories, KMS keys and replicas,
 Secrets Manager secrets, SSM parameters, EBS volumes and snapshots, EFS file systems,
+FSx file systems (`aws_fsx_lustre_file_system`, `aws_fsx_windows_file_system`, `aws_fsx_ontap_file_system`, `aws_fsx_openzfs_file_system`),
 Backup vaults, Cognito user pools, OpenSearch/Elasticsearch domains, ElastiCache clusters
-and replication groups, DocumentDB and Neptune clusters, and CloudWatch log groups.
-Unmarked S3 buckets are also covered at MEDIUM (REVIEW).
+and replication groups, MemoryDB clusters, DocumentDB and Neptune clusters, MSK clusters,
+MQ brokers, Timestream tables, Glacier vaults, and CloudWatch log groups.
+Unmarked S3 buckets and standalone `aws_instance` replacements (root disk deletion/replacement,
+measured against AWS provider 5.100.0 and 6.75.0; version-dependent settings such as
+`placement_group`, `placement_partition_number`, and `cpu_options.{core_count,threads_per_core}`
+report "may replace" unless `required_providers` or `.terraform.lock.hcl` proves 6.x)
+are also covered at MEDIUM (REVIEW).
 It applies to whole blocks and individual copies, including those in local modules.
 Removing `lifecycle.prevent_destroy = true` (or a resource/local module that had it),
 changing an AWS provider's `region`, or removing a managed IAM `Deny` policy, its attachment,
