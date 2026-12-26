@@ -37,6 +37,10 @@ A direct check flags a setting without tracing a path.
 - Opening HTTP or HTTPS (80 or 443) without a visible server.
 - Opening SSH to one public address without a network policy.
 
+Longer active RDS backup retention, CloudFront cache times and DynamoDB billing
+mode can also pass under the [limits for individual settings](coverage.md#changes-that-cannot-affect-what-is-reachable).
+These checks do not establish who can view CloudFront content or use a DynamoDB table.
+
 SAFE does not establish that a resource is private.
 
 A Terraform plan can supply variable values and separate repeated instances.

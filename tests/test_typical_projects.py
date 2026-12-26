@@ -46,6 +46,7 @@ HARMLESS = {
         "tag": TAG,
     },
     "servers": {
+        "longer backups": ("backup_retention_period = 7", "backup_retention_period = 14"),
         "server size": ('"t3.micro"', '"t3.small"'),
         "size of new servers": ('"t3.small"', '"t3.medium"'),
         "more servers": ("max_size            = 4", "max_size            = 6"),
@@ -55,6 +56,8 @@ HARMLESS = {
         "tag": TAG,
     },
     "website": {
+        "tag": TAG,
+        "cache time": ("default_ttl            = 3600", "default_ttl            = 7200"),
         "comment": ('comment             = "site"', 'comment             = "our site"'),
         "price class": ("PriceClass_100", "PriceClass_200"),
         "new queue": ("", 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n'),
@@ -65,12 +68,9 @@ STILL_REVIEW = {
     "containers": {},
     "serverless": {},
     "servers": {
-        "longer backups": ("backup_retention_period = 7", "backup_retention_period = 14"),
         "smaller office": ('["203.0.113.0/24"]', '["203.0.113.0/25"]'),
     },
     "website": {
-        "cache time": ("default_ttl            = 3600", "default_ttl            = 7200"),
-        "tag": TAG,
         "one more bucket": ('"backup"]', '"backup", "exports"]'),
     },
 }
@@ -126,8 +126,8 @@ DANGEROUS = {
 }
 
 
-def decision(tmp_path, project, *edits):
-    text = (PROJECTS / project / "main.tf").read_text(encoding="utf-8")
+def decision(tmp_path, project, *edits, baseline=None):
+    text = baseline or (PROJECTS / project / "main.tf").read_text(encoding="utf-8")
     changed = text
     for old, new in edits:
         assert old in text
@@ -208,3 +208,14 @@ def test_a_condition_from_elsewhere_can_choose_by_tag(tmp_path, condition):
             sides.append(analyze(build_graph(parse_directory(tmp_path / name / side)), side))
         answers.append(decide(compare(*sides)).decision)
     assert answers == [Decision.REVIEW, Decision.SAFE]
+
+
+@pytest.mark.parametrize("selector", ['"aws:ResourceTag/Owner"', 'var.selector', 'local.selector'])
+def test_bucket_tag_when_the_condition_can_read_tags(tmp_path, selector):
+    text = (PROJECTS / "website" / "main.tf").read_text(encoding="utf-8")
+    assert decision(tmp_path, "website", TAG, baseline=text.replace('"AWS:SourceArn"', selector)) is not Decision.SAFE
+
+
+def test_new_tag_on_the_bucket_itself(tmp_path):
+    edit = ("bucket = local.domain", 'bucket = local.domain\n  tags = { Owner = "team" }')
+    assert decision(tmp_path, "website", edit) is Decision.SAFE

@@ -20,7 +20,8 @@ from blastradius.graph.inherited import mark_inherited
 from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
-from blastradius.parser.tracked import changed_settings
+from blastradius.parser.traced import changed_sources, reached
+from blastradius.parser.tracked import RDS_SETTINGS, changed_database, changed_settings
 from blastradius.security import explain, network
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
 from blastradius.security.exposures import (
@@ -356,6 +357,16 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
     changed = changed_settings(
         before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed)
+    # A known private address settles public exposure, but says nothing about data protection.
+    left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
+    sources = changed_sources(left, right)
+    for address in sorted(left.keys() & right.keys()):
+        if right[address].type != "aws_db_instance":
+            continue
+        was, now = left[address].body, right[address].body
+        if isinstance(was, dict) and isinstance(now, dict) and (
+                changed_database(was, now) or any(reached(now.get(key), sources) for key in RDS_SETTINGS)):
+            changed.append((after.graph.graph.get("aliases") or {}).get(address, address))
     if not changed:
         return after
     return replace(after, diagnostics=[*after.diagnostics, *(Diagnostic(

@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import re
 from typing import Any, Iterable, Iterator, Mapping
 
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.provider_tags import marks_data
-from blastradius.parser.tracked import TRACKED_SETTINGS
+from blastradius.parser.tracked import TRACKED_SETTINGS, longer_backups
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
 # against deletion, program code, environment values, schedules and network settings.
@@ -120,9 +121,33 @@ _ONLY_COPIES = frozenset({"copy_tags_to_snapshot", "propagate_tags", "image_tag_
 
 def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     """Whether this setting of this type can go from `old` to `new` without any effect on reachability."""
+    if kind in ("aws_db_instance", "aws_rds_cluster") and name == "backup_retention_period":
+        return longer_backups(old, new)
+    if kind == "aws_dynamodb_table" and name == "billing_mode":
+        return all(value in ("PROVISIONED", "PAY_PER_REQUEST") for value in (old, new))
+    if kind == "aws_cloudfront_distribution" and name in ("default_cache_behavior", "ordered_cache_behavior"):
+        return _cache_times(old, new)
     if name in COUNTS.get(kind, ()):
         return all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in (old, new))
     return name in HARMLESS_SETTINGS.get(kind, ()) or name == "description" and kind in DESCRIPTION_TYPES
+
+
+def _cache_times(old: Any, new: Any) -> bool:
+    """Compare in order. Even moving an unchanged path can select another origin."""
+    if not isinstance(old, list) or not isinstance(new, list) or not old or len(old) != len(new):
+        return False
+    changed = False
+    for left, right in zip(old, new):
+        if not isinstance(left, dict) or not isinstance(right, dict) or left.keys() != right.keys():
+            return False
+        for key, value in left.items():
+            other = right[key]
+            if json.dumps(value, sort_keys=True) == json.dumps(other, sort_keys=True):
+                continue
+            if key not in ("default_ttl", "max_ttl") or any(type(n) is not int or n <= 0 for n in (value, other)):
+                return False
+            changed = True
+    return changed
 
 
 def harmless_new(kind: str, settings: Iterable[str], values: Mapping[str, Any], own_bucket: bool) -> bool:

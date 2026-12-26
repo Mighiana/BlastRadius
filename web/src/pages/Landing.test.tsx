@@ -41,7 +41,8 @@ it('says how the typical projects were judged, also where a harmless edit still 
   show();
   const table = screen.getByRole('table');
   expect(within(table).getAllByRole('row')).toHaveLength(5);
-  expect(within(table).getByRole('row', { name: /^Website/ })).toHaveTextContent('3 of 6');
+  expect(within(table).getByRole('row', { name: /^Website/ })).toHaveTextContent('5 of 6');
+  expect(within(table).getByRole('row', { name: /^Servers/ })).toHaveTextContent('8 of 9');
   expect(screen.getByText(/Caught means BLOCK CHANGE or REVIEW REQUIRED/)).toBeVisible();
 });
 it('shows no example and no checked fix when the engine cannot be reached', async () => {

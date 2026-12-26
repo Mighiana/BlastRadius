@@ -38,6 +38,32 @@ _COPY = "copy of other data "     # new, but filled with data that exists
 _FROM_OTHER_DATA = re.compile(r"restore_|import_table|snapshot")
 
 
+RDS_REVIEW = "blastradius_rds_review"  # Keep only the decision in a reduced plan.
+RDS_SETTINGS = frozenset({"backup_retention_period", "storage_encrypted", "deletion_protection", "kms_key_id"})
+
+
+def longer_backups(old: Any, new: Any) -> bool:
+    return type(old) is int and type(new) is int and 0 < old < new <= 35
+
+
+def changed_database(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
+    for name in RDS_SETTINGS:
+        old, new = before.get(name), after.get(name)
+        if type(old) is type(new) and old == new:
+            continue
+        if name != "backup_retention_period" or not longer_backups(old, new):
+            return True
+    return False
+
+
+def database_review(change: Mapping[str, Any]) -> bool:
+    unknown = change.get("after_unknown") or {}
+    old, new = change.get("before"), change.get("after")
+    return change.get(RDS_REVIEW) is True or change.get("actions") == ["update"] and (
+        not isinstance(unknown, dict) or any(unknown.get(key) for key in RDS_SETTINGS)
+        or not isinstance(old, dict) or not isinstance(new, dict) or changed_database(old, new))
+
+
 def settings_digest(values: Mapping[str, Any]) -> str:
     copies = any(_FROM_OTHER_DATA.match(name) and value for name, value in values.items())
     return (_COPY if copies else "") + value_digest(
@@ -63,6 +89,10 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
     found = {}
     for entry in managed:
         kind, address, values = str(entry.get("type")), str(entry.get("address")), entry.get("values")
+        if kind == "aws_db_instance":
+            if database_review(details.get(address, {})):
+                found[address] = phase
+            continue
         if kind not in PLAN_INERT_TYPES:
             continue
         detail = details.get(address, {})

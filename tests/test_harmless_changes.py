@@ -333,3 +333,140 @@ def test_a_policy_that_is_not_in_the_plan_can_choose_by_tag(policy, beside_tags)
     edited(plan, QUEUE, delay_seconds=77)
     _attached(plan, policy)
     assert decision(plan) is Decision.SAFE
+
+
+def file_decision(tmp_path, kind, old, new, extra=""):
+    sides = []
+    for label, body in (("before", old), ("after", new)):
+        folder = tmp_path / label
+        folder.mkdir()
+        (folder / "main.tf").write_text(f'resource "{kind}" "x" {{\n{body}\n}}\n{extra}', encoding="utf-8")
+        sides.append(analyze(build_graph(parse_directory(folder)), label))
+    return decide(compare(*sides)).decision
+
+
+def update_decision(kind, old, new, **change):
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    added(plan, kind, {"id": "x", **old}, {"id": "x", **new}, **change)
+    return decision(plan)
+
+
+@pytest.mark.parametrize("kind", ["aws_db_instance", "aws_rds_cluster"])
+@pytest.mark.parametrize("old,new", [
+    ({"backup_retention_period": 7}, {"backup_retention_period": 14}),
+    ({"backup_retention_period": 7}, {"backup_retention_period": 1}),
+    ({"backup_retention_period": 7}, {"backup_retention_period": 0}),
+    ({"backup_retention_period": 7}, {}),
+    ({"storage_encrypted": True}, {"storage_encrypted": False}),
+    ({"deletion_protection": True}, {"deletion_protection": False}),
+    ({"publicly_accessible": False}, {"publicly_accessible": True}),
+    ({"engine_version": "15.3"}, {"engine_version": "15.4"}),
+])
+def test_database_retention(tmp_path, kind, old, new):
+    def body(values):
+        return "\n".join(f"{key} = {json.dumps(value)}" for key, value in values.items())
+    safe = new.get("backup_retention_period") == 14
+    assert (file_decision(tmp_path, kind, body(old), body(new)) is Decision.SAFE) == safe
+    assert (update_decision(kind, old, new) is Decision.SAFE) == safe
+
+
+@pytest.mark.parametrize("behavior", ["default_cache_behavior", "ordered_cache_behavior"])
+@pytest.mark.parametrize("other", [
+    "", 'viewer_protocol_policy = "allow-all"', 'trusted_key_groups = ["new"]',
+    'target_origin_id = "other"', 'path_pattern = "*"', 'min_ttl = 90',
+    'forwarded_values { query_string = true }',
+])
+def test_only_cache_times(tmp_path, behavior, other):
+    def body(ttl, setting):
+        return f"{behavior} {{\n default_ttl = {ttl}\n max_ttl = {ttl * 2}\n {setting}\n}}"
+    kind = "aws_cloudfront_distribution"
+    assert (file_decision(tmp_path, kind, body(60, ""), body(90, other)) is Decision.SAFE) == (not other)
+    old = {behavior: [{"default_ttl": 60, "max_ttl": 120}]}
+    new = {behavior: [{"default_ttl": 90, "max_ttl": 180}]}
+    if other:
+        new[behavior][0][other.split()[0]] = "changed"
+    assert (update_decision(kind, old, new) is Decision.SAFE) == (not other)
+
+
+@pytest.mark.parametrize("field", ["viewer_certificate", "origin", "restrictions", "web_acl_id"])
+def test_cache_time_does_not_hide_access_controls(tmp_path, field):
+    kind = "aws_cloudfront_distribution"
+    old = 'default_cache_behavior { default_ttl = 60 }\n'
+    control = {
+        "viewer_certificate": 'viewer_certificate { acm_certificate_arn = "arn" }',
+        "origin": 'origin { origin_access_control_id = "private" }',
+        "restrictions": 'restrictions { geo_restriction { restriction_type = "whitelist" } }',
+        "web_acl_id": 'web_acl_id = "waf"',
+    }[field]
+    assert file_decision(tmp_path, kind, old + control, old.replace("60", "90")) is not Decision.SAFE
+    assert update_decision(kind, {"default_cache_behavior": [{"default_ttl": 60}], field: "present"},
+                           {"default_cache_behavior": [{"default_ttl": 90}]}) is not Decision.SAFE
+
+
+@pytest.mark.parametrize("field", ["", "server_side_encryption", "point_in_time_recovery", "policy"])
+def test_table_billing(tmp_path, field):
+    kind = "aws_dynamodb_table"
+    old, new = {"billing_mode": "PROVISIONED"}, {"billing_mode": "PAY_PER_REQUEST"}
+    extra = ""
+    if field:
+        old[field] = "policy" if field == "policy" else [{"enabled": True}]
+        extra = '\npolicy = "policy"' if field == "policy" else f"\n{field} {{ enabled = true }}"
+    assert (file_decision(tmp_path, kind, 'billing_mode = "PROVISIONED"' + extra,
+                          'billing_mode = "PAY_PER_REQUEST"') is Decision.SAFE) == (not field)
+    assert (update_decision(kind, old, new) is Decision.SAFE) == (not field)
+
+
+def test_cache_setting_from_a_changed_input(tmp_path):
+    old = 'default_cache_behavior {\n default_ttl = 60\n target_origin_id = var.origin\n}\n}\nvariable "origin" {\n default = "old"'
+    assert file_decision(tmp_path, "aws_cloudfront_distribution", old,
+                         old.replace("60", "90").replace('"old"', '"new"')) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("value", [None, True, "14", 0, 36])
+def test_unproven_backup_increase(value):
+    assert not harmless_setting("aws_db_instance", "backup_retention_period", 7, value)
+
+
+@pytest.mark.parametrize("field", ["default_ttl", "max_ttl", "trusted_key_groups"])
+def test_unknown_cache_setting(field):
+    assert update_decision("aws_cloudfront_distribution", {"default_cache_behavior": [{"default_ttl": 60}]},
+                           {"default_cache_behavior": [{"default_ttl": 90}]},
+                           after_unknown={"default_cache_behavior": [{field: True}]}) is Decision.REVIEW
+
+
+def test_private_database_in_an_otherwise_fully_read_plan():
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    added(plan, "aws_db_instance", {"publicly_accessible": False, "backup_retention_period": 7},
+          {"publicly_accessible": False, "backup_retention_period": 1})
+    for root in (plan["planned_values"], plan["prior_state"]["values"]):
+        root["root_module"] = {"resources": root["root_module"]["resources"][-1:]}
+    plan["resource_changes"] = plan["resource_changes"][-1:]
+    assert decision(plan) is Decision.REVIEW
+    assert "backup_retention_period" not in json.dumps(reduce_plan(plan))
+
+
+@pytest.mark.parametrize("kind,setting,old,new,danger", [
+    ("aws_ecs_service", "desired_count", 2, 3, "network_configuration"),
+    ("aws_ecs_service", "desired_count", 2, 3, "load_balancer"),
+    ("aws_ecs_service", "desired_count", 2, 3, "task_definition"),
+    ("aws_lambda_function", "memory_size", 256, 512, "role"),
+    ("aws_lambda_function", "timeout", 10, 30, "vpc_config"),
+    ("aws_cloudwatch_log_group", "retention_in_days", 14, 30, "kms_key_id"),
+])
+def test_scaling_and_retention_do_not_hide_access_changes(tmp_path, kind, setting, old, new, danger):
+    assert update_decision(kind, {setting: old}, {setting: new}) is Decision.SAFE
+    control = {
+        "network_configuration": [{"assign_public_ip": True}],
+        "load_balancer": [{"target_group_arn": "public"}],
+        "vpc_config": [{"security_group_ids": ["sg-other"]}],
+    }.get(danger, "other")
+    assert update_decision(kind, {setting: old}, {setting: new, danger: control}) is not Decision.SAFE
+    if isinstance(control, list):
+        key, value = next(iter(control[0].items()))
+        edit = f"{danger} {{ {key} = {json.dumps(value)} }}"
+    else:
+        edit = f'{danger} = "other"'
+    assert file_decision(tmp_path, kind, f"{setting} = {old}", f"{setting} = {new}\n{edit}",
+                         'resource "aws_lb" "other" {}') is not Decision.SAFE
