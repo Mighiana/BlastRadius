@@ -597,13 +597,20 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_db_instance`, `aws_rds_cluster` | `backup_retention_period` increasing between known positive integers up to 35 days; switching `deletion_protection` on |
 | `aws_dynamodb_table` | `read_capacity`, `write_capacity`, switching `billing_mode` between `PROVISIONED` and `PAY_PER_REQUEST` ; switching on `point_in_time_recovery`, `deletion_protection_enabled` or `server_side_encryption` |
 | `aws_kms_key` | switching `enable_key_rotation` on |
+| `aws_ecr_repository` | switching `image_scanning_configuration.scan_on_push` on; `image_tag_mutability` to `IMMUTABLE` |
+| `aws_s3_bucket_versioning` | `versioning_configuration.status` from `Suspended` (or `Disabled`) to `Enabled`, with nothing else in the block changing |
+| `aws_s3_bucket` | inline `versioning.enabled` switched on, with `mfa_delete` unchanged |
+| `aws_s3_bucket_public_access_block`, `aws_s3_account_public_access_block` | any of the four settings switched on |
+| `aws_instance`, `aws_launch_template` | `metadata_options.http_tokens` from `optional` to `required`, with nothing else in the block changing |
+| `aws_sqs_queue` | `sqs_managed_sse_enabled` from `false` to `true` |
+| `aws_cloudtrail` | switching `enable_log_file_validation` on |
 | `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, `maintenance_window`, `snapshot_window` |
 | `aws_lb`, `aws_lb_target_group` | `idle_timeout`, `enable_deletion_protection` when it is switched on; `deregistration_delay`, `slow_start`, `health_check` |
 | `aws_ecs_task_definition` | `cpu`, `memory` |
 | `aws_ecs_service` | `deployment_maximum_percent`, `health_check_grace_period_seconds`, `desired_count` * |
 | `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
 | `aws_appautoscaling_target` | `min_capacity` *, `max_capacity` * |
-| `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks |
+| `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks; as the only change of a behavior, a stricter `viewer_protocol_policy` (`allow-all` < `redirect-to-https` < `https-only`) or a first `trusted_key_groups` where there were no key groups and no trusted signers; a higher `viewer_certificate.minimum_protocol_version` from `SSLv3` up to `TLSv1.2_2021`, with nothing else in the block changing; a new geographic restriction, more blocked countries or fewer allowed ones |
 | `aws_iam_role`, `aws_kms_key` | `description` |
 | every type | `tags` with plain names, unless a policy, a selector or a lookup reads tags |
 
@@ -615,8 +622,10 @@ A **new** resource is also fine when it is empty and gives nobody access:
 |---|---|
 | `aws_s3_bucket`, `aws_sqs_queue`, `aws_sns_topic`, `aws_dynamodb_table`, `aws_cloudwatch_log_group` | a policy, an ACL, a website, copied data, a stream, a tag that marks sensitive data |
 | `aws_s3_bucket_public_access_block` | any of the four settings that is not `true` |
-| `aws_s3_bucket_versioning` | a status that is not `Enabled` |
-| `aws_s3_bucket_server_side_encryption_configuration` | a bucket that is not new in the same change. In a plan its name must be known: write `aws_s3_bucket.x.bucket`, not `.id` |
+| `aws_s3_bucket_versioning` | a status that is not `Enabled`, MFA delete, `count`, `for_each` or `expected_bucket_owner`. In Terraform files it is quiet only while every resource of the type is new |
+| `aws_s3_account_public_access_block` | any of the four settings that is not `true`, or an `account_id` |
+| `aws_cloudfront_origin_access_control` | any setting other than its name, description, origin type and signing settings. Attaching it to an origin needs review |
+| `aws_s3_bucket_server_side_encryption_configuration` | a bucket that is not new in the same change. In a plan its name must be known: write `aws_s3_bucket.x.bucket`, not `.id`. In a plan it may also be for a bucket that stays, when AWS reported that bucket encrypted with S3 keys (`AES256`) and the new rule is the same `AES256` and nothing else |
 | `aws_cloudwatch_metric_alarm` | an action that is not an SNS topic, or in a plan is not known yet |
 | `random_id`, `random_string`, `random_pet`, `random_integer` | `keepers` |
 
@@ -629,7 +638,7 @@ output. A shorter backup period, switching backups on or off, switching deletion
 final snapshot or no automated backups after deletion, and changing encryption need review, also when the value comes
 from `for_each` or `count`, and also for a database that is known to be private, that is renamed
 with a `moved` block, or that a plan replaces (almost always: a plan does not know the key of the new one). CloudFront behaviors are compared
-in order. Adding a behavior or changing its origin, viewer rules or `min_ttl` needs review. The list is `blastradius/parser/harmless.py`.
+in order. Adding a behavior or changing its origin, functions, a key group that was there, trusted signers, `min_ttl`, or the viewer rules in any other way than listed needs review. So does a looser viewer rule, a removed geographic restriction, another certificate, a security policy of 2025 (not yet a proven subset), attaching an origin access control (a bucket policy may already let the distribution read), a web ACL (it can add request headers), MFA delete, a KMS key for a bucket that exists, and `drop_invalid_header_fields` or S3 object ownership (`BucketOwnerEnforced` lets the bucket policy cover objects of other accounts). The list is `blastradius/parser/harmless.py`.
 
 The list is used for Terraform files and for plans. In a plan, all notes about parts that
 were read but are not modeled are covered too, such as an attached policy of AWS or a policy
@@ -807,6 +816,49 @@ whole analysis, such as a truncated path search or a `.tf.json` file, keeps REVI
 
 Not covered: a tag read by a policy, controller or automation that is not in the
 analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.
+
+### Who reads a changed tag key
+
+A tag change stays neutral when nothing can see the keys that change. Readers of one literal key
+are a policy condition key such as `aws:ResourceTag/Team` (`aws:RequestTag`, `aws:PrincipalTag`,
+`s3:ExistingObjectTag`, `s3:RequestObjectTag`, compared without case), a data source filter
+named `tag:Team`, a map of a data source such as `instance_tags = { Team = "a" }` or
+`resource_tags`, and `aws_x.y.tags["Team"]` or `.tags_all` of a resource whose tags change
+(of every resource when the provider's `default_tags` change). Such a reader of another key
+does not matter. Everything else that mentions tags counts as a reader of every key:
+`aws:TagKeys`, `tag:GetResources` and other permissions to read tags, a filter `tag-key`, a key
+or a map from a variable or local, the whole `tags` of a resource or a data source, tags inside
+a module call, a start script or an encoded text. Permissions to write tags
+(`ec2:CreateTags`, `TagResource`, `Put*Tagging`) and words such as `stage` are no reader.
+A changed key that is not known, such as `(var.k) = "a"`, needs review beside any reader.
+The values of `tags`, `tags_all` and `default_tags` are read too: `Team = aws_instance.web.tags["Name"]`
+copies the key `Name`. In `merge`, the last layer wins: a key whose last value changes, or that
+moves past a layer such as `var.tags`, counts as changed; a change of tags in which no named key
+can be found needs review. An attached policy whose `policy_arn` is not one resource's `arn`,
+such as `tags["Team"] == "b" ? admin : read`, is reported as not followed.
+
+A gap about a policy that may choose by tag no longer counts again for a tag change when the
+policy document is written out in the files, every condition key is a literal, and its only
+expressions are `arn`, `id`, `name` or `bucket` of an `aws_*` resource. A document with a
+variable, a local, a function or a template needs review.
+
+### Numbers as text, defaults and modules without a version
+
+Terraform converts `"30"` in a file for a number setting, so retention, backup and count rules
+compare `"7"` and `"30"` as numbers. A plan that holds the text `"14"` is not converted. The
+retention of a log group may also come from a variable default or a local with a literal number.
+
+A registry module without `version` can load a new major version at any time, with or without
+the change. Its gap is inherited only when the files that Terraform reads are known to be the
+same (`same_files`), no tag changes, the module gets nothing that changed, and something else
+changes. Otherwise it needs review, as before.
+
+`aws_alb`, `aws_alb_listener`, `aws_alb_listener_rule`, `aws_alb_listener_certificate`,
+`aws_alb_target_group` and `aws_alb_target_group_attachment` are older names of the `aws_lb`
+types and follow their rules. A new `aws_dynamodb_table` without a stream, replica, restore,
+import or policy holds nothing yet and is judged when new. A higher or unknown
+`metadata_options.http_put_response_hop_limit` of `aws_instance` needs review: more hops let
+containers on the server reach the credentials of its role. A lower one does not.
 
 ### New versions of a program or of the AWS provider
 

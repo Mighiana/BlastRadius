@@ -22,12 +22,12 @@ import re
 from dataclasses import replace
 from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
-from blastradius.parser.blocks import Block, pinned_module, ranged_module, without_program
-from blastradius.parser.module_inputs import harmless_input
+from blastradius.parser.blocks import Block, floating_module, pinned_module, ranged_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
-    COUNTS, HARMLESS_SETTINGS, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
+    COUNTS, HARMLESS_SETTINGS, ONLY_COPIES, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
 from blastradius.parser.models import Diagnostic
+from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 
@@ -56,9 +56,14 @@ _READ_IN_PLAN = frozenset({
     "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
 _TAG_WORD = re.compile(r"(?<!\be)tag", re.IGNORECASE)   # an `etag` is the digest of a file
 _FROM_A_FILE = re.compile(r"file\w*\s*\(")
+_RESOURCE_NAME = re.compile(r"\$\{aws_\w+\.[\w-]+(?:\[\d+\])?\.(?:arn|id|name|bucket)\}")
 # A setting that is nothing but one variable or local, and a map key that is one.
 _WHOLE = re.compile(r"\$\{\s*(?:base64encode\(\s*)?(var|local)\s*\.\s*([A-Za-z_][\w-]*)([^{}(),?+]*?)\s*\)?\s*\}")
 _VARIABLE_KEY = re.compile(r"\(\s*(?:var|local)\s*\.[^()]*\)\s*[=:]")
+_VIEWER_BLOCKS = ("default_cache_behavior", "ordered_cache_behavior", "viewer_certificate", "restrictions")
+# Types that are not read, but whose new resources are judged in full by `harmless_new`.
+JUDGED_WHEN_NEW = frozenset({"aws_s3_bucket_versioning", "aws_s3_account_public_access_block", "aws_cloudfront_origin_access_control",
+                             "aws_dynamodb_table"})
 # What may follow a resource name in an expression: an index or a splat, then one setting.
 _SETTING = re.compile(r"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*([A-Za-z_]\w*)")
 
@@ -85,6 +90,106 @@ def _mentions(blocks: Mapping[str, Block], pattern: re.Pattern, skip: tuple[str,
         if block.duplicate or pattern.search(without_names([json.dumps(body, sort_keys=True, default=str)])):
             return True
     return False
+
+
+# Places that read one tag key: a condition key in a policy, the name of a filter, the tags of a resource.
+_TAG_CONDITION = re.compile(r"(?i)\b[\w-]+:(?:resource|request|principal|existingobject|requestobject)tag/([^\"\\\],}]*)")
+_TAG_FILTER = re.compile(r'"?tag:([^"]*)"?')
+_TAG_OF = re.compile(r"(?<![\w.-])([A-Za-z_][\w-]*\s*\.\s*[A-Za-z_][\w-]*)((?:\s*\[[^\[\]]*\])*)\s*\.\s*(?:tags|tags_all)\b"
+                     r"(?:\s*\[\s*\"([^\"]*)\"\s*\]|\s*\.\s*([A-Za-z_][\w-]*))?")
+_TAG_KEY = re.compile(r"[\w .:/=+@-]{1,128}")
+# Permissions to write tags: they choose nothing by tag. Reading tags, such as `tag:GetResources`, may do so.
+_TAG_WRITE = re.compile(r"(?i)\b(?!aws:)[\w-]+:(?:(?:Un)?Tag(?!Keys\b)\w*|(?:Create|Delete)Tags|(?:Put|Delete)\w*Tagging)\b")
+# Words that hold the letters but have nothing to do with tags.
+_NOT_TAGS = frozenset({"stage", "stages", "staged", "staging", "outage", "outages", "vintage", "postage", "hostage", "cottage",
+                       "heritage", "advantage", "percentage", "voltage", "mortgage", "shortage", "footage", "wattage"})
+
+
+def _tag_readers(blocks: Mapping[str, Block], keys: Optional[set[str]], retagged_at: Container[str], everywhere: bool) -> bool:
+    """Whether anything could see a changed tag key. `keys` None: which keys change is not known.
+
+    `retagged_at` holds the resources whose own tags change, `everywhere` says that the provider's default tags do.
+    """
+    wanted = None if keys is None else {key.casefold() for key in keys}
+    for block in blocks.values():
+        body = block.body
+        if block.kind == "resource" and isinstance(body, dict):
+            body = {key: value for key, value in body.items() if key not in TAG_ATTRIBUTES}
+        elif block.kind == "provider" and isinstance(body, dict):
+            body = {key: value for key, value in body.items() if key != "default_tags"}
+        elif block.kind == "variable" and isinstance(body, dict):
+            body = body.get("default")   # its description reads nothing
+        if block.duplicate:
+            return True
+        # Tags that copy the tags of another resource: `Team = aws_instance.web.tags["Name"]`.
+        copied = [block.body.get(name) for name in (*TAG_ATTRIBUTES, "default_tags") if isinstance(block.body, dict)
+                  and block.kind in ("resource", "provider")]
+        for text in _strings(copied):
+            for key in _tags_of(without_names([text]), retagged_at, everywhere):
+                if key is None or wanted is None or key.casefold() in wanted:
+                    return True
+        for key in _tag_keys_read(body, "", retagged_at, everywhere, block.kind == "module"):
+            if key is None or wanted is None or key.casefold() in wanted:
+                return True
+    return False
+
+
+def _tag_keys_read(value: Any, name: str, retagged_at: Container[str], everywhere: bool, module: bool) -> Iterator[Optional[str]]:
+    """The tag keys that this value can see. None: a key that is not known, or a reader of all of them."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            key = str(key)
+            if name == "filter" and key == "name" and isinstance(item, str):
+                found = _TAG_FILTER.fullmatch(item)
+                if found and _TAG_KEY.fullmatch(found[1]) and "${" not in item:
+                    yield found[1]
+                    continue
+            if key in ONLY_COPIES or not _TAG_WORD.search(without_names([key])):
+                yield from _tag_keys_read(item, key, retagged_at, everywhere, module)
+            elif not module and re.search(r"(?:^|_)tags$", key) and isinstance(item, dict) and all(
+                    _TAG_KEY.fullmatch(str(k).strip('"')) for k in item):
+                yield from (str(k).strip('"') for k in item)   # such as `instance_tags` of a data source
+                yield from _tag_keys_read(list(item.values()), key, retagged_at, everywhere, module)
+            else:
+                yield None
+    elif isinstance(value, list):
+        for item in value:
+            yield from _tag_keys_read(item, name, retagged_at, everywhere, module)
+    elif isinstance(value, str):
+        yield from _tag_keys_in(value, name, retagged_at, everywhere, module)
+
+
+def _tag_keys_in(text: str, name: str, retagged_at: Container[str], everywhere: bool, module: bool) -> Iterator[Optional[str]]:
+    text = without_names([text])
+    mentions = [found.start() for found in _TAG_WORD.finditer(text)]
+    if not mentions:
+        return
+    if module or name in START_SCRIPTS:
+        yield None
+        return
+    covered: list[tuple[int, int]] = []
+    for found in _TAG_CONDITION.finditer(text):
+        covered.append(found.span())
+        end = text[found.end():found.end() + 1]
+        yield found[1] if _TAG_KEY.fullmatch(found[1]) and end in ('"', "'", "") else None
+    covered.extend(found.span() for found in _TAG_OF.finditer(text))
+    yield from _tags_of(text, retagged_at, everywhere)
+    covered.extend(found.span() for found in _TAG_WRITE.finditer(text))
+    covered.extend(found.span() for found in re.finditer(r"[A-Za-z]+", text)
+                   if found[0].lower() in _NOT_TAGS and found[0][1:].islower())
+    if any(not any(start <= at < end for start, end in covered) for at in mentions):
+        yield None
+
+
+def _tags_of(text: str, retagged_at: Container[str], everywhere: bool) -> Iterator[Optional[str]]:
+    """The keys of changed tags that `aws_x.y.tags["Key"]` reads in this text. None: every key."""
+    for found in _TAG_OF.finditer(text):
+        address = re.sub(r"\s+", "", found[1])
+        if address.split(".")[0] in ("var", "local", "data", "module", "each", "self", "count", "path", "terraform"):
+            yield None
+        elif address in retagged_at or everywhere:
+            key = found[3] if found[3] is not None else found[4]
+            yield key if key is not None and _TAG_KEY.fullmatch(key) and "${" not in key else None
 
 
 def _reads(blocks: Mapping[str, Block], changed: Mapping[str, set[str]]) -> bool:
@@ -180,7 +285,7 @@ def _above_zero(value: Any, blocks: Mapping[str, Block]) -> Optional[int]:
 
 def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
                     before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
-    if kind == "aws_cloudfront_distribution" and name in ("default_cache_behavior", "ordered_cache_behavior"):
+    if kind == "aws_cloudfront_distribution" and name in _VIEWER_BLOCKS:
         return harmless_setting(kind, name, was, now) and not any(
             reached(value, sources) for value in (was, now))
     if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
@@ -245,6 +350,12 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
     added = [after[address] for address in created if after[address].kind == "resource"]
     edited = bool(before.keys() - after.keys() or created - {block.address for block in added})
     tags_changed = any(set(block.body) & set(TAG_ATTRIBUTES) for block in added)
+    keys: Optional[set[str]] = set()
+    retagged_at = {block.address for block in added if set(block.body) & set(TAG_ATTRIBUTES)}
+    everywhere = False
+    for block in added:
+        for name in set(block.body) & set(TAG_ATTRIBUTES):
+            retagged(None, block.body[name], after, after, (), keys)
     for address, old in before.items():
         new = after.get(address)
         if new is None:
@@ -260,10 +371,11 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             continue
         if new.kind == old.kind == "provider":
             (was, rest_before), (now, rest_after) = _default_tags(old), _default_tags(new)
-            moved = retagged(was, now, before, after, sources)
+            moved = retagged(was, now, before, after, sources, keys)
             if rest_before != rest_after or reached(rest_after, sources) or moved is None:
                 return None
             tags_changed |= moved
+            everywhere |= moved
             continue
         if new.kind == old.kind == "terraform" and newer_provider(old.body, new.body):
             edited = True
@@ -285,10 +397,12 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 settings.add(name)
                 continue
             if name in TAG_ATTRIBUTES:
-                moved = retagged(was, now, before, after, sources)
+                moved = retagged(was, now, before, after, sources, keys)
                 if moved is None:
                     return None
                 tags_changed |= moved
+                if moved:
+                    retagged_at.add(address)
             elif _harmless_value(new.type, name, was, now, sources, before, after):
                 settings.add(name)
             elif new_program(new.type, name, was, now, before, after, sources):
@@ -298,10 +412,13 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             else:
                 return None
     # A tag that anything else reads (a policy condition, a data source filter, a selector, an
-    # expression) is not neutral. Any other mention of tags in the input counts as such a reader.
-    if tags_changed and any(_mentions(side, _TAG_WORD, TAG_ATTRIBUTES) or _hidden_tag_reader(side) for side in (before, after)):
+    # expression) is not neutral. Any mention of tags that does not name one other key counts as such a reader.
+    if tags_changed and any(_tag_readers(side, keys, retagged_at, everywhere) or _hidden_tag_reader(side)
+                            for side in (before, after)):
         return None
-    if any(_reads(side, changed) for side in (before, after)):
+    # Who sees which tag key was looked at above. A whole resource still counts as read.
+    untagged = {address: names - set(TAG_ATTRIBUTES) for address, names in changed.items()}
+    if any(_reads(side, untagged) for side in (before, after)):
         return None
     if settings:
         read = re.compile(rf"\.\s*(?:{'|'.join(sorted(settings))})\b")
@@ -402,6 +519,14 @@ def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str], conditio
                                                     for name in (kind, diagnostic.attribute))))
 
 
+def _judged(diagnostic: Diagnostic, before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+    """A type that is not read, of which only new resources exist. A neutral change has judged each of them."""
+    kind = diagnostic.message.rsplit(": ", 1)[-1]
+    owners = _owners(diagnostic, after, {})
+    return (diagnostic.code == _BY_TYPE and not diagnostic.resource and kind in JUDGED_WHEN_NEW and bool(owners)
+            and not _owners(diagnostic, before, {}) and all(not after[a].duplicate for a in owners))
+
+
 def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
     return diagnostic.code, diagnostic.resource, diagnostic.attribute, diagnostic.message
 
@@ -419,7 +544,10 @@ def _policy_in_sight(address: str, blocks: Mapping[str, Block]) -> bool:
     if not isinstance(statements, list) or not all(isinstance(statement, dict) and "dynamic" not in statement for statement in statements):
         return False
     conditions = [condition for statement in statements for condition in statement.get("condition") or []]
-    return all(isinstance(condition, dict) and _literal(condition.get("variable")) for condition in conditions)
+    # Names of other resources only fill in what they are; a variable or a function could add a condition.
+    return all(isinstance(condition, dict) and _literal(condition.get("variable")) for condition in conditions) and all(
+        _RESOURCE_NAME.fullmatch(found) for text in _strings(document.body) for found in re.findall(r"\$\{[^{}]*\}", text)
+    ) and "%{" not in json.dumps(document.body)
 
 
 def mark_inherited(
@@ -446,7 +574,10 @@ def mark_inherited(
 
     behind: set[str] = set()
     modules = {name: block.body for name, block in (after or {}).items() if block.kind == "module" and isinstance(block.body, dict)}
-    ranged = {name for name, body in modules.items() if ranged_module(body) and not pinned_module(body)}
+    ranged = {name for name, body in modules.items()
+              if (ranged_module(body) or floating_module(body)) and not pinned_module(body)}
+    # Without a version, also a new major version: only a change that cannot reach the module leaves it as it was.
+    floating = {name for name, body in modules.items() if floating_module(body)}
     used = set(ranged) if nothing else set()
     conditions = {d.resource for d in after_diagnostics if d.code == "UNSUPPORTED_IAM_SEMANTICS"}
 
@@ -457,7 +588,7 @@ def mark_inherited(
                 diagnostic.code == "UNRESOLVED_REFERENCE" and diagnostic.attribute == "policy"
                 and before and after and _source_arn_policy(diagnostic.resource, before)
                 and _source_arn_policy(diagnostic.resource, after)) and not (
-                diagnostic.code == "UNEXPANDED_RESOURCE" and before and after
+                diagnostic.code in ("UNEXPANDED_RESOURCE", "UNRESOLVED_REFERENCE", "UNRESOLVED_EXPRESSION") and before and after
                 and _policy_in_sight(diagnostic.resource, before) and _policy_in_sight(diagnostic.resource, after)):
             return False
         if plan:
@@ -471,6 +602,8 @@ def mark_inherited(
         if identical and same_files is False and any(
                 name in modules and (name in ranged or pinned_module(modules[name])) for name in new or ()):
             return False   # what changed is a file, and this module can be the reason to have it
+        if new and not floating.isdisjoint(new) and (tags or same_files is not True or identical):
+            return False   # it can read tags, or files that are not known
         if not same_commands and new and not ranged.isdisjoint(new):
             return False   # `terraform init -upgrade` loads a newer version
         used.update(ranged & (new or set()))
@@ -484,6 +617,9 @@ def mark_inherited(
     inherited = {_same(d) for d in after_diagnostics if _same(d) in shared and unchanged(d)}
     # The setting that uses the default is the same on both sides, and so is whatever overrides it.
     assumed = set() if plan else {same for same in shared if same[0] == VARIABLE_DEFAULT}
+    if not plan and not nothing and before is not None and after is not None:
+        # Every resource of the type is new, and was found to be empty and to give nobody access.
+        assumed |= {_same(d) for d in after_diagnostics if d.blocks_analysis and _same(d) not in shared and _judged(d, before, after)}
     if inherited and programs:
         names = sorted(programs)
         after_diagnostics = [*after_diagnostics, Diagnostic(
@@ -494,7 +630,7 @@ def mark_inherited(
         names = sorted(full.get(name, name) for name in used)
         after_diagnostics = [*after_diagnostics, Diagnostic(
             MODULE_VERSION, "Terraform may load a newer version of " + ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
-            + ", with or without this change, because the version is a range. An exact version prevents this.", blocks_analysis=False)]
+            + ", with or without this change, because the version is a range or not given. An exact version prevents this.", blocks_analysis=False)]
     if inherited and behind:
         names = sorted(behind)
         after_diagnostics = [*after_diagnostics, Diagnostic(

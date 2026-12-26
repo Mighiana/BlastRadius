@@ -7,11 +7,12 @@ import ipaddress
 import json
 import logging
 import re
+import threading
 import time
 import uuid
 
 from starlette.datastructures import Headers, MutableHeaders
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from blastradius.server.config import Settings
@@ -30,6 +31,18 @@ _STATIC_SHARE = 10
 # address and minute. Real deliveries never count here.
 _WEBHOOK_FAILURES = 30
 _DETAIL = re.compile(r"^[a-z_]{1,64}$")
+# These work without the database, or, like the webhook, store what they get for the new version.
+_WITHOUT_DATABASE = re.compile(r"^/api/(?:github/webhook|plans|demo(?:/.*)?)/?$")
+# A browser opens these itself, not the script of a page.
+_OPENED = frozenset({"/api/auth/login", "/api/auth/callback", "/api/auth/github/login", "/api/github/callback"})
+
+
+def _not_yet(path: str) -> Response:
+    if path.rstrip("/") in _OPENED:
+        return PlainTextResponse(
+            "We are updating the service. This page continues by itself.",
+            status_code=503, headers={"Retry-After": "2", "Refresh": "2"})
+    return JSONResponse({"detail": "service_starting"}, status_code=503, headers={"Retry-After": "2"})
 
 
 def _sanitized_path(path: str) -> str:
@@ -92,8 +105,9 @@ def _error_detail(body: bytearray, too_large: bool) -> str | None:
 
 
 class GuardMiddleware:
-    def __init__(self, app: ASGIApp, settings: Settings):
+    def __init__(self, app: ASGIApp, settings: Settings, starting: threading.Event | None = None):
         self.app = app
+        self.starting = starting
         self.settings = settings
         self.buckets: dict[tuple[str, str], tuple[float, int]] = {}
         self.submissions: dict[str, tuple[float, int]] = {}
@@ -172,6 +186,12 @@ class GuardMiddleware:
                 or scope["method"] not in ("GET", "HEAD")
                 else "static"
             )
+            if (self.starting is not None and self.starting.is_set() and path.startswith("/api/")
+                    and not _WITHOUT_DATABASE.fullmatch(path)):
+                # Refused before the limits, the session cookie and the database are touched,
+                # so the same request can be sent again without doing anything twice.
+                await _not_yet(path)(scope, receive, safe_send)
+                return
             address = _client_address(scope, headers, self.settings.client_address_header)
             key = (address, category)
             now = time.monotonic()

@@ -123,6 +123,13 @@ def pinned_module(body: Mapping[str, Any]) -> bool:
                 and "${" not in version and _EXACT_VERSION.fullmatch(_unquote(version)))
 
 
+def floating_module(body: Mapping[str, Any]) -> bool:
+    """A registry module without a version: Terraform loads the newest one, with or without a change."""
+    source = body.get("source")
+    return (isinstance(source, str) and "version" not in body and "${" not in source
+            and bool(_REGISTRY.fullmatch(_unquote(source))))
+
+
 def ranged_module(body: Mapping[str, Any]) -> bool:
     """Whether a registry module may load another version, but only within one major version.
 
@@ -205,7 +212,7 @@ def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> B
     readable = len(_KEYWORD.findall(text)) == len(_NAMED.findall(text)) + len(_DATA.findall(text))
     resources = {f"{t}.{n}" for t, n in _RESOURCE.findall(text)}
     # The contents of a module, an answer from the network or from a program can differ on every run.
-    live = ((kind == "module" and not (isinstance(body, dict) and (pinned_module(body) or ranged_module(body))))
+    live = ((kind == "module" and not (isinstance(body, dict) and (pinned_module(body) or ranged_module(body) or floating_module(body))))
             or (kind == "data" and bool(_LOCAL_DATA.match(type_)) and not _FILE_DATA.match(type_))
             or (isinstance(body, dict) and bool({"provisioner", "connection"} & body.keys())))
     outside = (live or bool(_OUTSIDE.search(text) or _PATH.search(text))
