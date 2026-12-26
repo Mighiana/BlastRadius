@@ -21,7 +21,7 @@ from blastradius.parser import instances
 from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
-from blastradius.parser.traced import changed_sources, reached, same_value, with_instance_inputs
+from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
 from blastradius.parser.protection import CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
@@ -272,23 +272,27 @@ _PROTECTED = {
 
 _REPLACE_SETTINGS = {
     "aws_db_instance": ("engine", "username", "db_name", "storage_encrypted", "kms_key_id",
-                        "availability_zone", "character_set_name"),
-    "aws_rds_cluster_instance": ("cluster_identifier", "availability_zone"),
-    "aws_redshift_cluster": ("master_username",),
+                        "availability_zone", "character_set_name", "timezone", "nchar_character_set_name",
+                        "custom_iam_instance_profile", "snapshot_identifier", "restore_to_point_in_time"),
+    "aws_rds_cluster_instance": ("cluster_identifier", "availability_zone", "identifier",
+                                 "identifier_prefix", "engine"),
+    "aws_redshift_cluster": ("master_username", "cluster_identifier"),
     "aws_ebs_volume": ("availability_zone", "encrypted", "kms_key_id", "snapshot_id"),
-    "aws_ebs_snapshot": ("volume_id",),
+    "aws_ebs_snapshot": ("volume_id", "description"),
     "aws_dynamodb_table": ("name", "hash_key", "range_key"),
     "aws_kinesis_stream": ("name",),
     "aws_kms_key": ("customer_master_key_spec", "key_usage", "multi_region"),
-    "aws_secretsmanager_secret": ("name",),
-    "aws_cloudwatch_log_group": ("name",),
-    "aws_s3_bucket": ("bucket",),
+    "aws_secretsmanager_secret": ("name", "name_prefix"),
+    "aws_cloudwatch_log_group": ("name", "name_prefix"),
+    "aws_s3_bucket": ("bucket", "bucket_prefix"),
 }
 
 
 # What the provider uses when the setting is missing. Every other one is chosen by AWS or must be set.
 _REPLACE_DEFAULTS: Dict[str, object] = {
     "storage_encrypted": False, "multi_region": False, "range_key": '""',
+    "description": '""', "custom_iam_instance_profile": '""', "restore_to_point_in_time": [],
+    "snapshot_identifier": '""',   # users report a replacement when it is removed
     "customer_master_key_spec": '"SYMMETRIC_DEFAULT"', "key_usage": '"ENCRYPT_DECRYPT"',
 }
 
@@ -298,17 +302,57 @@ def _literal(value: object) -> bool:
                                       and "${" not in value and "%{" not in value)
 
 
-def _replacement_changes(old: Block, new: Block, sources: set[str]) -> tuple[list[str], list[str]]:
+def _matches_default(expression: object, literal: object, blocks: Blocks) -> bool:
+    match = re.fullmatch(r"\$\{(var\.[\w-]+)\}", str(expression))
+    if not match or not _literal(literal):
+        return False
+    source = blocks.get(match[1])
+    return bool(source and not source.duplicate and not source.overrides and isinstance(source.body, dict)
+                and same_value(source.body.get("default"), literal))
+
+
+def _literal_restore(value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(item, dict) and all(_literal(x) for x in item.values()) for item in value)
+
+
+def _triggers(block: Block) -> list:
+    lifecycle = block.body.get("lifecycle")
+    return [entry["replace_triggered_by"] for entry in (lifecycle if isinstance(lifecycle, list) else [])
+            if isinstance(entry, dict) and "replace_triggered_by" in entry]
+
+
+def _replacement_changes(old: Block, new: Block, sources: set[str], left: Blocks, right: Blocks,
+                         changed: set[str]) -> tuple[list[str], list[str]]:
+    if old.duplicate or new.duplicate or not isinstance(old.body, dict) or not isinstance(new.body, dict):
+        return [], ["replacement settings"] if instances.inputs_changed(old, new, changed) else []
     forced, unknown = [], []
+    if not same_value(old.body.get("provider"), new.body.get("provider")):
+        unknown.append("provider")
+    triggers = _triggers(new)
+    if triggers and (not same_value(_triggers(old), triggers) or reached(triggers, changed)):
+        unknown.append("replace_triggered_by")
     for key in _REPLACE_SETTINGS.get(new.type, ()):
         prior, current = (with_instance_inputs(b.body, key) for b in (old, new))
         if same_value(prior, current) and not reached(current, sources):
             continue
+        if _matches_default(prior[0], current[0], left) or _matches_default(current[0], prior[0], right):
+            continue
         a, b = (_REPLACE_DEFAULTS.get(key) if v is None else v for v in (prior[0], current[0]))
-        if old.duplicate or new.duplicate or any(v is not None and not _literal(v) for v in (a, b)):
+        if key == "restore_to_point_in_time":
+            if _literal_restore(a) and _literal_restore(b):
+                forced.append(key)
+            else:
+                unknown.append(key)
+        elif any(v is not None and not _literal(v) for v in (a, b)):
             unknown.append(key)
         elif a is None and b is not None:
-            unknown.append(key)   # it can be the value that AWS chose before
+            # A configured name and a generated name use mutually exclusive settings.
+            other = key.removesuffix("_prefix") if key.endswith("_prefix") else key + "_prefix"
+            if other in _REPLACE_SETTINGS[new.type] and _literal(old.body.get(other)) and other not in new.body:
+                forced.append(key)
+            else:
+                unknown.append(key)   # it can be the value that AWS chose before
         elif b is not None and a != b:
             if key != "engine" or str(a).lower() != str(b).lower():
                 forced.append(key)
@@ -319,8 +363,8 @@ def _replacement(address: str, what: str, settings: list[str]) -> ExposureFindin
     cause = f" Settings forcing replacement include {', '.join(settings)}." if settings else ""
     return ExposureFinding(
         kind=PROTECTED_REMOVED, title=f"{address} is replaced",
-        detail=f"Terraform destroys the old {what} and creates an empty new one.{cause} "
-               "Neither a snapshot nor lifecycle { create_before_destroy } moves the data.",
+        detail=f"Terraform destroys the old {what} and creates a new one.{cause} "
+               "A snapshot omits later writes. The create_before_destroy option does not copy data.",
         current="Replacement", fix="Plan and verify the data migration before applying this change.",
         severity=Risk.HIGH, resource=address, subject=address,
     )
@@ -340,6 +384,9 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
     left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
     short = _short_names(before, after)
     moves = instances.literal_moves(right)
+    changed = sources | {a for a in left.keys() | right.keys()
+                         if a not in left or a not in right or left[a].fingerprint != right[a].fingerprint
+                         or right[a].references & sources}
     collections = None
     replacements = after.graph.graph.get("replacements", {})
     for address, resource_type in sorted(old.items()):
@@ -357,17 +404,14 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
         if not was or not current:  # plans already have one address per instance
             continue
         prior, proposed = instances.keys(was, left), instances.keys(current, right)
-        forced, unknown = _replacement_changes(was, current, sources)
-        if unknown:
-            gaps.append(review_note(now, unknown))
+        forced, unknown = _replacement_changes(was, current, sources, left, right, changed)
+        unresolved = False
         lost = ""
         if prior is None or proposed is None:
             if collections is None:
                 collections = instances.changed_collections(left, right, sources)
-            if instances.inputs_changed(was, current, collections):
-                gaps.append(Diagnostic("INSTANCE_COUNT_UNRESOLVED",
-                                       "The number of copies could not be compared. Check the Terraform plan.",
-                                       resource=now))
+            unresolved = (instances.inputs_changed(was, current, collections)
+                          and not instances.only_growth(was, current, left, right))
         else:
             lost = instances.missing(address, now, prior, proposed, moves)
         if forced and all(keys is None or keys for keys in (prior, proposed)):
@@ -375,6 +419,12 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
             findings.append(replace(finding, detail=f"{finding.detail} {lost}.") if lost else finding)
         elif lost:
             findings.append(protected_removed_finding(address, what, lost))
+        elif unknown:
+            gaps.append(review_note(now, unknown))
+        elif unresolved:
+            gaps.append(Diagnostic("INSTANCE_COUNT_UNRESOLVED",
+                                   "The number of copies could not be compared. Check the Terraform plan.",
+                                   resource=now))
     return findings
 
 
