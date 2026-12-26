@@ -255,7 +255,7 @@ def _marks_unknown(mask: Any) -> bool:
     return mask is not False and mask is not None
 
 
-def unchanged_import(entry: Dict[str, Any], data: Dict[str, Any]) -> bool:
+def unchanged_import(entry: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
     """Every fact the plan offers proves that the import leaves the existing resource as it is."""
     change = entry.get("change") or {}
     importing = change.get("importing")
