@@ -43,6 +43,7 @@ recorded and shown to the operator.
 | Cancellation | state `cancelling`, paid plan until the period ends, then `free`; can be undone until then |
 | Failed payment | state `past_due`, paid plan stays for a grace period (proposal: 14 days); notices on day 0, 7 and 13; then `ended` |
 | Payment arrives during grace | back to `active`, no loss |
+| Refund or chargeback | stored and shown to the operator; a full refund or a lost chargeback of the running period ends it (`ended`, plan `free`); a partial refund changes nothing; an open dispute changes nothing until it is decided |
 | After any move to `free` | nothing is deleted; limits apply as after an operator downgrade today (remaining quota never negative, retention by the usual cleanup) |
 
 ## Events from the provider
@@ -54,8 +55,16 @@ recorded and shown to the operator.
   key); a repeat answers 200 and does nothing.
 - **Out of order.** Each subscription keeps the time of the newest event
   applied. An older event is stored and not applied.
+- **Same time.** Two events for one subscription with the same time cannot be
+  ordered. Neither is guessed: both are stored, and the service asks the
+  provider for the present state of that subscription and applies that.
 - **Old.** An event older than the tolerance (proposal: 5 minutes for the
   signature time) is refused, so a recorded request cannot be sent again later.
+  A provider that repeats a failed delivery hours later may keep the old
+  signature time. Such a repeat is refused too (400, no row): the tolerance is
+  not widened for it. The daily comparison below then repairs the state, at the
+  latest one day later. Accepting it because the event id is new would open the
+  replay again for every event the service has never stored.
 - **Lost.** A daily comparison asks the provider for the state of every
   subscription that is not `none` and repairs differences through the same
   step. It reports each repair.
@@ -83,6 +92,14 @@ payload is stored; only ids, state, plan, period end.
 - With billing off (the default, and the only state today) the endpoint is
   404, no checkout can start and nothing is written.
 
+## Notices
+
+The service sends no e-mail today (there is no mail code in it). The notices
+in the table above are shown in the workspace in any case. E-mail needs a
+sender (a mail service or the provider's own payment mails), which is one more
+owner decision; until then the grace period relies on the workspace notice and
+on the mails the payment provider sends itself.
+
 ## What it would need, when the owner decides
 
 - Two additive tables (`subscriptions`, `billing_events`) by a new migration,
@@ -90,7 +107,8 @@ payload is stored; only ids, state, plan, period end.
   ones; they do not come back in the old form.
 - One setting to turn billing on, one adapter module, one endpoint.
 - Owner decisions: the provider, who is the seller for tax, the grace period,
-  what a refund does to the plan, whether a yearly period exists.
+  what a refund does to the plan (proposal above), whether a yearly period
+  exists, who sends e-mail notices.
 
 ## Not in this design
 
