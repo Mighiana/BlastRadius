@@ -44,7 +44,7 @@ const START: Guide[] = [
     <ol><li>Copy the workflow file into your repository as <code>.github/workflows/blastradius.yml</code> and merge it.</li>
       <li>If you have several Terraform folders, set the repository variable <code>BLASTRADIUS_TERRAFORM_DIR</code>, for example to <code>infra</code>.</li>
       <li>Open a pull request that changes Terraform. It gets one check and one comment.</li>
-      <li>In the branch protection settings, make the check required. Without this step GitHub shows the result but does not stop the merge.</li></ol>
+      <li>In the branch protection settings, make the check named <code>BlastRadius</code> required. Without this step GitHub shows the result but does not stop the merge.</li></ol>
     <p>The workflow reads the proposed Terraform as text. It does not run it.</p>
     <p>Do you use modules from a registry or another repository? Then the check often asks for a review, because it cannot see inside them. A second workflow file also makes a Terraform plan, so the check sees what the modules create. It needs a read-only AWS role. <External href={`${doc('github-actions.md')}#checking-a-saved-plan`}>How to add a plan</External></p>
     <External href={doc('github-action.yml')}>Workflow file</External> <External href={doc('github-actions.md')}>Full instructions</External></> },
@@ -61,6 +61,7 @@ const START: Guide[] = [
     <External href={doc('cli.md')}>All options</External></> },
   { id: 'assistants', title: 'AI assistants (MCP)', body: <>
     <p>An assistant can ask for a check while it works on your Terraform. The server runs on your machine, only reads, and sees only the folders you allow. The assistant receives the report, so your AI provider may process what is in it.</p>
+    <p>Run these commands inside your BlastRadius folder (clone <code>{repository}</code> first if you have not already). Keep this virtual environment separate from the server dependencies:</p>
     <CodeBlock code={mcpInstall} label="assistant install commands" />
     <p>Replace both paths below with your own.</p>
     <h3 id="claude-code">Claude Code</h3><CodeBlock code={claude} label="Claude Code command" />
@@ -94,6 +95,7 @@ const REFERENCE: Guide[] = [
   { id: 'privacy', title: 'Where your data goes', body: <>
     <table className="exit-codes"><thead><tr><th scope="col">You use</th><th scope="col">Your Terraform</th></tr></thead><tbody>
       <tr><td>Command line</td><td>Stays on your machine</td></tr><tr><td>GitHub Actions</td><td>Stays in your GitHub account</td></tr><tr><td>AI assistant</td><td>Is read on your machine. The report goes to your assistant.</td></tr><tr><td>Workspace or GitHub App</td><td>Is sent to this service. Reports are stored and can include parts of it.</td></tr><tr><td>Public demo</td><td>None. It uses fixed examples.</td></tr></tbody></table>
+    <p>Workspace owners can delete a workspace permanently at the end of <Link className="inline-link" to="/settings">Settings</Link>.</p>
     <Link className="text-link" to="/privacy">Privacy and deletion</Link></> },
   { id: 'help', title: 'Troubleshooting', body: <>
     <dl className="guide-help"><div><dt>Everything is REVIEW REQUIRED</dt><dd>Open “Coverage” in the report. It names the value or module that could not be read. A saved plan often resolves variables.</dd></div>

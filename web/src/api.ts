@@ -282,6 +282,7 @@ const errorMessages: Record<string, string> = {
   nothing_to_approve: 'This result needs no approval.',
   analysis_not_finished: 'This check is not finished yet.',
   not_found: 'This item is unavailable or you no longer have access.',
+  member_limit_reached: 'All seats of this workspace are taken. Ask an owner to free a seat.',
   analysis_timeout: 'The analysis exceeded its time limit. Try a smaller Terraform scope.',
   resource_limit_exceeded: 'The input exceeds the resource limit. Split it into smaller scopes.',
   invalid_analysis_input: 'The engine could not analyze this input. Check your HCL or Terraform plan.',

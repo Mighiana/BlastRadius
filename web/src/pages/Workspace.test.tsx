@@ -125,7 +125,7 @@ describe('workspace roles and polling', () => {
     }));
     mount();
     await user.click(await screen.findByRole('button', { name: 'Load an example' }));
-    await waitFor(() => expect(screen.getByLabelText('Candidate HCL')).toBeVisible());
+    await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
     await user.click(screen.getByRole('button', { name: 'Analyze change' }));
     expect(await screen.findByText(/we started the check again/)).toBeVisible();
     await screen.findByText(interruptions === 1 ? /Queued — waiting/ : /The service restarted during this check/);
@@ -151,7 +151,7 @@ describe('workspace roles and polling', () => {
     }));
     mount();
     await user.click(await screen.findByRole('button', { name: 'Load an example' }));
-    await waitFor(() => expect(screen.getByLabelText('Candidate HCL')).toBeVisible());
+    await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
     await user.click(screen.getByRole('button', { name: 'Analyze change' }));
     await waitFor(() => expect(posts).toBe(2));
     await user.click(screen.getByRole('button', { name: project.name }));

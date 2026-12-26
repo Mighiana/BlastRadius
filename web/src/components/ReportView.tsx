@@ -25,9 +25,9 @@ function FixCheck({ check }: { check: NonNullable<Report['remediation']['verific
   </div>;
 }
 
-export function ReportView({ report, jobId, toolbar, action, footer, dock, reference }: {
+export function ReportView({ report, jobId, toolbar, action, footer, dock, reference, nextStep }: {
   report: Report; jobId?: string; toolbar?: ReactNode; action?: ReactNode; footer?: ReactNode; dock?: boolean;
-  reference?: { path: Path | undefined; pairs: ChangePair[] | null };
+  reference?: { path: Path | undefined; pairs: ChangePair[] | null }; nextStep?: ReactNode;
 }) {
   // An incomplete analysis is only honest if its gaps are in view.
   const [open, setOpen] = useState<SectionId | null>(report.analysis_complete === false ? 'report-coverage' : null);
@@ -153,8 +153,8 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
       {blockingDiagnostics.length > 0 && <details open={report.analysis_complete === false}><summary>Coverage diagnostics ({blockingDiagnostics.length})</summary>{diagnosticList(blockingDiagnostics)}</details>}
       {modelNotes.length > 0 && <details><summary>Model limitations and notes ({modelNotes.length})</summary>{diagnosticList(modelNotes)}</details>}</>)}
       {section('report-score', <Gauge size={20} aria-hidden="true" />, 'Scoring', <>
-        {(report.nothing_to_analyze || report.new_findings?.some(f => f.kind === 'all_resources_removed')) && <p className="notice warning">{report.nothing_to_analyze ? 'Nothing was analyzed' : 'Every resource was removed'}, so the score below says nothing about safety.</p>}
-        <p className="score-line"><span>Heuristic score</span><span>{report.score.before}</span><ArrowRight size={16} aria-hidden="true" /><strong>{report.score.after}<small>/100</small></strong><small><span className={report.score.delta < 0 ? 'danger-text' : ''}>{report.score.delta > 0 ? '+' : ''}{report.score.delta} points</span> · Heuristic · not a risk probability</small></p>
+        {(report.nothing_to_analyze || report.new_findings?.some(f => f.kind === 'all_resources_removed')) && <p className="notice warning">{report.nothing_to_analyze ? 'Nothing was analyzed' : 'Every resource was removed'}, so no score applies.</p>}
+        {!report.nothing_to_analyze && <p className="score-line"><span>Score</span><span>{report.score.before}</span><ArrowRight size={16} aria-hidden="true" /><strong>{report.score.after}<small>/100</small></strong><small><span className={report.score.delta < 0 ? 'danger-text' : ''}>{report.score.delta > 0 ? '+' : ''}{report.score.delta} points</span> · Rough guide, not a guarantee</small></p>}
         <div className="code-pair">{(['before', 'after'] as const).map(key => <div key={key}><h3>{key === 'before' ? 'Before' : 'After'}: {report[key].score}/100</h3><ul className="findings">{report[key].score_breakdown.map(item => <li key={item.finding}>{item.finding}: {item.points} points ({item.count})</li>)}</ul>{!report[key].score_breakdown.length && <p>No score penalties in this model.</p>}</div>)}</div><p className="muted">Scores start at 100 and subtract capped findings. The score is not a calibrated measure of real-world risk.</p></>)}
       {section('report-export', <Download size={20} aria-hidden="true" />, 'Export', <>
         <p className="muted">Save the decision, path and evidence from this analysis.</p>
@@ -163,7 +163,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
       {!sarifAvailable && <p className="notice" id="sarif-restriction">SARIF export of a saved report needs the Pro, Team or Enterprise plan. JSON and Markdown are available on Free. Public demo SARIF remains available.</p>}
       <ErrorNotice error={error} /></>)}
     </div>
-    <div className="wb-next"><h2>Recommended next step</h2><p>{report.decision === 'BLOCK CHANGE' ? 'Review the responsible change and supporting paths, validate suggested edits, then upload the updated candidate for another comparison.' : 'Review existing exposure and coverage gaps with your team before deciding to merge. If you change the candidate, run a new comparison.'} Export evidence when you need a record for the review.</p></div>
+    <div className="wb-next"><h2>Recommended next step</h2>{nextStep ?? <p>{report.decision === 'BLOCK CHANGE' ? 'Review the changed lines and paths, test any suggested fix, then upload your updated After files for another check.' : 'Review existing exposure and coverage gaps with your team before merging. If you edit the After files, run a new check.'} Export evidence when you need a record for the review.</p>}</div>
   </div>;
 }
 

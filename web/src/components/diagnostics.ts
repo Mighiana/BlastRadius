@@ -42,6 +42,7 @@ export const CODE_LABEL: Record<string, string> = {
   PARTIAL_PLAN_SNAPSHOT: 'The plan does not cover everything',
   GRAPH_TRUNCATED: 'Too many connections to check all',
   PATHS_TRUNCATED: 'Too many paths to list all',
+  NOTHING_TO_ANALYZE: 'No resources found',
 };
 export const CODE_HELP: Record<string, string> = {
   UNSUPPORTED_RESOURCE: 'These types are not in the reachability model. An attack path through them could be missed. Some of them are still checked on their own for direct public access.',

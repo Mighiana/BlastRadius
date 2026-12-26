@@ -29,8 +29,8 @@ function Step({ done, title, children }: { done: boolean; title: string; childre
     <div><strong>{title}</strong> <span className="tag">{done ? 'Done' : 'To do'}</span><p>{children}</p></div></li>;
 }
 
-function ProjectConnection({ project, org, available, selfService, installations, installUrl }: {
-  project: Project; org: Organization; available: boolean; selfService: boolean; installations: Installation[]; installUrl: string | null;
+function ProjectConnection({ project, org, available, selfService, installations, installUrl, onConnected }: {
+  project: Project; org: Organization; available: boolean; selfService: boolean; installations: Installation[]; installUrl: string | null; onConnected?: () => void;
 }) {
   const url = `/api/projects/${encodeURIComponent(project.id)}/github`;
   const status = useResource(url, githubProjectSchema);
@@ -71,8 +71,8 @@ function ProjectConnection({ project, org, available, selfService, installations
       {manager && available && !project.archived_at && !active && <><h3>{connection ? 'Connect again' : 'Choose a repository'}</h3>
         <RepositoryPicker organizationId={org.id} projectId={project.id} installations={installations} busy={action.busy} onConnect={(installationId, repository) => {
           void action.run(async () => {
-            await mutate(url, 'PUT', { installation_id: installationId, repository_id: repository.id }); status.reload();
-          }, `${repository.full_name} is connected. Open a pull request that changes Terraform to run the first check.`);
+            await mutate(url, 'PUT', { installation_id: installationId, repository_id: repository.id }); status.reload(); onConnected?.();
+          }, `${repository.full_name} is connected. Open a pull request that edits a .tf file to run your first check.`);
         }} /></>}
     </>}
     {manager && connection && connection.status !== 'disconnected' && (confirm ? <div className="notice confirm-delete"><span>Disconnect future PR analysis? Retained workspace reports remain available. This does not uninstall the GitHub App. You can connect this repository again afterwards. A different repository is possible only while this project has no pull request results; otherwise create a new project for it.</span><button className="button danger" disabled={action.busy} onClick={() => { void action.run(async () => { await mutate(url, 'DELETE'); setConfirm(false); status.reload(); }, 'Project disconnected.'); }}>Confirm disconnect</button><button className="button secondary" onClick={() => setConfirm(false)}>Cancel</button></div> : <button className="button secondary" onClick={() => setConfirm(true)}>Disconnect project</button>)}
@@ -83,6 +83,7 @@ function ProjectConnection({ project, org, available, selfService, installations
 function IntegrationContent() {
   const config = useResource('/api/github/config', githubConfigSchema);
   const { organization: org } = useOrganization();
+  const [connectedCount, setConnectedCount] = useState(0);
   const installations = useResource(org ? `/api/organizations/${encodeURIComponent(org.id)}/github/installations` : null, installationsSchema);
   const selection = useProjectSelection(org);
   let installUrl: string | null = null;
@@ -91,17 +92,20 @@ function IntegrationContent() {
   const permissions = config.data && <><h3>Required permissions</h3><ul className="findings">{Object.entries(config.data.permissions).map(([permission, value]) => <li key={permission}><code>{permission}</code>: {value}{permission === 'members' && ' (organizations only)'}</li>)}</ul>
     <p>The App reads bounded Terraform snapshots and can publish checks and PR comments. It does not execute contributor workflows, scripts or Terraform providers.</p></>;
   if (selfService && org) return <><WorkspaceNav /><div className="report-stack">
-    <GitHubAccounts org={org} installUrl={installUrl} installations={installations.data?.installations ?? []} reload={installations.reload} />
+    <GitHubAccounts org={org} installUrl={installUrl} installations={installations.data?.installations ?? []} reload={installations.reload} connectedCount={connectedCount} />
     <ErrorNotice error={installations.error} retry={installations.reload} />
     <ProjectPicker selection={selection} />
-    {selection.project && <ProjectConnection key={selection.project.id} org={org} project={selection.project} available selfService installations={installations.data?.installations ?? []} installUrl={installUrl} />}
+    {selection.project && <ProjectConnection key={selection.project.id} org={org} project={selection.project} available selfService installations={installations.data?.installations ?? []} installUrl={installUrl} onConnected={() => setConnectedCount(n => n + 1)} />}
     <details className="panel"><summary>What the App may do</summary>{permissions}</details>
   </div></>;
   return <><WorkspaceNav /><div className="report-stack"><section className="panel"><h2>GitHub App setup</h2>
     <ErrorNotice error={config.error} retry={config.reload} />{config.loading && <Loading>Checking GitHub configuration…</Loading>}
-    {config.data && <><p className="notice">{config.data.available ? 'Operator registration required. Installing the App alone does not connect this workspace.' : 'GitHub is unavailable: the operator has not configured usable GitHub App credentials.'}</p>
-      <p>Configuration reason: <code>{config.data.reason}</code></p><ol className="guide-steps"><li>The operator configures App credentials and a webhook secret.</li><li>A GitHub account admin installs the App for selected repositories.</li><li>The operator independently verifies account authorization and registers the installation to this workspace.</li><li>A workspace owner or admin chooses the repository from a list and marks the check as required in GitHub.</li></ol>
-      {installUrl && config.data.available && <a className="button secondary" href={installUrl} target="_blank" rel="noreferrer">Open GitHub App installation</a>}
+    {config.data && <>{config.data.available
+      ? <><p className="notice">Your server admin needs to register this workspace before the GitHub App can run checks.</p>
+          <ol className="guide-steps"><li>Install the App on GitHub for the repositories you want to check.</li><li>Your server admin verifies the installation and links it to this workspace.</li><li>A workspace owner or admin picks the repository below and makes the {brand.name} check required in GitHub.</li></ol>
+          {installUrl && <a className="button secondary" href={installUrl} target="_blank" rel="noreferrer">Open GitHub App installation</a>}</>
+      : <><p className="notice">The GitHub App is not set up on this server yet. You can check pull requests today with GitHub Actions instead.</p>
+          <div className="button-row"><Link className="button primary" to="/guide#actions">Set up GitHub Actions</Link></div></>}
       {permissions}
     </>}
   </section><section className="panel"><div className="panel-heading"><h2>Registered installations</h2><button className="button secondary" onClick={installations.reload}>Refresh installations</button></div><ErrorNotice error={installations.error} retry={installations.reload} />{installations.loading && <Loading>Loading installations…</Loading>}{installations.data?.installations.map(item => <p key={item.id}>{item.account_login} · <strong>{item.status}</strong> · verified {new Date(item.verified_at * 1000).toLocaleDateString()}</p>)}{installations.data?.installations.length === 0 && <p>No verified installations are registered to this workspace. Ask the deployment operator to complete registration.</p>}</section>

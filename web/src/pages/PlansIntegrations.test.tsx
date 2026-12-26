@@ -41,16 +41,28 @@ describe('API-backed plans and retention', () => {
     expect(screen.getByRole('progressbar', { name: 'Monthly analysis usage' })).toHaveAttribute('value', '12');
     expect(screen.getByText(/Payments are switched off/)).toBeInTheDocument();
   });
+  it('shows no Get started button on the Free card for a paid workspace', async () => {
+    const proOrg = { ...organization, plan: 'pro' as const, usage: { ...organization.usage, plan: 'pro' as const } };
+    const proAccount = { ...account, organizations: [proOrg] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? proAccount : url === '/api/plans' ? catalog : proOrg.usage))));
+    mount(<Billing />);
+    const freeCard = (await screen.findByRole('heading', { name: 'free' })).closest('article')!;
+    expect(within(freeCard).queryByRole('link', { name: /Get started/ })).not.toBeInTheDocument();
+    expect(within(freeCard).queryByRole('button')).not.toBeInTheDocument();
+    const proCard = screen.getByRole('heading', { name: 'pro' }).closest('article')!;
+    expect(within(proCard).getByRole('button', { name: 'Current plan' })).toBeDisabled();
+  });
 });
 
 describe('GitHub connection status', () => {
   const configuration = { configured: false, available: false, mode: 'operator_registration', self_service: false, app_slug: null, installation_url: null, reason: 'github_not_configured', permissions: { contents: 'read', metadata: 'read', checks: 'write', pull_requests: 'write' } };
-  it('renders the actual unavailable reason and operator guidance without a fake installation', async () => {
+  it('renders clear unavailable guidance and GitHub Actions link without raw internal code', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? account : url === '/api/github/config' ? configuration : url.includes('/installations') ? { installations: [] } : url.includes('/github') ? { connection: null, latest_run: null } : { projects: [project] }))));
     mount(<Integrations />);
-    expect(await screen.findByText(/GitHub is unavailable/)).toBeInTheDocument();
+    expect(await screen.findByText(/The GitHub App is not set up on this server yet/)).toBeInTheDocument();
     await screen.findByText('No repository connected to this project.');
-    expect(screen.getByText('github_not_configured')).toBeInTheDocument();
+    expect(screen.queryByText('github_not_configured')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Set up GitHub Actions' })).toHaveAttribute('href', '/guide#actions');
     expect(screen.queryByRole('link', { name: 'Open GitHub App installation' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Connect verified repository' })).not.toBeInTheDocument();
   });
@@ -175,7 +187,7 @@ describe('GitHub connection status', () => {
   });
   it('guides to installation when nothing is verified, and asks which account when there are several', async () => {
     picker(() => repositories([]), []);
-    expect(await screen.findByText(/No active verified installation is available/)).toBeInTheDocument();
+    expect(await screen.findByText(/Connect a GitHub account in step 1 above first/)).toBeInTheDocument();
     expect(screen.getByText('Install the GitHub App').closest('li')).not.toHaveClass('done');
     expect(screen.getAllByRole('link', { name: 'Open GitHub App installation' })[0]).toHaveAttribute('href', 'https://github.com/apps/blastradius/installations/new');
   });

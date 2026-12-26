@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AnalysisForm } from './AnalysisForm';
+import { queued } from '../test/fixtures';
 
 const example = {
   scenario_id: 'public_ssh',
@@ -22,10 +23,10 @@ describe('AnalysisForm public example loader', () => {
 
     await user.click(screen.getByRole('button', { name: 'Load an example' }));
 
-    expect(await screen.findByLabelText('Baseline HCL')).toHaveValue(example.before_files['main.tf']);
-    expect(screen.getByLabelText('Candidate HCL')).toHaveValue(example.after_files['main.tf']);
-    expect(screen.getByLabelText('Baseline label')).toHaveValue('example-baseline');
-    expect(screen.getByLabelText('Candidate label')).toHaveValue('example-public-ssh');
+    expect(await screen.findByLabelText('Before (current files) HCL')).toHaveValue(example.before_files['main.tf']);
+    expect(screen.getByLabelText('After (your change) HCL')).toHaveValue(example.after_files['main.tf']);
+    expect(screen.getByLabelText('Before label')).toHaveValue('example-baseline');
+    expect(screen.getByLabelText('After label')).toHaveValue('example-public-ssh');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
@@ -34,12 +35,12 @@ describe('AnalysisForm public example loader', () => {
     const user = userEvent.setup();
     render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'Load an example' }));
-    await user.type(await screen.findByLabelText('Candidate HCL'), '# edited');
-    expect(screen.getByLabelText('Candidate label')).toHaveValue('aws_security_group.web changed');
-    await user.clear(screen.getByLabelText('Candidate label'));
-    await user.type(screen.getByLabelText('Candidate label'), 'my check');
-    await user.type(screen.getByLabelText('Candidate HCL'), '# again');
-    expect(screen.getByLabelText('Candidate label')).toHaveValue('my check');
+    await user.type(await screen.findByLabelText('After (your change) HCL'), '# edited');
+    expect(screen.getByLabelText('After label')).toHaveValue('aws_security_group.web changed');
+    await user.clear(screen.getByLabelText('After label'));
+    await user.type(screen.getByLabelText('After label'), 'my check');
+    await user.type(screen.getByLabelText('After (your change) HCL'), '# again');
+    expect(screen.getByLabelText('After label')).toHaveValue('my check');
   });
 
   it('shows an API error and leaves editors empty when the example is unavailable', async () => {
@@ -50,22 +51,55 @@ describe('AnalysisForm public example loader', () => {
     await user.click(screen.getByRole('button', { name: 'Load an example' }));
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('This item is unavailable'));
-    expect(screen.queryByLabelText('Baseline HCL')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Candidate HCL')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Before (current files) HCL')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('After (your change) HCL')).not.toBeInTheDocument();
   });
 
-  it('warns before submitting when neither version has a resource or module block', async () => {
+  it('shows a non-blocking notice without resource/module/data blocks and accepts data blocks', async () => {
     const empty = { ...example, before_files: { 'main.tf': 'variable "region" {}' }, after_files: { 'main.tf': '# nothing' } };
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(empty))));
+    const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/analyses' ? queued : empty), { status: url === '/api/analyses' ? 201 : 200 }));
+    vi.stubGlobal('fetch', fetcher);
+    const onSubmitted = vi.fn();
     const user = userEvent.setup();
-    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    render(<AnalysisForm projectId="project" onSubmitted={onSubmitted} />);
     expect(screen.queryByRole('status')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Load an example' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('nothing to analyze');
+    expect(await screen.findByRole('status')).toHaveTextContent(/No resource, module, or data block/);
     expect(screen.getByRole('button', { name: 'Analyze change' })).toBeEnabled();
 
-    await user.type(screen.getByLabelText('Candidate HCL'), '{enter}module "net" {{}');
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
+
+    await user.type(screen.getByLabelText('After (your change) HCL'), '{enter}data "aws_iam_policy_document" "p" {{}');
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('keeps Analyze change enabled on an empty Plan JSON tab and explains what is missing on click', async () => {
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Plan JSON' }));
+    const submit = screen.getByRole('button', { name: 'Analyze change' });
+    expect(submit).toBeEnabled();
+
+    await user.click(submit);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose or paste a Terraform plan JSON file first.');
+  });
+
+  it('warns on identical sides and offers Analyze anyway', async () => {
+    const same = { ...example, after_files: example.before_files };
+    const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/analyses' ? queued : same), { status: url === '/api/analyses' ? 201 : 200 }));
+    vi.stubGlobal('fetch', fetcher);
+    const onSubmitted = vi.fn();
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={onSubmitted} />);
+
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Both sides are identical');
+    expect(screen.getByRole('button', { name: 'Analyze change' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Analyze anyway' }));
+    await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
   });
 });

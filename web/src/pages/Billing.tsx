@@ -19,7 +19,7 @@ const audience: Record<string, string> = {
   enterprise: 'For larger groups.',
 };
 
-export function PlanCards() {
+export function PlanCards({ currentPlan }: { currentPlan?: string }) {
   const catalog = useResource('/api/plans', plansSchema);
   const { session, originMismatch } = useSession();
   const limit = (value: number, agreed: boolean) => agreed ? 'By agreement' : value.toLocaleString('en-US');
@@ -48,8 +48,11 @@ export function PlanCards() {
         </dl>
         {extras.length > 0 ? <ul>{extras.map(text => <li key={text}><Check size={17} aria-hidden="true" />{text}</li>)}</ul>
           : <p className="plan-basic">The same checks and verdicts as every other plan.</p>}
-        {plan.assignment === 'signup' ? originMismatch && session ? <a className="button primary" href={`${new URL(session.auth.public_url).origin}/dashboard`}>Get started at configured origin</a> : <Link className="button primary" to="/dashboard">Get started</Link>
-          : <Link className="button secondary" aria-describedby={id} to="/beta">Request early access</Link>}
+        {currentPlan === plan.code
+          ? <button type="button" className="button secondary" disabled>Current plan</button>
+          : plan.assignment === 'signup'
+            ? (currentPlan ? null : originMismatch && session ? <a className="button primary" href={`${new URL(session.auth.public_url).origin}/dashboard`}>Get started at configured origin</a> : <Link className="button primary" to="/dashboard">Get started</Link>)
+            : <Link className="button secondary" aria-describedby={id} to="/beta">Request early access</Link>}
       </article>;
     })}</div>}
     {catalog.data && <p className="plan-foot">Every plan includes the full analysis with JSON and Markdown reports. Pro, Team and Enterprise cannot be bought yet: we give access by hand during the beta, and a request does not guarantee it.</p>}
@@ -82,7 +85,9 @@ function Usage() {
       <ErrorNotice error={usage.error} retry={usage.reload} />
       {usage.loading && <Loading>Loading usage…</Loading>}
       {usage.data && <><UsageSummary organization={{ ...org, usage: usage.data }} />
-        {usage.data.remaining && usage.data.resets_at && <p className="usage-left">{amount(usage.data.remaining.analyses_per_month, 'check')} left this month. The count resets on {day(usage.data.resets_at)} (UTC). You can still add {amount(usage.data.remaining.projects, 'project')} and {amount(usage.data.remaining.members, 'member')}.</p>}
+        {usage.data.remaining && usage.data.resets_at && <p className="usage-left">{amount(usage.data.remaining.analyses_per_month, 'check')} left this month. Resets {day(usage.data.resets_at)} (UTC). {usage.data.remaining.projects === 0 && usage.data.remaining.members === 0
+          ? `You have reached your ${usage.data.plan} plan limits (${amount(usage.data.limits.projects, 'project')}, ${amount(usage.data.limits.members, 'member')}).`
+          : `You can still add ${amount(usage.data.remaining.projects, 'project')} and ${amount(usage.data.remaining.members, 'member')}.`}</p>}
         <dl className="facts"><div><dt>Projects</dt><dd>{usage.data.projects} / {usage.data.limits.projects}</dd></div><div><dt>Members</dt><dd>{usage.data.members} / {usage.data.limits.members}</dd></div><div><dt>Pending invitations</dt><dd>{usage.data.pending_invitations}</dd></div><div><dt>Report exports this month</dt><dd>{usage.data.exports}</dd></div><div><dt>Results are kept for</dt><dd>{usage.data.limits.retention_days} days</dd></div><div><dt>SARIF</dt><dd>{usage.data.features.sarif ? 'Available' : 'Requires Pro or above'}</dd></div></dl>
         <p>After that time you can no longer open a result. Deleting a result does not give the check back.</p>
       </>}
@@ -104,6 +109,10 @@ export function Pricing() {
     ].map(([question, answer]) => <details key={question}><summary>{question}</summary><p>{answer}</p></details>)}</div></section>
   </div>;
 }
+function BillingContent() {
+  const { organization } = useOrganization();
+  return <><Usage /><PlanCards currentPlan={organization?.plan} /></>;
+}
 export default function Billing() {
-  return <div className="container page"><PageHeading title="Usage and plans">What this workspace has used and what it includes.</PageHeading><AuthGate><Usage /></AuthGate><PlanCards /></div>;
+  return <div className="container page"><PageHeading title="Usage and plans">What this workspace has used and what it includes.</PageHeading><AuthGate><BillingContent /></AuthGate></div>;
 }

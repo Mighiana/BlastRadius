@@ -255,7 +255,7 @@ def _run_analysis(args, out):
         try:
             before_config, after_config = parse_plan_pair(args.plan)
         except PlanParseError as error:
-            print(f"error: {error}", file=out)
+            print(f"error: {_plan_error_message(error)}", file=out)
             return EXIT_USAGE
         if after_config.unsupported:
             args.diagnostics.append(
@@ -280,6 +280,11 @@ def _run_analysis(args, out):
             args.diagnostics.append(comparison.summary)
         else:
             before_dir, after_dir = Path(args.before), Path(args.after)
+            for candidate_path in (before_dir, after_dir):
+                wrong = _wrong_input_file_message(candidate_path)
+                if wrong:
+                    print(f"error: {wrong}", file=out)
+                    return EXIT_USAGE
 
         try:
             before_config = parse_input(before_dir)
@@ -292,7 +297,7 @@ def _run_analysis(args, out):
             after = analyze(build_graph(after_config), str(after_dir))
             saved = _read_plan(args, comparison, after_config) if git_mode and args.plan else None
         except (PlanMismatchError, PlanParseError, gitsource.GitAnalysisError) as error:
-            print(f"error: {error}", file=out)
+            print(f"error: {_plan_error_message(error)}", file=out)
             return EXIT_USAGE
         except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:
             reason = str(error) if isinstance(error, TerraformSyntaxError) else type(error).__name__
@@ -309,6 +314,26 @@ def _run_analysis(args, out):
                        patched_dir=Path(workdir) / "patched", inherit=inherit, same_values=same_values,
                        same_files=comparison.same_files if git_mode else None, prefix=prefix, saved=saved,
                        files=files)
+
+
+def _wrong_input_file_message(path: Path) -> str | None:
+    suffix = path.suffix.lower()
+    if suffix == ".zip":
+        return "ZIP files are not supported. Unzip the folder and pass the folder with .tf files."
+    if suffix == ".tfvars":
+        return ".tfvars files are not supported with --before/--after. Pass a folder of .tf files, or use --plan with terraform show -json output."
+    if suffix == ".tfstate":
+        return ".tfstate files are not supported. Pass a folder of .tf files, or use --plan with terraform show -json output."
+    if suffix == ".tfplan":
+        return "Binary plan files are not supported. Run terraform show -json plan.out > plan.json and pass --plan plan.json."
+    return None
+
+
+def _plan_error_message(error: Exception) -> str:
+    message = str(error)
+    if message == "Plan file is not valid JSON":
+        return "Plan file is not valid JSON. Run terraform show -json plan.out > plan.json and pass that JSON file."
+    return message
 
 
 def _read_plan(args, comparison, head_config):

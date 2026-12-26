@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import type { Stage } from '../api';
 import { ExamplePicker, SimulationNote, StageAction, StageStatus, StageSwitch, useDemo } from '../components/DemoWorkbench';
 import { ReportView } from '../components/ReportView';
@@ -28,7 +28,7 @@ export default function Demo() {
     <PageHeading title="Try it on real examples.">Pick a change and see the engine’s own answer.</PageHeading>
     <ErrorNotice error={catalog.error} retry={catalog.reload} />
     <StageStatus stage={demo.stage} report={demo.report} loading={demo.loading} />
-    {demo.report ? <div aria-busy={demo.loading} className={demo.loading ? 'wb-pending' : undefined}><ReportView key={scenario} report={demo.report} toolbar={toolbar} action={action} footer={<><SimulationNote />{demo.stage !== 'safe' && demo.report.demo?.remediation_kind === 'reviewed_fixture' && <p>{demo.report.demo.note}</p>}</>} dock reference={demo.reference} /></div>
+    {demo.report ? <div aria-busy={demo.loading} className={demo.loading ? 'wb-pending' : undefined}><ReportView key={scenario} report={demo.report} toolbar={toolbar} action={action} footer={<><SimulationNote />{demo.stage !== 'safe' && demo.report.demo?.remediation_kind === 'reviewed_fixture' && <p>{demo.report.demo.note}</p>}</>} nextStep={<><p>Ready to check your own Terraform? Open a workspace to upload your files, or run the command line tool on your machine.</p><div className="button-row"><Link className="button primary" to="/dashboard">Check your own change</Link><Link className="button secondary" to="/guide">Read the setup guide</Link></div></>} dock reference={demo.reference} /></div>
       : <section className="wb" aria-label="Demo"><div className="wb-toolbar">{toolbar}</div><div className="wb-blank">
         {demo.error ? <ErrorNotice error={demo.error} retry={demo.reload} /> : <Loading>Tracing the path in this example…</Loading>}</div></section>}
     {current?.limit && <p className="footnote"><strong>What this example cannot tell you:</strong> {current.limit}</p>}
