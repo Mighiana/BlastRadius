@@ -62,7 +62,7 @@ function JobView({ id, onComplete, sendAgain }: { id: string; onComplete: () => 
       {(job.status === 'queued' || job.status === 'running') && <Loading>{job.status === 'queued' ? 'Queued — waiting for an available worker…' : 'Analyzing Terraform in an isolated worker…'}</Loading>}
       {job.status === 'failed' && <ErrorNotice error={new Error(jobError(job.error, job.error_location))} />}
       {job.status === 'succeeded' && job.result && <ReportView report={job.result} jobId={id} />}
-      {job.status === 'succeeded' && job.result && job.result.decision !== 'SAFE TO MERGE' && <Approvals key={`approvals-${job.id}`} job={job} />}
+      {job.status === 'succeeded' && job.result && <Approvals key={`approvals-${job.id}`} job={job} />}
       {job.status === 'succeeded' && job.result && <CheckComparison key={`compare-${job.id}`} job={job} />}
       {(job.status === 'succeeded' || job.status === 'failed') && <AnalysisFeedback key={job.id} analysisId={job.id} />}
       <div className="analysis-heading"><h3>{job.base_label} <ArrowRight size={20} aria-hidden="true" /> {job.candidate_label}</h3></div>

@@ -30,7 +30,16 @@ APPROVAL_LIMIT = 20
 # Control characters, line breaks, unassigned and private code points.
 _NOT_TEXT = frozenset({"Cc", "Cs", "Co", "Cn", "Zl", "Zp"})
 # Marks that change the reading direction can make a text look like another one.
-_DIRECTION = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+_DIRECTION = frozenset(
+    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+# Letters by their category that nobody can see: the Hangul fillers.
+_BLANK_LETTERS = frozenset("\u115f\u1160\u3164\uffa0")
+
+
+def _says_something(value: str) -> bool:
+    """A reason of only spaces, marks or invisible characters explains nothing."""
+    return any(unicodedata.category(c)[0] in "LN" and c not in _BLANK_LETTERS for c in value)
 
 
 class ApprovalInput(StrictModel):
@@ -40,6 +49,8 @@ class ApprovalInput(StrictModel):
     @classmethod
     def plain_text(cls, value: str) -> str:
         if any(unicodedata.category(c) in _NOT_TEXT or c in _DIRECTION for c in value):
+            raise ValueError("invalid_text")
+        if not _says_something(value):
             raise ValueError("invalid_text")
         return value
 

@@ -218,7 +218,7 @@ report or the GitHub check, and the analysis payload has no approval field.
 
 * `reason` is required plain text: 1 to 500 characters after trimming, no line
   break, tab, other control character or mark that changes the reading
-  direction. Unknown fields are rejected (`422`).
+  direction, and at least one letter or number. Unknown fields are rejected (`422`).
   Show it as text, never as HTML or Markdown.
 * `decision` and `candidate_sha` are the analysis's values at the moment of the
   approval.
@@ -241,7 +241,7 @@ report or the GitHub check, and the analysis payload has no approval field.
 Approvals are audit events with the action `analysis.approved`, so owners and
 admins on a plan with the audit list also see them there. They are kept when
 the analysis is deleted or expires, but can then be read only in the audit
-list. Nothing removes them by age. When the workspace is deleted, the reason
+list and in the export below. Nothing removes them by age. When the workspace is deleted, the reason
 texts are removed in the same step; the rest of the event stays without a
 workspace, like every audit event.
 
