@@ -19,6 +19,6 @@ main.tf: 4 lines added
 Review the unchecked items below (or run with a Terraform plan JSON) before merging.
 
 Analysis coverage: INCOMPLETE
-- In After files, main.tf: The content of module.outside\_model was not read: its folder is not part of this input.
+- In After files, main.tf: The content of module.outside\_model was not read: its folder is not part of this input. [UNEXPANDED_MODULE]
 
 _Simplified static AWS model, not proof of infrastructure safety. Unsupported relationships and unknown values can hide paths. No AWS access or deployment._

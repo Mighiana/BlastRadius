@@ -21,7 +21,7 @@ Analysis coverage: complete within documented model
 
 <details><summary>What was not analyzed, and what was assumed</summary>
 
-- Checked for direct public access only (other settings and server paths are not checked): aws\_rds\_cluster\_instance
+- Checked for direct public access only (other settings and server paths are not checked): aws\_rds\_cluster\_instance [UNSUPPORTED_RESOURCE]
 
 **Outside current model coverage:** aws\_rds\_cluster\_instance
 

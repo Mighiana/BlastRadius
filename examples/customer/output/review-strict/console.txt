@@ -15,4 +15,4 @@ Reasons:
 Policy: Some parts were not checked; review them before merging.
 
 Analysis coverage: INCOMPLETE
-- In After files, main.tf: The content of module.outside\_model was not read: its folder is not part of this input.
+- In After files, main.tf: The content of module.outside\_model was not read: its folder is not part of this input. [UNEXPANDED_MODULE]

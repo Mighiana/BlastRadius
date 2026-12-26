@@ -19,7 +19,7 @@ cidr\_blocks = \["10.0.0.0/24"\] -&gt; cidr\_blocks = \["0.0.0.0/0"\]
 **Policy:**
 - New critical attack paths are prohibited
 - New sensitive resource exposure is prohibited
-- New public ingress at or above the block limit is prohibited: aws\_security\_group.web opens port 22/tcp (SSH) to 3,702,390,784 new public addresses (1.0.0.0/8, 2.0.0.0/7, 4.0.0.0/6, 8.0.0.0/7 and more)
+- New public ingress at or above the block limit is prohibited: aws\_security\_group.web opens port 22/tcp (SSH) to the whole internet (0.0.0.0/0)
 - New public administrative ingress (SSH/RDP/all ports) is prohibited
 
 **Recommendation:**
