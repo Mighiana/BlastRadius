@@ -77,6 +77,12 @@ want a public endpoint for uploads. C adds a secret for no gain.
    stage 1: on `pull_request` events the token's `sha` is the merge commit, not
    the head, so the head commit is the sent field and is compared with the pull
    request's present head through the API.
+   So the token does not prove the head commit in the request: a workflow of
+   the same pull request could send a plan made for another commit under the
+   newest head. This is harmless for the answer, because a plan can only add
+   findings and the sent head must be the newest one, so the worst case is a
+   stricter answer on the right commit. It is one more reason why a plan may
+   not answer a gap of the files before stage 5.
 3. It refuses, without analysing: an unknown or disconnected repository, a
    closed pull request, a head that is no longer the newest, a fork, a body
    over the size limit, a second plan for the same head (the first one wins,
