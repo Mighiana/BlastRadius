@@ -640,6 +640,8 @@ class GitHubAPI:
             if link_entry.size > MAX_LINK_BYTES:
                 return b"x" * (MAX_LINK_BYTES + 1)
             if link_entry.sha not in link_blobs:
+                if len(link_blobs) >= self.settings.max_files:   # each one is a request to GitHub
+                    raise GitHubError("github_source_limit")
                 link_blobs[link_entry.sha] = self._blob_bytes(token, repository, link_entry)
             return link_blobs[link_entry.sha]
 
@@ -652,6 +654,10 @@ class GitHubAPI:
             entries = folders.get(folder, {})
             resolved_entries: dict[str, TreeEntry] = {}
             unfollowed: list[str] = []
+            if len(files) + len(entries) > self.settings.max_files:   # before the first request for a link
+                if folder == directory:
+                    raise GitHubError("github_source_limit")
+                return {}
             if folder == directory:
                 if any(entry.mode == "160000" for entry in entries.values()):
                     raise GitHubError("github_unsupported_tree")
@@ -666,7 +672,7 @@ class GitHubAPI:
                         if reason is not None or resolved is None:
                             if diagnostics is None:
                                 raise GitHubError("github_unsupported_tree")
-                            if len(diagnostics) < self.settings.max_files:
+                            if len(diagnostics) < min(self.settings.max_files, 128):   # what `AnalysisInput` takes
                                 diagnostics.append({
                                     "code": UNFOLLOWED_LINK,
                                     "message": reason or f"Link {entry.path} was not followed.",
@@ -697,7 +703,7 @@ class GitHubAPI:
                         return {}
 
             size = total + sum(entry.size for entry in resolved_entries.values())
-            if size > self.settings.max_body_bytes // 2 or len(files) + len(resolved_entries) > self.settings.max_files:
+            if size > self.settings.max_body_bytes // 2:
                 if folder == directory:
                     raise GitHubError("github_source_limit")
                 return {}
