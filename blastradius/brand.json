@@ -4,5 +4,6 @@
   "tagline": "Know the path before you merge.",
   "headline": "See what your Terraform changes make reachable",
   "description": "{name} checks Terraform pull requests and shows when a change opens a path from the internet to sensitive data.",
+  "site": "https://blastradius-hulf.onrender.com",
   "logo": "/favicon.svg"
 }

@@ -13,6 +13,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
+from blastradius.brand import NAME
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.parser import parse_directory
@@ -128,7 +129,7 @@ def verify_fix(
     if (decision.decision is Decision.SAFE and complete and not paths_after
             and not remaining and not introduced and not regressed):
         status = FixStatus.VERIFIED
-        summary = "BlastRadius applied this patch to a copy and checked it again: SAFE TO MERGE."
+        summary = f"{NAME} applied this patch to a copy and checked it again: SAFE TO MERGE."
     else:
         better = not introduced and not change.new_attack_paths and (
             change.removed_attack_paths or removed or patched.score > candidate.score

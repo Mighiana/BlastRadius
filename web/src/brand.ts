@@ -1,4 +1,4 @@
-export type Brand = { name: string; stage: string; tagline: string; headline: string; description: string; logo: string };
+export type Brand = { name: string; stage: string; tagline: string; headline: string; description: string; site: string; logo: string };
 
 declare const __BRAND__: Brand;
 

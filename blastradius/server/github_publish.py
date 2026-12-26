@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pydantic import TypeAdapter, ValidationError
 
+from blastradius.brand import NAME
 from blastradius.security.decision import Decision
 from blastradius.server.config import Settings
 from blastradius.server.db import Database, LeaseLost
@@ -40,13 +41,13 @@ FAILURE_DETAILS: dict[str, str] = {
         "No .tf files were found at the project's Terraform root. Check the Terraform root in the project settings."
     ),
     "github_unsupported_terraform": (
-        "The Terraform root contains .tf.json files, or .tf files with a name that BlastRadius cannot analyze from GitHub."
+        f"The Terraform root contains .tf.json files, or .tf files with a name that {NAME} cannot analyze from GitHub."
     ),
     "github_unsafe_tree": (
-        "The Terraform root contains symlinks, submodules or LFS objects, which BlastRadius does not fetch."
+        f"The Terraform root contains symlinks, submodules or LFS objects, which {NAME} does not fetch."
     ),
     "github_unsupported_tree": (
-        "The Terraform root contains symlinks, submodules or LFS objects, which BlastRadius does not fetch."
+        f"The Terraform root contains symlinks, submodules or LFS objects, which {NAME} does not fetch."
     ),
     "github_source_limit": (
         "The Terraform root exceeds the source size limit for hosted analysis. Use the GitHub Actions integration "
@@ -61,13 +62,13 @@ FAILURE_DETAILS: dict[str, str] = {
         "for large roots."
     ),
     "github_installation_unavailable": (
-        "BlastRadius no longer has access to this repository. Reinstall or re-authorize the GitHub App."
+        f"{NAME} no longer has access to this repository. Reinstall or re-authorize the GitHub App."
     ),
     "github_access_denied": (
-        "BlastRadius no longer has access to this repository. Reinstall or re-authorize the GitHub App."
+        f"{NAME} no longer has access to this repository. Reinstall or re-authorize the GitHub App."
     ),
     "github_token_invalid": (
-        "BlastRadius no longer has access to this repository. Reinstall or re-authorize the GitHub App."
+        f"{NAME} no longer has access to this repository. Reinstall or re-authorize the GitHub App."
     ),
     FailureCode.SERVER_RESTARTED: (
         "The analysis was interrupted by a service restart. Push a new commit to start a new check."
