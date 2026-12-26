@@ -41,7 +41,7 @@ from blastradius.parser.coverage import (
     ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, NETWORK_ATTRIBUTES, NETWORK_FIELDS, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
     RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, TABLE_METADATA, config_diagnostics, safe_source,
 )
-from blastradius.parser.harmless import changes_tags, harmless_change
+from blastradius.parser.harmless import changes_tags, defers, harmless_change
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
@@ -262,7 +262,7 @@ def unchanged_import(entry: Mapping[str, Any], data: Mapping[str, Any]) -> bool:
     return (change.get("actions") == ["no-op"] and isinstance(importing, dict) and isinstance(importing.get("id"), str)
             and "before" in change and change.get("before") == change.get("after")
             and not _marks_unknown(change.get("after_unknown") or {}) and not entry.get("previous_address")
-            and not entry.get("deposed") and data.get("complete") is True and not data.get("deferred_changes")
+            and not entry.get("deposed") and data.get("complete") is True and not defers(data)
             and data.get("applyable") is not False
             and (change.get(IMPORT_UNCHANGED_MARK) is True or "blastradius_harmless_change" not in data))
 
@@ -657,7 +657,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
             "Full phase snapshot is absent; resource_changes alone may omit unchanged relationships.",
             source_file=source))
 
-    if phase == "after" and data.get("deferred_changes"):
+    if phase == "after" and defers(data):
         diagnostics.append(Diagnostic(
             "PARTIAL_PLAN_SNAPSHOT", "Terraform deferred some changes to a later plan, so this plan does not show them.",
             source_file=source))

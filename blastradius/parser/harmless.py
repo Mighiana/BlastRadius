@@ -345,6 +345,11 @@ def neutral_tags(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
     return all(_PLAIN_KEY.fullmatch(key) and not _sensitive_key(key) for key in changed)
 
 
+def defers(data: Mapping[str, Any]) -> bool:
+    """Whether Terraform left a part of the change for a later plan. A value in another form counts as such a part."""
+    return data.get("deferred_changes") is not None and data["deferred_changes"] != []
+
+
 def harmless_change(data: Mapping[str, Any]) -> bool:
     """Whether a plan changes nothing but listed settings and plain tags. Every doubt answers no."""
     told = data.get(HARMLESS_CHANGE)
@@ -352,7 +357,7 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
     if told is False:
         return False
     # Terraform before 1.8 does not say whether the plan covers the whole change.
-    if (data.get("complete") is not True or data.get("errored") or data.get("deferred_changes")
+    if (data.get("complete") is not True or data.get("errored") or defers(data)
             or data.get("action_invocations") or data.get("deferred_action_invocations")
             or not data.get("prior_state") or not data.get("planned_values")):
         return False

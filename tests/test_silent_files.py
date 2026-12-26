@@ -116,6 +116,10 @@ READ = {
     "cores-in-6": ("cores", {LOCKED: LOCK % (AWS, "6.75.0")}, {LOCKED: LOCK % (AWS, "6.75.0")}, SAFE, None, None),
     "cores-in-5": ("cores", {LOCKED: LOCK % (AWS, "5.100.0")}, {LOCKED: LOCK % (AWS, "5.100.0")}, REVIEW, "replaces this server", None),
     "cores": ("cores", {}, {}, REVIEW, "may replace", None),
+    "tofu-below-a-tofu-file-of-a-module": (
+        "module", {"modules/m/main.tf": 'variable "sg" {}\n', "modules/m/more.tofu": MODULE_CALL, "modules/m/deep/a.tofu": ""},
+        {"modules/m/main.tf": 'variable "sg" {}\n', "modules/m/more.tofu": MODULE_CALL, "modules/m/deep/a.tofu": MODULE_RULE},
+        REVIEW, "modules/m/deep/a.tofu", None),
     "tofu-elsewhere": (None, {}, {"stacks/other/open.tofu": RULE}, SAFE, None, "OPENTOFU_FILE"),
     "lock-other-source": (None, {".terraform.lock.hcl": LOCK % (AWS, "5.100.0")},
                           {".terraform.lock.hcl": LOCK % ("registry.example.com/hashicorp/aws", "5.100.0")}, REVIEW,
@@ -375,6 +379,32 @@ def test_many_other_changes_do_not_hide_a_replaced_file():
     assert [note.blocks_analysis for note in notes] == [True] and "in place of the changed main.tf" in notes[0].message
 
 
+def test_more_opentofu_files_than_can_be_listed_ask_for_a_review():
+    from blastradius.parser.other_files import MAX_NAMED, beside_diagnostics
+    from blastradius.parser.script_files import FileDigests, changed_only
+
+    old = {"main.tofu": "a", "main.tf": "b"}
+    new = {"main.tofu": "a", "main.tf": "c", **{f"a/{index:03}.tofu": "x" for index in range(MAX_NAMED)},
+           **{f"{index:05}.txt": "x" for index in range(5000)}}
+    sides = changed_only(FileDigests(old), FileDigests(new))
+    notes = beside_diagnostics(dict(sides[0].digests), dict(sides[1].digests), complete=sides[1].complete)
+    assert notes[0].blocks_analysis and "too large to compare" in notes[0].message
+
+
+def test_a_lock_file_that_may_not_be_read_asks_for_a_review(tmp_path, monkeypatch):
+    for side in ("before", "after"):
+        _write(tmp_path / side, SAFE_MAIN, {LOCKED: LOCK % (AWS, "5.100.0")})
+    original = Path.read_text
+
+    def refused(path: Path, *args, **options) -> str:
+        if path.name == LOCKED:
+            raise PermissionError(path.name)
+        return original(path, *args, **options)
+    monkeypatch.setattr(Path, "read_text", refused)
+    result = _json(["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after")])
+    assert result["decision"] == REVIEW and "PROVIDER_SOURCE_CHANGED" in json.dumps(result)
+
+
 @pytest.mark.parametrize("name", ["evil.tofu", LOCKED])
 def test_many_other_changes_do_not_hide_these_files(name):
     from blastradius.parser.other_files import matters
@@ -415,7 +445,9 @@ except ImportError:
 @pytest.mark.parametrize("name", ["hidden-tf", "backup-tilde", "tofu-added", "tofu-same", "terragrunt-changed", "auto-tfvars",
                                   "lock-version", "lock-new-provider", "lock-indented", "lock-one-line", "lock-bom",
                                   "lock-other-checksum", "lock-more-checksums", "tofu-in-module",
-                                  "tofu-twin-in-module", "tofu-elsewhere"])
+                                  "tofu-twin-in-module", "tofu-elsewhere", "tofu-below-a-module",
+                                  "tofu-below-a-tofu-file-of-a-module", "tofu-module-of-a-tofu-file",
+                                  "cores", "cores-in-5", "cores-in-6"])
 def test_github_app(harness, name):  # noqa: F811
     app, client, provider, _, _ = harness
     mains, old, new = _sides(name)

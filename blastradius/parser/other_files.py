@@ -22,6 +22,7 @@ from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.models import Diagnostic
 
 LOCK = ".terraform.lock.hcl"
+MAX_NAMED = 256   # files that are listed when a change is too large to list all
 TERRAGRUNT = ("terragrunt.hcl", "terragrunt.hcl.json")
 OPENTOFU_FILE = "OPENTOFU_FILE"
 TERRAGRUNT_FILE = "TERRAGRUNT_FILE"
@@ -42,6 +43,20 @@ def kept(path: str) -> bool:
 def matters(path: str) -> bool:
     """Files of which a change must be seen even when there are too many changes to list them all."""
     return _tofu(path) or path == LOCK or path in TERRAGRUNT
+
+
+def callers(changed: Collection[str], every: Collection[str]) -> set[str]:
+    """One OpenTofu file of each folder above a changed one: it can call the module that changed."""
+    first: dict[str, str] = {}
+    for path in sorted(filter(_tofu, every)):
+        first.setdefault(posixpath.dirname(path), path)
+    above: set[str] = set()
+    for path in changed:
+        folder = posixpath.dirname(path) if _tofu(path) else ""
+        while folder and folder not in above:
+            above.add(folder)
+            folder = posixpath.dirname(folder)
+    return {path for folder, path in first.items() if folder in above}
 
 
 def _tofu(path: str) -> bool:
@@ -69,11 +84,13 @@ def _touched(kind: str, paths: list[str], hidden: set[str]) -> str:
                "not read. " if unseen else ""))
 
 
-def beside_diagnostics(old: Optional[dict], new: Optional[dict], modules: Collection[str] = ()) -> list[Diagnostic]:
+def beside_diagnostics(old: Optional[dict], new: Optional[dict], modules: Collection[str] = (),
+                       complete: bool = True) -> list[Diagnostic]:
     """Notes, and REVIEW when such a file changed, from the digests of the Terraform folder on both sides.
 
     `modules` are the folders of the local modules, by their path from the Terraform folder. An OpenTofu
     file can call more modules, which are not known, so below a folder with such a file all of them count.
+    Without `complete` the digests can be those of the first files only.
     """
     if old is None or new is None:
         return []
@@ -87,6 +104,10 @@ def beside_diagnostics(old: Optional[dict], new: Optional[dict], modules: Collec
     hidden = {path for path in top if _UNKNOWN & {old.get(path), new.get(path)}}
     changed = sorted(path for path in top if old.get(path) != new.get(path) or path in hidden)
     found: list[Diagnostic] = []
+    if not complete and len(every) >= MAX_NAMED:
+        found.append(Diagnostic(
+            OPENTOFU_FILE, f"This change is too large to compare every OpenTofu and Terragrunt file, and {NAME} does "
+            "not read them. If you use one of these tools, review those files yourself."))
     tofu = sorted(path for path in top if _tofu(path))
     if tofu:
         replaced = [path for path in changed if replaced_by(path) in tofu]
@@ -140,7 +161,10 @@ def folder_lock(folder: Path) -> Optional[str]:
         return None
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_INPUT_BYTES:
         return unread_lock()
-    return path.read_text(encoding="utf-8", errors="replace")
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return unread_lock()
 
 
 @dataclass(frozen=True)

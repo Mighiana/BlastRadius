@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from blastradius.parser.coverage import INERT_TYPES, NETWORK_ATTRIBUTES, NETWORK_FIELDS, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
-from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_tags, harmless_change
+from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_tags, defers, harmless_change
 from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.plan_parser import (
@@ -64,7 +64,7 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     validate_shape(data, bounded=False)
     hidden: set[str] = set()
     plan: dict[str, Any] = {name: data[name] for name in _COPIED if isinstance(data.get(name), (str, bool))}
-    if data.get("deferred_changes"):
+    if defers(data):
         plan["deferred_changes"] = [
             {"reason": str(entry.get("reason") or "") if isinstance(entry, dict) else ""}
             for entry in (data["deferred_changes"] if isinstance(data["deferred_changes"], list) else [None])]

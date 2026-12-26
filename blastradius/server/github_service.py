@@ -68,11 +68,14 @@ def _lock_texts(api: GitHubAPI, token: str, repository, shas: tuple[str, str], r
     folder = posixpath.normpath(root or ".")
     path = LOCK if folder == "." else f"{folder}/{LOCK}"
     texts: list[str | None] = []
+    previous: tuple[str, str] | None = None
     for sha in shas:
         tree = api._tree(token, repository, sha).tree
         entry = next((item for item in tree if item.path == path and item.type != "tree"), None)
         if entry is None:
             texts.append(None)
+        elif previous is not None and (entry.sha, entry.mode) == previous and entry.mode != "120000":
+            texts.append(texts[-1])
         elif entry.type != "blob" or entry.size > 262144:
             texts.append(unread_lock(entry.sha))
         elif entry.mode in {"100644", "100755"}:
@@ -81,6 +84,7 @@ def _lock_texts(api: GitHubAPI, token: str, repository, shas: tuple[str, str], r
             texts.append(linked_lock(api._blob_bytes(token, repository, entry), {
                 posixpath.relpath(item.path, folder): f"{item.mode} {item.sha}"
                 for item in tree if item.type == "blob" and item.mode in {"100644", "100755"}}))
+        previous = (entry.sha, entry.mode) if entry else None
     return texts[0], texts[1]
 
 
@@ -776,9 +780,7 @@ class GitHubService:
                     # Only the files that differ are sent: the names of the others are not needed.
                     old_files, new_files = changed_only(api.file_digests(token, repository, pull.base.sha, root, before),
                                                         api.file_digests(token, repository, pull.head.sha, root, after))
-                    # The lock file is read only when it differs, to name the provider versions.
-                    locks_read = LOCK in old_files.digests or LOCK in new_files.digests
-                    locks = _lock_texts(api, token, repository, (pull.base.sha, pull.head.sha), root) if locks_read else (None, None)
+                    locks = _lock_texts(api, token, repository, (pull.base.sha, pull.head.sha), root)
                     values_file = (api.values_file(token, repository, pull.base.sha, pull.head.sha, root, blobs)
                                    if not same_files and any(word in text for files in (before, after)
                                                              for text in files.values() for word in ("variable", "module")) else "")
@@ -794,7 +796,7 @@ class GitHubService:
                         file_digests_complete=old_files.complete and new_files.complete,
                         before_lock=locks[0],
                         after_lock=locks[1],
-                        locks_read=bool(locks_read),
+                        locks_read=True,
                         before_diagnostics=before_diags,
                         after_diagnostics=after_diags,
                         values_can_differ=bool(values_file),

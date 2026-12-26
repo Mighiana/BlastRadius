@@ -22,7 +22,6 @@ from blastradius.parser.limits import MAX_INPUT_BYTES
 LINK = "link"
 TOO_LARGE = "too-large"
 MAX_LISTED = 4096
-MAX_NAMED = 256
 # What `changed_only` keeps of both sides together. Above it nothing is kept, and nothing is known.
 MAX_CHANGED_BYTES = 256 * 1024
 # Folders of tools, not of the project: provider downloads and Git's own data.
@@ -342,16 +341,17 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
     A file that is not listed is then the same on both sides, or on neither. When the files that
     differ do not fit in `limit` bytes or `entries` entries, only the OpenTofu, Terragrunt and lock files, and
     the Terraform files that an OpenTofu file replaces, are kept and both sides are not complete:
-    every file that a script reads then counts as changed. OpenTofu and Terragrunt files beside the
+    every file that a script reads then counts as changed, and `MAX_NAMED` entries mean that there were
+    more. OpenTofu and Terragrunt files beside the
     Terraform files are kept even when they are the same, because a note names them.
     """
-    from blastradius.parser.other_files import kept as named, matters, replaced_by
+    from blastradius.parser.other_files import MAX_NAMED, callers, kept as named, matters, replaced_by
 
     paths = sorted(path for path in old.digests.keys() | new.digests.keys()
                    if _differs(old.digests.get(path), new.digests.get(path)) or named(path))
     # The OpenTofu file that takes the place of a changed Terraform file.
     twins = [twin for path in paths if (twin := replaced_by(path)) and (twin in old.digests or twin in new.digests)]
-    paths = sorted({*paths, *twins})
+    paths = sorted({*paths, *twins, *callers({*paths, *twins}, old.digests.keys() | new.digests.keys())})
     size = sum(len(path.encode()) + len(old.digests.get(path, "")) + len(new.digests.get(path, "")) for path in paths)
     fits = size <= limit and len(paths) <= entries
     complete = old.complete and new.complete and fits
