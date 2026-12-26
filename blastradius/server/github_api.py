@@ -18,7 +18,7 @@ from typing import TypeVar
 import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
-from blastradius.gitsource import is_document, names_a_document
+from blastradius.gitsource import is_document, reads_other_files_only
 from blastradius.parser.local_modules import called_folders
 from blastradius.parser.variable_files import (
     MENTIONS_VALUES,
@@ -487,12 +487,14 @@ class GitHubAPI:
         base_files: Mapping[str, str], head_files: Mapping[str, str],
     ) -> bool:
         """Whether `snapshot` returned every file that differs, apart from documents that Terraform does not use."""
-        documents = not names_a_document([*base_files.values(), *head_files.values()])
         trees = [{(entry.path, entry.sha, entry.mode) for entry in self._tree(token, repository, sha).tree if entry.type != "tree"}
                  for sha in (base_sha, head_sha)]
+        if not reads_other_files_only([*base_files.values(), *head_files.values()],
+                                      ((path, mode) for path, _, mode in trees[0] | trees[1])):
+            return False
         for tree, other, files in ((trees[0], trees[1], base_files), (trees[1], trees[0], head_files)):
             read = {posixpath.normpath(posixpath.join(root, name)) for name in files}
-            if not all(path in read or documents and is_document(path, mode) for path, _, mode in tree - other):
+            if not all(path in read or is_document(path, mode) for path, _, mode in tree - other):
                 return False
         return True
 

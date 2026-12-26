@@ -2045,6 +2045,8 @@ def _with_modules(ranges, **files):
     (b"a", {"live/prod/policy.json": b"new"}, False),
     (b"a", {"modules/unused/main.tf": b"new"}, False),
     (b'x = file("README.md")', {"README.md": b"new"}, False),
+    (b'x = file(one(fileset(".", "READ*")))', {"README.md": b"new"}, False),
+    (b'x = file("../../modules/net/main.tf")', {"modules/net/main.tf": b"b"}, False),
 ])
 def test_whether_every_changed_file_was_read(settings, main, changed, same):
     provider = Provider()
@@ -2061,13 +2063,12 @@ def test_whether_every_changed_file_was_read(settings, main, changed, same):
 
 
 @pytest.mark.parametrize("changed, decision", [
-    ({"README.md": b"new"}, "SAFE TO MERGE"), ({"p": b"[]"}, "REVIEW REQUIRED"),
+    ({"README.md": b"new"}, "SAFE TO MERGE"), ({"p.json": b"[]"}, "REVIEW REQUIRED"),
 ], ids=["document", "policy"])
 def test_a_pull_request_without_a_change_of_terraform_files(harness, monkeypatch, changed, decision):
     app, client, provider, _, _ = harness
-    text = (b'data "local_file" "f" {\n  filename = "p"\n}\n'
-            b'resource "aws_sqs_queue_policy" "l" {\n  queue_url = "q"\n  policy = data.local_file.f.content\n}\n')
-    old = {"main.tf": text, "p": b"{}", "README.md": b"old"}
+    text = b'resource "aws_sqs_queue_policy" "l" {\n  queue_url = "q"\n  policy = file("p.json")\n}\n'
+    old = {"main.tf": text, "p.json": b"{}", "README.md": b"old"}
     sides = {BASE: old, HEAD: {**old, **changed}}
     inner = provider.__class__.__call__
     monkeypatch.setattr(provider.__class__, "__call__",

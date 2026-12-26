@@ -3,6 +3,7 @@
 import io
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -364,6 +365,55 @@ def test_a_change_outside_the_terraform_files(modules, policy, changed, text, sa
     payload = json.loads(out.getvalue())
     assert payload["analysis_complete"] is False
     assert (payload["decision"] == "SAFE TO MERGE") is safe
+
+
+OPEN = """resource "aws_security_group" "g" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [%s]
+  }
+}
+resource "aws_sqs_queue" "q" {
+  delay_seconds = 1
+}
+"""
+LB = """variable "subnets" {}
+resource "aws_lb" "x" {
+  internal = %s
+  subnets  = var.subnets
+}
+"""
+
+
+@pytest.mark.parametrize(("before", "changed"), [
+    # A file that the analysis reads itself, used as data.
+    ({"main.tf": OPEN % 'trimspace(trimprefix(file("range.tf"), "#"))', "range.tf": "#10.0.0.0/8"}, {"range.tf": "#0.0.0.0/0"}),
+    ({"main.tf": OPEN % 'trimspace(trimprefix(file("range.tf"), "#"))', "range.tf": "#10.0.0.0/8"},
+     {"range.tf": "#0.0.0.0/0", "main.tf": (OPEN % 'trimspace(trimprefix(file("range.tf"), "#"))').replace("delay_seconds = 1", "delay_seconds = 2")}),
+    # A document that is found by a pattern, by a name in parts, by a template or through a link.
+    ({"main.tf": OPEN % 'trimspace(file(one(fileset(".", "range.*"))))', "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % 'file("range.${"m"}d")', "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % 'templatefile("r.tftpl", {})', "r.tftpl": '${file("range.md")}', "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % 'file("range.txt")', "range.txt": Path("range.md"), "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    # The override file decides, and both files together still hold the same two blocks.
+    ({"main.tf": LB % "false", "override.tf": LB % "true"}, {"main.tf": LB % "true", "override.tf": LB % "false"}),
+], ids=["terraform-as-data", "terraform-as-data-and-more", "pattern", "name-in-parts", "template", "link", "override"])
+def test_a_changed_file_that_terraform_can_read(modules, before, changed):
+    root, commit = modules
+    for name, text in before.items():
+        if isinstance(text, Path):
+            (root / "live/prod" / name).symlink_to(text)
+        else:
+            (root / "live/prod" / name).write_text(text)
+    commit("notes.txt", "first")
+    for name, text in changed.items():
+        (root / "live/prod" / name).write_text(text)
+    commit("live/prod/README.md", "second")
+    out = io.StringIO()
+    run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+    assert json.loads(out.getvalue())["decision"] == "REVIEW REQUIRED"
 
 
 def test_a_module_that_can_be_read_on_one_side_only(modules, tmp_path):

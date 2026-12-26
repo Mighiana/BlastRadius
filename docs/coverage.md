@@ -682,15 +682,20 @@ only the given files are seen.
 
 With `--repo`, nothing is inherited when any file under the Terraform folder other than its
 own `.tf` and `.tfvars` files differs between the two commits (a policy document, an
-archive, a file in a subfolder). A `.md` file does not count, unless the Terraform code names one.
+archive, a file in a subfolder). A `.md` file does not count when Terraform certainly does not read it.
 With `--before`/`--after` folders and uploads
 other files are not compared, so the rules above are the only protection there.
 
 With `--repo` and in the GitHub App, BlastRadius can also see that a change touches no other
 file at all, apart from `.md` files. What Terraform reads from a file of the repository is then the same as before, so
-`file()`, `path.module` and data sources that read files do not stop a gap from being inherited. A
+`file()`, `path.module` and data sources that read files do not stop a gap from being inherited.
+This needs proof that Terraform uses no `.md`, `.tf` or `.tfvars` file as data. Every file that the
+code reads must have its full name written there (`file("${path.module}/policy.json")`), and that
+name must not be one of these. `fileset`, `templatefile`, a name that is put together, a
+`local_file` data source, or a link or submodule in the repository leaves it unproven, and the gap needs review. A
 module that is not pinned, a `provisioner` and a data source that runs a program or fetches a URL
-still do. When the Terraform code did not change either, every gap is inherited.
+still do. When the Terraform code did not change either, every gap is inherited, unless an override
+file or a second block for the same thing takes part.
 
 A part that is not read as a whole can be inherited (`UNSUPPORTED_RESOURCE`,
 `UNEXPANDED_MODULE`), and so can a single value of a resource that could not be read: an address

@@ -297,15 +297,16 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
 
 
 def _identical(before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+    """Whether both sides hold the same blocks. Of two blocks for one thing the files decide which one wins."""
     return before.keys() == after.keys() and all(
-        old.fingerprint == after[address].fingerprint and old.overrides == after[address].overrides
+        not old.duplicate and not after[address].duplicate and old.fingerprint == after[address].fingerprint and old.overrides == after[address].overrides
         for address, old in before.items())
 
 
 def _closure(blocks: Mapping[str, Block], start: Iterable[str], same_files: bool) -> Optional[set[str]]:
     """The blocks and everything they depend on; None when that cannot be bounded or leaves the input.
 
-    `same_files` says that no other file changed, so what a block reads from a file is the same.
+    `same_files` says that no file changed that a block can read, so what it reads from a file is the same.
     """
     seen: set[str] = set()
     pending = list(start)
@@ -401,7 +402,7 @@ def mark_inherited(
 
     `short` gives the name that a resource of a local module has in the blocks. `plan_tags` says whether
     a plan changes tags, and `no_tags` which attached policies are known to choose nothing by tag.
-    `same_files` says that the change touches no file that was not read.
+    `same_files` says that the change touches no file that Terraform reads as data.
     """
     plan = before is None and after is None and harmless_plan
     # The files are the same and nothing else changed: Terraform gets exactly what it got before.

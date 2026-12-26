@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import posixpath
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -309,8 +310,8 @@ def values_can_differ(repo: Path, base_sha: str, head_sha: str, directory: str) 
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
-                           head_modules: Collection[str], documents: bool = False) -> bool:
-    """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out.
+                           head_modules: Collection[str]) -> bool:
+    """Whether the analysis read every changed file of the repository itself, apart from documents.
 
     A module folder can be read on one side only, for example because a link was added to it.
     """
@@ -323,18 +324,38 @@ def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: 
     root, sides = from_top(directory), [{from_top(m) for m in modules} for modules in (base_modules, head_modules)]
     fields = _run(top, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", base_sha, head_sha]).split("\0")
     return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
-               or documents and is_document(path, mode)
+               or is_document(path, mode)
                for details, path in zip(fields[::2], fields[1::2])
                for mode, modules in zip(details.lstrip(":").split(" ")[:2], sides))
 
 
 def is_document(path: str, mode: str) -> bool:
-    """A text for people. It counts as a file like any other when the Terraform code names one (`names_a_document`)."""
+    """A text for people. It counts as a file like any other unless `reads_other_files_only` holds."""
     return path.endswith(".md") and mode.startswith("100")
 
 
-def names_a_document(texts: Iterable[str]) -> bool:
-    return any(".md" in text for text in texts)
+_READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|md5|sha\w+)?)\s*(?=[(#/])")
+_NAME = r'(?:\$\{\s*path\.(?:module|root|cwd)\s*\}/)?[^"$%\\]*\.\w+"'
+_READS_ONE = re.compile(rf'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*"{_NAME}\s*\)')
+_FOLDER = re.compile(r"\bpath\s*\.\s*(?:module|root|cwd)\b")
+_IN_A_NAME = re.compile(rf'"\$\{{\s*path\.(?:module|root|cwd)\s*\}}/[^"$%\\]*\.\w+"')
+# Files that the analysis reads or leaves out, named in the code; and what can read a file that the code does not name.
+_ITSELF = re.compile(r'\.md\b|\.tf(?:vars)?(?:\.json)?"|provider::|"(?:local_file|local_sensitive_file|template_file|template_dir)"',
+                     re.IGNORECASE)
+
+
+def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, str]]) -> bool:
+    """Whether Terraform certainly uses no document, and no Terraform file as data.
+
+    Every file that the code (`texts`) reads must have its name written there, and that name must
+    not be one of these. A template can read files itself. Behind a link (`entries` holds the path
+    and mode of every file in the repository) can be any file, but a link that is a document has
+    the name of one.
+    """
+    if any(not mode.startswith("100") and not path.endswith(".md") for path, mode in entries):
+        return False
+    return not any(_ITSELF.search(text) or len(_READS.findall(text)) != len(_READS_ONE.findall(text))
+                   or len(_FOLDER.findall(text)) != len(_IN_A_NAME.findall(text)) for text in texts)
 
 
 def _searched(top: Path, sha: str, pattern: str) -> list[str]:
@@ -452,8 +473,11 @@ def prepare_comparison(
 
     base_modules, head_modules = (module_folders(repository, sha, directory) for sha in (base_sha, head_sha))
     modules = base_modules | head_modules
-    documents = not names_a_document(
-        path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file())
+    top = Path(_run(repository, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
+    documents = reads_other_files_only(
+        (path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file()),
+        ((entry.partition("\t")[2], entry[:6]) for sha in (base_sha, head_sha)
+         for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0") if entry))
     return GitComparison(
         repo=repository,
         base_ref=base_ref,
@@ -468,5 +492,6 @@ def prepare_comparison(
         other_files_changed=(other_files(repository, base_sha, directory, modules, documents)
                              != other_files(repository, head_sha, directory, modules, documents)),
         values_can_differ=values_can_differ(repository, base_sha, head_sha, directory),
-        same_files=only_read_files_differ(repository, base_sha, head_sha, directory, base_modules, head_modules, documents),
+        same_files=documents and only_read_files_differ(
+            repository, base_sha, head_sha, directory, base_modules, head_modules),
     )

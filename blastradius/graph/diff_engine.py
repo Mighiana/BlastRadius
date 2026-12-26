@@ -425,7 +425,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     `inherit=False` leaves every coverage gap as it is, whether or not the change touched it.
     `same_values=False` says that the change touches a file that was not read and that can give the
     variables other values. A default, or a part that uses a variable, then counts as changed.
-    `same_files=True` says that the change touches no file that was not read, apart from documents.
+    `same_files=True` says that the change touches no file that Terraform reads as data.
     """
     if not same_values and (_has_variables(before) or _has_variables(after)):
         inherit = False
