@@ -48,9 +48,9 @@ def test_checked_reports(tmp_path, monkeypatch):
     report = comment.read_text(encoding="utf-8")
     assert report == (tmp_path / "report.md").read_text(encoding="utf-8")
     for text in [report, run(*args, fmt="pr")]:
-        assert "Checked fix" in text and "owner must review" in text and "--- a/main.tf" in text
+        assert "Tested patch passed. Review it before applying." in text and "--- a/main.tf" in text
     for text in [run(*args, fmt="summary"), (tmp_path / "summary.md").read_text(encoding="utf-8")]:
-        assert "Checked fix" in text and "--- a/" not in text
+        assert "Tested patch passed." in text and "--- a/" not in text
     sarif = run(*args, fmt="sarif")
     assert sarif == json.loads((tmp_path / "results.sarif").read_text())
     monkeypatch.setattr(cli, "generate_safer_config", lambda *_: RemediationPlan())

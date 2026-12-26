@@ -16,6 +16,7 @@ it('preserves coverage fields through API validation and exposes incomplete resu
   render(<ReportView report={report} />);
   expect(screen.getByRole('alert')).toHaveTextContent('Analysis incomplete');
   expect(screen.getByText('aws_db_instance.database')).toBeVisible();
-  expect(screen.getByText('UNSUPPORTED_RESOURCE')).toBeVisible();
+  expect(screen.getAllByText('Resource types outside coverage').length).toBeGreaterThan(0);
+  expect(screen.queryByText('UNSUPPORTED_RESOURCE')).not.toBeInTheDocument();
   expect(screen.queryByText('SAFE TO MERGE')).not.toBeInTheDocument();
 });

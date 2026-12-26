@@ -234,8 +234,76 @@ def label(path: str) -> str:
     return words.replace("is enabled", "whether the key is enabled").replace("sqs managed sse", "SQS managed encryption")
 
 
+PLAIN_REASON: dict[str, str] = {
+    "backup retention period": "automatic backups are switched off or kept for a shorter time",
+    "storage encrypted": "database encryption is switched off or changed",
+    "deletion protection": "deletion protection is switched off",
+    "deletion protection enabled": "deletion protection is switched off",
+    "KMS key id": "the KMS encryption key is removed or changed",
+    "KMS master key id": "the KMS encryption key is removed or changed",
+    "master user secret KMS key id": "the KMS encryption key for the master password secret is removed or changed",
+    "server side encryption KMS key arn": "the table KMS encryption key is removed or changed",
+    "encryption configuration KMS key": "the repository KMS encryption key is removed or changed",
+    "key id": "the KMS encryption key is removed or changed",
+    "skip final snapshot": "no final snapshot is taken before deletion",
+    "delete automated backups": "automated backups are deleted when the database is removed",
+    "final snapshot identifier": "the final snapshot name is removed or changed",
+    "IAM database authentication enabled": "IAM database sign-in is switched off",
+    "enabled cloudwatch logs exports": "database log exports are reduced",
+    "enable key rotation": "automatic KMS key rotation is switched off",
+    "whether the key is enabled": "the KMS key is disabled",
+    "deletion window in days": "the KMS key deletion wait window is shorter",
+    "rotation period in days": "the KMS key rotation period is longer",
+    "target key id": "the KMS alias points to a different key",
+    "SQS managed encryption enabled": "queue encryption is switched off",
+    "message retention seconds": "queue messages are kept for a shorter time",
+    "recovery window in days": "the secret recovery window is shorter",
+    "block public policy": "public policy blocking on the secret is switched off",
+    "point in time recovery enabled": "point-in-time recovery is switched off",
+    "server side encryption enabled": "table encryption is switched off",
+    "image tag mutability": "container image tags can be overwritten",
+    "image scanning configuration scan on push": "container image scanning on push is switched off",
+    "force delete": "the repository can be deleted even when it holds images",
+    "encryption configuration encryption type": "repository encryption is downgraded from KMS",
+    "encrypted": "disk encryption is switched off or changed",
+    "root block device encrypted": "root disk encryption is switched off or changed",
+    "ebs block device encrypted": "disk encryption is switched off or changed",
+    "root block device KMS key id": "the root disk encryption key is removed or changed",
+    "ebs block device KMS key id": "the disk encryption key is removed or changed",
+    "root block device delete on termination": "the root disk is deleted when the server stops",
+    "ebs block device delete on termination": "the disk is deleted when the server stops",
+    "final snapshot": "no final snapshot is taken before the volume is deleted",
+    "the hop limit of the instance metadata (more hops let containers reach the role's credentials)": (
+        "containers on the server may be able to reach its IAM role credentials"
+    ),
+    "force destroy": "the bucket can be deleted even when it holds objects",
+    "object lock enabled": "object lock protection is switched off or changed",
+    "object lock configuration object lock enabled": "object lock protection is switched off or changed",
+    "logging target bucket": "bucket access logging is switched off or changed",
+    "logging enable": "cluster access logging is switched off",
+    "versioning enabled": "bucket versioning is switched off",
+    "versioning mfa delete": "MFA delete on the bucket is switched off",
+    "lifecycle rule": "bucket lifecycle rules may delete objects earlier",
+    "retention in days": "log retention is shorter",
+    "skip destroy": "the log group can now be deleted by Terraform",
+    "type": "the parameter is no longer stored as an encrypted SecureString",
+    "automated snapshot retention period": "automated snapshots are kept for a shorter time",
+    "replace_triggered_by": "a linked resource changed and may force replacement (replace_triggered_by)",
+    "data protection": "data protection settings changed",
+}
+
+
+def explain_reason(reason: str) -> str:
+    return PLAIN_REASON.get(reason, f"{reason} may be weaker")
+
+
+def explain_reasons(reasons: list[str]) -> str:
+    unique = list(dict.fromkeys(explain_reason(reason) for reason in reasons))
+    return "; ".join(unique)
+
+
 def review_note(address: str, reasons: list[str]) -> Diagnostic:
-    return Diagnostic(CHANGED_SETTING, f"{address} may lose protection. Check {', '.join(reasons)}.", resource=address)
+    return Diagnostic(CHANGED_SETTING, f"{address}: {explain_reasons(reasons)}. Confirm that this is intended.", resource=address)
 
 
 def _first_key(kind: str, path: str, address: str, old: Mapping[str, Any], configuration: PlanReferences) -> bool:

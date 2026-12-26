@@ -48,11 +48,32 @@ def responsible_change(before_dir: Optional[Path], after_dir: Optional[Path]) ->
     if len(removed) == 1 and len(added) == 1:
         return f"{removed[0]} -> {added[0]}"
     if removed or added:
-        return f"{len(removed)} line(s) removed, {len(added)} line(s) added"
+        changed_files = _changed_tf_files(Path(before_dir), Path(after_dir))
+        prefix = (", ".join(changed_files[:3]) + (" and more" if len(changed_files) > 3 else "") + ": ") if changed_files else ""
+        parts = []
+        if removed:
+            parts.append(f"{len(removed)} line{'s' if len(removed) != 1 else ''} removed")
+        if added:
+            parts.append(f"{len(added)} line{'s' if len(added) != 1 else ''} added")
+        return prefix + ", ".join(parts)
     names = _changed_variable_files(Path(before_dir), Path(after_dir))
     if names:   # names only: the values can be secret
         return "Only variable files changed: " + ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
-    return "Baseline and candidate configurations are identical."
+    return "Before and After files are identical."
+
+
+def _changed_tf_files(before: Path, after: Path) -> list[str]:
+    def snap(folder: Path) -> dict[str, bytes]:
+        files = [*sorted(folder.glob("*.tf")), *module_files(folder).values()]
+        out: dict[str, bytes] = {}
+        for path in files[:MAX_FILES]:
+            try:
+                out[path.relative_to(folder).as_posix()] = path.read_bytes()
+            except OSError:
+                continue
+        return out
+    left, right = snap(before), snap(after)
+    return sorted(name for name in {*left, *right} if left.get(name) != right.get(name))
 
 
 def _changed_variable_files(before: Path, after: Path) -> list[str]:
@@ -93,8 +114,17 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
     notes: list[str] = []
     unchanged: dict[str, None] = {}
     types: dict[tuple[str, str, bool], list[str]] = {}
+    invalid_ingress_resources = {
+        (item.resource, item in sides[0], item in sides[1])
+        for item in [*sides[0], *sides[1]]
+        if item.code == "INVALID_INGRESS" and item.resource
+    }
     for item in dict.fromkeys([*sides[0], *sides[1]]):
-        side = "" if item in sides[0] and item in sides[1] else "before " if item in sides[0] else "after "
+        in_before, in_after = item in sides[0], item in sides[1]
+        if (item.code == "UNRESOLVED_EXPRESSION" and item.attribute == "ingress"
+                and (item.resource, in_before, in_after) in invalid_ingress_resources):
+            continue
+        side = "" if in_before and in_after else "In Before files, " if in_before else "In After files, "
         about, _, kind = item.message.rpartition(": ")
         by_type = item.code == "UNSUPPORTED_RESOURCE" and bool(about)
         if item.inherited:
@@ -104,10 +134,10 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
             types.setdefault((side, about, item.blocks_analysis), []).append(_safe_markdown(kind))
             continue
         location = ": ".join(part for part in (item.source_file, item.resource, item.attribute) if part)
-        line = f"- {side}[{item.code}] " + (f"{_safe_markdown(location)}: " if location else "") + _safe_markdown(item.message)
+        line = f"- {side}" + (f"{_safe_markdown(location)}: " if location else "") + _safe_markdown(item.message)
         (gaps if item.blocks_analysis else notes).append(line)
     for (side, about, blocks), kinds in types.items():
-        (gaps if blocks else notes).append(f"- {side}[UNSUPPORTED_RESOURCE] {_safe_markdown(about)}: {', '.join(kinds)}")
+        (gaps if blocks else notes).append(f"- {side}{_safe_markdown(about)}: {', '.join(kinds)}")
     if unchanged:
         notes.insert(0, "- (inherited) Not analyzed, and not touched by this change: " + ", ".join(unchanged))
     return state, gaps, notes
@@ -161,12 +191,12 @@ def _metric_lines(diff: "GraphDiff") -> List[str]:
 
 def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
     if decision.decision is Decision.SAFE:
-        return "No action required."
+        return "No issue found in the checked settings."
     findings = named_findings(diff)
     if findings and not diff.new_critical_paths:
         return " ".join(dict.fromkeys(guidance(f) for f in findings[:3]))
     if not (diff.complete or diff.change_complete):
-        return "Resolve coverage diagnostics and re-analyze; missing paths do not establish safety."
+        return "Review the unchecked items below (or run with a Terraform plan JSON) before merging."
 
     changed = {(e.source, e.target) for e in diff.new_edges}
     for path in diff.new_critical_paths or diff.new_attack_paths:
@@ -178,7 +208,7 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
             if edge.relationship.value == "PUBLIC_ACCESS":
                 return "Remove public bucket access before merging."
             if edge.relationship.value == "INGRESS_ALLOWS":
-                return "Restrict the public ingress CIDR before merging."
+                return "Replace the wide public IP range with a smaller range before merging."
             if "s3:*" in edge.evidence or "all resources" in edge.reason:
                 return "Scope the IAM policy to specific bucket ARNs before merging."
     if decision.decision is Decision.BLOCK:
@@ -188,19 +218,21 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
     return "Review the new internet-facing exposure before merging."
 
 
-def _score_caveat(diff: "GraphDiff") -> str:
-    """An empty configuration scores 100; say that this is not good news."""
+def _score_caveat(diff: "GraphDiff", decision: Optional[DeploymentDecision] = None) -> str:
+    """An empty configuration or unpenalized REVIEW scores 100; say that this is not praise."""
     if diff.nothing_to_analyze:
         return " (nothing was analyzed; the score says nothing about safety)"
     if diff.all_removed:
         return " (all resources were removed; the score says nothing about safety)"
+    if decision is not None and decision.decision is Decision.REVIEW and diff.after.score == 100:
+        return " (only for what could be checked)"
     return ""
 
 
 def fix_summary(fix: dict) -> str:
     if fix["status"] == "verified":
-        message = "Checked fix (verified). The patched copy passed."
-    elif fix["decision"] == Decision.SAFE.value:
+        return "Tested patch passed. Review it before applying."
+    if fix["decision"] == Decision.SAFE.value:
         message = f"Patch ({fix['status']}). {fix['summary']}"
     else:
         message = f"Patch ({fix['status']}). This patch does not solve the change."
@@ -263,7 +295,7 @@ def build_report(
     lines.extend(f"Policy: {note}" for note in policy_lines(decision))
     lines.append(
         f"Security score: {diff.before.score} -> {diff.after.score} "
-        f"({diff.score_delta:+d})" + _score_caveat(diff)
+        f"({diff.score_delta:+d})" + _score_caveat(diff, decision)
     )
     lines.append("")
 
@@ -328,7 +360,7 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None, fix=N
     lines = [MARKER, f'## {TITLE}', '',
              f'**Decision: {decision.icon} {decision.decision.value}**', '',
              _safe_markdown(decision.headline), '',
-             f'**Security score:** {diff.before.score} → {diff.after.score}' + _score_caveat(diff),
+             f'**Security score:** {diff.before.score} → {diff.after.score}' + _score_caveat(diff, decision),
              *(f'**{name}:** {len(found)}' for name, found in (
                  ('New critical attack paths', diff.new_critical_paths),
                  ('Newly reachable sensitive resources', diff.newly_reachable_sensitive),
@@ -343,11 +375,15 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None, fix=N
     if paths:
         lines.append('**Attack path:**')
         for path in paths[:3]:
-            lines.append('- ' + ' → '.join(_safe_markdown(n) for n in diff.display_path(path)))
+            display = [
+                'Sensitive tag' if i == len(path.nodes) - 1 and n == 'Sensitive Data' else n
+                for i, n in enumerate(diff.display_path(path))
+            ]
+            lines.append('- ' + ' → '.join(_safe_markdown(n) for n in display))
         if len(paths) > 3:
             lines.append(f'- {len(paths) - 3} additional paths; see artifacts.')
-    else:
-        lines.append('No new modeled critical attack paths detected.')
+    elif not findings:
+        lines.append('No new path from the internet to sensitive data was found.')
     change = responsible_change(before_dir, after_dir)
     if change:
         lines.extend(['', '**Responsible infrastructure change:**', _safe_markdown(change)[:2000]])

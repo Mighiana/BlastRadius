@@ -306,7 +306,7 @@ def _run_analysis(args, out):
             return EXIT_USAGE
         except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:
             reason = str(error) if isinstance(error, (TerraformSyntaxError, InputLimitError)) else type(error).__name__
-            print(f"error: invalid analysis input ({reason})", file=out)
+            print(f"error: could not read Terraform: {reason}", file=out)
             return EXIT_USAGE
 
         # In Git mode a changed file beside the Terraform files means no gap counts as untouched.

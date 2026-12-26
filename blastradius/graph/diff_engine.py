@@ -34,6 +34,7 @@ from blastradius.security.exposures import (
     MARKER_REMOVED,
     PROTECTED_REMOVED,
     STARTUP_SCRIPT_CHANGED,
+    WEAKER_PROTECTION,
     ExposureFinding,
     all_removed_finding,
     command_file_finding,
@@ -1166,6 +1167,51 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     return replace(after, diagnostics=[*after.diagnostics, *notes])
 
 
+def _promote_protection_findings(after: AnalysisResult) -> tuple[AnalysisResult, list[ExposureFinding]]:
+    """Promote named weaker-protection diagnostics to one ExposureFinding per resource."""
+    kept: list[Diagnostic] = []
+    by_resource: dict[str, list[str]] = {}
+    fixes: dict[str, str] = {}
+    for item in after.diagnostics:
+        if item.code == CHANGED_SETTING and item.resource and not item.inherited:
+            msg = item.message
+            prefix = f"{item.resource}: "
+            if msg.startswith(prefix):
+                body = msg[len(prefix):].removesuffix(" Confirm that this is intended.").rstrip(".")
+                by_resource.setdefault(item.resource, []).append(body)
+                fixes.setdefault(item.resource, "Confirm that this is intended.")
+                continue
+            if msg.startswith(f"{item.resource} had lifecycle.prevent_destroy"):
+                by_resource.setdefault(item.resource, []).append(
+                    "lifecycle.prevent_destroy = true was removed (Terraform can now destroy this resource)"
+                )
+                fixes[item.resource] = "Restore prevent_destroy = true unless you intend to delete or replace it."
+                continue
+            if msg.startswith(f"{item.resource} is imported"):
+                by_resource.setdefault(item.resource, []).append("imported from existing AWS infrastructure")
+                fixes[item.resource] = (
+                    "Run terraform plan and confirm Terraform does not modify or replace the existing AWS resource."
+                )
+                continue
+        kept.append(item)
+    if not by_resource:
+        return after, []
+    promoted = [
+        ExposureFinding(
+            kind=WEAKER_PROTECTION,
+            resource=resource,
+            subject=resource,
+            severity=Risk.MEDIUM,
+            title=f"{resource}: {'; '.join(dict.fromkeys(parts))}",
+            detail=fixes[resource],
+            current=resource,
+            fix=fixes[resource],
+        )
+        for resource, parts in by_resource.items()
+    ]
+    return replace(after, diagnostics=kept), promoted
+
+
 def _harmless_plan(before: AnalysisResult, after: AnalysisResult) -> bool:
     return bool(before.graph.graph.get("harmless_change") and after.graph.graph.get("harmless_change"))
 
@@ -1294,10 +1340,11 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     removals = _removal_findings(before, after, sources, gaps)
     if gaps:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
+    diff.after, promoted = _promote_protection_findings(diff.after)
     previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]
     diff.new_findings = [
         *new_findings(with_new_names(previous, renamed), after.exposures), *paths, *map(marker_removed_finding, unmarked),
-        *removals, *_weakened_findings(before, after),
+        *removals, *_weakened_findings(before, after), *promoted,
     ]
     from_files, unseen = _script_file_findings(before, after, files)
     written = {(f.kind, f.subject) for f in diff.new_findings}

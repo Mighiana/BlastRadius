@@ -315,7 +315,11 @@ def _ingress_diagnostics(resource: TerraformResource, ingress: object) -> list[D
                     raise ValueError
                 ip_network(cidr)
             except ValueError:
-                findings.append(diagnostic(resource, "INVALID_INGRESS", "Ingress CIDR is invalid or unresolved.", name))
+                findings.append(diagnostic(
+                    resource, "INVALID_INGRESS",
+                    "cidr_blocks uses a variable or expression without a known value. Check the real value or use plan JSON.",
+                    name,
+                ))
     if ingress.get("prefix_list_ids"):
         findings.append(diagnostic(resource, "UNSUPPORTED_CONTROL",
             "Prefix lists are not resolved, so who this rule lets in is not known.", "prefix_list_ids"))
@@ -414,7 +418,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         elif unsupported in POLICY_CHECKED_TYPES:
             message = f"Checked for who its policy lets in only: {unsupported}"
         elif unsupported in checked_databases:
-            message = f"Checked for direct public access only; paths through servers are not modeled: {unsupported}"
+            message = f"Checked for direct public access only (other settings and server paths are not checked): {unsupported}"
         else:
             message = f"Outside modeled coverage: {unsupported}"
         findings.append(Diagnostic(
@@ -461,7 +465,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
                 elif any(_EXPRESSION.search(text) and not _REFERENCE.fullmatch(text) for text in _strings(value)):
                     findings.append(diagnostic(
                         resource, "UNRESOLVED_EXPRESSION",
-                        "Security-relevant expression is not resolved.", name,
+                        "This value uses a variable or function that needs a Terraform plan JSON to check.", name,
                     ))
                 elif value is None:
                     findings.append(diagnostic(
@@ -470,7 +474,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
                     ))
             for ref in _policy_names(value) if name == "policy" else references(value):
                 if ref not in addresses:
-                    findings.append(diagnostic(resource, "UNRESOLVED_REFERENCE", "Referenced resource is absent from the model.", name))
+                    findings.append(diagnostic(resource, "UNRESOLVED_REFERENCE", "Points to a resource that is missing from these files.", name))
         for name in ("permissions_boundary", "inline_policy", "managed_policy_arns", "grant", "access_control_policy"):
             if resource.get(name):
                 findings.append(diagnostic(resource, "UNSUPPORTED_CONTROL", f"{name} is not evaluated.", name))

@@ -77,7 +77,7 @@ def test_failed_report_contains_the_required_elements(safe_result, vulnerable_re
     assert "+1 sensitive resource reachable" in report
     assert "Internet -> Web SG -> Web Server -> App Role -> Customer Data" in report
     assert '10.0.0.0/24' in report and '0.0.0.0/0' in report
-    assert "Restrict the public ingress CIDR before merging." in report
+    assert "Replace the wide public IP range with a smaller range before merging." in report
 
 
 def test_passed_report_after_remediation(tmp_path, vulnerable_result):
@@ -92,7 +92,7 @@ def test_passed_report_after_remediation(tmp_path, vulnerable_result):
     assert "removes an existing attack path" in report
     assert "-1 critical attack path" in report
     assert "Eliminated attack path:" in report
-    assert "No action required." in report
+    assert "No issue found in the checked settings." in report
 
 
 def test_unchanged_report_passes_with_no_new_paths(safe_result):
@@ -110,7 +110,7 @@ def test_responsible_change_identifies_the_single_line():
 def test_responsible_change_explains_an_unchanged_comparison():
     assert (
         responsible_change(SAFE_DIR, SAFE_DIR)
-        == "Baseline and candidate configurations are identical."
+        == "Before and After files are identical."
     )
 
 

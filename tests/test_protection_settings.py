@@ -116,7 +116,7 @@ def test_replacement_and_unknown():
     assert decision(plan) is Decision.REVIEW
     assert "private-key-value" not in json.dumps(reduce_plan(plan))
     for item in (plan, reduce_plan(plan)):
-        assert any("aws_ebs_volume.x" in d.message and "KMS key id" in d.message for d in diff_of(item).after.diagnostics)
+        assert any("aws_ebs_volume.x" in f.title and "KMS" in f.title for f in diff_of(item).new_findings)
     for field, expected in (("encrypted", Decision.REVIEW), ("size", Decision.SAFE)):
         mask = {"root_block_device": [{field: True}]}
         assert decision(plan_of("aws_instance", {}, {}, after_unknown=mask)) is expected
@@ -232,3 +232,77 @@ def test_a_first_key_made_in_the_same_plan(kind, old, expression, expected):
     assert decision(plan) is expected
     assert decision(reduce_plan(plan)) is expected
     assert decision(reduce_plan(reduce_plan(plan))) is expected
+
+
+def test_weaker_protection_aggregates_per_resource_and_explains_plainly(tmp_path):
+    from blastradius.cli import json_payload
+    from blastradius.graph.attack_paths import analyze
+    from blastradius.graph.diff_engine import compare
+    from blastradius.graph.graph_builder import build_graph
+    from blastradius.parser.terraform_parser import parse_directory
+    from blastradius.report import build_pr_comment
+    from blastradius.security.decision import decide
+    from blastradius.security.exposures import WEAKER_PROTECTION
+
+    before = (
+        'resource "aws_db_instance" "orders" {\n'
+        '  publicly_accessible = false\n'
+        '  backup_retention_period = 7\n'
+        '  deletion_protection = true\n'
+        '}\n'
+    )
+    after = (
+        'resource "aws_db_instance" "orders" {\n'
+        '  publicly_accessible = false\n'
+        '  backup_retention_period = 0\n'
+        '  deletion_protection = false\n'
+        '}\n'
+    )
+    sides = []
+    for name, text in (("before", before), ("after", after)):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "main.tf").write_text(text, encoding="utf-8")
+        sides.append(analyze(build_graph(parse_directory(folder)), name))
+    diff = compare(*sides)
+    res = decide(diff)
+    assert res.decision is Decision.REVIEW
+    weaker = [f for f in diff.new_findings if f.kind == WEAKER_PROTECTION]
+    assert len(weaker) == 1
+    assert weaker[0].resource == "aws_db_instance.orders"
+    assert "automatic backups are switched off or kept for a shorter time" in weaker[0].title
+    assert "deletion protection is switched off" in weaker[0].title
+    comment = build_pr_comment(diff, res)
+    assert "automatic backups are switched off or kept for a shorter time" in comment
+    assert "only for what could be checked" in comment
+    assert "[UNREAD_SETTING_CHANGED]" not in comment
+    assert "resolve coverage diagnostics" not in comment.lower()
+    payload = json_payload(diff, res)
+    assert any(f["kind"] == WEAKER_PROTECTION for f in payload["new_findings"])
+
+
+def test_preexisting_weaker_protection_is_not_a_new_finding(tmp_path):
+    from blastradius.graph.attack_paths import analyze
+    from blastradius.graph.diff_engine import compare
+    from blastradius.graph.graph_builder import build_graph
+    from blastradius.parser.terraform_parser import parse_directory
+    from blastradius.security.decision import decide
+    from blastradius.security.exposures import WEAKER_PROTECTION
+
+    before = (
+        'resource "aws_db_instance" "orders" {\n'
+        '  publicly_accessible = false\n'
+        '  backup_retention_period = 0\n'
+        '  tags = { Env = "prod" }\n'
+        '}\n'
+    )
+    after = before.replace('Env = "prod"', 'Env = "prod", Owner = "team"')
+    sides = []
+    for name, text in (("before", before), ("after", after)):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "main.tf").write_text(text, encoding="utf-8")
+        sides.append(analyze(build_graph(parse_directory(folder)), name))
+    diff = compare(*sides)
+    assert not any(f.kind == WEAKER_PROTECTION for f in diff.new_findings)
+    assert decide(diff).decision is Decision.SAFE

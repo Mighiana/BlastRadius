@@ -613,7 +613,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     if (phase == "after" and "planned_values" not in data) or (
             phase == "before" and "prior_state" not in data and not starts_empty(data)):
         diagnostics.append(Diagnostic("PARTIAL_PLAN_SNAPSHOT",
-            "Full phase snapshot is absent; resource_changes alone may omit unchanged relationships.",
+            "This plan file only lists changed resources, so links to unchanged resources could not be checked.",
             source_file=source))
 
     if phase == "after" and data.get("complete") is False:

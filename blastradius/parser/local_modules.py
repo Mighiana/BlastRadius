@@ -243,7 +243,7 @@ def _find(module: _Module, load: Load, reasons: dict[tuple[str, ...], str], call
 def _child(module: _Module, name: str, body: dict, load: Load, calls: list[int]) -> "_Module | str":
     folder = local_folder(body.get("source"), module.folder)
     if folder is None:
-        return "it is not a folder of this project"
+        return "it is a remote module. Use a Terraform plan JSON to check it."
     if "count" in body or "for_each" in body:
         return "it uses count or for_each"
     above: Optional[_Module] = module

@@ -30,7 +30,7 @@
   "edge_evidence": [],
   "passed": true,
   "policy_notes": [
-    "Analysis incomplete: resolve coverage diagnostics before treating this change as safe."
+    "Some parts were not checked; review them before merging."
   ],
   "verdict": "INCOMPLETE ANALYSIS",
   "score": {

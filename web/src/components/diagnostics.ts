@@ -44,11 +44,14 @@ export const CODE_LABEL: Record<string, string> = {
   PATHS_TRUNCATED: 'Too many paths to list all',
 };
 export const CODE_HELP: Record<string, string> = {
-  UNSUPPORTED_RESOURCE: 'These types are not in the reachability model. An attack path through them could be missed. Some of them are still checked on their own for direct public access.',
-  UNEXPANDED_MODULE: 'The content of this module was not read. Local modules are read from GitHub and by the command line; remote modules, count and for_each need a saved plan.',
+  UNSUPPORTED_RESOURCE: 'Checked for direct public access only (other settings and server paths are not checked). An attack path through these types could be missed.',
+  UNEXPANDED_MODULE: 'Remote modules are not checked from .tf files alone. Local modules are read from GitHub and by the CLI; remote modules, count and for_each need a Terraform plan JSON.',
   UNEXPANDED_RESOURCE: 'Resources built from loops are not enumerated, so their rules and links are unknown.',
   INSTANCE_COUNT_UNRESOLVED: 'This change may alter how many copies of a resource with data exist, and the number cannot be read from the files. With fewer copies, some are deleted. Check the Terraform plan.',
-  UNRESOLVED_EXPRESSION: 'Security-relevant attributes (tags, CIDRs, policies) use variables, locals or functions. Use plan JSON to analyze resolved values.',
+  UNRESOLVED_EXPRESSION: 'This value uses a variable or function that needs a Terraform plan JSON to check.',
+  INVALID_INGRESS: 'cidr_blocks uses a variable or expression without a known value. Check the real value or use plan JSON.',
+  UNRESOLVED_REFERENCE: 'Points to a resource that is missing from these files.',
+  PARTIAL_PLAN_SNAPSHOT: 'This plan file only lists changed resources, so links to unchanged resources could not be checked.',
   UNRESOLVED_RELATIONSHIP: 'A modeled resource links to something outside coverage, so the link cannot be followed.',
   EXTERNAL_POLICY: "Attached policy ARNs are not resolved, so the role's permissions are unknown.",
   INVALID_POLICY: 'The policy document is templated or not literal JSON.',
