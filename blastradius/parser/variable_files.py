@@ -83,7 +83,7 @@ def _values(path: Path, raw: bytes) -> dict[str, Any]:
             # The same form as an HCL literal, so that it can be compared with a default.
             values = {name: _as_hcl(value) for name, value in values.items()}
         else:
-            values = {name: value for name, value in hcl2.loads(text).items() if not name.startswith("__")}
+            values = {name: value for name, value in hcl2.loads(text).items() if not (name.startswith("__") and name.endswith("__"))}
         check_structure(values)
         return values
     except (Exception, RecursionError):   # not valid: any change to it counts for every variable

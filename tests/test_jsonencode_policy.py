@@ -454,8 +454,12 @@ def test_policy_reference_provenance(tmp_path, resource, missing):
     assert ("UNRESOLVED_REFERENCE" in codes) is missing
 
 
-def test_a_missing_resource_in_the_name_of_a_condition(tmp_path):
+@pytest.mark.parametrize("key, missing", [
+    ("aws:${aws_ssm_parameter.absent.value}", True),
+    ("aws:PrincipalTag/aws_s3_bucket.absent-${aws_s3_bucket.customer_data.id}", False),   # the first part is text
+])
+def test_a_missing_resource_in_the_name_of_a_condition(tmp_path, key, missing):
     policy = ('jsonencode({Statement=[{Effect="Allow", Action="s3:GetObject", Resource="*", '
-              'Condition={StringEquals={"aws:${aws_ssm_parameter.absent.value}"="a"}}}]})')
+              'Condition={StringEquals={"' + key + '"="a"}}}]})')
     _write_config(tmp_path, "0.0.0.0/0", policy)
-    assert "UNRESOLVED_REFERENCE" in {d.code for d in parse_directory(tmp_path).diagnostics}
+    assert ("UNRESOLVED_REFERENCE" in {d.code for d in parse_directory(tmp_path).diagnostics}) is missing

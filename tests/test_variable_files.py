@@ -144,3 +144,9 @@ def test_a_file_that_only_repeats_the_default(tmp_path):
     same = 'cidr = "10.0.0.0/8"'
     assert _judge(tmp_path, {}, {"env/dev.tfvars": same}) is Decision.SAFE
     assert _judge(tmp_path, {"terraform.tfvars": OPEN}, {"terraform.tfvars": OPEN, "env/dev.tfvars": same}) is Decision.REVIEW
+
+
+def test_a_name_that_starts_with_two_underscores(tmp_path):
+    text = 'variable "__tags" { default = {} }\nresource "aws_s3_bucket" "b" { tags = var.__tags }\n'
+    base = {"main.tf": text}
+    assert _judge(tmp_path, base, {**base, "terraform.tfvars": '__tags = { Sensitive = "true" }'}) is Decision.REVIEW

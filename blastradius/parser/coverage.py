@@ -371,7 +371,7 @@ def _policy_names(policy: object) -> list[str]:
     while pending:
         node = pending.pop()
         if isinstance(node, dict):
-            found += [ref for key in node if "${" in str(key) for ref in references(str(key)) if ref not in found]
+            found += [ref for key in node for ref in references(re.findall(r"\$\{([^}]*)\}", str(key))) if ref not in found]
             pending += node.values()
         elif isinstance(node, list):
             pending += node
