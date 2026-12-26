@@ -7,13 +7,13 @@ This change introduces no new internet-reachable resources or attack paths.
 
 **Security score:** 100 → 100
 
-No new modeled critical attack paths detected.
+No new path from the internet to sensitive data was found.
 
 **Responsible infrastructure change:**
-Baseline and candidate configurations are identical.
+Before and After files are identical.
 
 **Recommendation:**
-No action required.
+No issue found in the checked settings.
 
 Analysis coverage: complete within documented model
 

@@ -91,7 +91,8 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
     </>;
   }
   function diagnosticList(diagnostics: Diagnostic[]) {
-    return <ul className="findings">{diagnostics.map((d, i) => <li key={i}><strong>{d.code}</strong><p>{d.message}</p>{d.phase && <p>{d.phase}: <code>{d.resource}</code>{d.attribute && ` · ${d.attribute}`}{d.source_file && ` · ${d.source_file}`}</p>}</li>)}</ul>;
+    const phaseLabel = (phase?: string) => phase === 'before' ? 'Before files' : phase === 'after' ? 'After files' : phase;
+    return <ul className="findings">{diagnostics.map((d, i) => <li key={i}><strong>{CODE_LABEL[d.code] ?? d.code}</strong><p>{d.message}</p>{d.phase && <p>{phaseLabel(d.phase)}: <code>{d.resource}</code>{d.attribute && ` · ${d.attribute}`}{d.source_file && ` · ${d.source_file}`}</p>}</li>)}</ul>;
   }
   const reviewAction = !action && jobId !== undefined && decisionKind(report.decision) === 'block'
     ? <button type="button" className="button primary" onClick={showFix}><Wrench size={18} aria-hidden="true" />See the fix</button> : undefined;
@@ -105,7 +106,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
           <summary>{item.title}</summary><p>{item.detail}</p><code>{item.resource}</code>
           <div className="code-pair"><div><h3>Current</h3><pre><code>{item.current}</code></pre></div><div><h3>Recommended</h3><pre><code>{item.recommended}</code></pre></div></div>
         </details>)}
-        {!report.remediation.recommendations.length && <p>No remediation recommendations for this snapshot.</p>}
+        {!report.remediation.recommendations.length && <p>Nothing to fix.</p>}
         {report.remediation.can_autofix && report.remediation.verification && <FixCheck check={report.remediation.verification} />}
         {report.remediation.can_autofix && <details id="remediation-patch"><summary>Inspect supported patch</summary><pre><code>{report.remediation.diff}</code></pre>
           <button className="button secondary" onClick={() => download(report.remediation.diff, 'blastradius.patch', 'text/plain')}><Download size={16} aria-hidden="true" />Download patch</button>

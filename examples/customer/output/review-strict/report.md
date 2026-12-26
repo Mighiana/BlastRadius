@@ -3,22 +3,22 @@
 
 **Decision: ⚠ REVIEW REQUIRED**
 
-Security-critical inputs or paths are incomplete; manual review is required.
+Parts of this change could not be checked automatically. Review the items below.
 
-**Security score:** 100 → 100
+**Security score:** 100 → 100 (only for what could be checked)
 
-No new modeled critical attack paths detected.
+No new path from the internet to sensitive data was found.
 
 **Responsible infrastructure change:**
-0 line(s) removed, 4 line(s) added
+main.tf: 4 lines added
 
 **Policy:**
-- Analysis incomplete: resolve coverage diagnostics before treating this change as safe.
+- Some parts were not checked; review them before merging.
 
 **Recommendation:**
-Resolve coverage diagnostics and re-analyze; missing paths do not establish safety.
+Review the unchecked items below (or run with a Terraform plan JSON) before merging.
 
 Analysis coverage: INCOMPLETE
-- after [UNEXPANDED_MODULE] main.tf: The content of module.outside\_model was not read: its folder is not part of this input.
+- In After files, main.tf: The content of module.outside\_model was not read: its folder is not part of this input.
 
 _Simplified static AWS model, not proof of infrastructure safety. Unsupported relationships and unknown values can hide paths. No AWS access or deployment._

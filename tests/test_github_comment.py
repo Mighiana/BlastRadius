@@ -61,7 +61,7 @@ def test_a_blocked_change_shows_its_path_and_the_changed_line(tmp_path):
 def test_a_change_that_could_not_be_checked_says_why(tmp_path):
     folder = "examples/scenarios/unknown_range"
     text = evidence(result(f"{folder}/before", f"{folder}/after", tmp_path), REVIEW)
-    assert "**Could not be checked**\n\n- `aws_security_group.web`: Ingress CIDR is invalid or unresolved." in text
+    assert "**Could not be checked**\n\n- `aws_security_group.web`: cidr\\_blocks uses a variable or expression without a known value. Check the real value or use plan JSON." in text
     assert "`main.tf:19`" in text and "New path" not in text
 
 

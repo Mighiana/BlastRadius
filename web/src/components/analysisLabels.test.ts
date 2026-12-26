@@ -32,12 +32,16 @@ describe('automatic check names', () => {
 
 it('says which file and line is broken', () => {
   expect(jobError('invalid_analysis_input', { snapshot: 'candidate', line: 12, file: 'main.tf' }))
-    .toContain('Candidate file main.tf has a syntax error near line 12.');
+    .toContain('After file main.tf has a syntax error near line 12.');
   expect(jobError('invalid_analysis_input', { snapshot: 'baseline', line: 50, file: 'main.tf', reason: 'open' }))
-    .toContain('Baseline file main.tf has a syntax error at line 50: the block has no opening {.');
+    .toContain('Before file main.tf has a syntax error at line 50: the block has no opening {.');
   expect(jobError('invalid_analysis_input', { snapshot: 'candidate', line: 9, file: 'main.tf', reason: 'end' }))
     .toContain('ends too early, at line 9: a closing } or quote is missing.');
   expect(jobError('invalid_analysis_input', null)).toContain('could not analyze this input');
   expect(jobError('github_rate_limited')).toContain('Push a new commit in an hour');
   expect(new ApiError(429, 'github_rate_limited', null).message).toContain('Wait a minute');
+  expect(new ApiError(413, 'body_too_large', null).message).toContain('1 MB');
+  expect(new ApiError(413, 'body_too_large', null).message).toContain('60 files');
+  expect(new ApiError(413, '', null).message).toContain('1 MB');
+  expect(new ApiError(413, '', null).message).toContain('60 files');
 });

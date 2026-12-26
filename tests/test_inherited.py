@@ -60,7 +60,7 @@ def _decision(tmp_path, before: str, after: str, same_files: bool = False) -> De
 def test_a_tag_edit_beside_an_untouched_load_balancer(tmp_path):
     diff = _diff(tmp_path, SAFE + LB, _retag(SAFE) + LB)
     decision = decide(diff)
-    assert decision.decision is Decision.SAFE and decision.headline == INHERITED_HEADLINE
+    assert decision.decision is Decision.SAFE and decision.headline == "Your changed lines look fine, but aws_lb (not changed) could not be checked."
     assert not diff.complete and diff.change_complete
     assert [d.code for d in diff.inherited_diagnostics] == ["UNSUPPORTED_RESOURCE"]
     assert any("aws_lb [UNSUPPORTED_RESOURCE]" in note for note in decision.policy_notes)
@@ -75,7 +75,8 @@ def test_the_outputs_never_call_the_analysis_complete(tmp_path):
     properties = build_sarif(diff, decision)["runs"][0]["properties"]
     assert properties["analysisComplete"] is False and properties["changeAnalysisComplete"] is True
     report = build_report(diff, decision)
-    assert INHERITED_HEADLINE in report and "complete for this change only" in report and "(inherited)" in report
+    assert "Your changed lines look fine, but aws" in report and "(not changed) could not be checked." in report
+    assert "complete for this change only" in report and "(inherited)" in report
     assert "complete within documented model" not in report
 
 

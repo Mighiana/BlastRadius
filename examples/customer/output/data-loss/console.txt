@@ -15,4 +15,4 @@ Reasons:
   ! aws_rds_cluster_instance.orders is replaced: Terraform destroys the old database and creates a new one. Settings forcing replacement include identifier. A snapshot omits later writes. The create_before_destroy option does not copy data. Fix: Run terraform plan, back up or migrate the data first, or revert the setting that forces replacement.
 
 Analysis coverage: complete within documented model
-- [UNSUPPORTED_RESOURCE] Checked for direct public access only; paths through servers are not modeled: aws\_rds\_cluster\_instance
+- Checked for direct public access only (other settings and server paths are not checked): aws\_rds\_cluster\_instance

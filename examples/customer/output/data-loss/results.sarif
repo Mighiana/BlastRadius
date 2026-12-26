@@ -121,12 +121,12 @@
           "ruleIndex": 3,
           "level": "note",
           "message": {
-            "text": "before: UNSUPPORTED_RESOURCE: Checked for direct public access only; paths through servers are not modeled: aws_rds_cluster_instance"
+            "text": "before: UNSUPPORTED_RESOURCE: Checked for direct public access only (other settings and server paths are not checked): aws_rds_cluster_instance"
           },
           "properties": {
             "phase": "before",
             "code": "UNSUPPORTED_RESOURCE",
-            "message": "Checked for direct public access only; paths through servers are not modeled: aws_rds_cluster_instance",
+            "message": "Checked for direct public access only (other settings and server paths are not checked): aws_rds_cluster_instance",
             "severity": "warning",
             "resource": "",
             "attribute": "",
@@ -140,12 +140,12 @@
           "ruleIndex": 3,
           "level": "note",
           "message": {
-            "text": "after: UNSUPPORTED_RESOURCE: Checked for direct public access only; paths through servers are not modeled: aws_rds_cluster_instance"
+            "text": "after: UNSUPPORTED_RESOURCE: Checked for direct public access only (other settings and server paths are not checked): aws_rds_cluster_instance"
           },
           "properties": {
             "phase": "after",
             "code": "UNSUPPORTED_RESOURCE",
-            "message": "Checked for direct public access only; paths through servers are not modeled: aws_rds_cluster_instance",
+            "message": "Checked for direct public access only (other settings and server paths are not checked): aws_rds_cluster_instance",
             "severity": "warning",
             "resource": "",
             "attribute": "",

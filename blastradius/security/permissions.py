@@ -183,6 +183,6 @@ def private_role_notes(config: ParsedConfig, reach: dict[str, bool]) -> list[Dia
         if actions:
             shown = ", ".join(actions[:5]) + (f" and {len(actions) - 5} more" if len(actions) > 5 else "")
             notes.append(Diagnostic(
-                ACTIONS_NOT_MODELED, f"No open server uses this role, so these permissions were not judged: {shown}.",
+                ACTIONS_NOT_MODELED, f"Permissions ({shown}) were not checked because no internet-facing server uses this role.",
                 severity="info", blocks_analysis=False, resource=who, attribute="policy"))
     return notes

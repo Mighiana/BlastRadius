@@ -5,12 +5,11 @@
 
 aws\_rds\_cluster\_instance.orders is replaced. Review this before merging.
 
-**Security score:** 100 → 100
+**Security score:** 100 → 100 (only for what could be checked)
 
 **New exposures:**
 - **HIGH** aws\_rds\_cluster\_instance.orders is replaced. Terraform destroys the old database and creates a new one. Settings forcing replacement include identifier. A snapshot omits later writes. The create\_before\_destroy option does not copy data.
 
-No new modeled critical attack paths detected.
 
 **Responsible infrastructure change:**
 identifier          = "sample-orders-1" -&gt; identifier          = "sample-orders-2"
@@ -22,7 +21,7 @@ Analysis coverage: complete within documented model
 
 <details><summary>What was not analyzed, and what was assumed</summary>
 
-- [UNSUPPORTED_RESOURCE] Checked for direct public access only; paths through servers are not modeled: aws\_rds\_cluster\_instance
+- Checked for direct public access only (other settings and server paths are not checked): aws\_rds\_cluster\_instance
 
 **Outside current model coverage:** aws\_rds\_cluster\_instance
 
