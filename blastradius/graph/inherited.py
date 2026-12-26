@@ -120,6 +120,13 @@ def _tag_readers(blocks: Mapping[str, Block], keys: Optional[set[str]], retagged
             body = body.get("default")   # its description reads nothing
         if block.duplicate:
             return True
+        # Tags that copy the tags of another resource: `Team = aws_instance.web.tags["Name"]`.
+        copied = [block.body.get(name) for name in (*TAG_ATTRIBUTES, "default_tags") if isinstance(block.body, dict)
+                  and block.kind in ("resource", "provider")]
+        for text in _strings(copied):
+            for key in _tags_of(without_names([text]), retagged_at, everywhere):
+                if key is None or wanted is None or key.casefold() in wanted:
+                    return True
         for key in _tag_keys_read(body, "", retagged_at, everywhere, block.kind == "module"):
             if key is None or wanted is None or key.casefold() in wanted:
                 return True
@@ -164,19 +171,24 @@ def _tag_keys_in(text: str, name: str, retagged_at: Container[str], everywhere: 
         covered.append(found.span())
         end = text[found.end():found.end() + 1]
         yield found[1] if _TAG_KEY.fullmatch(found[1]) and end in ('"', "'", "") else None
+    covered.extend(found.span() for found in _TAG_OF.finditer(text))
+    yield from _tags_of(text, retagged_at, everywhere)
+    covered.extend(found.span() for found in _TAG_WRITE.finditer(text))
+    covered.extend(found.span() for found in re.finditer(r"[A-Za-z]+", text)
+                   if found[0].lower() in _NOT_TAGS and found[0][1:].islower())
+    if any(not any(start <= at < end for start, end in covered) for at in mentions):
+        yield None
+
+
+def _tags_of(text: str, retagged_at: Container[str], everywhere: bool) -> Iterator[Optional[str]]:
+    """The keys of changed tags that `aws_x.y.tags["Key"]` reads in this text. None: every key."""
     for found in _TAG_OF.finditer(text):
-        covered.append(found.span())
         address = re.sub(r"\s+", "", found[1])
         if address.split(".")[0] in ("var", "local", "data", "module", "each", "self", "count", "path", "terraform"):
             yield None
         elif address in retagged_at or everywhere:
             key = found[3] if found[3] is not None else found[4]
             yield key if key is not None and _TAG_KEY.fullmatch(key) and "${" not in key else None
-    covered.extend(found.span() for found in _TAG_WRITE.finditer(text))
-    covered.extend(found.span() for found in re.finditer(r"[A-Za-z]+", text)
-                   if found[0].lower() in _NOT_TAGS and found[0][1:].islower())
-    if any(not any(start <= at < end for start, end in covered) for at in mentions):
-        yield None
 
 
 def _reads(blocks: Mapping[str, Block], changed: Mapping[str, set[str]]) -> bool:

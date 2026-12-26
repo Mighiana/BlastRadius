@@ -117,15 +117,34 @@ def retagged(old: Any, new: Any, before: Blocks, after: Blocks, changed: Collect
                 kept[-1].append(rest)
     if kept[0] != kept[1] or any(reached(_wrapped(layer), changed) for layer in kept[1]):
         return None
+    # A later layer wins: a key that moves past a layer that is not known can get its value.
+    places = [_between(layers) for layers in sides]
+    if any(places[0][key] != places[1][key] for key in places[0].keys() & places[1].keys()):
+        return None
     same = set(plain[0]) & set(plain[1])
     moved = [(entry, blocks) for entries, blocks in zip(plain, (before, after)) for entry in entries
              if entry not in same or reached(_wrapped(entry[1]), changed)]
     if not all(from_inputs(_wrapped(text), blocks) for (_, text), blocks in moved):
         return None
+    final = [dict(entries) for entries in plain]   # the last value of a key is the one that counts
+    differ = {key for (key, _), _ in moved} | {key for key in final[0].keys() | final[1].keys()
+                                               if final[0].get(key) != final[1].get(key)}
     if keys is not None:   # the keys whose value can differ
-        keys.update(key for (key, _), _ in moved)
-        keys.update(key for key, _ in set(plain[0]) ^ set(plain[1]))
-    return bool(moved) or plain[0] != plain[1]
+        keys.update(differ)
+    if plain[0] != plain[1] and not differ and sorted(plain[0]) != sorted(plain[1]):
+        return None   # something changes, but not a key that can be named
+    return bool(differ)
+
+
+def _between(layers: list[Layer]) -> dict[str, int]:
+    """For each plain key, after how many layers that are not plain keys it is written last."""
+    place, last = 0, {}
+    for layer in layers:
+        if isinstance(layer, str) or any(not neutral_tags({}, {key: True}) for key in layer):
+            place += 1
+        if not isinstance(layer, str):
+            last.update(dict.fromkeys(layer, place))
+    return last
 
 
 def _wrapped(layer: Layer) -> list[str]:

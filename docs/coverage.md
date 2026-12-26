@@ -819,6 +819,11 @@ or a map from a variable or local, the whole `tags` of a resource or a data sour
 a module call, a start script or an encoded text. Permissions to write tags
 (`ec2:CreateTags`, `TagResource`, `Put*Tagging`) and words such as `stage` are no reader.
 A changed key that is not known, such as `(var.k) = "a"`, needs review beside any reader.
+The values of `tags`, `tags_all` and `default_tags` are read too: `Team = aws_instance.web.tags["Name"]`
+copies the key `Name`. In `merge`, the last layer wins: a key whose last value changes, or that
+moves past a layer such as `var.tags`, counts as changed; a change of tags in which no named key
+can be found needs review. An attached policy whose `policy_arn` is not one resource's `arn`,
+such as `tags["Team"] == "b" ? admin : read`, is reported as not followed.
 
 A gap about a policy that may choose by tag no longer counts again for a tag change when the
 policy document is written out in the files, every condition key is a literal, and its only

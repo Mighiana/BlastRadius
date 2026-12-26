@@ -192,3 +192,52 @@ def test_the_hop_limit_of_the_instance_metadata(tmp_path, before, after, expecte
     """More hops let a container on the server reach the credentials of its role."""
     extra = 'variable "hops" {}\n'
     assert _answer(tmp_path, _instance(SAFE_TF, before) + extra, _instance(SAFE_TF, after) + extra) is expected
+
+
+OWN = '\nresource "aws_instance" "w" {\n  ami           = "ami-12345678"\n  instance_type = "t3.micro"\n  tags = %s\n}\n'
+TAGS_VAR = 'variable "tags" {\n  type    = map(string)\n  default = {}\n}\n'
+ATTACH = ('\nresource "aws_iam_role_policy_attachment" "x" {\n  role       = aws_iam_role.app.name\n'
+          '  policy_arn = aws_instance.w.tags["Team"] == "b" ? "arn:aws:iam::aws:policy/AdministratorAccess"'
+          ' : "arn:aws:iam::aws:policy/ReadOnlyAccess"\n}\n')
+ROLE = 'resource "aws_iam_role" "app" {'
+PROVIDER = 'provider "aws" {'
+
+
+def _condition(key: str, value: str) -> str:
+    return _policy().replace('"s3:GetObject"]', '"s3:GetObject"]').replace(
+        '  }\n}\nresource "aws_iam_policy"',
+        f'    condition {{\n      test     = "StringEquals"\n      variable = "{key}"\n      values   = ["{value}"]\n    }}\n'
+        '  }\n}\nresource "aws_iam_policy"')
+
+
+@pytest.mark.parametrize("name", ["copied-into-tags", "copied-into-default-tags", "merge-order", "layer-order",
+                                  "chosen-by-tag-with-a-gap", "chosen-by-tag"])
+def test_a_tag_that_something_else_uses_needs_review(tmp_path, name):
+    """The tag reaches a policy condition through a copy, a later layer of `merge`, or a choice in an expression."""
+    if name == "copied-into-tags":
+        text = SAFE_TF.replace(ROLE, ROLE + '\n  tags = { Team = aws_instance.web_server.tags["Name"] }') + _condition(
+            "aws:PrincipalTag/Team", "new") + LB
+        before, after = text.replace(NAME, 'Name = "old"'), text.replace(NAME, 'Name = "new"')
+    elif name == "copied-into-default-tags":
+        text = SAFE_TF.replace(PROVIDER, PROVIDER + '\n  default_tags {\n    tags = { Team = aws_instance.web_server.tags["Name"] }\n  }'
+                               ) + _condition("aws:ResourceTag/Team", "new") + LB
+        before, after = text.replace(NAME, 'Name = "old"'), text.replace(NAME, 'Name = "new"')
+    elif name in ("merge-order", "layer-order"):
+        layers = (('merge({ Name = "a" }, { Name = "b" })', 'merge({ Name = "b" }, { Name = "a" })') if name == "merge-order"
+                  else ('merge(var.tags, { Name = "a" })', 'merge({ Name = "a" }, var.tags)'))
+        extra = TAGS_VAR + _condition("aws:ResourceTag/Name", "a") + LB
+        before, after = (SAFE_TF + OWN % side + extra for side in layers)
+    else:
+        extra = ATTACH + (LB if name == "chosen-by-tag-with-a-gap" else "")
+        before, after = (SAFE_TF + OWN % f'{{ Team = "{team}" }}' + extra for team in "ab")
+    assert _answer(tmp_path, before, after) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("before, after", [
+    ('{\n    Name = "a"\n    Team = "b"\n  }', '{\n    Team = "b"\n    Name = "a"\n  }'),
+    ('merge(var.tags, { Name = "a", Team = "x" })', 'merge(var.tags, { Name = "a", Team = "y" })'),
+    ('merge({ Name = "a" }, { Team = "x" })', 'merge({ Team = "x" }, { Name = "a" })'),
+])
+def test_tags_whose_read_key_keeps_its_value(tmp_path, before, after):
+    extra = TAGS_VAR + _condition("aws:ResourceTag/Name", "a") + LB
+    assert _answer(tmp_path, SAFE_TF + OWN % before + extra, SAFE_TF + OWN % after + extra) is Decision.SAFE
