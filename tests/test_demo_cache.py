@@ -13,6 +13,7 @@ from blastradius.server.demos import (
 )
 
 from test_server import demo_results
+from tests.log_capture import capture_once
 
 
 def test_demo_cache_miss_reasons_are_logged(tmp_path, demo_results, monkeypatch, caplog):
@@ -20,7 +21,7 @@ def test_demo_cache_miss_reasons_are_logged(tmp_path, demo_results, monkeypatch,
     monkeypatch.setattr("blastradius.server.demos.build_demos", lambda _: demo_results)
     caplog.set_level(logging.INFO, logger="blastradius.server.demos")
     logger = logging.getLogger("blastradius.server.demos")
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     cache = tmp_path / "demos.json"
     try:
         write_demo_cache(cache, settings)

@@ -241,3 +241,37 @@ def test_a_tag_that_something_else_uses_needs_review(tmp_path, name):
 def test_tags_whose_read_key_keeps_its_value(tmp_path, before, after):
     extra = TAGS_VAR + _condition("aws:ResourceTag/Name", "a") + LB
     assert _answer(tmp_path, SAFE_TF + OWN % before + extra, SAFE_TF + OWN % after + extra) is Decision.SAFE
+
+
+_GROUP = ('resource "aws_security_group" "adm" {\n  %s\n  vpc_id = %s\n  ingress {\n    from_port = 22\n    to_port = 22\n'
+          '    protocol = "tcp"\n    cidr_blocks = ["%s"]\n    description = "%s"\n  }\n}\n')
+
+
+def _group_notes(tmp_path: Path, before: str, after: str) -> tuple[Decision, list[str]]:
+    sides = []
+    for side, text in (("before", before), ("after", after)):
+        folder = tmp_path / side
+        folder.mkdir()
+        (folder / "main.tf").write_text(text, encoding="utf-8")
+        sides.append(analyze(build_graph(parse_directory(folder)), side))
+    diff = compare(*sides, same_files=True)
+    return decide(diff).decision, [d.message for d in diff.after.diagnostics if d.code == "GROUP_REPLACED" and not d.blocks_analysis]
+
+
+@pytest.mark.parametrize(("before", "after", "setting", "expected"), [
+    (('name = "adm"\n  description = "a"', '"vpc-1"', "10.0.0.0/8", "r"), ('name = "adm"\n  description = "b"', '"vpc-1"', "10.0.0.0/8", "r"),
+     "description", Decision.SAFE),
+    (('name = "adm"', '"vpc-1"', "10.0.0.0/8", "r"), ('name = "ops"', '"vpc-1"', "10.0.0.0/8", "r"), "name", Decision.SAFE),
+    (('name_prefix = "a-"', '"vpc-1"', "10.0.0.0/8", "r"), ('name_prefix = "b-"', '"vpc-1"', "10.0.0.0/8", "r"), "name_prefix", Decision.SAFE),
+    (('name = "adm"', '"vpc-1"', "10.0.0.0/8", "r"), ('name = "adm"', '"vpc-2"', "10.0.0.0/8", "r"), "vpc_id", Decision.SAFE),
+    (('name = "adm"\n  description = "a"', '"vpc-1"', "10.0.0.0/8", "r"), ('name = "adm"\n  description = "b"', '"vpc-1"', "0.0.0.0/0", "r"),
+     "description", Decision.REVIEW),
+    (('name = "adm"', '"vpc-1"', "10.0.0.0/8", "r"), ('name = "adm"\n  description = "Managed by Terraform"', '"vpc-1"', "10.0.0.0/8", "r"),
+     None, Decision.SAFE),
+    (('name = "adm"', '"vpc-1"', "10.0.0.0/8", "r"), ('name = "adm"', '"vpc-1"', "10.0.0.0/8", "s"), None, Decision.SAFE),
+], ids=["description", "name", "name-prefix", "vpc", "description-and-open", "default-description", "rule-description"])
+def test_a_replaced_security_group_gets_a_note(tmp_path, before, after, setting, expected):
+    decision, notes = _group_notes(tmp_path, _GROUP % before, _GROUP % after)
+    assert decision is expected
+    assert notes == ([f"aws_security_group.adm is replaced because its {setting} changed. "
+                      "Deleting the old group fails or waits while servers still use it."] if setting else [])

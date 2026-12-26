@@ -21,6 +21,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Optional
 
+from blastradius.parser.file_names import configuration_files
 from blastradius.parser.limits import MAX_DEPTH, MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, read_bounded
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.plan_addresses import alias
@@ -143,12 +144,12 @@ def module_files(root: Path) -> dict[str, Path]:
 
     def read(folder: str) -> dict[str, str]:
         path = root if folder == "." else module_path(root, folder)
-        files = sorted(path.glob("*.tf")) if path is not None else []
+        files = configuration_files(path) if path is not None else []
         if folder != "." and len(paths) + len(files) > MAX_FILES:
             return {}
         if folder != ".":
             paths.update({f"{folder}/{file.name}": file for file in files})
-        return {file.name: read_bounded(file) for file in files}
+        return {file.name: read_bounded(file).removeprefix("\ufeff") for file in files}
 
     called_folders(".", read)
     return dict(sorted(paths.items()))

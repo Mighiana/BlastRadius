@@ -18,6 +18,7 @@ from blastradius.server.admin import assign_plan
 from blastradius.server.auth import token_hash
 from blastradius.server.models import Base, LoginSession, Membership, Organization, Project, User
 from test_server import identity_client, login, project, submit, terminal
+from tests.oauth_http import oauth_transport
 
 backend_client = test_server.backend_client
 demo_results = test_server.demo_results
@@ -100,7 +101,7 @@ def test_signed_oidc_logout_relogin_identity_separation(
         return me
 
     app = create_app(settings)
-    app.state.oauth.create_client("oidc").client_kwargs["transport"] = httpx.MockTransport(provider)
+    app.state.oauth.create_client("oidc").client_kwargs["transport"] = oauth_transport(provider)
     with TestClient(app, base_url=settings.public_url) as client:
         first = authenticate(client)
         old_cookie = client.cookies.get("br_session")
@@ -138,7 +139,7 @@ def test_signed_oidc_logout_relogin_identity_separation(
     settings = replace(settings, oidc_issuer="https://other-issuer.example")
     identity.update(sub="stable", email_verified=True)
     app = create_app(settings)
-    app.state.oauth.create_client("oidc").client_kwargs["transport"] = httpx.MockTransport(provider)
+    app.state.oauth.create_client("oidc").client_kwargs["transport"] = oauth_transport(provider)
     with TestClient(app, base_url=settings.public_url) as client:
         fifth = authenticate(client)
         assert fifth["user"]["id"] != first["user"]["id"]
@@ -243,7 +244,7 @@ def test_all_workspace_evidence_survives_application_restart(
             assert response.status_code == 200
             reports[format] = response.content
         policies = {url: client.get(url).json() for url in policy_urls}
-        cookies = httpx.Cookies(client.cookies)
+        cookies = type(client.cookies)(client.cookies)   # httpx2 or httpx, as the test client uses
         saved = snapshot(app.state.db)
         assert all(saved.values())
         assert saved["organizations"][0]["plan"] == "team"

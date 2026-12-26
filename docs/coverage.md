@@ -14,6 +14,29 @@ documents are normalized (see below). A local is replaced by its value. Other va
 functions, `dynamic`, `count`, `for_each` and unexpanded module calls are
 diagnosed when relevant rather than silently establishing safety.
 
+### Files beside the `.tf` files
+
+The files of a folder are chosen as Terraform chooses them (`IsIgnoredFile` in its `configs`
+package): a hidden file (`.x.tf`), an editor backup (`x.tf~`, `#x.tf#`), an upper case ending
+(`X.TF`) and a folder named `x.tf` are not read, in folders, local modules, Git, the GitHub App,
+the Action and MCP. A hidden `.x.auto.tfvars` is read, as Terraform reads it. A file with a byte
+order mark is read. The `.terraform/` folder of `terraform init` is never a Terraform folder of its own.
+
+| File | Answer |
+|---|---|
+| `*.tf.json`, `*_override.tf.json` | REVIEW, the message names the file |
+| `*.tofu`, `*.tofu.json` (OpenTofu) | REVIEW when one is added, removed or changed, or when a `.tf` file changes that a `.tofu` file of the same name replaces, or when the file is a link or too large to compare; otherwise a note that names it |
+| `terragrunt.hcl` | REVIEW when it changes in the Terraform folder, or when it is a link or too large to compare; otherwise a note |
+| `.terraform.lock.hcl` | a note that names the provider and both versions; REVIEW for a new provider, another source for the same name, the same version with none of its earlier checksums, or a file that could not be read or compared (a link to another file, too large, or not as Terraform writes it) |
+| `terraform.tfvars(.json)`, `*.auto.tfvars(.json)` | the variable note names the files that set the variable |
+| `-var-file`, `TF_VAR_` in a changed workflow or Makefile | the review names the changed file |
+| `*.tfbackend`, `*.tftest.hcl`, `*.tfmock.hcl` | not read; they do not change what `plan` creates |
+
+Only the Terraform folder itself is looked at for Terragrunt and lock files, and for OpenTofu files also
+the folders of its local modules (there without a note while nothing changes). An OpenTofu file can call
+more modules, so below a folder that has one every OpenTofu file counts. An upload
+has only the `.tf` files that were given, and its answer says so.
+
 ### IAM policy source forms
 
 | Construct | Status |
@@ -164,7 +187,8 @@ one group with the same protocol and ports. Ingress counts as public when the
 merged ranges open at least 2^24 public IPv4 addresses (a /8) or 2^112 public IPv6
 addresses (a /16), so `["0.0.0.0/1", "128.0.0.0/1"]` is treated as `0.0.0.0/0`.
 Private, shared, loopback, link-local, multicast and reserved space is not counted.
-Smaller public ranges are not reported. Ranges split across rules with different
+Smaller public ranges are not counted as public. A new one still asks for review from 512 public
+IPv4 addresses (a /23) or a /47 of IPv6 by default; see [public network ranges](#public-network-ranges). Ranges split across rules with different
 ports are judged separately. For a [public database](#direct-exposure-checks), every rule that reaches its port counts together.
 
 ### Direct exposure checks
@@ -319,9 +343,16 @@ encryption, or object lock), removes an IAM `Deny` policy or `permissions_bounda
 databases (`aws_db_instance`, `aws_rds_cluster`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
 DynamoDB tables, Kinesis streams, SQS queues, ECR repositories, KMS keys and replicas,
 Secrets Manager secrets, SSM parameters, EBS volumes and snapshots, EFS file systems,
+FSx file systems (`aws_fsx_lustre_file_system`, `aws_fsx_windows_file_system`, `aws_fsx_ontap_file_system`, `aws_fsx_openzfs_file_system`),
 Backup vaults, Cognito user pools, OpenSearch/Elasticsearch domains, ElastiCache clusters
-and replication groups, DocumentDB and Neptune clusters, and CloudWatch log groups.
-Unmarked S3 buckets are also covered at MEDIUM (REVIEW).
+and replication groups, MemoryDB clusters, DocumentDB and Neptune clusters, MSK clusters,
+MQ brokers, Timestream tables, Glacier vaults, and CloudWatch log groups.
+Unmarked S3 buckets and standalone `aws_instance` replacements (root disk deletion/replacement,
+measured against AWS provider 5.100.0 and 6.75.0; version-dependent settings such as
+`placement_group`, `placement_group_id`, `placement_partition_number` (in 6.x always "may replace":
+the files need not say that a server is a Spot server; a saved plan does), `cpu_options.{core_count,threads_per_core}`, and `associate_public_ip_address`
+when one side is omitted report "may replace" unless proven safe)
+are also covered at MEDIUM (REVIEW).
 It applies to whole blocks and individual copies, including those in local modules.
 Removing `lifecycle.prevent_destroy = true` (or a resource/local module that had it),
 changing an AWS provider's `region`, or removing a managed IAM `Deny` policy, its attachment,
@@ -350,11 +381,34 @@ Changing the provider alias or its AWS `region`, adding or editing a `replace_tr
 or changing a resource it reaches (directly or through other resources) needs review. We compare the referenced
 block as a whole even when the trigger selects one attribute.
 Adding or changing an `import` block (or `importing` in a plan) also needs review because Terraform can modify or replace the existing AWS resource.
+In a plan, an imported resource only gets a note (`IMPORTED_UNCHANGED`) when the plan proves that Terraform does not change it:
+the action is `no-op`, `importing.id` is a text, `before` equals `after`, nothing is unknown, there is no `previous_address`,
+the plan is `complete`, `applyable` is not false and nothing is deferred. Its present settings are not judged as new.
+A plan with `deferred_changes` is never SAFE: it does not show the deferred changes.
+A security group whose `description`, `name`, `name_prefix` or `vpc_id` changes is replaced (measured with AWS provider
+5.100.0 and 6.75.0). It holds no data, so it only gets a note (`GROUP_REPLACED`): deleting the old group fails or waits
+while servers still use it. In a plan, every replaced security group gets this note.
 We report changed literals together. Rewriting a direct variable reference
 as its literal default (or the reverse) is unchanged if no variable file overrides it. A changed expression or input needs
 review when we cannot tell whether the value changed. So does a setting that
-was missing before, unless the default of the provider is known. Check the plan
-for other settings and provider-specific rules.
+was missing before, unless the default of the provider is known. Check the plan for other settings and provider-specific rules.
+
+ForceNew lists for `aws_instance`, MSK, MQ, FSx (4 types), MemoryDB, Timestream, and Glacier
+can be re-verified against any `hashicorp/terraform-provider-aws` tag with
+`python scripts/check_forcenew.py --tag <tag>`. Results against `v5.100.0` and `v6.75.0`:
+
+| Resource | `v5.100.0` static `ForceNew` | `v6.75.0` static `ForceNew` | Notes |
+| --- | --- | --- | --- |
+| `aws_instance` | 47 | 47 | Only the 7 `ebs_block_device.*` no-op attributes (`delete_on_termination`, `encrypted`, `iops`, `kms_key_id`, `throughput`, `volume_size`, `volume_type`) are intentionally excluded; conditional/6.x/CustomizeDiff attributes (`user_data*`, `region`, `placement_*`, `cpu_options.*`, `primary_network_interface`, `secondary_network_interface`) are handled separately. |
+| `aws_msk_cluster` | 8 | 8 | Tracks `cluster_name`, `encryption_info`, and the 3 ForceNew leaf fields of `broker_node_group_info` (`client_subnets`, `security_groups`, `az_distribution`). |
+| `aws_mq_broker` | 10 | 10 | Exact match (`storage_type` is an in-place update). |
+| `aws_fsx_lustre_file_system` | 13 | 12 | All static ForceNew matched; `file_system_type_version` (static in 5.100.0, CustomizeDiff in 6.75.0), lower `storage_capacity`, and `metadata_configuration.iops` report "may be replaced". |
+| `aws_fsx_windows_file_system` | 9 | 10 | Exact match (`network_type` added in 6.x). |
+| `aws_fsx_ontap_file_system` | 7 | 8 | All static ForceNew matched (`network_type` in 6.x); `ha_pairs` and `throughput_capacity_per_ha_pair` report "may be replaced". |
+| `aws_fsx_openzfs_file_system` | 9 | 10 | Exact match including `root_volume_configuration.copy_tags_to_snapshots` (`network_type` in 6.x). |
+| `aws_memorydb_cluster` | 11 | 12 | Exact match (`network_type` added in 6.x). |
+| `aws_timestreamwrite_table` | 6 | 6 | Tracks `database_name`, `table_name`, and `schema.composite_partition_key.{name,type}`. |
+| `aws_glacier_vault` | 1 | 1 | Exact match (`name`). |
 
 For files, we compare whole-number `count` values and the keys of literal maps
 or string sets made with `toset`. We follow locals, simple boolean conditions
@@ -377,8 +431,11 @@ Nothing is reported as removed when the change contains a `.tf.json` file,
 because its resources are not read; that input already needs review. In plan
 mode only resource instances count (a destroy plan keeps its module
 declarations, so a declaration is not a resource), and buckets in modules are
-checked for the sensitive tag. A `removed` block, including one with `destroy = false`, gives no
-exemption. `moved` blocks are read from HCL; in plan mode a renamed
+checked for the sensitive tag. A `removed` block with `destroy = true` gives no exemption. In a plan, a `removed`
+block with `destroy = false` (action `forget`) keeps the resource as it is in AWS, so its exposures still count, and
+gives a note that names it (`NO_LONGER_MANAGED`). The note needs no review only for types that hold nothing and protect
+nothing (security groups and their rules, IAM roles, subnets, route tables, routes and their associations); every other
+type, and an old (`deposed`) object, needs review. `moved` blocks are read from HCL; in plan mode a renamed
 resource is recognized by the `previous_address` that Terraform writes.
 
 CLI JSON and the server result add `nothing_to_analyze` (boolean) and
@@ -500,8 +557,9 @@ public policy is still reported and anything else gives
 `UNRESOLVED_RELATIONSHIP`. When a key or topic has both an inline and a
 separate policy, or two separate ones, each is evaluated and `AMBIGUOUS_CONTROL`
 requires review. External and restricted findings follow the `trust` lists of
-the policy file, like role trust. Unlike role trust, an unreadable key or topic
-policy needs review on every change, also one that leaves it alone.
+the policy file, like role trust. An unreadable key or topic policy needs review when it is new
+or when the change could matter to it. Beside a neutral change that leaves it alone it is an
+[old gap](#unchanged-parts-outside-coverage-inherited), as an unreadable role trust is: the answer is SAFE for this change and the policy is listed as not read.
 
 `aws_kms_grant`, `aws_kms_replica_key`, `aws_kms_external_key` and
 `aws_sns_topic_data_protection_policy` are not evaluated and require review. A
@@ -725,6 +783,9 @@ In Terraform files, a bucket policy can refer to a CloudFront distribution ARN t
 the checker cannot resolve. A plain tag change can still pass when the policy document
 uses only fixed `AWS:SourceArn` conditions (in any case) with distribution ARN values and nothing
 else can select by tag. A dynamic condition key or a tag-based condition needs review.
+
+In a plan, a resource with `count` or `for_each`, or one in a module, is no gap for a tag change: the plan lists
+every instance with its values, so the same rule as for a plain resource applies.
 
 A start script counts as a reader of tags when it mentions them, also in base64, and when it
 cannot be read: it comes from a file, is compressed, or the plan holds only its hash. Program
@@ -996,9 +1057,10 @@ holds only whether the plan changes it.
 A change of only description, billing mode or capacity stays quiet. Tags do not, because a policy can
 use them to decide who has access. A new lifecycle rule,
 versioning, logging setting or secret version asks for review unless every bucket or secret of the
-plan is new and the setting certainly belongs to one of them. While its name is not known yet, only
+plan is new and the setting certainly belongs to one of them. The one exception is new versioning that is only switched on
+(`status = "Enabled"`, no MFA delete): it needs no review, whichever bucket it is for. While its name is not known yet, only
 the Terraform files can show that (`--repo` with `--plan`). An imported resource asks for review,
-because it exists already, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
+because it exists already, unless the plan shows `no-op` for it, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
 route table, outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new
 event rule, composite alarm, dashboard, metric filter or bucket metric, because AWS writes over one
 with the same name, and a new budget, because it writes to the addresses that it names.

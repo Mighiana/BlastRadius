@@ -22,6 +22,7 @@ from blastradius.parser.limits import MAX_INPUT_BYTES
 LINK = "link"
 TOO_LARGE = "too-large"
 MAX_LISTED = 4096
+MAX_SEEN = 100_000
 # What `changed_only` keeps of both sides together. Above it nothing is kept, and nothing is known.
 MAX_CHANGED_BYTES = 256 * 1024
 # Folders of tools, not of the project: provider downloads and Git's own data.
@@ -49,6 +50,8 @@ class FileDigests:
     outside: bool = False
     # Every file is listed. Otherwise a name that is not listed may still be a file.
     complete: bool = True
+    # Even OpenTofu, Terragrunt and Terraform files can be missing from the list.
+    cut: bool = False
 
 
 @dataclass(frozen=True)
@@ -77,7 +80,10 @@ def folder_digests(root: Path) -> FileDigests:
     A file or folder that cannot be read, or that disappears while it is listed, counts as a link too:
     what it holds is not known.
     """
+    from blastradius.parser.other_files import matters
+
     digests: dict[str, str] = {}
+    seen = 0
 
     def unreadable(error: OSError) -> None:
         if error.filename is not None:
@@ -86,10 +92,14 @@ def folder_digests(root: Path) -> FileDigests:
     for folder, folders, files in os.walk(root, onerror=unreadable, followlinks=False):
         folders[:] = sorted(name for name in folders if name not in _SKIPPED)
         for name in sorted([*files, *(f for f in folders if os.path.islink(os.path.join(folder, f)))]):
-            if len(digests) >= MAX_LISTED:
-                return FileDigests(digests, complete=False)
             path = Path(folder) / name
             relative = _printable(path.relative_to(root).as_posix())
+            seen += 1
+            if len(digests) >= MAX_LISTED:   # of the rest only the files that must not be passed over
+                if seen > MAX_SEEN or len(digests) >= 2 * MAX_LISTED:
+                    return FileDigests(digests, complete=False, cut=True)
+                if not matters(relative) and not _ANALYZED.search(relative):
+                    continue
             try:
                 mode = path.lstat()
                 if not stat.S_ISREG(mode.st_mode):
@@ -100,7 +110,7 @@ def folder_digests(root: Path) -> FileDigests:
                     digests[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
             except OSError:
                 digests[relative] = LINK
-    return FileDigests(digests)
+    return FileDigests(digests, complete=seen <= MAX_LISTED)
 
 
 def _folder(block: Optional[Block], current: str) -> str:
@@ -339,17 +349,28 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
     """Both sides with only the files that differ, and the links and large files, whose contents are not known.
 
     A file that is not listed is then the same on both sides, or on neither. When the files that
-    differ do not fit in `limit` bytes or `entries` entries, none are kept and both sides are not complete:
-    every file that a script reads then counts as changed.
+    differ do not fit in `limit` bytes or `entries` entries, only the OpenTofu, Terragrunt and lock files, and
+    the Terraform files that an OpenTofu file replaces, are kept and both sides are not complete:
+    every file that a script reads then counts as changed. `cut` says that even those did not fit in
+    `MAX_NAMED` entries. OpenTofu and Terragrunt files beside the Terraform files are kept even when they are the same, because a note names them.
     """
+    from blastradius.parser.other_files import MAX_NAMED, callers, kept as named, matters, replaced_by
+
     paths = sorted(path for path in old.digests.keys() | new.digests.keys()
-                   if _differs(old.digests.get(path), new.digests.get(path)))
+                   if _differs(old.digests.get(path), new.digests.get(path)) or named(path))
+    # The OpenTofu file that takes the place of a changed Terraform file.
+    twins = [twin for path in paths if (twin := replaced_by(path)) and (twin in old.digests or twin in new.digests)]
+    paths = sorted({*paths, *twins, *callers({*paths, *twins}, old.digests.keys() | new.digests.keys())})
     size = sum(len(path.encode()) + len(old.digests.get(path, "")) + len(new.digests.get(path, "")) for path in paths)
     fits = size <= limit and len(paths) <= entries
     complete = old.complete and new.complete and fits
-    kept = paths if fits else []
-    return (FileDigests({path: old.digests[path] for path in kept if path in old.digests}, old.outside, complete),
-            FileDigests({path: new.digests[path] for path in kept if path in new.digests}, new.outside, complete))
+    # The changed files, and those that replace one, come first.
+    few = sorted((path for path in paths if matters(path) or replaced_by(path) in twins),
+                 key=lambda path: path not in twins and not _differs(old.digests.get(path), new.digests.get(path)))
+    kept = paths if fits else few[:MAX_NAMED]
+    cut = old.cut or new.cut or not fits and len(few) > MAX_NAMED
+    return (FileDigests({path: old.digests[path] for path in kept if path in old.digests}, old.outside, complete, cut),
+            FileDigests({path: new.digests[path] for path in kept if path in new.digests}, new.outside, complete, cut))
 
 
 def _named_in(path: str, texts: Iterable[tuple[str, str, str]]) -> bool:

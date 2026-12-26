@@ -68,13 +68,15 @@ CHANGES = [
 @pytest.mark.parametrize("before,after", CHANGES)
 def test_only_existing_resources(tmp_path, before, after):
     diff = _hcl_diff(tmp_path, before, after)
-    assert kinds(diff) == ["internet_path"]
+    is_instance = before.startswith('resource "aws_instance" ')
+    assert kinds(diff) == (["internet_path", "protected_resource_removed"] if is_instance else ["internet_path"])
     assert decide(diff).decision is Decision.REVIEW
     assert decide(_hcl_diff(tmp_path, after, after)).decision is Decision.SAFE
     # A route or address names something that is not in this input, so it exists already.
     outside = after.startswith(('resource "aws_route" ', 'resource "aws_eip" ', 'resource "aws_default_route_table" '))
     assert decide(_hcl_diff(tmp_path, "", after)).decision is (Decision.REVIEW if outside else Decision.SAFE)
-    assert not kinds(_hcl_diff(tmp_path, after, before))
+    # Changing associate_public_ip_address back to false still replaces the EC2 instance.
+    assert kinds(_hcl_diff(tmp_path, after, before)) == (["protected_resource_removed"] if is_instance else [])
 
 
 @pytest.mark.parametrize("gateway", ["nat-1", "vpce-2", "local", "tgw-3", "pcx-4", "eigw-5"])

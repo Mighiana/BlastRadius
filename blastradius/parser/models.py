@@ -125,6 +125,8 @@ class ParsedConfig:
     definitions: Optional[dict[str, str]] = None
     # {address: parser.blocks.Block} for every block of an HCL input. None for plans.
     blocks: Optional[dict[str, Any]] = None
+    # {variable: the variable files that set it}, "*" for files that cannot be read as variables.
+    variable_files: dict[str, list[str]] = field(default_factory=dict)
     # {address: fingerprint} of blocks that make Terraform run a command or program.
     commands: dict[str, str] = field(default_factory=dict)
     # {address: digest} of resources whose settings are not evaluated (parser.tracked).
@@ -134,6 +136,9 @@ class ParsedConfig:
     tags_change: bool = True   # whether such a plan changes tags, or could
 
     replacements: dict[str, list[str]] = field(default_factory=dict)
+    aws_provider_major: Optional[int] = None
+    # {address: type} of plan resources that a `removed` block keeps in AWS without managing them.
+    forgotten: dict[str, str] = field(default_factory=dict)
 
     @property
     def managed(self) -> dict[str, str]:

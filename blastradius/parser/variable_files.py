@@ -98,7 +98,7 @@ def _values(path: Path, raw: bytes) -> dict[str, Any]:
             # The same form as an HCL literal, so that it can be compared with a default.
             values = {name: _as_hcl(value) for name, value in values.items()}
         else:
-            values = {name: value for name, value in hcl2.loads(text).items() if name not in _PARSER_KEYS}
+            values = {name: value for name, value in hcl2.loads(text.removeprefix("\ufeff")).items() if name not in _PARSER_KEYS}
         check_structure(values)
         return values
     except (Exception, RecursionError):   # not valid: any change to it counts for every variable
@@ -125,8 +125,12 @@ def _precedence(name: str) -> int:
     return 0
 
 
-def variable_file_values(directory: Path, defaults: dict[str, Any]) -> dict[str, dict[str, str]]:
-    """Compare automatic assignments in load order and explicit variable files separately."""
+def variable_file_values(directory: Path, defaults: dict[str, Any],
+                         names: Optional[dict[str, list[str]]] = None) -> dict[str, dict[str, str]]:
+    """Compare automatic assignments in load order and explicit variable files separately.
+
+    `names` gets the files that set each variable, for the message.
+    """
     result: dict[str, dict[str, str]] = {}
     automatic: dict[str, str] = {}
     total = 0
@@ -139,6 +143,8 @@ def variable_file_values(directory: Path, defaults: dict[str, Any]) -> dict[str,
         if total > MAX_INPUT_BYTES:
             raise InputLimitError(f"Variable files exceed {MAX_INPUT_BYTES} bytes")
         for name, value in _values(path, raw).items():
+            if names is not None:
+                names.setdefault(name, []).append(filename)
             digest = _digest(value)
             if _precedence(filename) and name != ANY_VARIABLE:
                 automatic[name] = digest

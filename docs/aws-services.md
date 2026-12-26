@@ -49,6 +49,14 @@ These checks do not establish who can view CloudFront content or use a DynamoDB 
 
 SAFE does not establish that a resource is private.
 
+**Data loss checks (deletion and replacement -> REVIEW)**
+
+- EC2 standalone server replacement (`aws_instance`, MEDIUM — root disk deleted by default, measured against AWS provider 5.100.0 and 6.75.0).
+- S3 buckets (`aws_s3_bucket`, sensitive: HIGH; unmarked: MEDIUM).
+- Databases and caches (HIGH): RDS/Aurora (`aws_db_instance`, `aws_rds_cluster`, `aws_rds_cluster_instance`), Redshift (`aws_redshift_cluster`), DocumentDB (`aws_docdb_cluster`), Neptune (`aws_neptune_cluster`), DynamoDB (`aws_dynamodb_table`), ElastiCache (`aws_elasticache_cluster`, `aws_elasticache_replication_group`), MemoryDB (`aws_memorydb_cluster`), OpenSearch/Elasticsearch (`aws_opensearch_domain`, `aws_elasticsearch_domain`), Timestream (`aws_timestreamwrite_table`).
+- Storage and archives (HIGH): EBS (`aws_ebs_volume`, `aws_ebs_snapshot`), EFS (`aws_efs_file_system`), FSx (`aws_fsx_lustre_file_system`, `aws_fsx_windows_file_system`, `aws_fsx_ontap_file_system`, `aws_fsx_openzfs_file_system`), AWS Backup (`aws_backup_vault`), Glacier (`aws_glacier_vault`).
+- Messaging, keys, and identity (HIGH): Kinesis (`aws_kinesis_stream`), SQS (`aws_sqs_queue`), MSK (`aws_msk_cluster`), MQ (`aws_mq_broker`), KMS (`aws_kms_key`, `aws_kms_replica_key`, `aws_kms_replica_external_key`), Secrets Manager (`aws_secretsmanager_secret`), SSM (`aws_ssm_parameter`), ECR (`aws_ecr_repository`), Cognito (`aws_cognito_user_pool`), CloudWatch Logs (`aws_cloudwatch_log_group`).
+
 A Terraform plan can supply variable values and separate repeated instances.
 For example, a plan can identify which Lambda URL lost authentication.
 No service here needs a plan for its listed check.

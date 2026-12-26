@@ -59,7 +59,7 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
     # With a bucket that exists already, a new setting could be for that one.
     existing = {str(entry.get("type")) for entry in managed
                 if details.get(str(entry.get("address")), {}).get("actions") != ["create"]
-                or details[str(entry.get("address"))].get("importing")}
+                or details[str(entry.get("address"))].get("importing") is not None}
     found = {}
     for entry in managed:
         kind, address, values = str(entry.get("type")), str(entry.get("address")), entry.get("values")
@@ -72,7 +72,7 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
         prefix = ""
         if parent and parent not in existing:
             prefix = _PERHAPS_OWN if values.get(setting) is None else _OWN if (parent, str(values[setting])) in names else ""
-        if detail.get("importing"):
+        if detail.get("importing") is not None:
             prefix = _IMPORTED
         reduced = values.get(TRACKED_SETTINGS)
         settings = reduced if isinstance(reduced, str) else settings_digest(values)

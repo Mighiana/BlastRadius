@@ -26,6 +26,7 @@ import hcl2
 from lark import Tree
 
 from blastradius.parser.coverage import DATABASE_TYPES, SECURITY_ATTRIBUTES
+from blastradius.parser.file_names import configuration_files
 from blastradius.parser.limits import read_bounded
 from blastradius.parser.models import ParsedConfig
 from blastradius.parser.values import broad_public_ranges
@@ -226,8 +227,8 @@ def baseline(
     """The settings and the literal inline ingress blocks before the change, read in one pass."""
     values: dict[str, dict[str, Value]] = {}
     blocks: dict[str, list[str]] = {}
-    for path in directory.glob("*.tf"):
-        source = read_bounded(path)
+    for path in configuration_files(directory):
+        source = read_bounded(path).removeprefix("\ufeff")
         for address, kind, body in _resources(source, config):
             if kind in _SETTINGS:
                 values[address] = _values(source, body)

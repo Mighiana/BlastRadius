@@ -34,6 +34,7 @@ from blastradius.server.jobs import execute
 from blastradius.server.github_types import PullEvent
 from blastradius.server.models import Analysis, GitHubDelivery, GitHubRun
 from blastradius.server.schemas import AnalysisInput
+from tests.log_capture import capture_once
 
 Provider = test_github_app.Provider
 migration_database = test_server.migration_database
@@ -170,7 +171,7 @@ def test_rolling_deploy_persists_every_event_and_processes_each_once(
 ):
     """A, D, E, F, G: handoff with no active jobs while events keep arriving."""
     logger = logging.getLogger("blastradius")
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     caplog.handler.setLevel(logging.INFO)
     try:
         rolling_deploy(db_settings, provider)
@@ -255,7 +256,7 @@ def test_successor_defers_webhook_until_startup_completes(
 
     monkeypatch.setattr(db_module.Database, "ready", blocked_ready)
     logger = logging.getLogger("blastradius.server.github_service")
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     caplog.handler.setLevel(logging.INFO)
     old_client = TestClient(old)
     successor_client = TestClient(successor)
@@ -588,7 +589,7 @@ def test_dispatch_lock_timeout_returns_database_deferred(
 ):
     app = instance(db_settings, provider)
     logger = logging.getLogger("blastradius.server.github_service")
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     with TestClient(app) as client:
         try:
             connect(client, app, db_settings)
