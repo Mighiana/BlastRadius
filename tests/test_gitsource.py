@@ -402,12 +402,25 @@ resource "aws_lb" "x" {
       "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
     ({"main.tf": OPEN % "data.external.r.result.range" + 'data "external" "r" {\n  program = ["sh", "read.sh"]\n}\n',
       "read.sh": "cat range.md", "range.md": '{"range": "10.0.0.0/8"}'}, {"range.md": '{"range": "0.0.0.0/0"}'}),
+    # A program gets a whole folder.
+    ({"main.tf": 'data "archive_file" "z" {\n  type = "zip"\n  source_dir = "app"\n  output_path = "z.zip"\n}\n'
+                 'resource "aws_iot_policy" "p" {\n  name = "p"\n  policy = data.archive_file.z.output_md5\n}\n',
+      "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "policies"\n}\n', "read.md": "a"},
+     {"read.md": "b"}),
+    # A module of this project that is not put in place.
+    ({"main.tf": 'module "m" {\n  source = "./mod"\n  count = 1\n}\n', "mod/main.tf": OPEN % '"10.0.0.0/8"'},
+     {"mod/main.tf": OPEN % '"0.0.0.0/0"'}),
+    ({"main.tf": 'module "m" {\n  source = "./mod"\n}\n', "mod/main.tf": LB % "false", "mod/a_override.tf": LB % "true"},
+     {"mod/main.tf": LB % "true", "mod/a_override.tf": LB % "false"}),
     # The override file decides, and both files together still hold the same two blocks.
     ({"main.tf": LB % "false", "override.tf": LB % "true"}, {"main.tf": LB % "true", "override.tf": LB % "false"}),
-], ids=["terraform-as-data", "terraform-as-data-and-more", "pattern", "name-in-parts", "template", "link", "data-source", "program", "override"])
+], ids=["terraform-as-data", "terraform-as-data-and-more", "pattern", "name-in-parts", "template", "link", "data-source", "program", "archive", "folder-for-a-module",
+        "module-with-count", "module-with-override", "override"])
 def test_a_changed_file_that_terraform_can_read(modules, before, changed):
     root, commit = modules
     for name, text in before.items():
+        (root / "live/prod" / name).parent.mkdir(exist_ok=True)
         if isinstance(text, Path):
             (root / "live/prod" / name).symlink_to(text)
         else:
@@ -448,6 +461,28 @@ def test_a_changed_file_that_terraform_can_read(modules, before, changed):
 ])
 def test_what_proves_that_terraform_reads_no_document(text, proven):
     assert gitsource.reads_other_files_only([text], [("a.tf", "100644")]) is proven
+
+
+@pytest.mark.parametrize(("path", "mode", "expected"), [
+    ("README.md", "100644", True), ("infra/Readme.md", "100644", True), ("docs/how.md", "100644", True),
+    ("infra/range.md", "100644", False), ("infra/docs/a.md", "100644", False), ("README.md", "120000", False),
+    ("docs/a.json", "100644", False),
+])
+def test_what_is_a_document(path, mode, expected):
+    assert gitsource.is_document(path, mode) is expected
+
+
+def test_terraform_code_beside_the_documents():
+    assert not gitsource.reads_other_files_only(["x"], [("docs/example/main.tf", "100644")])
+
+
+def test_a_module_that_is_not_put_in_place_and_does_not_change(modules):
+    root, commit = modules
+    commit("live/prod/main.tf", 'module "net" {\n  source = "../../modules/net"\n  ranges = []\n  count = 1\n}\n')
+    commit("README.md", "new")
+    out = io.StringIO()
+    run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+    assert json.loads(out.getvalue())["decision"] == "SAFE TO MERGE"
 
 
 def test_the_proof_is_fast():

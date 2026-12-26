@@ -329,9 +329,17 @@ def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: 
                for mode, modules in zip(details.lstrip(":").split(" ")[:2], sides))
 
 
+_DOCUMENTS = frozenset({"readme.md", "changelog.md", "contributing.md", "security.md", "license.md", "code_of_conduct.md",
+                        "support.md", "agents.md", "claude.md"})
+
+
 def is_document(path: str, mode: str) -> bool:
-    """A text for people. It counts as a file like any other unless `reads_other_files_only` holds."""
-    return path.endswith(".md") and mode.startswith("100")
+    """A text for people, by its usual name or place. Any other `.md` file can be data for a program or a module.
+
+    It counts as a file like any other unless `reads_other_files_only` holds.
+    """
+    return (path.endswith(".md") and mode.startswith("100")
+            and (path.startswith(("docs/", ".github/")) or posixpath.basename(path).lower() in _DOCUMENTS))
 
 
 _READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|md5|sha\w+)?)\s*(?=[(#/])")
@@ -354,9 +362,10 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
     Every file that the code (`texts`) reads must have its name written there, and that name must
     not be one of these. A template can read files itself, and so can a program or another provider.
     Behind a link (`entries` holds the path and mode of every file in the repository) can be any
-    file, but a link that is a document has the name of one.
+    file, but a link that is a document has the name of one. Terraform code in `docs/` can use its texts.
     """
-    if any(not mode.startswith("100") and not path.endswith(".md") for path, mode in entries):
+    if any(not mode.startswith("100") and not path.endswith(".md") or path.startswith("docs/") and path.endswith((".tf", ".tf.json"))
+           for path, mode in entries):
         return False
     return not any(_ITSELF.search(text) or _CAN_READ.search(text) or _A_FOLDER.search(text)
                    or len(_READS.findall(text)) != len(_READS_ONE.findall(text))
