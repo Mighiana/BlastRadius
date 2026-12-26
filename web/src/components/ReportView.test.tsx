@@ -72,10 +72,16 @@ describe('report evidence and graph', () => {
     expect(screen.queryByText('Why this needs review')).not.toBeInTheDocument();
   });
   it('says next to SAFE what the answer does not cover, and only there', () => {
+    const link = () => screen.queryByRole('link', { name: 'What is checked, and what is not' });
+    const stage = (name: 'safe' | 'remediated') => ({ ...safe, demo: { scenario_id: 'public_ssh', stage: name, remediation_kind: 'supported_patch' as const, note: '' } });
     const { rerender } = render(<ReportView report={safe} />);
-    expect(screen.getByRole('link', { name: 'What is checked, and what is not' })).toHaveAttribute('href', '/guide#model');
-    rerender(<ReportView report={risky} />);
-    expect(screen.queryByRole('link', { name: 'What is checked, and what is not' })).not.toBeInTheDocument();
+    expect(link()).toHaveAttribute('href', '/guide#model');
+    rerender(<ReportView report={stage('remediated')} />);
+    expect(link()).toBeInTheDocument();
+    for (const report of [risky, stage('safe'), { ...safe, nothing_to_analyze: true }, { ...safe, decision: 'REVIEW REQUIRED' as const, analysis_complete: false }]) {
+      rerender(<ReportView report={report} />);
+      expect(link()).not.toBeInTheDocument();
+    }
   });
   it('opens one section at a time below the workbench', async () => {
     const user = userEvent.setup();

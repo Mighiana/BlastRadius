@@ -171,7 +171,7 @@ gets the default group of its network.
 | `aws_iam_role_policy` | Role link and JSON policy |
 | `aws_iam_policy` | JSON policy for modeled attachments |
 | `aws_iam_role_policy_attachment` | Role + modeled policy link |
-| `aws_s3_bucket` | Bucket identity, canned ACL, sensitivity tags/name |
+| `aws_s3_bucket` | Bucket identity, canned ACL, sensitivity tags (the name alone does not mark a bucket) |
 | `aws_s3_bucket_acl` | Bucket link + canned ACL |
 | `aws_s3_bucket_policy` | Bucket link + anonymous object-read JSON policy |
 | `aws_s3_bucket_public_access_block` | Bucket link + four known boolean flags |
