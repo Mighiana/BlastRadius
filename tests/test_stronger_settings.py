@@ -330,6 +330,9 @@ UPDATES: dict[str, tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], De
     "key group beside a trusted signer": (CF, _behavior("https-only", trusted_signers=["self"]),
                                           _behavior("https-only", trusted_signers=["self"], trusted_key_groups=["k1"]), {}, REVIEW),
     "key group removed": (CF, _behavior("https-only", trusted_key_groups=["k1"]), _behavior("https-only"), {}, REVIEW),
+    "key group id of CloudFront": (CF, _behavior("https-only"),
+                                   _behavior("https-only", trusted_key_groups=["5a1b2c3d-1111-2222-3333-444455556666"]), {}, STRICTER),
+    "key group id from a variable": (CF, _behavior("https-only"), _behavior("https-only", trusted_key_groups=["${var.k}"]), {}, REVIEW),
     "minimum TLS raised": (CF, _certificate("TLSv1"), _certificate("TLSv1.2_2021"), {}, STRICTER),
     "minimum TLS lowered": (CF, _certificate("TLSv1.2_2021"), _certificate("TLSv1"), {}, REVIEW),
     "minimum TLS and another certificate": (CF, _certificate("TLSv1"), _certificate("TLSv1.2_2021", "arn:aws:acm:us-east-1:1:certificate/d"),
@@ -418,7 +421,8 @@ def test_new_origin_access_control_in_a_plan(settings, expected):
     (dict.fromkeys(("block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"), True), STRICTER),
     ({"block_public_acls": True, "block_public_policy": False, "ignore_public_acls": True, "restrict_public_buckets": True}, REVIEW),
 ], ids=["all-four", "one-off"])
-def test_new_account_block_in_a_plan(values, expected):
+@pytest.mark.parametrize("unknown", [{}, {"account_id": True}], ids=["account-written", "account-of-the-provider"])
+def test_new_account_block_in_a_plan(values, expected, unknown):
     plan = _plan()
-    create(plan, "aws_s3_account_public_access_block", written(**values))
+    create(plan, "aws_s3_account_public_access_block", written(**values), unknown=unknown)
     assert decision(plan) is expected

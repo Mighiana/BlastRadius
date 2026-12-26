@@ -97,6 +97,8 @@ _FILLED_IN = {
     "aws_dynamodb_table": {"stream_arn", "stream_label", "stream_view_type"},
     "aws_cloudwatch_log_group": {"log_group_class"},
     "aws_cloudfront_origin_access_control": {"etag"},
+    # Without `account_id` the block is for the account of the provider; for any account it only protects more.
+    "aws_s3_account_public_access_block": {"account_id"},
     ALARM: {"evaluate_low_sample_count_percentiles"},
     **dict.fromkeys(("random_id", "random_string", "random_pet", "random_integer"), {"b64_std", "b64_url", "dec", "hex", "result"}),
 }
@@ -199,7 +201,8 @@ def _switched_on(old: Any, new: Any) -> bool:
 _VIEWER_PROTOCOLS = ("allow-all", "redirect-to-https", "https-only")
 # Each security policy supports a subset of the protocols and ciphers of the one before it.
 _TLS_POLICIES = ("SSLv3", "TLSv1", "TLSv1_2016", "TLSv1.1_2016", "TLSv1.2_2018", "TLSv1.2_2019", "TLSv1.2_2021")
-_KEY_GROUP = re.compile(r"\$\{aws_cloudfront_key_group\.[\w-]+\.id\}|[A-Za-z0-9]+")
+# CloudFront gives a key group an ID such as 1a2b3c4d-1a2b-1a2b-1a2b-1a2b3c4d5e6f.
+_KEY_GROUP = re.compile(r"\$\{aws_cloudfront_key_group\.[\w-]+\.id\}|[A-Za-z0-9][A-Za-z0-9-]*")
 
 
 def _later(order: tuple[str, ...]) -> Any:
