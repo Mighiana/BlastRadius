@@ -25,7 +25,8 @@ from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 from blastradius.parser.blocks import Block, floating_module, pinned_module, ranged_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
-    COUNTS, HARMLESS_SETTINGS, ONLY_COPIES, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
+    COUNTS, DESCRIPTION_TYPES, HARMLESS_SETTINGS, ONLY_COPIES, START_SCRIPTS, TAG_ATTRIBUTES,
+    decoded, harmless_new, harmless_setting, readable)
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
@@ -192,9 +193,17 @@ def _tags_of(text: str, retagged_at: Container[str], everywhere: bool) -> Iterat
             yield key if key is not None and _TAG_KEY.fullmatch(key) and "${" not in key else None
 
 
+def _is_moved(block: Block) -> bool:
+    """A `moved { from = ...; to = ... }` block renames state addresses and reads no resource settings."""
+    return (block.kind == "other" and block.address.startswith("moved[")
+            and isinstance(block.body, dict) and block.body.keys() <= {"from", "to"})
+
+
 def _reads(blocks: Mapping[str, Block], changed: Mapping[str, set[str]]) -> bool:
     """Whether any expression uses a changed setting, or a changed resource in a way that does not name one setting."""
     for block in blocks.values():
+        if _is_moved(block):
+            continue
         body = {k: v for k, v in block.body.items() if k != "depends_on"} if isinstance(block.body, dict) else block.body
         for text in _strings(body):
             for address, settings in changed.items():
@@ -283,6 +292,37 @@ def _above_zero(value: Any, blocks: Mapping[str, Block]) -> Optional[int]:
     return default if isinstance(default, int) and not isinstance(default, bool) and default > 0 else None
 
 
+def _same_description_refs(was: Any, now: Any, sources: set[str],
+                           before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+    """Free-text description on DESCRIPTION_TYPES with unchanged interpolations (or pure inputs)."""
+    if not all(v is None or isinstance(v, str) for v in (was, now)):
+        return False
+    if any(isinstance(v, str) and ("%{" in v or _FROM_A_FILE.search(v) or "templatefile" in v) for v in (was, now)):
+        return False
+    if all(v is None or from_inputs(v, side) for v, side in ((was, before), (now, after))):
+        return True
+    if any(reached(v, sources) for v in (was, now)):
+        return False
+    refs_was = set(re.findall(r"\$\{[^{}]*\}", was)) if isinstance(was, str) else set()
+    refs_now = set(re.findall(r"\$\{[^{}]*\}", now)) if isinstance(now, str) else set()
+    return refs_was == refs_now
+
+
+def _changed_parts(was: Any, now: Any, sources: set[str]) -> Optional[list[Any]]:
+    """Values that actually changed between `was` and `now` (inside a single block, only differing keys)."""
+    if (isinstance(was, list) and len(was) == 1 and isinstance(was[0], dict)
+            and isinstance(now, list) and len(now) == 1 and isinstance(now[0], dict)):
+        left, right = was[0], now[0]
+        changed: list[Any] = []
+        for key in left.keys() | right.keys():
+            lv, rv = left.get(key), right.get(key)
+            if same_value(lv, rv) and not reached(rv, sources):
+                continue
+            changed.extend((lv, rv))
+        return changed
+    return [*_parts(was), *_parts(now)]
+
+
 def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
                     before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
     if kind == "aws_cloudfront_distribution" and name in _VIEWER_BLOCKS:
@@ -291,8 +331,10 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
     if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
         return harmless_setting(kind, name, str(was)[1:-1], str(now)[1:-1])
     if harmless_setting(kind, name, was, now) and all(
-            v is None or _literal(v) for side in (was, now) for v in _parts(side)):
+            v is None or _literal(v) for v in (_changed_parts(was, now, sources) or ())):
         return True
+    if name == "description" and kind in DESCRIPTION_TYPES:
+        return _same_description_refs(was, now, sources, before, after)
     if name in COUNTS.get(kind, ()):
         # The same variable with another default. What else can set it is the same on both sides.
         numbers = [_above_zero(value, side) for value, side in ((was, before), (now, after))]
@@ -421,9 +463,25 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
     if any(_reads(side, untagged) for side in (before, after)):
         return None
     if settings:
-        read = re.compile(rf"\.\s*(?:{'|'.join(sorted(settings))})\b")
-        if any(_mentions(side, read, ()) for side in (before, after)):
-            return None
+        joined = "|".join(sorted(settings))
+        read = re.compile(rf"\.\s*(?:{joined})\b")
+        var_read = re.compile(rf"(?<![\w.-])var\s*\.\s*(?:{joined})\b")
+        other_res = re.compile(
+            rf"(?<![\w.-])((?:data\s*\.\s*)?aws_[a-z0-9_]+\s*\.\s*[\w-]+)"
+            rf"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*(?:{joined})\b"
+        )
+        def _strip_unrelated(text: str) -> str:
+            text = var_read.sub("", text)
+            return other_res.sub(
+                lambda m: "" if re.sub(r"\s+", "", m[1]) not in changed else m[0], text
+            )
+        for side in (before, after):
+            for block in side.values():
+                body = block.body
+                if block.kind == "variable" and isinstance(body, dict):
+                    body = body.get("default")
+                if block.duplicate or read.search(_strip_unrelated(without_names([json.dumps(body, sort_keys=True, default=str)]))):
+                    return None
     return tags_changed
 
 

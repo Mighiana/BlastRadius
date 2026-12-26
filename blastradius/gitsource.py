@@ -515,10 +515,12 @@ _READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|md5|sha\w+)?
 _NAME = r'(?:\$\{\s*path\.(?:module|root|cwd)\s*\}/)?[^"$%\\]*\.\w+"'
 _READS_ONE = re.compile(rf'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*"{_NAME}\s*\)')
 _READS_TEMPLATE = re.compile(rf'\btemplatefile\s*\(\s*"{_NAME}\s*,')
+_READS_INTERP = re.compile(r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*("[^"\r\n]*")\s*\)')
+_READS_INTERP_TEMPLATE = re.compile(r'\btemplatefile\s*\(\s*("[^"\r\n]*")\s*,')
 _FOLDER = re.compile(r"\bpath\s*\.\s*(?:module|root|cwd)\b")
 _IN_A_NAME = re.compile(r'"\$\{\s*path\.(?:module|root|cwd)\s*\}/[^"$%\\]*\.\w+"')
 # A Terraform file that is named in the code, and functions of a provider.
-_CODE_AS_DATA = re.compile(r'\.tf(?:vars)?(?:\.json)?"|provider::', re.IGNORECASE)
+_CODE_AS_DATA = re.compile(r'\.tf(?:vars)?(?:\.json)?["/\\]|provider::', re.IGNORECASE)
 _A_DOCUMENT = re.compile(r'\.md\b|"(?:docs|\.github)(?:/[^"]*)?"', re.IGNORECASE)
 # `"./policies"`, but not `source = "./module"` or `"./policy.json"`.
 _A_FOLDER = re.compile(r'(?<!source)(?<!source")(?<!\s)\s*[=:,(\[]\s*"\.{1,2}(?:/(?![^"]*\.\w+")[^"]*)?"')
@@ -535,6 +537,24 @@ _OTHER_DATA = re.compile(rf"(?:^|\*/)[ \t]*data{_OTHER_TYPE}", re.MULTILINE)
 _CAN_READ = re.compile(rf"(?:^|\*/)[ \t]*(?:provisioner\b|resource{_OTHER_TYPE})", re.MULTILINE)
 
 
+def _has_safe_literal_suffix(arg: str) -> bool:
+    """Whether a quoted path ends with `/<literal>` that can never be a Terraform or variable file."""
+    if len(arg) < 3 or arg[0] != '"' or arg[-1] != '"':
+        return False
+    inner = arg[1:-1]
+    if ".." in inner or "\\" in inner:
+        return False
+    slash = inner.rfind("/")
+    if slash < 0:
+        return False
+    suffix = inner[slash + 1:]
+    if not suffix or suffix in (".", ".."):
+        return False
+    if any(ch in suffix for ch in ("$", "%", "{", "}", '"', "*", "?", "\r", "\n")):
+        return False
+    return ".tf" not in suffix.casefold()
+
+
 def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, str]], documents: bool = True) -> bool:
     """Whether Terraform certainly uses no Terraform file as data and, with `documents`, no document.
 
@@ -543,21 +563,31 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
     template or a module that gets a folder; for them only documents are thought of, because
     nobody keeps values for them in a `.tf` file.
     Behind a link (`entries` holds the path and mode of every file in the repository) can be any
-    file; one with the name of a document (`AGENTS.md`) is fine when the code names no document.
+    file; one with the name of a document (`AGENTS.md`) is fine when the code names no document,
+    and a `.tf` link is already read as Terraform.
     Terraform code in `docs/` can use its texts.
     """
     entries = list(entries)
     links = [(path, mode) for path, mode in entries if not mode.startswith("100")]
-    if any(mode != "120000" or not path.endswith(".md") for path, mode in links) or documents and any(
-            path.startswith("docs/") and path.endswith((".tf", ".tf.json")) for path, _ in entries):
+    if any(mode != "120000" or not path.lower().endswith((".md", ".tf")) for path, mode in links) or documents and any(
+            path.startswith("docs/") and path.lower().endswith((".tf", ".tf.json")) for path, _ in entries):
         return False
+    md_links = any(path.lower().endswith(".md") for path, _ in links)
 
     def certain(text: str) -> bool:
         reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
-        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(_REMOTE_STATE.sub("", text)) or links and _A_DOCUMENT.search(text):
+        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(_REMOTE_STATE.sub("", text)) or md_links and _A_DOCUMENT.search(text):
             return False
         if not documents:
-            return reads == named + len(_READS_TEMPLATE.findall(text))
+            safe_reads = sum(
+                1 for match in _READS_INTERP.finditer(text)
+                if _READS_ONE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1])
+            )
+            safe_templates = sum(
+                1 for match in _READS_INTERP_TEMPLATE.finditer(text)
+                if _READS_TEMPLATE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1])
+            )
+            return reads == safe_reads + safe_templates
         return reads == named and len(_FOLDER.findall(text)) == len(_IN_A_NAME.findall(text)) and not any(
             pattern.search(text) for pattern in (_A_DOCUMENT, _A_FOLDER, _CAN_READ))
 
@@ -707,7 +737,8 @@ def prepare_comparison(
         other_files_changed=(other_files(repository, base_sha, directory, modules, documents)
                              != other_files(repository, head_sha, directory, modules, documents)),
         values_can_differ=values_can_differ(repository, base_sha, head_sha, directory),
-        same_files=reads_other_files_only(texts, entries, documents=False) and only_read_files_differ(
+        same_files=not (base_diagnostics or head_diagnostics) and reads_other_files_only(
+            texts, entries, documents=False) and only_read_files_differ(
             repository, base_sha, head_sha, directory, base_modules, head_modules, documents,
             calls_remote_module(texts)),
         base_digests=file_digests(repository, base_sha, directory),
