@@ -68,7 +68,8 @@ def test_files_do_not_say_what_happens_to_a_resource(tmp_path, kind):
     queue = 'resource "aws_sqs_queue" "q" {\n  name = "q"\n}\n'
     open_queue = queue.replace('"q"\n}', '"q"\n  policy = "{}"\n}')
     # Versioning that is switched on only protects data, whichever bucket it is for (tests/test_stronger_settings.py).
-    cases = [(BUCKET, text, Decision.SAFE if kind == "aws_s3_bucket_versioning" else Decision.REVIEW), (text, text + queue, Decision.SAFE), (text, text + open_queue, Decision.REVIEW), (text, BUCKET, Decision.REVIEW),
+    # A new table that is empty and private holds nothing yet (tests/test_fewer_reviews.py).
+    cases = [(BUCKET, text, Decision.SAFE if kind in ("aws_s3_bucket_versioning", "aws_dynamodb_table") else Decision.REVIEW), (text, text + queue, Decision.SAFE), (text, text + open_queue, Decision.REVIEW), (text, BUCKET, Decision.REVIEW),
              (text, text.replace('name = "t"\n}', 'name = "t"\n  tags = {\n    A = "a"\n  }\n}'), Decision.SAFE)]
     for number, (before, after, expected) in enumerate(cases):
         (tmp_path / str(number)).mkdir()

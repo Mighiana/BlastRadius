@@ -169,7 +169,8 @@ def check_cli_parity(tmp_path: Path, *, stdio: bool) -> None:
             stdio_client(params) as (reader, writer),
             ClientSession(reader, writer, message_handler=record_fault) as client,
         ):
-            await client.initialize()
+            hello = await client.initialize()
+            assert (hello.instructions or "").startswith(mcp_server.INSTRUCTIONS)
             tools = (await client.list_tools()).tools
             assert {tool.name for tool in tools} == {
                 "check_directories",
@@ -412,6 +413,14 @@ def test_client_examples() -> None:
         assert examples
         for example in examples:
             parse(example)
+
+
+def test_the_rules_for_assistants_are_the_same_everywhere() -> None:
+    rules = mcp_server.INSTRUCTIONS.strip()
+    assert f"```text\n{rules}\n```" in Path("docs/mcp.md").read_text(encoding="utf-8")
+    assert rules.replace("`", "\\`") in Path("web/src/pages/Guide.tsx").read_text(encoding="utf-8")
+    for decision in ("SAFE TO MERGE", "REVIEW REQUIRED", "BLOCK CHANGE"):
+        assert decision in rules
 
 
 def test_working_tree(tmp_path: Path) -> None:
