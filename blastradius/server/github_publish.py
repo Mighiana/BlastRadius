@@ -101,8 +101,9 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
             raise GitHubError("github_analysis_expired")
         url = f"{settings.public_url.rstrip('/')}/dashboard?project={project.id}"
         title, conclusion = Decision.REVIEW.value, "failure"
+        # `run.error` can meanwhile say why an earlier attempt to publish failed. The check itself keeps its reason.
         details = failure_details(
-            run.error, job.error if job else None, project.terraform_root or ".", settings.public_url
+            job.error if job else "analysis_quota_exceeded", project.terraform_root or ".", settings.public_url
         )
         if job:
             url = f"{settings.public_url.rstrip('/')}/dashboard?project={project.id}&analysis={job.id}"

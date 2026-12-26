@@ -367,7 +367,9 @@ The comment contains the decision, the new path, the changed lines, the score, t
 the private analysis link and model/retention limitations. New heads update the same comment.
 
 When the target branch has no `.tf` file in the project's folder yet, the App compares with an empty
-folder, so the first Terraform files get a normal answer and everything in them counts as new.
+folder, so the first Terraform files get a normal answer and everything in them counts as new. When the
+same change also changes, moves or removes a Terraform file in another folder, it is not checked: parts may
+have moved, and the empty folder would hide what they lost.
 
 When a change could not be checked, the comment says why and what helps: the file and line of a
 syntax error (and whether the target branch already had it), a folder without `.tf` files, a folder

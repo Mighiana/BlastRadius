@@ -9,9 +9,10 @@ from __future__ import annotations
 import posixpath
 
 from blastradius.brand import NAME
-from blastradius.server.failures import FailureCode, failure_location
+from blastradius.server.failures import FailureCode, failure_code, failure_location
 from blastradius.server.github_comment import _code
 
+MOVED = "github_terraform_moved"
 NOT_CHECKED = "This change was not checked, so somebody should look at it."
 _ACTION = "The [GitHub Action]({url}/guide#actions) accepts larger folders and can also read a saved plan."
 _SMALLER = f"Choose a smaller folder in the [project settings]({{url}}/settings). {_ACTION}"
@@ -30,12 +31,17 @@ FAILURE_DETAILS: dict[str, str] = {
         "day of next month (UTC). See [Usage and plans]({url}/billing)."
     ),
     "github_no_terraform": (
-        "There is no `.tf` file in {root}. If your Terraform files are in another folder, change "
+        "This change has no `.tf` file in {root}. If your Terraform files are in another folder, change "
         "“Terraform root” in the [project settings]({url}/settings), then push a new commit."
     ),
+    MOVED: (
+        "The target branch has no `.tf` file in {root}, and this change also changes or removes Terraform files in "
+        "another place, so parts may have moved. A comparison with an empty folder could then miss what gets weaker. "
+        f"Add the new folder in a pull request of its own, or {_SAVED_PLAN}."
+    ),
     "github_unsupported_terraform": (
-        "In {root} there is a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git "
-        f"LFS. {NAME} cannot read these from GitHub. Change that file, or {_SAVED_PLAN}."
+        "In {root}, or in a local module it calls, there is a `.tf.json` file, a `.tf` file with an unusual name, or "
+        f"one that is stored with Git LFS. {NAME} cannot read these from GitHub. Change that file, or {_SAVED_PLAN}."
     ),
     "github_blob_invalid": "A `.tf` file of this project is not plain UTF-8 text. Save it as UTF-8 and push again.",
     "github_unsupported_tree": (
@@ -65,8 +71,8 @@ FAILURE_DETAILS: dict[str, str] = {
     FailureCode.SERVER_RESTARTED: _INTERRUPTED,
     "service_stopping": _INTERRUPTED,
     FailureCode.INVALID_ANALYSIS_INPUT: (
-        "The Terraform files in {root} could not be read. Run `terraform validate` there, correct what it reports "
-        "and push again."
+        "The Terraform files in {root} could not be analyzed. Run `terraform validate` there and correct what it "
+        f"reports. If it reports nothing, {_SAVED_PLAN}."
     ),
 }
 OTHER = (
@@ -93,11 +99,10 @@ def _broken_file(error: str | None, root: str) -> str | None:
     return f"This change has a syntax error in {where}. Correct it and push again."
 
 
-def failure_details(run_error: str | None, job_error: str | None, root: str, public_url: str) -> str:
-    """The reason and the next step. `job_error` can also name the broken file and its line."""
-    broken = _broken_file(job_error, root)
+def failure_details(error: str | None, root: str, public_url: str) -> str:
+    """The reason and the next step. `error` can also name the broken file and its line."""
     folder = "the top folder of the repository" if posixpath.normpath(root) == "." else f"the folder {_code(root)}"
-    text = broken or FAILURE_DETAILS.get(run_error or "", OTHER).format(
+    text = _broken_file(error, root) or FAILURE_DETAILS.get(failure_code(error) or "", OTHER).format(
         root=folder, url=public_url.rstrip("/")
     )
     return f"{NOT_CHECKED}\n\n{text}"

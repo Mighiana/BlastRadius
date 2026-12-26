@@ -96,6 +96,8 @@ class Provider:
         self.writes = []
         self.truncated = False
         self.without_files = set()
+        self.more = {}   # commit -> further files, as path and text
+        self.elsewhere = {}   # commit -> path of its only file, in place of `entry_path`
         self.entry_path = "main.tf"
         self.entry_mode = "100644"
         self.transient_reads = 0
@@ -213,12 +215,15 @@ class Provider:
                     "truncated": self.truncated,
                     "tree": [
                         {
-                            "path": self.entry_path,
+                            "path": self.elsewhere.get(sha, self.entry_path),
                             "mode": self.entry_mode,
                             "type": "blob",
                             "sha": git_blob(data),
                             "size": len(data),
                         }
+                    ] + [
+                        {"path": path, "mode": "100644", "type": "blob", "sha": git_blob(text), "size": len(text)}
+                        for path, text in self.more.get(sha, [])
                     ] if sha not in self.without_files else [],
                 },
             )
@@ -737,7 +742,7 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
     ("error", "expected"),
     [
         ("analysis_quota_exceeded", "New checks are possible again on the first day of next month (UTC). See [Usage and plans]("),
-        ("github_no_terraform", "There is no `.tf` file in the top folder of the repository. If your"),
+        ("github_no_terraform", "This change has no `.tf` file in the top folder of the repository. If your"),
         ("unknown_failure", "The check could not be finished. Push a new commit to try again."),
         ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
         ("github_budget_exceeded", "took too long or needed too many requests. Push a new commit to try again."),
@@ -752,8 +757,9 @@ def test_publisher_failure_details(harness, error, expected):
     drain(app)
     with app.state.db.session(write=True) as session:
         run = session.scalar(select(GitHubRun))
-        run.analysis_id = None
-        run.error = error
+        job = session.get(Analysis, run.analysis_id)
+        job.status, job.error, job.result, job.decision = "failed", error, None, None
+        run.error = "github_unavailable"   # an earlier attempt to publish; not the reason of the check
     title, conclusion, text, _ = summary(app.state.db, run_record(app), app.state.settings)
     assert title == "REVIEW REQUIRED"
     assert conclusion == "failure"
@@ -769,17 +775,17 @@ def test_publisher_failure_details(harness, error, expected):
     ("invalid_analysis_input|baseline|2|main.tf|",
      "The target branch has a syntax error in `infra/main.tf`, near line 2: look for a missing bracket, quote or value."),
     ("invalid_analysis_input|candidate|2|a`b{url}.tf|", "`infra/aˋb{url}.tf`"),
-    ("invalid_analysis_input", "The Terraform files in the folder `infra` could not be read. Run `terraform validate`"),
+    ("invalid_analysis_input", "The Terraform files in the folder `infra` could not be analyzed. Run `terraform validate`"),
     (None, "The check could not be finished."),
 ])
 def test_a_broken_file_is_named_with_its_line(error, expected):
-    text = failure_details(error and error.split("|")[0], error, "infra", "https://blast.example")
+    text = failure_details(error, "infra", "https://blast.example")
     assert expected in text
 
 
 def test_every_failure_text_can_be_filled_in():
     for code in [*FAILURE_DETAILS, "something_new"]:
-        text = failure_details(code, None, "infra", "https://blast.example/")
+        text = failure_details(code, "infra", "https://blast.example/")
         assert "{" not in text and "https://blast.example//" not in text
 
 
@@ -794,13 +800,43 @@ def test_the_first_terraform_files_of_a_repository_get_a_real_answer(harness):
     assert "so everything counts as new" in body
 
 
+@pytest.mark.parametrize("after", ["infra/main.tf", "old/main.tf"])
+def test_moved_terraform_files_are_not_compared_with_an_empty_folder(harness, after):
+    """The parts came from another folder, so what they lost on the way must not stay hidden."""
+    app, _, provider, _, _ = harness
+    with app.state.db.session(write=True) as session:
+        session.scalar(select(Project)).terraform_root = "infra"
+    provider.elsewhere = {BASE: "old/main.tf", HEAD: "infra/main.tf"}
+    if after == "old/main.tf":   # the old file stays and only loses a part
+        provider.more = {HEAD: [("old/main.tf", b"# moved")]}
+    send(harness)
+    drain(app)
+    assert run_record(app).error == "github_terraform_moved"
+    assert provider.checks[0]["conclusion"] == "failure"
+    body = provider.comments[0]["body"]
+    assert "This change was not checked" in body and "parts may have moved" in body
+
+
+def test_a_github_limit_is_not_called_missing_access(harness, monkeypatch):
+    app, _, provider, _, _ = harness
+
+    def limited(*args, **kwargs):
+        raise GitHubError("github_access_denied", rate_limited=True, status=403)
+
+    monkeypatch.setattr(GitHubAPI, "snapshot", limited)
+    send(harness)
+    drain(app)
+    body = provider.comments[0]["body"]
+    assert "can no longer read" not in body and "Push a new commit" in body
+
+
 def test_no_terraform_on_both_sides_names_the_folder(harness):
     app, _, provider, _, _ = harness
     provider.without_files = {BASE, HEAD}
     send(harness)
     drain(app)
     assert run_record(app).error == "github_no_terraform"
-    assert "There is no `.tf` file in the top folder of the repository." in provider.comments[0]["body"]
+    assert "This change has no `.tf` file in the top folder of the repository." in provider.comments[0]["body"]
 
 
 def test_a_pull_request_with_a_syntax_error_says_where_it_is(harness):
