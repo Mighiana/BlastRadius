@@ -382,7 +382,7 @@ def create_app(
             TrustedHostMiddleware,
             allowed_hosts=[urlsplit(settings.public_url).hostname or ""],
         )
-    app.add_middleware(GuardMiddleware, settings=settings)
+    app.add_middleware(GuardMiddleware, settings=settings, starting=starting)
     app.include_router(lifecycle_router(db, settings))
     app.include_router(github_router(db, settings, github))
     app.include_router(github_connect_router(db, settings, github))
@@ -405,9 +405,8 @@ def create_app(
 
     @app.exception_handler(LeaseLost)
     async def lease_error(_request: Request, _error: LeaseLost):
-        # A new version that still waits for the old one has written nothing, so any request can be sent again.
-        code = "service_starting" if starting.is_set() else "service_lease_lost"
-        return JSONResponse({"detail": code}, status_code=503, headers={"Retry-After": "2"})
+        # `service_starting` promises that nothing was done; the front door in `GuardMiddleware` says it.
+        return JSONResponse({"detail": "service_lease_lost"}, status_code=503, headers={"Retry-After": "2"})
 
     @app.get("/health/live")
     def live():

@@ -278,6 +278,7 @@ const errorMessages: Record<string, string> = {
   github_connection_revoked: 'The repository was disconnected during this check, or the App was suspended or removed on GitHub.',
   github_sign_in_disabled: 'Signing in with GitHub is switched off here. Use the other sign-in.',
   already_approved: 'You have already approved this change with another reason. The first reason stays.',
+  approval_limit_reached: 'This result already has 20 approvals. More are not saved.',
   nothing_to_approve: 'This result needs no approval.',
   analysis_not_finished: 'This check is not finished yet.',
   not_found: 'This item is unavailable or you no longer have access.',
@@ -335,16 +336,17 @@ export function setCsrf(token: string) { csrfToken = token; }
 // While a new version takes over, the service refuses every request for some seconds.
 const UPDATE_WAIT_MS = 90_000;
 const UPDATE_RETRY_MS = 1500;
+const UPDATE_RETRY_MAX_MS = 5000;
 let waiting = 0;
 function setWaiting(change: 1 | -1) {
   waiting += change;
   window.dispatchEvent(new CustomEvent('br:updating', { detail: waiting > 0 }));
 }
 /** Whether this answer only means "not yet", and sending the same request again cannot do something twice. */
-function comesBack(error: unknown, options: RequestInit) {
+function comesBack(error: unknown, url: string, options: RequestInit) {
   if (!(error instanceof ApiError)) return false;
   if (error.code === 'service_starting') return true;
-  const reads = !options.method || options.method === 'GET';
+  const reads = (!options.method || options.method === 'GET') && !url.includes('/report?');   // each download counts
   return reads && (error.code === 'service_lease_lost' || error.code === '' && [502, 503, 504].includes(error.status));
 }
 function pause(ms: number, signal?: AbortSignal | null) {
@@ -357,14 +359,19 @@ function pause(ms: number, signal?: AbortSignal | null) {
 }
 async function response(url: string, options: RequestInit = {}) {
   try { return await send(url, options); }
-  catch (error) { if (!comesBack(error, options)) throw error; }
+  catch (error) { if (!comesBack(error, url, options)) throw error; }
   const until = Date.now() + UPDATE_WAIT_MS;
+  const person = csrfToken;
+  let delay = UPDATE_RETRY_MS;
   setWaiting(1);
   try {
     for (;;) {
-      await pause(UPDATE_RETRY_MS, options.signal);
+      await pause(delay, options.signal);
+      delay = Math.min(delay * 1.4, UPDATE_RETRY_MAX_MS);
+      // Somebody signed out or in while this waited: a change must not go out in the name of another person.
+      if (options.method && options.method !== 'GET' && csrfToken !== person) throw new ApiError(503, 'service_starting', null);
       try { return await send(url, options); }
-      catch (error) { if (!comesBack(error, options) || Date.now() >= until) throw error; }
+      catch (error) { if (!comesBack(error, url, options) || Date.now() >= until) throw error; }
     }
   } finally { setWaiting(-1); }
 }
@@ -384,7 +391,7 @@ async function send(url: string, options: RequestInit) {
     const parsed = z.object({ detail: z.string() }).safeParse(body);
     const code = parsed.success ? parsed.data.detail : '';
     if (res.status === 401 || code === 'csrf_required') {
-      window.dispatchEvent(new Event('br:session-refresh'));
+      window.dispatchEvent(new CustomEvent('br:session-refresh', { detail: res.status === 401 }));
     }
     throw new ApiError(res.status, code, res.headers.get('X-Request-ID'));
   }

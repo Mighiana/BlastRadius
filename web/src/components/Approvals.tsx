@@ -6,10 +6,11 @@ import { useSession } from '../session';
 import { ErrorNotice, Loading } from './UI';
 
 const approvalSchema = z.object({
-  id: z.string(), analysis_id: z.string(), approved_by: z.object({ id: z.string(), name: z.string() }).nullable(),
+  id: z.string(), analysis_id: z.string(), approved_by: z.object({ id: z.string(), name: z.string().nullable() }),
   reason: z.string(), decision: z.string(), candidate_sha: z.string().nullable(), created_at: z.number(),
 });
 const approvalsSchema = z.object({ approvals: z.array(approvalSchema) });
+const savedSchema = z.object({ approval: approvalSchema });
 
 /** Who accepted a result that needs a person, and why. It never changes the result. */
 export function Approvals({ job }: { job: Job }) {
@@ -21,14 +22,14 @@ export function Approvals({ job }: { job: Job }) {
   const [error, setError] = useState<Error | null>(null);
   const mayApprove = canManage(session?.organizations.find(item => item.id === job.organization_id)?.role) && !originMismatch;
   const list = approvals.data?.approvals ?? [];
-  const mine = list.some(item => item.approved_by?.id === session?.user?.id);
+  const mine = list.some(item => item.approved_by.id === session?.user?.id);
   async function submit(event: FormEvent) {
     event.preventDefault();
     const text = reason.trim();
     if (busy || !text) return;
     setBusy(true); setError(null);
     try {
-      await request(url, approvalSchema, { method: 'POST', body: JSON.stringify({ reason: text }) });
+      await request(url, savedSchema, { method: 'POST', body: JSON.stringify({ reason: text }) });
       setReason(''); approvals.reload();
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not save the approval.')); }
     finally { setBusy(false); }
@@ -38,7 +39,7 @@ export function Approvals({ job }: { job: Job }) {
     <ErrorNotice error={approvals.error} retry={approvals.reload} />
     {approvals.loading && <Loading>Loading approvals…</Loading>}
     {approvals.data && !list.length && <p>Nobody has approved it yet.{mayApprove ? '' : ' An owner or admin of this workspace can do it.'}</p>}
-    {list.length > 0 && <div className="management-list">{list.map(item => <article key={item.id}><div><strong>{item.approved_by?.name ?? 'Former member'}</strong>
+    {list.length > 0 && <div className="management-list">{list.map(item => <article key={item.id}><div><strong>{item.approved_by.name ?? 'Former member'}</strong>
       <p>{new Date(item.created_at * 1000).toLocaleString()}, result {item.decision}</p><p className="approval-reason">{item.reason}</p></div></article>)}</div>}
     {approvals.data && mayApprove && !mine && <form className="settings-form" onSubmit={event => { void submit(event); }}>
       <label>Why is this change acceptable?<textarea rows={3} required maxLength={500} value={reason} onChange={event => setReason(event.target.value)} aria-describedby={`approval-help-${job.id}`} /></label>

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, mutate, projectSchema, reportSchema, request, safeGitHubUrl, setCsrf } from './api';
+import { ApiError, exportReport, mutate, projectSchema, reportSchema, request, safeGitHubUrl, setCsrf } from './api';
 import { project, risky } from './test/fixtures';
 
 describe('API security and contract', () => {
@@ -89,6 +89,26 @@ describe('while a new version takes over', () => {
     const { calls, notices } = await run([answer(status, code)], options);
     expect(calls).toBe(1);
     expect(notices).toEqual([]);
+  });
+  it('does not send a change in the name of another person', async () => {
+    vi.useFakeTimers();
+    setCsrf('first');
+    const fetcher = vi.fn(async () => answer(503, 'service_starting'));
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      const result = mutate('/api/projects', 'POST', { name: 'x' }).then(() => 'sent', (error: Error) => error.message);
+      await vi.advanceTimersByTimeAsync(100);
+      setCsrf('second');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await result).toContain('Try again in a minute');
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally { setCsrf(''); vi.useRealTimers(); }
+  });
+  it('does not count a download twice', async () => {
+    const fetcher = vi.fn(async () => answer(502, ''));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(exportReport('job', 'json')).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it('gives up after a while', async () => {
     vi.useFakeTimers();

@@ -277,6 +277,14 @@ def test_successor_defers_webhook_until_startup_completes(
             assert refused.status_code == 503
             assert refused.json() == {"detail": "service_starting"}   # the website waits and asks again
             assert refused.headers["retry-after"] == "2"
+            assert "set-cookie" not in refused.headers
+        # The new version has the database now and is still tidying up. Nothing gets in between.
+        assert successor.state.lease.healthy()
+        back = successor_client.get("/api/github/callback?state=s&code=c", follow_redirects=False)
+        assert (back.status_code, back.headers["refresh"]) == (503, "2") and "set-cookie" not in back.headers
+        limit = max(db_settings.rate_limit, db_settings.auth_rate_limit)
+        assert {successor_client.get(path).status_code for path in ["/api/me", "/api/auth/login"] * (limit + 5)} == {503}
+        assert successor_client.get("/api/plans").status_code == 200
         with observer(db_settings).session() as session:
             assert session.scalar(select(func.count()).select_from(Analysis)) == 0
         release.set()

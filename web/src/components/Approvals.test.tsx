@@ -8,7 +8,7 @@ import { account, queued } from '../test/fixtures';
 import { Approvals } from './Approvals';
 
 const approval = { id: 'a1', analysis_id: 'job', approved_by: { id: 'someone', name: 'Dana' }, reason: 'Test network only', decision: 'BLOCK CHANGE', candidate_sha: null, created_at: 10 };
-function mount(role: Role, answers: object[], post = () => new Response(JSON.stringify(approval), { status: 201 })) {
+function mount(role: Role, answers: object[], post = () => new Response(JSON.stringify({ approval }), { status: 201 })) {
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/api/me') return new Response(JSON.stringify({ ...account, organizations: [{ ...account.organizations[0]!, id: queued.organization_id, role }] }));
     if (options?.method === 'POST') return post();
@@ -32,7 +32,7 @@ it('saves the reason of an owner and shows it', async () => {
   expect(fetcher).toHaveBeenCalledWith(`/api/analyses/${queued.id}/approvals`, expect.objectContaining({ method: 'POST', body: JSON.stringify({ reason: 'Test network only' }) }));
 });
 it.each(['developer', 'viewer'] as const)('lets a %s read but not approve', async role => {
-  mount(role, [[{ ...approval, approved_by: null }]]);
+  mount(role, [[{ ...approval, approved_by: { id: 'gone', name: null } }]]);
   expect(await screen.findByText('Former member')).toBeVisible();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
