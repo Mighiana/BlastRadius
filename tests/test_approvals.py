@@ -97,6 +97,7 @@ def test_an_owner_records_an_approval_and_nothing_else_changes(backend_client, d
         "reason": "Agreed with the network team.",
         "decision": decision,
         "candidate_sha": "c" * 40,
+        "project_id": before["project_id"],
     }
 
 
@@ -381,7 +382,8 @@ def test_deleting_the_workspace_removes_the_reasons_and_only_those(backend_clien
     assert client.delete(f"/api/organizations/{org_id}").status_code == 204
     (row,) = stored(app, analysis_id)
     assert row.organization_id is None
-    assert row.details == {"decision": REVIEW, "candidate_sha": "c" * 40}
+    assert set(row.details) == {"decision", "candidate_sha", "project_id"}
+    assert (row.details["decision"], row.details["candidate_sha"]) == (REVIEW, "c" * 40)
     (kept,) = stored(app, kept_id)
     assert kept.details["reason"] == "Stays." and kept.organization_id == second["id"]
     with app.state.db.session() as session:
