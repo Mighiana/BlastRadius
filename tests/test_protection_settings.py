@@ -72,8 +72,13 @@ def test_directions(tmp_path, kind, path):
     for old, new, expected in cases:
         # Enabling encryption or naming a key replaces an existing disk or database. The synthetic plan specifies an update.
         replaces = (kind, path) in {("aws_db_instance", "storage_encrypted"), ("aws_ebs_volume", "encrypted"),
-                                    ("aws_db_instance", "kms_key_id"), ("aws_ebs_volume", "kms_key_id")}
-        file_expected = Decision.REVIEW if replaces and new.get(path) not in (None, False, old.get(path)) else expected
+                                    ("aws_db_instance", "kms_key_id"), ("aws_ebs_volume", "kms_key_id"),
+                                    ("aws_ecr_repository", "encryption_configuration.encryption_type"),
+                                    ("aws_ecr_repository", "encryption_configuration.kms_key")}
+        file_expected = Decision.REVIEW if replaces and (
+            new.get(path) not in (None, False, old.get(path))
+            or new.get("encryption_configuration") != old.get("encryption_configuration")
+        ) else expected
         assert answer(tmp_path, resource(kind, old), resource(kind, new)) is file_expected
         plan = plan_of(kind, old, new)
         assert decision(plan) is expected

@@ -308,10 +308,16 @@ empty configuration says nothing about safety. Git mode still exits 2 when no
 `UNSUPPORTED_HCL_JSON`.
 
 `protected_resource_removed` (HIGH, REVIEW) covers sensitive S3 buckets,
-databases (`aws_db_instance`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
-DynamoDB tables, Kinesis streams, KMS keys, Secrets Manager secrets, EBS volumes,
-EBS snapshots and CloudWatch log groups. It applies to whole blocks and individual
-copies, including those in local modules.
+databases (`aws_db_instance`, `aws_rds_cluster`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
+DynamoDB tables, Kinesis streams, SQS queues, ECR repositories, KMS keys and replicas,
+Secrets Manager secrets, SSM parameters, EBS volumes and snapshots, EFS file systems,
+Backup vaults, Cognito user pools, OpenSearch/Elasticsearch domains, ElastiCache clusters
+and replication groups, DocumentDB and Neptune clusters, and CloudWatch log groups.
+Unmarked S3 buckets are also covered at MEDIUM (REVIEW).
+It applies to whole blocks and individual copies, including those in local modules.
+Removing `lifecycle.prevent_destroy = true` (or a resource/local module that had it),
+changing an AWS provider's `region`, or removing a managed IAM `Deny` policy, its attachment,
+or a role's `permissions_boundary` also requires REVIEW.
 
 Replacing one of these resources also needs REVIEW. Terraform destroys the old
 object. A volume created from a snapshot contains the data in that snapshot.

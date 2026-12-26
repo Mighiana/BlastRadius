@@ -435,6 +435,17 @@ def provider_changed_finding(address: str) -> ExposureFinding:
     )
 
 
+def provider_region_changed_finding(address: str) -> ExposureFinding:
+    return ExposureFinding(
+        kind=PROVIDER_TARGET_CHANGED,
+        title=f"{address} uses a different AWS region",
+        detail="Terraform would create resources again in the new region and lose sight of the old ones.",
+        current="Region of the AWS provider differs from the baseline",
+        fix="Confirm which AWS region this configuration should use.",
+        severity=Risk.HIGH, resource=address, subject=address,
+    )
+
+
 def _tokens(server: Mapping) -> str:
     options = [o for o in as_list(server.get("metadata_options")) if isinstance(o, dict) and o.get("http_tokens")]
     return str(options[0]["http_tokens"]).strip().lower() if options else ""

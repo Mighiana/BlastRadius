@@ -2,18 +2,33 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
+import subprocess
+from pathlib import Path
 
 import pytest
 
+from blastradius.cli import run as run_cli
+from blastradius.graph.attack_paths import analyze
+from blastradius.graph.diff_engine import compare
+from blastradius.graph.graph_builder import build_graph
 from blastradius.parser.protection import CHANGED_SETTING
+from blastradius.parser.terraform_parser import parse_directory
 from blastradius.plan_export import reduce_plan
 from blastradius.security.decision import Decision, decide
+from blastradius.security.exposures import DENY_REMOVED, PROTECTED_REMOVED, PROVIDER_TARGET_CHANGED
 from tests.test_harmless_changes import decision, diff_of
 from tests.test_protection_settings import plan_of
 from tests.test_removed_instances import db, titles
-from tests.test_removed_resources import _diff
+from tests.test_removed_resources import _diff as _raw_diff
+
+
+def _diff(path: Path, before: str, after: str):
+    path.mkdir(parents=True, exist_ok=True)
+    return _raw_diff(path, before, after)
 
 VPC = 'resource "aws_vpc" "keep" { cidr_block = "10.0.0.0/16" }\n'
 BUCKET = 'resource "aws_s3_bucket" "x" {{\n  tags = {{ Sensitive = "true" }}\n  {}\n}}\n'
@@ -109,8 +124,15 @@ def test_provider_region_change_requires_review(tmp_path):
     after = 'provider "aws" {\n  region = "eu-west-1"\n}\n' + db("")
     diff = _diff(tmp_path, before, after)
     assert decide(diff).decision is Decision.REVIEW
-    assert titles(diff) == ["aws_db_instance.x is replaced"]
-    assert "provider region" in diff.new_findings[0].detail
+    assert "aws_db_instance.x is replaced" in titles(diff)
+    assert any(f.kind == PROVIDER_TARGET_CHANGED and "region" in f.title for f in diff.new_findings)
+
+    # Also requires REVIEW without any protected resource (only a VPC).
+    vpc_before = 'provider "aws" {\n  region = "us-east-1"\n}\n' + VPC
+    vpc_after = 'provider "aws" {\n  region = "eu-west-1"\n}\n' + VPC
+    vpc_diff = _diff(tmp_path, vpc_before, vpc_after)
+    assert decide(vpc_diff).decision is Decision.REVIEW
+    assert any(f.kind == PROVIDER_TARGET_CHANGED and "region" in f.title for f in vpc_diff.new_findings)
 
     # Indirect change through a variable default is caught too.
     var_before = 'variable "reg" { default = "us-east-1" }\nprovider "aws" { region = var.reg }\n' + db("")
@@ -269,3 +291,298 @@ def test_import_block_hcl_and_plan(tmp_path):
     fresh = plan_of("aws_db_instance", None, {"publicly_accessible": False}, actions=["create"])
     fresh["prior_state"]["values"]["root_module"]["resources"] = []
     assert decision(fresh) is Decision.SAFE
+
+
+# --- 8. Unmarked S3 bucket removal & replacement (HCL, Git, Plans) ----------
+
+
+def _sub(tmp_path: Path, name: str) -> Path:
+    path = tmp_path / name
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _git_decision(tmp_path: Path, before_files: dict[str, str], after_files: dict[str, str]) -> dict:
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True, exist_ok=True)
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+            cwd=str(repo), check=True, capture_output=True,
+        )
+
+    git("init", "-b", "main")
+    for rel, content in before_files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "base")
+    git("checkout", "-b", "feature")
+    for rel in before_files:
+        if rel not in after_files:
+            (repo / rel).unlink()
+    for rel, content in after_files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-m", "change")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        run_cli(["--repo", str(repo), "--base", "main", "--head", "feature", "--terraform-dir", ".", "--format", "json"])
+    return json.loads(out.getvalue())
+
+
+def _delete_plan(kind: str, values: dict) -> dict:
+    plan = plan_of(kind, values, None, actions=["delete"])
+    plan["planned_values"]["root_module"]["resources"] = [
+        r for r in plan["planned_values"]["root_module"]["resources"] if r.get("address") != f"{kind}.x"
+    ]
+    return plan
+
+
+def _dir_diff(tmp_path: Path, before_files: dict[str, str], after_files: dict[str, str]):
+    sides = []
+    for name, files in (("before", before_files), ("after", after_files)):
+        root = tmp_path / name
+        root.mkdir(parents=True, exist_ok=True)
+        for rel, content in files.items():
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        sides.append(analyze(build_graph(parse_directory(root)), name))
+    return compare(*sides)
+
+
+def test_unmarked_s3_bucket_removal_and_replacement_hcl_git_and_plan(tmp_path):
+    expected_text = (
+        "Terraform deletes this bucket. That fails while it holds objects, "
+        "unless force_destroy is set; then all objects are deleted."
+    )
+    b1 = VPC + 'resource "aws_s3_bucket" "assets" {\n  bucket = "prod-product-assets-1"\n}\n'
+    b2 = VPC + 'resource "aws_s3_bucket" "assets" {\n  bucket = "prod-product-assets-v2-1"\n}\n'
+    b_pref = VPC + 'resource "aws_s3_bucket" "assets" {\n  bucket_prefix = "prod-assets-"\n}\n'
+    b_renamed = VPC + 'resource "aws_s3_bucket" "assets_v2" {\n  bucket = "prod-product-assets-1"\n}\n'
+    b_moved = b_renamed + "moved {\n  from = aws_s3_bucket.assets\n  to   = aws_s3_bucket.assets_v2\n}\n"
+
+    for label, after in [("bucket-changed", b2), ("prefix", b_pref), ("removed", VPC), ("renamed", b_renamed)]:
+        diff = _diff(_sub(tmp_path, label), b1, after)
+        assert decide(diff).decision is Decision.REVIEW, label
+        found = [f for f in diff.new_findings if f.kind == PROTECTED_REMOVED]
+        assert len(found) == 1 and found[0].severity.value == "MEDIUM", label
+        assert expected_text in found[0].detail, label
+
+    # Sensitive bucket stays HIGH.
+    sens = BUCKET.format('bucket = "prod-sens-1"')
+    sens_diff = _diff(_sub(tmp_path, "sens"), sens, sens.replace("prod-sens-1", "prod-sens-2"))
+    assert sens_diff.new_findings[0].severity.value == "HIGH"
+
+    # Harmless controls: new bucket, tag change, and moved block stay SAFE.
+    assert decide(_diff(_sub(tmp_path, "new"), VPC, b1)).decision is Decision.SAFE
+    tagged = b1.replace('bucket = "prod-product-assets-1"', 'bucket = "prod-product-assets-1"\n  tags = { Team = "web" }')
+    assert decide(_diff(_sub(tmp_path, "tag"), b1, tagged)).decision is Decision.SAFE
+    assert decide(_diff(_sub(tmp_path, "moved"), b1, b_moved)).decision is Decision.SAFE
+
+    # Saved plan delete & replace.
+    assert decision(plan_of("aws_s3_bucket", {"bucket": "a"}, {"bucket": "b"}, actions=["delete", "create"])) is Decision.REVIEW
+    assert decision(_delete_plan("aws_s3_bucket", {"bucket": "a"})) is Decision.REVIEW
+
+    # Git mode.
+    git_res = _git_decision(tmp_path / "git", {"main.tf": b1}, {"main.tf": b2})
+    assert git_res["decision"] == "REVIEW REQUIRED"
+
+
+# --- 9. prevent_destroy = true removal & removed local modules --------------
+
+
+def test_prevent_destroy_and_removed_local_module(tmp_path):
+    mod_bucket = (
+        'resource "aws_s3_bucket" "assets" {\n'
+        '  bucket = "prod-assets"\n'
+        '  lifecycle {\n    prevent_destroy = true\n  }\n'
+        '}\n'
+    )
+    root_with_mod = VPC + 'module "storage" {\n  source = "./storage"\n}\n'
+
+    # Removing the local module block triggers REVIEW (both bucket removal and prevent_destroy).
+    diff = _dir_diff(
+        tmp_path / "mod_rm",
+        {"main.tf": root_with_mod, "storage/main.tf": mod_bucket},
+        {"main.tf": VPC, "storage/main.tf": mod_bucket},
+    )
+    assert decide(diff).decision is Decision.REVIEW
+    assert any(f.kind == PROTECTED_REMOVED for f in diff.new_findings)
+    assert any(d.code == CHANGED_SETTING and "prevent_destroy" in d.message for d in diff.after.diagnostics)
+
+    # Removing prevent_destroy = true from a non-protected resource (or removing the resource) triggers REVIEW.
+    vpc_pd = 'resource "aws_vpc" "keep" {\n  cidr_block = "10.0.0.0/16"\n}\nresource "aws_vpc" "guard" {\n  cidr_block = "10.1.0.0/16"\n  lifecycle {\n    prevent_destroy = true\n  }\n}\n'
+    assert decide(_diff(tmp_path / "pd_off", vpc_pd, vpc_pd.replace("true", "false"))).decision is Decision.REVIEW
+    assert decide(_diff(tmp_path / "pd_rm", vpc_pd, 'resource "aws_vpc" "keep" {\n  cidr_block = "10.0.0.0/16"\n}\n')).decision is Decision.REVIEW
+
+    # Harmless control: keeping prevent_destroy = true while adding a tag stays SAFE.
+    vpc_tag = vpc_pd.replace('cidr_block = "10.1.0.0/16"', 'cidr_block = "10.1.0.0/16"\n  tags = { Env = "prod" }')
+    assert decide(_diff(tmp_path / "pd_safe", vpc_pd, vpc_tag)).decision is Decision.SAFE
+
+    # Git mode for removed local module.
+    git_res = _git_decision(
+        tmp_path / "git_mod",
+        {"main.tf": root_with_mod, "storage/main.tf": mod_bucket},
+        {"main.tf": VPC, "storage/main.tf": mod_bucket},
+    )
+    assert git_res["decision"] == "REVIEW REQUIRED"
+
+
+# --- 10. Managed IAM Deny policies & permissions_boundary -------------------
+
+
+_ROLE = (
+    'resource "aws_iam_role" "app" {\n'
+    '  name = "app-role"\n'
+    '  assume_role_policy = jsonencode({\n'
+    '    Version = "2012-10-17"\n'
+    '    Statement = [{ Effect = "Allow", Principal = { Service = "ec2.amazonaws.com" }, Action = "sts:AssumeRole" }]\n'
+    '  })\n'
+    '%s}\n'
+)
+_DENY_POLICY = (
+    'resource "aws_iam_policy" "deny_del" {\n'
+    '  name = "deny-delete"\n'
+    '  policy = jsonencode({\n'
+    '    Version = "2012-10-17"\n'
+    '    Statement = [{ Sid = "NoDelete", Effect = "Deny", Action = "s3:DeleteObject", Resource = "*" }]\n'
+    '  })\n'
+    '}\n'
+)
+_ALLOW_POLICY = _DENY_POLICY.replace('"Deny"', '"Allow"').replace("s3:DeleteObject", "logs:PutLogEvents")
+_ROLE_ATT = (
+    'resource "aws_iam_role_policy_attachment" "a" {\n'
+    '  role       = aws_iam_role.app.name\n'
+    '  policy_arn = aws_iam_policy.deny_del.arn\n'
+    '}\n'
+)
+
+
+def test_managed_iam_deny_and_permissions_boundary_hcl_git_and_plan(tmp_path):
+    base = _ROLE % "" + _DENY_POLICY + _ROLE_ATT
+
+    # 1) Both policy and attachment removed -> REVIEW (deny_removed).
+    d1 = _diff(tmp_path / "both_rm", base, _ROLE % "")
+    assert decide(d1).decision is Decision.REVIEW
+    assert any(f.kind == DENY_REMOVED for f in d1.new_findings)
+
+    # 2) Only attachment removed -> REVIEW (deny_removed).
+    d2 = _diff(tmp_path / "att_rm", base, _ROLE % "" + _DENY_POLICY)
+    assert decide(d2).decision is Decision.REVIEW
+    assert any(f.kind == DENY_REMOVED for f in d2.new_findings)
+
+    # 3) Policy text loses its Deny -> REVIEW (deny_removed).
+    d3 = _diff(tmp_path / "deny_lost", base, _ROLE % "" + _ALLOW_POLICY + _ROLE_ATT)
+    assert decide(d3).decision is Decision.REVIEW
+    assert any(f.kind == DENY_REMOVED for f in d3.new_findings)
+
+    # 4) User / group / aws_iam_policy_attachment / managed_policy_arns / permissions_boundary.
+    user_base = 'resource "aws_iam_user" "u" {\n  name = "alice"\n}\n' + _DENY_POLICY + (
+        'resource "aws_iam_user_policy_attachment" "ua" {\n  user = aws_iam_user.u.name\n  policy_arn = aws_iam_policy.deny_del.arn\n}\n'
+    )
+    assert any(f.kind == DENY_REMOVED for f in _diff(tmp_path / "user_rm", user_base, 'resource "aws_iam_user" "u" {\n  name = "alice"\n}\n').new_findings)
+
+    grp_base = 'resource "aws_iam_group" "g" {\n  name = "devs"\n}\n' + _DENY_POLICY + (
+        'resource "aws_iam_group_policy_attachment" "ga" {\n  group = aws_iam_group.g.name\n  policy_arn = aws_iam_policy.deny_del.arn\n}\n'
+    )
+    assert any(f.kind == DENY_REMOVED for f in _diff(tmp_path / "grp_rm", grp_base, 'resource "aws_iam_group" "g" {\n  name = "devs"\n}\n').new_findings)
+
+    multi_att = (
+        _ROLE % "" + _DENY_POLICY
+        + 'resource "aws_iam_policy_attachment" "ma" {\n  name = "ma"\n  roles = [aws_iam_role.app.name]\n  policy_arn = aws_iam_policy.deny_del.arn\n}\n'
+    )
+    assert any(f.kind == DENY_REMOVED for f in _diff(tmp_path / "multi_rm", multi_att, _ROLE % "").new_findings)
+
+    inline_managed = _ROLE % "  managed_policy_arns = [aws_iam_policy.deny_del.arn]\n" + _DENY_POLICY
+    assert any(f.kind == DENY_REMOVED for f in _diff(tmp_path / "mpa_rm", inline_managed, _ROLE % "").new_findings)
+
+    boundary_base = _ROLE % '  permissions_boundary = "arn:aws:iam::111122223333:policy/boundary"\n'
+    d_pb = _diff(tmp_path / "pb_rm", boundary_base, _ROLE % "")
+    assert decide(d_pb).decision is Decision.REVIEW
+    assert any(f.kind == DENY_REMOVED for f in d_pb.new_findings)
+
+    # Harmless control: Deny statement only reformatted (different Sid & key order) stays SAFE.
+    reformatted = _DENY_POLICY.replace(
+        '{ Sid = "NoDelete", Effect = "Deny", Action = "s3:DeleteObject", Resource = "*" }',
+        '{ Resource = "*", Action = "s3:DeleteObject", Effect = "Deny", Sid = "Renamed" }',
+    )
+    assert decide(_diff(tmp_path / "reformat", base, _ROLE % "" + reformatted + _ROLE_ATT)).decision is Decision.SAFE
+
+    # Git mode.
+    git_res = _git_decision(tmp_path / "git_deny", {"main.tf": base}, {"main.tf": _ROLE % ""})
+    assert git_res["decision"] == "REVIEW REQUIRED"
+
+    # Saved plan: managed policy + attachment removed.
+    trust = json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}]})
+    deny_doc = json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Action": "s3:DeleteObject", "Resource": "*"}]})
+    plan = {
+        "format_version": "1.2",
+        "prior_state": {"values": {"root_module": {"resources": [
+            {"address": "aws_iam_role.app", "type": "aws_iam_role", "name": "app", "values": {"id": "app-role", "name": "app-role", "assume_role_policy": trust}},
+            {"address": "aws_iam_policy.deny_del", "type": "aws_iam_policy", "name": "deny_del", "values": {"arn": "arn:aws:iam::111122223333:policy/deny-delete", "policy": deny_doc}},
+            {"address": "aws_iam_role_policy_attachment.a", "type": "aws_iam_role_policy_attachment", "name": "a", "values": {"role": "app-role", "policy_arn": "arn:aws:iam::111122223333:policy/deny-delete"}},
+        ]}}},
+        "planned_values": {"root_module": {"resources": [
+            {"address": "aws_iam_role.app", "type": "aws_iam_role", "name": "app", "values": {"id": "app-role", "name": "app-role", "assume_role_policy": trust}},
+        ]}},
+        "resource_changes": [
+            {"address": "aws_iam_role.app", "type": "aws_iam_role", "name": "app", "change": {"actions": ["no-op"], "before": {"id": "app-role", "name": "app-role", "assume_role_policy": trust}, "after": {"id": "app-role", "name": "app-role", "assume_role_policy": trust}}},
+            {"address": "aws_iam_policy.deny_del", "type": "aws_iam_policy", "name": "deny_del", "change": {"actions": ["delete"], "before": {"arn": "arn:aws:iam::111122223333:policy/deny-delete", "policy": deny_doc}, "after": None}},
+            {"address": "aws_iam_role_policy_attachment.a", "type": "aws_iam_role_policy_attachment", "name": "a", "change": {"actions": ["delete"], "before": {"role": "app-role", "policy_arn": "arn:aws:iam::111122223333:policy/deny-delete"}, "after": None}},
+        ],
+    }
+    plan_diff = diff_of(plan)
+    assert decide(plan_diff).decision is Decision.REVIEW
+    assert any(f.kind == DENY_REMOVED for f in plan_diff.new_findings)
+
+
+# --- 11. Data-holding AWS types removal & replacement with plain-word loss --
+
+
+@pytest.mark.parametrize(("kind", "attr", "old_val", "new_val", "loss_phrase"), [
+    ("aws_sqs_queue", "name", "q-old", "q-new", "Waiting messages"),
+    ("aws_ecr_repository", "name", "repo-old", "repo-new", "Container images"),
+    ("aws_kms_key", "key_usage", "ENCRYPT_DECRYPT", "SIGN_VERIFY", "can no longer be decrypted"),
+    ("aws_kms_replica_key", "primary_key_arn", "arn:aws:kms:us-east-1:111122223333:key/1", "arn:aws:kms:us-east-1:111122223333:key/2", "can no longer be decrypted"),
+    ("aws_secretsmanager_secret", "name", "sec-old", "sec-new", "secret values"),
+    ("aws_ssm_parameter", "name", "/app/old", "/app/new", "parameter value"),
+    ("aws_backup_vault", "name", "vault-old", "vault-new", "Recovery points"),
+    ("aws_cognito_user_pool", "name", "pool-old", "pool-new", "All users of this pool are deleted"),
+    ("aws_rds_cluster", "cluster_identifier", "aurora-old", "aurora-new", "database cluster is deleted"),
+    ("aws_efs_file_system", "creation_token", "efs-old", "efs-new", "EFS file system are deleted"),
+    ("aws_opensearch_domain", "domain_name", "os-old", "os-new", "indexed data"),
+    ("aws_elasticache_cluster", "cluster_id", "ec-old", "ec-new", "cached data"),
+    ("aws_docdb_cluster", "cluster_identifier", "doc-old", "doc-new", "DocumentDB cluster is deleted"),
+    ("aws_neptune_cluster", "cluster_identifier", "nep-old", "nep-new", "Neptune cluster is deleted"),
+], ids=[
+    "sqs", "ecr", "kms", "kms-replica", "secretsmanager", "ssm", "backup-vault",
+    "cognito", "rds-cluster", "efs", "opensearch", "elasticache", "docdb", "neptune",
+])
+def test_data_holding_types_removal_and_replacement(tmp_path, kind, attr, old_val, new_val, loss_phrase):
+    extra = '  type = "SecureString"\n  value = "v"\n' if kind == "aws_ssm_parameter" else ""
+    hcl = f'{VPC}resource "{kind}" "x" {{\n  {attr} = "{old_val}"\n{extra}}}\n'
+    # Removal
+    rm_diff = _diff(tmp_path / "rm", hcl, VPC)
+    assert decide(rm_diff).decision is Decision.REVIEW
+    rm_found = [f for f in rm_diff.new_findings if f.kind == PROTECTED_REMOVED]
+    assert len(rm_found) == 1 and loss_phrase in rm_found[0].detail
+
+    # Replacement
+    rep_diff = _diff(tmp_path / "rep", hcl, hcl.replace(old_val, new_val))
+    assert decide(rep_diff).decision is Decision.REVIEW
+    rep_found = [f for f in rep_diff.new_findings if f.kind == PROTECTED_REMOVED]
+    assert len(rep_found) == 1 and loss_phrase in rep_found[0].detail
+
+    # Saved plan deletion & replacement
+    p_del = diff_of(_delete_plan(kind, {attr: old_val}))
+    assert decide(p_del).decision is Decision.REVIEW
+    assert any(f.kind == PROTECTED_REMOVED and loss_phrase in f.detail for f in p_del.new_findings)
+    p_rep = diff_of(plan_of(kind, {attr: old_val}, {attr: new_val}, actions=["delete", "create"]))
+    assert decide(p_rep).decision is Decision.REVIEW
+    assert any(f.kind == PROTECTED_REMOVED and loss_phrase in f.detail for f in p_rep.new_findings)
