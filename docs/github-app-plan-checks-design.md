@@ -57,14 +57,17 @@ with its own rule (see stage 3), because there a forged plan could buy a SAFE.
 | | A. Workflow sends it, signed by GitHub | B. App fetches a workflow artifact | C. Stored key per repository |
 |---|---|---|---|
 | How | the customer's workflow posts the reduced plan with a GitHub Actions OIDC token | the workflow uploads an artifact; the App gets `workflow_run` and downloads it | the workflow posts with a secret from the repository's settings |
-| New App permission | none | Actions: read, and a new event; every installed customer must accept it | none |
+| New App permission | none with the merge-commit proof; Actions: read with the run fallback (see point 2) | Actions: read, and a new event; every installed customer must accept it | none |
 | Secret to keep | none | none | one per repository, to rotate and to revoke |
 | Proof of origin | token signed by GitHub: repository id, pull request, workflow | the artifact belongs to a run of that repository | whoever holds the key |
 | Our work | check the token, one endpoint | artifact download (zip, size, expiry), new event | key handling, pages to create and revoke |
 | Forks | no (no token for forks) | no (the plan job does not run for forks) | no |
 
-**Recommendation: A.** No new permission, nothing stored at the customer, and
-the origin is proven by GitHub. B is the second choice if the owner does not
+**Recommendation: A.** Nothing stored at the customer, and the origin is
+proven by GitHub. It needs no new permission only if the merge-commit proof of
+point 2 works. If the run fallback is needed, the App must get "Actions: read"
+to ask for a run of a private repository, every installed customer must accept
+that, and A loses this advantage over B. B is the second choice if the owner does not
 want a public endpoint for uploads. C adds a secret for no gain.
 
 ## Way A in detail
@@ -86,7 +89,9 @@ want a public endpoint for uploads. C adds a secret for no gain.
    commit and is refused before anything is counted. If the recorded token
    shows that `sha` cannot be used this way, the check falls back to the run:
    `run_id` from the token, asked from GitHub, must have this head as
-   `head_sha`. One of the two must hold before stage 1 is merged; this is an
+   `head_sha`. Reading the merge commit uses "Contents: read", which the App
+   has. Reading a run of a private repository needs "Actions: read", which
+   the App does not have today. One of the two must hold before stage 1 is merged; this is an
    open point, not a settled one.
 3. It refuses, without analysing: an unknown or disconnected repository, a
    closed pull request, a head that is no longer the newest, a fork, a body
@@ -120,25 +125,52 @@ request and head commit:
 | the SHA-256 of each plan accepted for this head, with its answer | at most the allowance; nothing of the plan itself |
 | the strictest of these plan answers | empty while no plan was analysed |
 
-- **The files answer is not stored there.** It belongs to the run, and only
-  the newest run of the head counts: an answer for an older base or policy
-  must not stay for ever.
-- **Publication** takes the lock of the head row, reads the files answer of
-  the newest finished run and the plan answers of the head row, and publishes
-  the stricter of the two. It never publishes "its own" result, so the last
-  publication for a head is right whatever the order, also when two runs of
-  the same head finish together.
-- **A plan answer stays for the head** when a new run starts for it. This can
-  only be too strict (a plan judged under the policy of an hour ago). Only a
-  new commit clears it; whether that is acceptable is an open question.
+**Which answers count: the present identity, never the time.** A run and a
+plan answer are each judged under an identity: the base commit of the pull
+request, the policy read from that base, and the version of the service. These
+are the parts of the run id today, without the head, which the row already
+has. The present identity is worked out at publication, under the lock, from
+what GitHub says about the pull request at that moment and from the running
+version. It is not taken from the run that publishes.
+
+- **The files answer is not stored on the head row.** It belongs to the run.
+  The run that counts is the one whose identity is the present identity. There
+  is at most one, because the identity is part of its id. When it finished,
+  and whether another run finished after it, plays no part: a run for an older
+  base that finishes last has another identity and publishes nothing.
+- **No run of the present identity has finished yet:** nothing is published
+  from older runs. The check stays as the present run left it ("in progress"),
+  and that run publishes when it ends.
+- **Each plan answer is stored with the identity it was judged under** and
+  counts only while that is the present identity. After a new base commit, a
+  changed policy (also `require_plan` switched on) or a new version, the
+  stored answers of the head count for nothing: an answer judged under the old
+  policy cannot end the waiting of the new one, and cannot stay as a too
+  strict answer either.
+- **The same plan again is a duplicate only under the same identity.** Its
+  SHA-256 under another identity does not stop a new analysis; the plan is
+  analysed again and stored with the present identity. The allowance counts
+  different plans per head, so the same plan sent again after such a change
+  does not use it up.
+- **The price:** nothing of the plan is stored, so the service cannot judge it
+  again itself. GitHub does not start the workflow again when only the base
+  branch, the policy or our version changes. With `require_plan` the check
+  then says "waiting for the plan" until the workflow is run again; without
+  it, the files answer stands alone until then. The line names the reason
+  ("the plan was read under an older base or policy").
+- **Publication** takes the lock of the head row, works out the present
+  identity, reads the files answer of the run with that identity and the plan
+  answers with that identity, and publishes the stricter of the two. It never
+  publishes "its own" result, so the last publication for a head is right
+  whatever the order, also when two runs of the same head finish together.
 
 This is one additive migration (a new table), in stage 1 and no longer "only
 if needed".
 
 **Waiting is not a result.** "Waiting for the plan" is never stored. It is
 worked out at publication, under the same lock: `require_plan` is on and the
-head row holds no plan answer. As soon as one plan answer is stored the
-waiting line is gone, and files SAFE with plan SAFE publishes SAFE. Keeping
+head row holds no plan answer of the present identity. As soon as one such
+plan answer is stored the waiting line is gone, and files SAFE with plan SAFE publishes SAFE. Keeping
 "the strictest answer so far" applies to plan answers only, never to the
 waiting REVIEW.
 
@@ -207,7 +239,14 @@ the rollback.
   the plan run publishes and publishes after it (BLOCK must stay); the same
   plan twice; a harmless plan first and the real one second (the real one
   counts); more plans than the allowance; two runs of one head (another base,
-  another policy) that finish together with a plan in between.
+  another policy) that finish together with a plan in between; a run for an
+  older base that finishes after the run for the newer base (the newer one
+  stays published).
+- Identity: a SAFE plan answer, then `require_plan` switched on in the base
+  policy (waiting again, the old answer does not count); then the same plan
+  sent again (analysed, not a duplicate, waiting ends); the same for a new
+  base commit and a new version; a BLOCK plan answer under an old identity
+  does not stay.
 - Missing required plan: files BLOCK stays BLOCK; files SAFE and files REVIEW
   give a failing REVIEW also with `review_passes_check: true`.
 - Waiting ends: required plan, files SAFE, then a SAFE plan publishes SAFE;
@@ -220,7 +259,7 @@ the rollback.
 
 - [ ] Way A, B or C
 - [ ] `require_plan` in the policy: wanted or not, knowing that it guards against a forgotten plan and not against a dishonest one
-- [ ] Proof that a workflow run belongs to the head: the merge commit in the token, or the run asked from GitHub (after a recorded token)
+- [ ] Proof that a workflow run belongs to the head: the merge commit in the token, or the run asked from GitHub, which needs the new permission "Actions: read" (after a recorded token)
 - [ ] Size limit for a reduced plan
 - [ ] Which plans of the catalog (`free`, `pro`, `team`, `enterprise`) may send a plan
 - [ ] Stage 3 at all: may a plan ever turn a REVIEW from files into SAFE
