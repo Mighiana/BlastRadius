@@ -1,5 +1,7 @@
 # Engine coverage, bounds and handoff contract
 
+[AWS services and public access decisions](aws-services.md)
+
 ## Input adapters
 
 `parse_file` and `parse_directory` read local UTF-8 `.tf` files without evaluating
