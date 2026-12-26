@@ -24,3 +24,5 @@ values marked sensitive were replaced by `placeholder-sensitive-N`.
 | `import_noop_p5.json` | An existing log group is imported unchanged |
 | `import_changed_p6.json` | An existing log group is imported and its retention changes |
 | `import_and_public_p5.json` | A log group is imported unchanged while a new bucket policy allows everyone |
+| `group_description_p6.json`, `group_vpc_p5.json` | A security group gets another `description`, or another `vpc_id`, so it is replaced |
+| `group_description_and_open_p6.json` | The same `description` change, while the group opens SSH to everyone |
