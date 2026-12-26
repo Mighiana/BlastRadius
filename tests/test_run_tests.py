@@ -56,14 +56,19 @@ def test_the_other_file_name_that_pytest_knows(tmp_path):
 
 
 def test_colors_and_a_program_that_a_test_leaves_behind(tmp_path, monkeypatch):
-    monkeypatch.setenv("PYTEST_ADDOPTS", "--color=yes")
+    # Without `-s` pytest gives the program a file of its own, not the output that the runner reads.
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--color=yes -s")
     monkeypatch.setenv("BR_TEST_FILE_SECONDS", "6")
     started = time.monotonic()
     code, output = run(tmp_path, good=GOOD, child=(
-        "import subprocess, sys, time\ndef test_three():\n"
-        "    subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(50)'])\n    time.sleep(50)\n"))
+        "import pathlib, subprocess, sys, time\ndef test_three():\n"
+        "    left = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(50)'])\n"
+        f"    pathlib.Path({str(tmp_path / 'pid')!r}).write_text(str(left.pid))\n    time.sleep(50)\n"))
     assert code == 1 and "test_good.py: 1 passed" in output and "stopped after 6 s" in output
-    assert time.monotonic() - started < 40
+    assert time.monotonic() - started < 20 and "still holds" not in output
+    if sys.platform == "linux":
+        status = Path(f"/proc/{(tmp_path / 'pid').read_text()}/status")
+        assert not status.exists() or "State:\tZ" in status.read_text()   # ended, perhaps not collected yet
 
 
 def test_a_folder_without_tests_fails(tmp_path):

@@ -293,6 +293,11 @@ const errorMessages: Record<string, string> = {
 export const jobStatus: Record<Job['status'], string> = {
   queued: 'Queued', running: 'Running', succeeded: 'Analysis completed', failed: 'Analysis failed',
 };
+// The same codes as above, for a check of a pull request in place of a click on this website.
+const unfinishedChecks: Record<string, string> = {
+  github_rate_limited: 'This change was not checked, because GitHub limits how many requests it answers. Push a new commit in an hour to try again.',
+  github_unavailable: 'This change was not checked, because GitHub did not answer in time. Push a new commit in a few minutes to try again.',
+};
 export function jobError(code: string | null, location?: Job['error_location']) {
   if (location) {
     const side = location.snapshot.replace(/^\w/, letter => letter.toUpperCase());
@@ -301,7 +306,7 @@ export function jobError(code: string | null, location?: Job['error_location']) 
         : `has a syntax error near line ${location.line}. Look for a missing bracket, quote or value there or just above.`;
     return `${side} file ${location.file} ${problem} Fix it, then run a new check.`;
   }
-  return (code && errorMessages[code]) || 'The analysis could not be completed. Please try again.';
+  return (code && (unfinishedChecks[code] ?? errorMessages[code])) || 'The analysis could not be completed. Please try again.';
 }
 export class ApiError extends Error {
   constructor(public status: number, public code: string, public requestId: string | null) {

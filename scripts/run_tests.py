@@ -35,7 +35,7 @@ def summary_of(output: str) -> str:
 def _stop(process: subprocess.Popen[str]) -> None:
     """Also what the test started: it would keep the output open."""
     if sys.platform == "win32":
-        process.kill()
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, check=False)
     else:
         os.killpg(process.pid, signal.SIGKILL)
 
@@ -55,7 +55,10 @@ def run(file: Path) -> tuple[Path, int, str]:
                 code = process.returncode
             except subprocess.TimeoutExpired:
                 _stop(process)
-                output, _ = process.communicate()
+                try:
+                    output, _ = process.communicate(timeout=20)
+                except subprocess.TimeoutExpired:
+                    output = "(a program that this test started still holds its output)"
                 return file, 1, f"{output}\nstopped after {SECONDS} s"
     # pytest says 5 when it ran no test; that is fine only if the file skipped itself. A process
     # that ends with 0 but without a result did not finish its tests.
