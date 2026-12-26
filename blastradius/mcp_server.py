@@ -264,7 +264,6 @@ def _working_tree(roots: list[Path], repo: str, base: str, terraform_dir: str | 
     gitsource._run(scratch, ["init", "-q", "--template=", f"--object-format={fmt}"])
     os.environ.update(GIT_DIR=str(scratch / ".git"), GIT_WORK_TREE=str(folder),
                       GIT_LITERAL_PATHSPECS="1")
-    os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = json.dumps(str(store), ensure_ascii=False)
 
     def write_index(command: list[str], entries: list[bytes], check: bool = True) -> None:
         if entries:
@@ -277,11 +276,13 @@ def _working_tree(roots: list[Path], repo: str, base: str, terraform_dir: str | 
         if name.endswith(b"/"):
             write_index(add, [name], check=False)
     write_index(["update-index", "-z", "--index-info"], left_out)
-    tree = gitsource._run(folder, ["write-tree"]).strip()
+    tree = gitsource._run(folder, ["write-tree", "--missing-ok"]).strip()
     snapshot = gitsource._run(folder, [
         "-c", "user.name=BlastRadius", "-c", "user.email=local@example.invalid",
         "commit-tree", tree, "-m", "Temporary working tree",
     ]).strip()
+    # Only now: Git renews the file times of objects that it finds in a store it knows while it writes.
+    os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = json.dumps(str(store), ensure_ascii=False)
     args[1:3] = [f"--base={sha}", f"--head={snapshot}"]
     return args
 

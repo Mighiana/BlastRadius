@@ -437,7 +437,7 @@ def test_working_tree(tmp_path: Path) -> None:
     shutil.copy("examples/vulnerable/main.tf", infra / "new.tf")
 
     def snapshot():
-        return {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+        return {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in repo.rglob("*") if p.is_file()}
 
     original = snapshot()
     result = mcp_server._check([repo], "working", str(repo), "HEAD", None)
@@ -461,6 +461,7 @@ def test_working_tree_like_a_commit(tmp_path: Path) -> None:
     profile = "  iam_instance_profile   = aws_iam_instance_profile.app.name\n"
     assert text.count(profile) == 1
     (repo / "main.tf").write_text(text.replace(profile, ""))
+    (repo / "unchanged.tf").write_text("# as before")
     (repo / "rule.tf").write_text(
         'resource "aws_security_group_rule" "ssh" {\n  type = "ingress"\n  protocol = "tcp"\n  from_port = 22\n'
         '  to_port = 22\n  cidr_blocks = ["0.0.0.0/0"]\n  security_group_id = aws_security_group.web.id\n}\n')
@@ -471,7 +472,14 @@ def test_working_tree_like_a_commit(tmp_path: Path) -> None:
     (repo / "main.tf").write_text(text)
     (repo / "nested").mkdir()
     git("init", "-q", "nested")
+    def times():
+        return {p: p.stat().st_mtime_ns for p in repo.rglob("*") if p.is_file()}
+
+    old = {p: 10**18 for p in times()}
+    for path in old:
+        os.utime(path, ns=(10**18, 10**18))
     assert mcp_server._check([repo], "working", str(repo), "HEAD", None)["decision"] == "BLOCK CHANGE"
+    assert times() == old
 
 
 def test_demo_ai_workflow() -> None:
