@@ -47,7 +47,17 @@ _REFERENCE = re.compile(r"aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][
 _TRAVERSAL = re.compile(r"(?<![\w.-])([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_-]*)\.[A-Za-z_]")
 _EXPRESSION = re.compile(r"\$\{|(?:var|local|module|data|each|count)\.|\b\w+\s*\(")
 TABLE_METADATA = {"id", "arn", "owner_id", "tags", "tags_all", "timeouts"}
+# These checks leave the rest of each resource outside coverage.
+PUBLIC_ADDRESS_SETTINGS = {
+    "aws_ecs_service": "network_configuration.assign_public_ip",
+    "aws_lb": "internal",
+    "aws_alb": "internal",
+    "aws_launch_template": "network_interfaces.associate_public_ip_address",
+    "aws_launch_configuration": "associate_public_ip_address",
+}
+NETWORK_FIELDS = dict(path.split(".") for path in PUBLIC_ADDRESS_SETTINGS.values() if "." in path)
 NETWORK_ATTRIBUTES = {
+    **{kind: (path.split(".")[0],) for kind, path in PUBLIC_ADDRESS_SETTINGS.items()},
     "aws_instance": ("associate_public_ip_address",),
     "aws_subnet": ("map_public_ip_on_launch",),
     "aws_route": ("route_table_id", "destination_cidr_block", "destination_ipv6_cidr_block", "gateway_id"),
@@ -394,9 +404,9 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     inert = INERT_TYPES if config.blocks is not None else INERT_TYPES | PLAN_INERT_TYPES   # files or a plan
     addresses = Counter(r.address for r in config.resources)
     checked_databases = _checked_database_types(config)
-    checked = inert | POLICY_CHECKED_TYPES | checked_databases | NETWORK_ATTRIBUTES.keys()
+    checked = inert | POLICY_CHECKED_TYPES | checked_databases | (NETWORK_ATTRIBUTES.keys() - PUBLIC_ADDRESS_SETTINGS.keys())
     for unsupported in config.unsupported:
-        if unsupported in NETWORK_ATTRIBUTES:
+        if unsupported in NETWORK_ATTRIBUTES and unsupported not in PUBLIC_ADDRESS_SETTINGS:
             message = f"Checked for changes to internet access (no reachability effect in the graph): {unsupported}"
         elif unsupported in inert:
             message = f"Outside modeled coverage (no reachability effect): {unsupported}"

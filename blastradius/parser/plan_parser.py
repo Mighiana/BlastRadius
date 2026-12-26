@@ -38,7 +38,7 @@ from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResourc
 from blastradius.parser.plan_defaults import REFERENCE_ATTRS, left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
-    ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, NETWORK_ATTRIBUTES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
+    ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, NETWORK_ATTRIBUTES, NETWORK_FIELDS, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
     RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, TABLE_METADATA, config_diagnostics, safe_source,
 )
 from blastradius.parser.harmless import changes_tags, harmless_change
@@ -516,6 +516,10 @@ def _network_values(resource: TerraformResource, address: str, masks: list[Any],
     for key in NETWORK_ATTRIBUTES.get(resource.type, ()):
         parts = [True if m is True else m.get(key) for m in masks if m is True or isinstance(m, dict)]
         expression = configuration.expressions(address).get(key)
+        if key in NETWORK_FIELDS:
+            # A computed sibling (such as a subnet ID) says nothing about the public IP flag.
+            parts = [item.get(NETWORK_FIELDS[key]) if isinstance(item, dict) else item
+                     for part in parts for item in (part if isinstance(part, list) else [part])]
         if key != "route":
             fill(resource.attributes, key, _has_unknown(parts), expression)
             continue
@@ -701,7 +705,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     if configuration:
         masks = unknown_masks(data)
         diagnostics.extend(review_note(str(entry.get("address")), reasons)
-                           for entry in data.get("resource_changes") or [] if (reasons := plan_review(entry, masks)))
+                           for entry in data.get("resource_changes") or [] if (reasons := plan_review(entry, masks, configuration)))
         short_names = {real: short for short, real in aliases.items()}
         actions = {str(c.get("address")): (c.get("change") or {}).get("actions") or []
                    for c in data.get("resource_changes") or []}
