@@ -55,7 +55,9 @@ const START: Guide[] = [
     <h3 id="claude-code">Claude Code</h3><CodeBlock code={claude} label="Claude Code command" />
     <h3 id="codex">Codex</h3><p>Add to <code>~/.codex/config.toml</code>:</p><CodeBlock code={codex} label="Codex configuration" />
     <h3 id="cursor">Cursor</h3><p>Add to <code>.cursor/mcp.json</code>. We have not tested this one ourselves yet.</p><CodeBlock code={cursor} label="Cursor configuration" />
-    <p>Then ask: “Check main against HEAD and explain any new exposure.” The assistant can explain the decision, but it cannot change it.</p>
+    <p>Then ask, for example:</p>
+    <ul><li>“Check my saved edits against HEAD before I commit.”</li><li>“Compare your first version with the correction. What is left?”</li><li>“Check main against HEAD and explain any new exposure.”</li></ul>
+    <p>The assistant can explain the decision, but it cannot change it.</p>
     <External href={doc('mcp.md')}>Limits and details</External></> },
 ];
 const REFERENCE: Guide[] = [

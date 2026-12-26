@@ -471,24 +471,10 @@ def unread_tables(data: dict) -> set[str]:
 CREATED = "(created by this change)"
 # Terraform computes these when the code leaves them out, so unknown does not mean attached.
 _COMPUTED_TARGETS = ("instance", "instance_id", "network_interface", "network_interface_id")
-_CREATED_LINKS = ("route_table_id", "default_route_table_id", "instance", "instance_id")
-
-
-def _unknown_ids_are_new(data: dict) -> bool:
-    """Whether an ID that is not known yet can only belong to something this change creates.
-
-    A lookup that waits for the apply can also find something that exists. A replaced
-    table or server has a new ID, but what it can reach is compared with the old one.
-    """
-    changes = data.get("resource_changes")
-    if not isinstance(changes, list):
-        return False
-    for entry in changes:
-        actions = (entry.get("change") or {}).get("actions") or []
-        if entry.get("mode") == "data" and "read" in actions or "delete" in actions and entry.get("type") in (
-                "aws_instance", "aws_route_table", "aws_default_route_table", "aws_vpc"):
-            return False
-    return True
+_CREATED_LINKS = {
+    "route_table_id": ("aws_route_table", "aws_default_route_table", "aws_vpc"),
+    "default_route_table_id": ("aws_vpc",), "instance": ("aws_instance",), "instance_id": ("aws_instance",),
+}
 
 
 _NETWORK_LINKS = {
@@ -500,9 +486,18 @@ _NETWORK_LINKS = {
 
 
 def _network_values(resource: TerraformResource, address: str, masks: list[Any],
-                    configuration: PlanReferences, short: dict[str, str], new_ids: bool) -> None:
+                    configuration: PlanReferences, short: dict[str, str], actions: dict[str, list[str]]) -> None:
     """Only the candidate may use configuration references for unknown plan settings."""
     configured = configuration.configured(address)
+
+    def created(key: str) -> bool:
+        """Whether an ID that is not known yet belongs to something that only this change creates.
+
+        An instance that exists already has a known ID, so one new instance is enough. A replaced
+        one gets a new ID too, but it has to be compared with what was there.
+        """
+        found = [actions.get(a) for a in configuration.sources(address, key, _CREATED_LINKS.get(key, ()))]
+        return ["create"] in found and not any("delete" in (a or ()) for a in found)
 
     def fill(values: dict, key: str, unknown: bool, expression: object) -> None:
         if not unknown and key in values:
@@ -515,7 +510,7 @@ def _network_values(resource: TerraformResource, address: str, masks: list[Any],
         if targets and len(targets) == 1:
             values[key] = short.get(targets[0], targets[0])
         elif unknown or refs:
-            values[key] = CREATED if unknown and new_ids and key in _CREATED_LINKS else _UNKNOWN_LINK
+            values[key] = CREATED if unknown and created(key) else _UNKNOWN_LINK
 
     for key in NETWORK_ATTRIBUTES.get(resource.type, ()):
         parts = [True if m is True else m.get(key) for m in masks if m is True or isinstance(m, dict)]
@@ -705,10 +700,11 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     if configuration:
         masks = _unknown_masks(data)
         short_names = {real: short for short, real in aliases.items()}
-        new_ids = _unknown_ids_are_new(data)
+        actions = {str(c.get("address")): (c.get("change") or {}).get("actions") or []
+                   for c in data.get("resource_changes") or []}
         for resource in [*resources, *exposure_resources]:
             real = aliases.get(resource.address, resource.address)
-            _network_values(resource, real, masks.get(real, []), configuration, short_names, new_ids)
+            _network_values(resource, real, masks.get(real, []), configuration, short_names, actions)
         diagnostics += _unknown_encryption(data, masks, exposure_resources, configuration)
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",

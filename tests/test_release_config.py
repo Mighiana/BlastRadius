@@ -45,4 +45,7 @@ def test_container_entrypoint_never_reads_forwarded_headers():
     assert '[ "${1:-}" = "/app/scripts/container-entrypoint.sh" ] && shift' in entrypoint
     assert "  migrate-serve)" in entrypoint
     assert "run_migrations" in entrypoint
+    # The migration step is skipped only by the check that the schema is already the newest.
+    assert "if python -I -m blastradius.server.schema_head; then" in entrypoint
+    assert entrypoint.index("blastradius.server.schema_head") < entrypoint.rindex("run_migrations") < entrypoint.rindex("serve_app")
     assert "serve_app" in entrypoint
