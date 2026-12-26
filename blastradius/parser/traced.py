@@ -61,8 +61,16 @@ def with_instance_inputs(body: Any, name: str) -> list[Any]:
     if not isinstance(body, dict):
         return [None]
     text = json.dumps(body.get(name), default=str)
-    return [body.get(name), *(body.get(source) for source, word in (("for_each", "each"), ("count", "count"))
-                              if re.search(rf"(?<![\w.-]){word}\s*[.\[]", text))]
+    inputs = [body.get(name), *(body.get(source) for source, word in (("for_each", "each"), ("count", "count"))
+                                if re.search(rf"(?<![\w.-]){word}\s*[.\[]", text))]
+    if len(inputs) > 1 and isinstance(inputs[1], dict) and not re.search(r"(?<![\w.-])each\s*(?!\.key\b)[.\[]", text):
+        inputs[1] = sorted(map(str, inputs[1]))   # the setting uses the names in the collection, not what they hold
+    return inputs
+
+
+def same_value(old: Any, new: Any) -> bool:
+    """Equal as Terraform sees it. Python takes `true` and `1` for the same."""
+    return json.dumps(old, sort_keys=True, default=str) == json.dumps(new, sort_keys=True, default=str)
 
 
 def from_inputs(value: Any, blocks: Blocks) -> bool:

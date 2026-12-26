@@ -20,7 +20,7 @@ from blastradius.graph.inherited import mark_inherited
 from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
-from blastradius.parser.traced import changed_sources, reached, with_instance_inputs
+from blastradius.parser.traced import changed_sources, reached, same_value, with_instance_inputs
 from blastradius.parser.protection import CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
@@ -395,7 +395,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
             if path in paths:
                 continue
             old_inputs, inputs = (with_instance_inputs({**body, path: values(body, path)}, path) for body in (was, now))
-            if reached(inputs, sources) or inputs[1:] != old_inputs[1:]:
+            if reached(inputs, sources) or not same_value(inputs[1:], old_inputs[1:]):
                 paths.append(path)
         if paths:
             notes.append(review_note(real, [label(path) for path in paths]))

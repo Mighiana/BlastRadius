@@ -182,3 +182,11 @@ def test_queue_switches_to_kms():
     new = {"sqs_managed_sse_enabled": False, "kms_master_key_id": "alias/queue"}
     assert decision(plan_of("aws_sqs_queue", old, new)) is Decision.SAFE
     assert decision(plan_of("aws_sqs_queue", new, old)) is Decision.REVIEW
+
+
+def test_recovery_of_a_table_that_is_not_read(tmp_path):
+    def table(on, days=""):
+        return f'resource "aws_dynamodb_table" "x" {{\n  name = "x"\n  point_in_time_recovery {{\n    enabled = {on}\n{days}  }}\n}}\n'
+    assert answer(tmp_path, table("false"), table("true")) is Decision.SAFE
+    assert answer(tmp_path, table("true"), table("false")) is Decision.REVIEW
+    assert answer(tmp_path, table("true", "    recovery_period_in_days = 30\n"), table("true", "    recovery_period_in_days = 2\n")) is Decision.REVIEW
