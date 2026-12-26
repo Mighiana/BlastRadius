@@ -64,6 +64,11 @@ direct = {
         *change("subnet", "map_public_ip_on_launch = @", "false", "true"),
         "internet_path",
     ),
+    "ECS": (
+        *change("ecs_service", "network_configuration { assign_public_ip = @ }", "false", "true"),
+        "internet_path",
+    ),
+    "Load balancers (ALB/NLB)": (*change("lb", "internal = @", "true", "false"), "internet_path"),
     **{name: (*policy_change(*args), finding) for name, (finding, *args) in policies.items()},
     "RDS": (_database("false", PRIVATE), _database("true", PUBLIC), "public_database"),
     "Lambda": (
@@ -73,14 +78,6 @@ direct = {
     "API Gateway": (*change("api_gateway_method", method, "AWS_IAM", "NONE"), "public_api_route"),
 }
 unread = {
-    "ECS": (
-        "Public task IPs",
-        *change("ecs_service", "network_configuration { assign_public_ip = @ }", "false", "true"),
-    ),
-    "Load balancers (ALB/NLB)": (
-        "Internet-facing scheme",
-        *change("lb", "internal = @", "true", "false"),
-    ),
     "CloudFront": (
         "Viewer access restrictions",
         *change(
@@ -152,6 +149,16 @@ def test_service(tmp_path, name):
 
 limits = {
     "VPC and networking": network_limit,
+    "ECS": (
+        "Task definitions",
+        *change("ecs_task_definition", 'network_mode = "@"', "awsvpc", "host"),
+        Decision.REVIEW,
+    ),
+    "Load balancers (ALB/NLB)": (
+        "Listeners",
+        *change("lb_listener", 'protocol = "@"', "HTTPS", "HTTP"),
+        Decision.REVIEW,
+    ),
     "Security groups": (
         "Outbound rules",
         *change(

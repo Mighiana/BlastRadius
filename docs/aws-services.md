@@ -18,8 +18,8 @@ A direct check flags a setting without tracing a path.
 | RDS | Direct check | Public instance address plus open database port | Cluster-level public flag | BLOCK |
 | Lambda | Direct check | Function URLs without authentication | Invocation permissions | REVIEW |
 | API Gateway | Direct check | Methods and routes without authentication | OPTIONS methods | REVIEW |
-| ECS | REVIEW for unread changes | No public access check | Public task IPs | REVIEW |
-| Load balancers (ALB/NLB) | REVIEW for unread changes | No public access check | Internet-facing scheme | REVIEW |
+| ECS | Direct check | Public task IPs of a service | Task definitions | REVIEW |
+| Load balancers (ALB/NLB) | Direct check | Internet-facing scheme | Listeners | REVIEW |
 | CloudFront | REVIEW for unread changes | No public access check | Viewer access restrictions | REVIEW |
 | DynamoDB | REVIEW for unread changes | No public access check | Table resource policies | REVIEW |
 | VPC and networking | Direct check | Enabling public IPs on a subnet, default routes to an internet gateway and Elastic IP attachments | Network ACLs | REVIEW |
@@ -27,7 +27,7 @@ A direct check flags a setting without tracing a path.
 **What gets REVIEW**
 
 - Opening a database, cache, search or container management port to everyone, even on an unattached group.
-- Enabling public IPs on an existing server or subnet, or adding a default internet gateway route to an existing table.
+- Enabling public IPs on an existing server, subnet, ECS service or launch template, turning an internal load balancer into a public one, or adding a default internet gateway route to an existing table.
   Inline and standalone routes count together. Two complementary /1 routes count as a default.
 - Attaching an existing Elastic IP, attaching a new one to an existing server, changing an association target or adding an association or attached Elastic IP whose server cannot be matched.
 - Adding a default internet gateway route to a table that is not in the input, because such a table exists already. Taking over the default table of an existing VPC counts too.
