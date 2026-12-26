@@ -440,8 +440,8 @@ def provider_region_changed_finding(address: str) -> ExposureFinding:
         kind=PROVIDER_TARGET_CHANGED,
         title=f"{address} uses a different AWS region",
         detail="Terraform would create resources again in the new region and lose sight of the old ones.",
-        current="Region of the AWS provider differs from the baseline",
-        fix="Confirm which AWS region this configuration should use.",
+        current="AWS region differs from the baseline",
+        fix="Revert the region change, or run terraform plan and migrate existing data before applying.",
         severity=Risk.HIGH, resource=address, subject=address,
     )
 
