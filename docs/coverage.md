@@ -735,8 +735,9 @@ thing takes part, or a file of a local module that is not put in place (for exam
 `count`) changed.
 
 A pinned module that gets a path starting with `./` or `../` depends on files that are not read. It is
-inherited only with this certainty. When the code is the same on both sides and another file changed,
-a pinned module needs review too: it can use that file.
+inherited only with this certainty. With `--repo` and in the GitHub App: when the code is the
+same on both sides and another file changed, a pinned module needs review too, because it can use that
+file. When you compare two folders or upload files, we do not know what else changed.
 
 A part that is not read as a whole can be inherited (`UNSUPPORTED_RESOURCE`,
 `UNEXPANDED_MODULE`), and so can a single value of a resource that could not be read: an address

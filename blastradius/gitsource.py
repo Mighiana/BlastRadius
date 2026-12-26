@@ -365,7 +365,7 @@ def passed_by_name(path: str, directory: str) -> bool:
     name = posixpath.basename(path)
     return path.endswith((".tfvars", ".tfvars.json")) and not (
         (posixpath.dirname(path) or ".") == directory
-        and (name.startswith("terraform.tfvars") or name.endswith((".auto.tfvars", ".auto.tfvars.json"))))
+        and (name in ("terraform.tfvars", "terraform.tfvars.json") or name.endswith((".auto.tfvars", ".auto.tfvars.json"))))
 
 
 _READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|md5|sha\w+)?)\s*(?=[(#/])")

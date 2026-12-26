@@ -498,6 +498,13 @@ def test_what_proves_that_no_terraform_file_is_data(text, proven):
     assert gitsource.reads_other_files_only([text], [("a.tf", "100644")], documents=False) is proven
 
 
+@pytest.mark.parametrize("folder", ["docs", "docs/policies", ".github"])
+def test_a_folder_of_documents_that_is_named(folder):
+    text = f'policy_dir = "{folder}"'
+    assert not gitsource.reads_other_files_only([text], [("a.tf", "100644")])
+    assert gitsource.reads_other_files_only([text], [("a.tf", "100644")], documents=False)
+
+
 @pytest.mark.parametrize(("text", "remote"), [
     ('source = "acme/iam/aws"', True), ('source = "app.terraform.io/acme/iam/aws"', True), ('"source": "acme/iam/aws"', True),
     ('source = "git::https://example.com/a.git?ref=1"', True), ('source = "github.com/acme/iam?ref=1"', True),
@@ -510,6 +517,7 @@ def test_a_module_of_somebody_else(text, remote):
 
 @pytest.mark.parametrize(("path", "named"), [
     ("infra/terraform.tfvars", False), ("infra/a.auto.tfvars", False), ("infra/a.auto.tfvars.json", False),
+    ("infra/terraform.tfvars.json", False), ("infra/terraform.tfvars.prod.tfvars", True), ("infra/envs/a.auto.tfvars.json", True),
     ("infra/main.tf", False), ("infra/prod.tfvars", True), ("infra/envs/terraform.tfvars", True), ("a.auto.tfvars", True),
 ])
 def test_a_variable_file_that_somebody_names(path, named):
@@ -521,6 +529,7 @@ def test_a_variable_file_that_somebody_names(path, named):
     ("", "AGENTS.md", "120000", True),
     ('x = file("AGENTS.md")', "AGENTS.md", "120000", False),    # it can lead to a Terraform file
     ("", "policy.json", "120000", False),
+    ('folder = "docs"', "AGENTS.md", "120000", False),
     ("", "notes.md", "160000", False),                          # a submodule
 ])
 def test_links_and_submodules(documents, text, path, mode, proven):
