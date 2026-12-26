@@ -27,6 +27,7 @@ from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
     COUNTS, HARMLESS_SETTINGS, ONLY_COPIES, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
 from blastradius.parser.models import Diagnostic
+from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 
@@ -301,6 +302,11 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
         v is None or from_inputs(v, side) for part, side in ((was, before), (now, after)) for v in _parts(part))
 
 
+def _text(value: Any) -> Any:
+    """A literal without its quotes; None for a value that is not in sight."""
+    return value.strip('"') if isinstance(value, str) and _literal(value) else None
+
+
 def _parts(value: Any) -> list[Any]:
     """The settings inside a block such as `health_check`, or the value itself."""
     if isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict):
@@ -374,7 +380,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         if new.kind == old.kind == "terraform" and newer_provider(old.body, new.body):
             edited = True
             continue
-        if new.kind != "resource" or old.kind != "resource":
+        if new.kind != old.kind or new.kind not in ("resource", "module"):
             return None
         if not isinstance(old.body, dict) or not isinstance(new.body, dict):
             return None
@@ -383,6 +389,13 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             if same_value(was, now) and not reached(now, sources):
                 continue
             changed.setdefault(address, set()).add(name)
+            if new.kind == "module":
+                # What the input does is known only for this exact version of this module.
+                sets = harmless_input(_text(new.body.get("source")), _text(new.body.get("version")), name)
+                if sets is None or not _harmless_value(*sets, was, now, sources, before, after):
+                    return None
+                settings.add(name)
+                continue
             if name in TAG_ATTRIBUTES:
                 moved = retagged(was, now, before, after, sources, keys)
                 if moved is None:

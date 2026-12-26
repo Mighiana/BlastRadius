@@ -717,6 +717,18 @@ what. The same is true for what an uploaded file holds (`source`, `content`, `et
 | Git with a tag, a branch or no ref | no |
 | Local path (`./modules/x`) | no, if the call [could not be read](#local-modules-in-source-files). A module that is read is compared like the root folder |
 
+**A changed input of a registry module** needs review, because the module is not read. A few inputs of three
+popular modules are an exception, for exact versions whose source was read: they set one harmless setting and
+do nothing else there. A version range, a version that is not in the list that was read, or any other input
+needs review. So does an edit inside a local module's own files; a value that your main folder passes through a
+local module to such an input is followed.
+
+| Module | Inputs | Versions |
+|---|---|---|
+| `terraform-aws-modules/rds/aws`, also `//modules/db_instance` | `instance_class`, `allocated_storage` (not 6.0.0 to 6.5.0), `max_allocated_storage`, `iops` | 5.0.0 to 7.2.2 |
+| `terraform-aws-modules/autoscaling/aws` | `instance_type` | 6.0.0 to 9.3.2 |
+| `terraform-aws-modules/lambda/aws` | `memory_size` | 4.0.0 to 8.13.4 |
+
 **A version range.** Terraform can load a newer version of such a module at any time, also without
 this change. Both sides are compared at the same moment, so what the module allows is taken to be the same.
 The answer says that the version can change, and names the modules. A new name for the call, another
