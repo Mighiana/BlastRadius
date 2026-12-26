@@ -38,6 +38,8 @@ independent proof, and a SAFE result still needs a normal code review.
 
 * The plan must declare the same resources and modules as the files at the head commit.
   Otherwise the check ends with exit 2. Values inside them are not compared.
+* A plan does not show a new `region` of the provider: with `-refresh=false` every resource stays `no-op`.
+  Only the files show it, so check such a change with `--repo` and `--plan` together.
 * A plan that Terraform reports as failed is refused. A plan made with `-target` needs review.
 * With `--github-action`, a missing plan file is not an error: the files are checked alone and
   the report says so. Pull requests from forks usually have no plan.

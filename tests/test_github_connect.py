@@ -168,7 +168,7 @@ def test_an_admin_connects_an_account_without_an_operator(flow, caplog):
     assert choose(flow, 10).status_code == 200   # again changes nothing
     # The user's token is used, revoked and appears nowhere.
     assert github.requests.count(("DELETE", "api.github.com", "/applications/Iv1.test/token")) == 1
-    logged = "".join(r.getMessage() for r in caplog.records if r.name != "httpx")   # httpx is the test's own browser
+    logged = "".join(r.getMessage() for r in caplog.records if r.name not in {"httpx", "httpx2"})   # the test's own browser
     seen = logged + json.dumps(found) + json.dumps(details) + "".join(client.cookies.values())
     decoded = "".join(base64.urlsafe_b64decode(v.split(".")[0] + "===").decode("latin-1") for v in client.cookies.values() if v.startswith("ey"))
     assert all(secret not in seen + decoded for secret in (USER_TOKEN, SECRET, CODE))

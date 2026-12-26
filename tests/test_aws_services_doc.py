@@ -272,7 +272,8 @@ def test_single_public_address(tmp_path):
 )
 def test_network_changes(tmp_path, kind, body, old, new):
     diff = _hcl_diff(tmp_path, *change(kind, body, old, new))
-    assert [f.kind for f in diff.new_findings] == ["internet_path"]
+    expected = ["internet_path", "protected_resource_removed"] if kind == "instance" else ["internet_path"]
+    assert [f.kind for f in diff.new_findings] == expected
     assert decide(diff).decision is Decision.REVIEW
 
 

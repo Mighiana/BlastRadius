@@ -6,6 +6,8 @@ import posixpath
 from collections.abc import Callable, Collection, Mapping
 from typing import Optional
 
+from blastradius.parser.file_names import configuration_path
+
 UNFOLLOWED_LINK = "UNFOLLOWED_LINK"
 MAX_LINK_HOPS = 16
 MAX_LINK_BYTES = 4096
@@ -17,7 +19,7 @@ def tree_folders(paths: Collection[str]) -> tuple[set[str], set[str]]:
     tf_folders: set[str] = set()
     for path in paths:
         parent = posixpath.dirname(path)
-        if path.endswith(".tf"):
+        if configuration_path(path, (".tf",)):
             tf_folders.add(parent or ".")
         while parent:
             if parent in folders:
