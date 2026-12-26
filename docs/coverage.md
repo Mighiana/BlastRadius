@@ -377,7 +377,10 @@ Changing the provider alias or its AWS `region`, adding or editing a `replace_tr
 or changing a resource it reaches (directly or through other resources) needs review. We compare the referenced
 block as a whole even when the trigger selects one attribute.
 Adding or changing an `import` block (or `importing` in a plan) also needs review because Terraform can modify or replace the existing AWS resource.
-In a plan, an imported resource whose action is `no-op` only gets a note (`IMPORTED_UNCHANGED`): the plan shows that Terraform does not change it.
+In a plan, an imported resource only gets a note (`IMPORTED_UNCHANGED`) when the plan proves that Terraform does not change it:
+the action is `no-op`, `importing.id` is a text, `before` equals `after`, nothing is unknown, there is no `previous_address`,
+the plan is `complete`, `applyable` is not false and nothing is deferred. Its present settings are not judged as new.
+A plan with `deferred_changes` is never SAFE: it does not show the deferred changes.
 A security group whose `description`, `name`, `name_prefix` or `vpc_id` changes is replaced (measured with AWS provider
 5.100.0 and 6.75.0). It holds no data, so it only gets a note (`GROUP_REPLACED`): deleting the old group fails or waits
 while servers still use it. In a plan, every replaced security group gets this note.
@@ -410,8 +413,9 @@ mode only resource instances count (a destroy plan keeps its module
 declarations, so a declaration is not a resource), and buckets in modules are
 checked for the sensitive tag. A `removed` block with `destroy = true` gives no exemption. In a plan, a `removed`
 block with `destroy = false` (action `forget`) keeps the resource as it is in AWS, so its exposures still count, and
-gives a note that names it (`NO_LONGER_MANAGED`); the note needs review when the resource holds data (a bucket,
-database, table, queue, log group and the other protected types). `moved` blocks are read from HCL; in plan mode a renamed
+gives a note that names it (`NO_LONGER_MANAGED`). The note needs no review only for types that hold nothing and protect
+nothing (security groups and their rules, IAM roles, subnets, route tables, routes and their associations); every other
+type, and an old (`deposed`) object, needs review. `moved` blocks are read from HCL; in plan mode a renamed
 resource is recognized by the `previous_address` that Terraform writes.
 
 CLI JSON and the server result add `nothing_to_analyze` (boolean) and
