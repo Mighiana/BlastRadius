@@ -3,6 +3,7 @@
 import io
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -397,9 +398,13 @@ resource "aws_lb" "x" {
     ({"main.tf": OPEN % 'file("range.${"m"}d")', "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
     ({"main.tf": OPEN % 'templatefile("r.tftpl", {})', "r.tftpl": '${file("range.md")}', "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
     ({"main.tf": OPEN % 'file("range.txt")', "range.txt": Path("range.md"), "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % "trimspace(data.local_file.r.content)" + 'data local_file "r" {\n  filename = join("", ["range.", "md"])\n}\n',
+      "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % "data.external.r.result.range" + 'data "external" "r" {\n  program = ["sh", "read.sh"]\n}\n',
+      "read.sh": "cat range.md", "range.md": '{"range": "10.0.0.0/8"}'}, {"range.md": '{"range": "0.0.0.0/0"}'}),
     # The override file decides, and both files together still hold the same two blocks.
     ({"main.tf": LB % "false", "override.tf": LB % "true"}, {"main.tf": LB % "true", "override.tf": LB % "false"}),
-], ids=["terraform-as-data", "terraform-as-data-and-more", "pattern", "name-in-parts", "template", "link", "override"])
+], ids=["terraform-as-data", "terraform-as-data-and-more", "pattern", "name-in-parts", "template", "link", "data-source", "program", "override"])
 def test_a_changed_file_that_terraform_can_read(modules, before, changed):
     root, commit = modules
     for name, text in before.items():
@@ -414,6 +419,42 @@ def test_a_changed_file_that_terraform_can_read(modules, before, changed):
     out = io.StringIO()
     run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
     assert json.loads(out.getvalue())["decision"] == "REVIEW REQUIRED"
+
+
+@pytest.mark.parametrize(("text", "proven"), [
+    ('resource "aws_lb" "external" {}', True),
+    ('data aws_iam_role "r" {}', True),
+    ('data "archive_file" "z" {}', True),
+    ('module "m" {\n  source   = "../net"\n}', True),
+    ('x = file("${path.module}/p.json")', True),
+    ('x = filebase64sha256("./a/b.zip")', True),
+    ('description = "customer data external use"', True),
+    ('data local_file "r" {}', False),
+    ('\tdata  "external"  "r" {}', False),
+    ('/* a\n b */ data "external" "r" {}', False),
+    ('data /* a */ "sops_file" "r" {}', False),
+    ('data"external" "r" {}', False),
+    ('resource "shell_script" "s" {}', False),
+    ('  provisioner "local-exec" {}', False),
+    ('x = provider::a::b("x")', False),
+    ('x = "./policies"', False),
+    ('x = f(["../"])', False),
+    ('x = "${path.module}/policies"', False),
+    ('x = file("range")', False),
+    ('x = file(/* a */ var.x)', False),
+    ('x = file("main.tf")', False),
+    ('x = file("a.MD")', False),
+    ('x = file("a\\u002emd")', False),
+])
+def test_what_proves_that_terraform_reads_no_document(text, proven):
+    assert gitsource.reads_other_files_only([text], [("a.tf", "100644")]) is proven
+
+
+def test_the_proof_is_fast():
+    start = time.monotonic()
+    for text in ("\n", " ", "/*", "data /*", "*/ data ", 'x = "./', "file ", 'file("a', "path . ", ".a", '"${path.module}/a'):
+        gitsource.reads_other_files_only([text * (1_000_000 // len(text))], [])
+    assert time.monotonic() - start < 10
 
 
 def test_a_module_that_can_be_read_on_one_side_only(modules, tmp_path):

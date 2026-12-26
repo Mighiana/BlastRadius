@@ -691,8 +691,11 @@ file at all, apart from `.md` files. What Terraform reads from a file of the rep
 `file()`, `path.module` and data sources that read files do not stop a gap from being inherited.
 This needs proof that Terraform uses no `.md`, `.tf` or `.tfvars` file as data. Every file that the
 code reads must have its full name written there (`file("${path.module}/policy.json")`), and that
-name must not be one of these. `fileset`, `templatefile`, a name that is put together, a
-`local_file` data source, or a link or submodule in the repository leaves it unproven, and the gap needs review. A
+name must not be one of these. `fileset`, `templatefile`, a name that is put together, a folder
+(`"${path.module}/policies"`), a `provisioner`, a data source or resource of another provider than
+AWS (`random`, `tls`, `time`, `null` and `archive_file` are accepted), or a link or submodule in the
+repository leaves it unproven, and the gap needs review. A module from a registry that looks for
+documents in your repository by itself is not noticed. A
 module that is not pinned, a `provisioner` and a data source that runs a program or fetches a URL
 still do. When the Terraform code did not change either, every gap is inherited, unless an override
 file or a second block for the same thing takes part.

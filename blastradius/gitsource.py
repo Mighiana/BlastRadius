@@ -339,22 +339,27 @@ _NAME = r'(?:\$\{\s*path\.(?:module|root|cwd)\s*\}/)?[^"$%\\]*\.\w+"'
 _READS_ONE = re.compile(rf'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*"{_NAME}\s*\)')
 _FOLDER = re.compile(r"\bpath\s*\.\s*(?:module|root|cwd)\b")
 _IN_A_NAME = re.compile(rf'"\$\{{\s*path\.(?:module|root|cwd)\s*\}}/[^"$%\\]*\.\w+"')
-# Files that the analysis reads or leaves out, named in the code; and what can read a file that the code does not name.
-_ITSELF = re.compile(r'\.md\b|\.tf(?:vars)?(?:\.json)?"|provider::|"(?:local_file|local_sensitive_file|template_file|template_dir)"',
-                     re.IGNORECASE)
+# Files that the analysis reads or leaves out, named in the code, and functions of a provider.
+_ITSELF = re.compile(r'\.md\b|\.tf(?:vars)?(?:\.json)?"|provider::', re.IGNORECASE)
+# `"./policies"`, but not `source = "./module"` or `"./policy.json"`.
+_A_FOLDER = re.compile(r'(?<!source)(?<!source")(?<!\s)\s*[=:,(\[]\s*"\.{1,2}(?:/(?![^"]*\.\w+")[^"]*)?"')
+# Every other type can read a file or run a program that does. A block starts on a new line or after a comment.
+_CAN_READ = re.compile(r'(?:^|\*/)[ \t]*(?:provisioner\b|(?:data|resource)[ \t]*(?:/\*|(?:"|(?<=[ \t])(?=\w))'
+                       r'(?!(?:aws|awscc|random|tls|time|null)_|terraform_data\b|archive_file\b)))', re.MULTILINE)
 
 
 def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, str]]) -> bool:
     """Whether Terraform certainly uses no document, and no Terraform file as data.
 
     Every file that the code (`texts`) reads must have its name written there, and that name must
-    not be one of these. A template can read files itself. Behind a link (`entries` holds the path
-    and mode of every file in the repository) can be any file, but a link that is a document has
-    the name of one.
+    not be one of these. A template can read files itself, and so can a program or another provider.
+    Behind a link (`entries` holds the path and mode of every file in the repository) can be any
+    file, but a link that is a document has the name of one.
     """
     if any(not mode.startswith("100") and not path.endswith(".md") for path, mode in entries):
         return False
-    return not any(_ITSELF.search(text) or len(_READS.findall(text)) != len(_READS_ONE.findall(text))
+    return not any(_ITSELF.search(text) or _CAN_READ.search(text) or _A_FOLDER.search(text)
+                   or len(_READS.findall(text)) != len(_READS_ONE.findall(text))
                    or len(_FOLDER.findall(text)) != len(_IN_A_NAME.findall(text)) for text in texts)
 
 
