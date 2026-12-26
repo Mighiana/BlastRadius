@@ -356,6 +356,7 @@ Changing the provider alias or its AWS `region`, adding or editing a `replace_tr
 or changing a resource it reaches (directly or through other resources) needs review. We compare the referenced
 block as a whole even when the trigger selects one attribute.
 Adding or changing an `import` block (or `importing` in a plan) also needs review because Terraform can modify or replace the existing AWS resource.
+In a plan, an imported resource whose action is `no-op` only gets a note (`IMPORTED_UNCHANGED`): the plan shows that Terraform does not change it.
 We report changed literals together. Rewriting a direct variable reference
 as its literal default (or the reverse) is unchanged if no variable file overrides it. A changed expression or input needs
 review when we cannot tell whether the value changed. So does a setting that
@@ -383,8 +384,10 @@ Nothing is reported as removed when the change contains a `.tf.json` file,
 because its resources are not read; that input already needs review. In plan
 mode only resource instances count (a destroy plan keeps its module
 declarations, so a declaration is not a resource), and buckets in modules are
-checked for the sensitive tag. A `removed` block, including one with `destroy = false`, gives no
-exemption. `moved` blocks are read from HCL; in plan mode a renamed
+checked for the sensitive tag. A `removed` block with `destroy = true` gives no exemption. In a plan, a `removed`
+block with `destroy = false` (action `forget`) keeps the resource as it is in AWS, so its exposures still count, and
+gives a note that names it (`NO_LONGER_MANAGED`); the note needs review when the resource holds data (a bucket,
+database, table, queue, log group and the other protected types). `moved` blocks are read from HCL; in plan mode a renamed
 resource is recognized by the `previous_address` that Terraform writes.
 
 CLI JSON and the server result add `nothing_to_analyze` (boolean) and
@@ -732,6 +735,9 @@ the checker cannot resolve. A plain tag change can still pass when the policy do
 uses only fixed `AWS:SourceArn` conditions (in any case) with distribution ARN values and nothing
 else can select by tag. A dynamic condition key or a tag-based condition needs review.
 
+In a plan, a resource with `count` or `for_each`, or one in a module, is no gap for a tag change: the plan lists
+every instance with its values, so the same rule as for a plain resource applies.
+
 A start script counts as a reader of tags when it mentions them, also in base64, and when it
 cannot be read: it comes from a file, is compressed, or the plan holds only its hash. Program
 code and scripts outside the input that read tags are not seen.
@@ -1004,7 +1010,7 @@ use them to decide who has access. A new lifecycle rule,
 versioning, logging setting or secret version asks for review unless every bucket or secret of the
 plan is new and the setting certainly belongs to one of them. While its name is not known yet, only
 the Terraform files can show that (`--repo` with `--plan`). An imported resource asks for review,
-because it exists already, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
+because it exists already, unless the plan shows `no-op` for it, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
 route table, outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new
 event rule, composite alarm, dashboard, metric filter or bucket metric, because AWS writes over one
 with the same name, and a new budget, because it writes to the addresses that it names.

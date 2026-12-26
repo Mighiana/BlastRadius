@@ -135,6 +135,8 @@ class ParsedConfig:
 
     replacements: dict[str, list[str]] = field(default_factory=dict)
     aws_provider_major: Optional[int] = None
+    # {address: type} of plan resources that a `removed` block keeps in AWS without managing them.
+    forgotten: dict[str, str] = field(default_factory=dict)
 
     @property
     def managed(self) -> dict[str, str]:
