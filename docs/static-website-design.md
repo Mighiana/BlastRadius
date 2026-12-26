@@ -128,7 +128,10 @@ goes away only with C, D or B.
 No database change. Rule for the rewrites: Render does not apply a rule when a
 file exists at that path, and no rule can be set on the root; neither is in our way.
 
-## What the trial must answer (before any code)
+## What the trial must answer (before production code)
+
+The only code the trial needs is one log line on a throw-away branch (see the
+header row below). It is never merged.
 
 The trial does not use the production service. That service accepts only the
 host name in `BR_PUBLIC_URL` and builds both callbacks from it

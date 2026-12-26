@@ -95,10 +95,14 @@ want a public endpoint for uploads. C adds a secret for no gain.
    open point, not a settled one.
 3. It refuses, without analysing: an unknown or disconnected repository, a
    closed pull request, a head that is no longer the newest, a fork, a body
-   over the size limit, more plans for one head than the allowance (proposal:
-   10; only plans that passed the token and head checks are counted). A plan that is byte for byte the same as an earlier one for this head
-   (compared by a stored SHA-256, not by the plan) answers 200 and does
-   nothing. A different plan for the same head is not refused: see "More than
+   over the size limit, more different plans for one head than the allowance
+   (proposal: 10; only plans that passed the token and head checks are
+   counted, and the same plan counts once however often and under whatever
+   identity it is sent). A plan that is byte for byte the same as one already
+   judged for this head under the present identity (compared by a stored
+   SHA-256, not by the plan; "identity" is defined below) answers 200 and does
+   nothing. The same plan under another identity is analysed again. A
+   different plan for the same head is not refused: see "More than
    one plan" below.
 4. It reads the files as today, analyses files and plan, and publishes the same
    check and the same comment with the stricter answer and a line "plan read".
@@ -122,8 +126,11 @@ request and head commit:
 
 | Stored on the head row | Meaning |
 |---|---|
-| the SHA-256 of each plan accepted for this head, with its answer | at most the allowance; nothing of the plan itself |
-| the strictest of these plan answers | empty while no plan was analysed |
+| the SHA-256 of each plan accepted for this head | at most the allowance of different plans; nothing of the plan itself |
+| for each of them, its answer under each identity it was judged under | an answer counts only under the present identity (next paragraph) |
+
+The strictest plan answer is not stored. It is worked out at publication from
+the answers of the present identity, and is empty while there is none.
 
 **Which answers count: the present identity, never the time.** A run and a
 plan answer are each judged under an identity: the base commit of the pull
@@ -170,12 +177,15 @@ if needed".
 **Waiting is not a result.** "Waiting for the plan" is never stored. It is
 worked out at publication, under the same lock: `require_plan` is on and the
 head row holds no plan answer of the present identity. As soon as one such
-plan answer is stored the waiting line is gone, and files SAFE with plan SAFE publishes SAFE. Keeping
-"the strictest answer so far" applies to plan answers only, never to the
-waiting REVIEW.
+plan answer is stored the waiting line is gone, and files SAFE with plan SAFE
+publishes SAFE. "The strictest answer" is taken over the plan answers of the
+present identity only, never over the waiting REVIEW and never over answers
+of another identity.
 
 **More than one plan.** Every different plan for the head is analysed, up to
-the allowance, and the plan answer is the strictest of all of them. "The first
+the allowance, and the plan answer is the strictest of those judged under the
+present identity. A plan judged only under an older identity adds nothing
+until it is sent again. "The first
 plan wins" would be wrong: a harmless plan sent first would make the real one
 a duplicate.
 
