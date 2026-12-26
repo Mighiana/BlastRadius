@@ -214,7 +214,8 @@ document that uses `source_policy_documents`, `dynamic` or a value that is not k
 
 `var.name` is replaced by the literal default from the uploaded files when it stands
 alone or inside a plain string or heredoc. It is not replaced in `count`, `for_each`,
-functions or operators. A dangerous default is judged like a written value, so it can
+functions or operators. Defaults for types containing `object(...)` stay unresolved because
+Terraform can add optional attributes or discard undeclared ones. A dangerous default is judged like a written value, so it can
 BLOCK. A default is still an assumption (`VARIABLE_DEFAULT_ASSUMED`), because a
 `.tfvars` file or `-var` flag can override it. It therefore needs review, unless the
 resource and the default are the same on both sides and the change adds no node or link,
@@ -222,7 +223,8 @@ or the whole change is neutral as described under
 [Unchanged parts](#unchanged-parts-outside-coverage-inherited).
 
 A change to what `.tfvars` or `.tfvars.json` files set for such a variable also needs
-review. The exception is a variable that is only used in harmless places. Directory and Git input read these files in the Terraform folder and below it
+review. For automatically loaded files, only the last assignment to each variable counts.
+The exception is a variable that is only used in harmless places. Directory and Git input read these files in the Terraform folder and below it
 (`env/prod.tfvars`), but not in `.git`, `.terraform`, `.terragrunt-cache` and `node_modules`. The analysis still uses the
 default, because the command line can decide which file applies. `TF_VAR_` settings, `-var`
 flags and variable files elsewhere are not seen. Use plan JSON to check the real values.
@@ -234,9 +236,9 @@ same keys and values as its own tags. An own tag with the same key wins. The pro
 the bucket names is used, also inside a local module. When the default tags cannot be read,
 the bucket has a gap, unless its own tags already hold a marker. A value from elsewhere is
 no gap when its key is written out and is not one of these keys. When a variable gives the
-tags, its default is used, and it is named as an assumption only when it holds a marker. In
-a plan the marker is read from `tags_all`; while Terraform does not know that value yet, it
-is not seen.
+tags, its default is used, and it is named as an assumption only when the default or a variable
+file holds a marker. In a plan the marker is read from `tags_all`; while Terraform does not
+know that value yet, it is not seen.
 
 ### Removed sensitive tags
 
