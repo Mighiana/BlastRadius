@@ -133,6 +133,8 @@ class ParsedConfig:
     harmless_change: bool = False
     tags_change: bool = True   # whether such a plan changes tags, or could
 
+    replacements: dict[str, list[str]] = field(default_factory=dict)
+
     @property
     def managed(self) -> dict[str, str]:
         """Managed resources and module calls; variables, data and providers do not count."""

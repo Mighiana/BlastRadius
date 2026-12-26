@@ -270,6 +270,62 @@ _PROTECTED = {
 }
 
 
+_REPLACE_SETTINGS = {
+    "aws_db_instance": ("engine", "username", "db_name", "storage_encrypted", "kms_key_id",
+                        "availability_zone", "character_set_name"),
+    "aws_rds_cluster_instance": ("cluster_identifier", "availability_zone"),
+    "aws_redshift_cluster": ("master_username",),
+    "aws_ebs_volume": ("availability_zone", "encrypted", "kms_key_id", "snapshot_id"),
+    "aws_ebs_snapshot": ("volume_id",),
+    "aws_dynamodb_table": ("name", "hash_key", "range_key"),
+    "aws_kinesis_stream": ("name",),
+    "aws_kms_key": ("customer_master_key_spec", "key_usage", "multi_region"),
+    "aws_secretsmanager_secret": ("name",),
+    "aws_cloudwatch_log_group": ("name",),
+    "aws_s3_bucket": ("bucket",),
+}
+
+
+# What the provider uses when the setting is missing. Every other one is chosen by AWS or must be set.
+_REPLACE_DEFAULTS: Dict[str, object] = {
+    "storage_encrypted": False, "multi_region": False, "range_key": '""',
+    "customer_master_key_spec": '"SYMMETRIC_DEFAULT"', "key_usage": '"ENCRYPT_DECRYPT"',
+}
+
+
+def _literal(value: object) -> bool:
+    return isinstance(value, bool) or (isinstance(value, str) and value.startswith('"') and value.endswith('"')
+                                      and "${" not in value and "%{" not in value)
+
+
+def _replacement_changes(old: Block, new: Block, sources: set[str]) -> tuple[list[str], list[str]]:
+    forced, unknown = [], []
+    for key in _REPLACE_SETTINGS.get(new.type, ()):
+        prior, current = (with_instance_inputs(b.body, key) for b in (old, new))
+        if same_value(prior, current) and not reached(current, sources):
+            continue
+        a, b = (_REPLACE_DEFAULTS.get(key) if v is None else v for v in (prior[0], current[0]))
+        if old.duplicate or new.duplicate or any(v is not None and not _literal(v) for v in (a, b)):
+            unknown.append(key)
+        elif a is None and b is not None:
+            unknown.append(key)   # it can be the value that AWS chose before
+        elif b is not None and a != b:
+            if key != "engine" or str(a).lower() != str(b).lower():
+                forced.append(key)
+    return forced, unknown
+
+
+def _replacement(address: str, what: str, settings: list[str]) -> ExposureFinding:
+    cause = f" Settings forcing replacement include {', '.join(settings)}." if settings else ""
+    return ExposureFinding(
+        kind=PROTECTED_REMOVED, title=f"{address} is replaced",
+        detail=f"Terraform destroys the old {what} and creates an empty new one.{cause} "
+               "Neither a snapshot nor lifecycle { create_before_destroy } moves the data.",
+        current="Replacement", fix="Plan and verify the data migration before applying this change.",
+        severity=Risk.HIGH, resource=address, subject=address,
+    )
+
+
 def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: set[str],
                       gaps: List[Diagnostic]) -> List[ExposureFinding]:
     """Resources that left the configuration; an absent resource is not a safe one."""
@@ -284,6 +340,8 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
     left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
     short = _short_names(before, after)
     moves = instances.literal_moves(right)
+    collections = None
+    replacements = after.graph.graph.get("replacements", {})
     for address, resource_type in sorted(old.items()):
         what = _PROTECTED.get(resource_type)
         if not what or (resource_type == "aws_s3_bucket" and address not in sensitive):
@@ -292,16 +350,30 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
         if now not in new:
             findings.append(protected_removed_finding(address, what))
             continue
+        if now in replacements:
+            findings.append(_replacement(now, what, replacements[now]))
+            continue
         was, current = left.get(short.get(address, address)), right.get(short.get(now, now))
         if not was or not current:  # plans already have one address per instance
             continue
         prior, proposed = instances.keys(was, left), instances.keys(current, right)
+        forced, unknown = _replacement_changes(was, current, sources)
+        if unknown:
+            gaps.append(review_note(now, unknown))
+        lost = ""
         if prior is None or proposed is None:
-            if instances.inputs_changed(was, current, sources):
+            if collections is None:
+                collections = instances.changed_collections(left, right, sources)
+            if instances.inputs_changed(was, current, collections):
                 gaps.append(Diagnostic("INSTANCE_COUNT_UNRESOLVED",
                                        "The number of copies could not be compared. Check the Terraform plan.",
                                        resource=now))
-        elif lost := instances.missing(address, now, prior, proposed, moves):
+        else:
+            lost = instances.missing(address, now, prior, proposed, moves)
+        if forced and all(keys is None or keys for keys in (prior, proposed)):
+            finding = _replacement(now, what, forced)
+            findings.append(replace(finding, detail=f"{finding.detail} {lost}.") if lost else finding)
+        elif lost:
             findings.append(protected_removed_finding(address, what, lost))
     return findings
 

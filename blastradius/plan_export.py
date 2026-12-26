@@ -21,7 +21,7 @@ from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_ta
 from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.plan_parser import (
-    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNREAD_TABLES, unknown_masks, unread_tables, PlanParseError, check_plan, validate_shape,
+    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNREAD_TABLES, replacement_settings, unknown_masks, unread_tables, PlanParseError, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
 from blastradius.parser.plan_addresses import PlanReferences
@@ -172,6 +172,8 @@ def _change(entry: Mapping[str, Any], hidden: set[str], masks: Mapping[str, list
             configuration: PlanReferences) -> dict[str, Any]:
     change = entry.get("change") or {}
     kept: dict[str, Any] = {"actions": [a for a in change.get("actions") or [] if isinstance(a, str)]}
+    if names := replacement_settings(change):
+        kept["replace_paths"] = [[name] for name in names]
     if reasons := plan_review(entry, masks, configuration):
         kept[REVIEW] = reasons
     if change.get("importing"):

@@ -416,7 +416,7 @@ def _only_the_database(old, new, actions):
 @pytest.mark.parametrize("setting,weaker", [("engine_version", "16"), *WEAKER_DB])
 def test_a_replaced_database_does_not_hide_weaker_protection(actions, setting, weaker):
     plan = _only_the_database(PRIVATE_DB, {**PRIVATE_DB, setting: weaker}, actions)
-    expected = Decision.SAFE if setting == "engine_version" else Decision.REVIEW
+    expected = Decision.SAFE if setting == "engine_version" and actions == ["update"] else Decision.REVIEW
     assert decision(plan) is expected
     assert decision(reduce_plan(plan)) is expected
 

@@ -313,10 +313,28 @@ DynamoDB tables, Kinesis streams, KMS keys, Secrets Manager secrets, EBS volumes
 EBS snapshots and CloudWatch log groups. It applies to whole blocks and individual
 copies, including those in local modules.
 
+Replacing one of these resources also needs REVIEW. Terraform destroys the old
+object. A snapshot or `create_before_destroy` does not migrate its data.
+Plans show replacement in either action order. A move alone does not count.
+Reduced plans keep only the top-level setting names from `replace_paths`.
+
+For files, we compare a short list of settings that force replacement.
+Examples include the RDS engine and username, the EBS availability zone and
+the name of a DynamoDB table. Renaming an RDS identifier does not count.
+We report changed literals together. A changed expression or input needs
+review when we cannot tell whether the value changed. So does a setting that
+was missing before, unless the default of the provider is known. Check the plan
+for other settings and provider-specific rules.
+
 For files, we compare whole-number `count` values and the keys of literal maps
 or string sets made with `toset`. We follow locals, simple boolean conditions
 and defaults of variables declared once with no `.tfvars` override. If we cannot
 compare the copies, a change to the expression or its inputs needs review.
+We also compare `length(var.l)` and `length(local.l)` for literal lists.
+For `for_each`, a `set(string)` variable can have a literal list default.
+Growth alone is safe. If copies depend on another resource, we check for
+changes to its `count` or `for_each`. Any edit to a data source used for
+the copies needs review.
 Adding or removing `count` preserves index zero. Switching to or from
 `for_each` replaces copies unless a literal `moved` block maps them.
 
@@ -523,7 +541,7 @@ Pure plan input shows provisioners only for resources that the plan creates.
 ### Data protection on resources that stay
 
 A change that weakens one of these settings needs REVIEW, even on a private resource.
-Adding a key is fine, also a KMS key that is created in the same plan and has no name yet. Then the
+Adding a key is fine unless it forces replacement. This includes a KMS key that is created in the same plan and has no name yet. Then the
 setting must use the name of one key and nothing else. A plan does not show conditions, so one that
 compares the new key's own name (`key.arn == "" ? key.arn : null`) is not noticed.
 Removing it or choosing another key needs review.
