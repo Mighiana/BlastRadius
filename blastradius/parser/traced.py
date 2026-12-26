@@ -56,6 +56,15 @@ def reached(value: Any, changed: Collection[str]) -> bool:
     return used.everything or not used.references.isdisjoint(changed)
 
 
+def with_instance_inputs(body: Any, name: str) -> list[Any]:
+    """A setting, and the collection or number that gives it its `each.` or `count.` value."""
+    if not isinstance(body, dict):
+        return [None]
+    text = json.dumps(body.get(name), default=str)
+    return [body.get(name), *(body.get(source) for source, word in (("for_each", "each"), ("count", "count"))
+                              if re.search(rf"(?<![\w.-]){word}\s*[.\[]", text))]
+
+
 def from_inputs(value: Any, blocks: Blocks) -> bool:
     """Whether a value is made of literals and of declared variables and locals alone."""
     used = expression(value)

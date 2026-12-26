@@ -192,6 +192,8 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
         if finding.kind == PUBLIC_SENSITIVE_PORT:
             return not set(finding.grants) <= ports.get(finding.subject, set())
         old = known.get((finding.kind, finding.subject, finding.scope))
+        if finding.kind == PUBLIC_DATABASE and old and old.severity is finding.severity:
+            return rules.opens_more(old.grants, finding.grants)
         if finding.allows:
             # Going from everyone to one account is not new access. Only a full match counts.
             # What a role may do and who may use it are separate questions about one subject.
@@ -839,12 +841,13 @@ def _database_findings(database: TerraformResource, groups: List[TerraformResour
     attached = linked_groups(database.get("vpc_security_group_ids"), groups)
     for group in attached:
         database_ports.setdefault(group.address, set()).update(ports)
-    opened_by = next((
+    openings = [
         ingress for group in attached
         for ingress in rules.public_ingress_findings(group)
         if ingress.protocol in ("-1", "all") or ingress.protocol in ("tcp", "6")
         and any(ingress.from_port <= port <= ingress.to_port for port in ports)
-    ), None)
+    ]
+    opened_by = max(openings, key=lambda ingress: ingress.covers_everyone, default=None)
     if opened_by is not None:
         title = f"Database {database.address} is open to {_audience(opened_by)}"
         detail = f"It has a public address and its security group allows {opened_by.cidr} on {opened_by.port_label}."
@@ -857,6 +860,8 @@ def _database_findings(database: TerraformResource, groups: List[TerraformResour
         fix="Set publicly_accessible = false and connect through a private network or VPN.",
         severity=Risk.CRITICAL if opened_by is not None else Risk.HIGH,
         resource=database.address, subject=database.address,
+        # Opened to a larger part of the internet, or also over IPv6, is new access to the same database.
+        grants=tuple(sorted({cidr for ingress in openings for cidr in ingress.ranges})),
     )]
 
 

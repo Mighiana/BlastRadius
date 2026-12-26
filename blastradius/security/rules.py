@@ -12,7 +12,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from typing import Any, Dict, List, Optional, Tuple
+from ipaddress import ip_network
+from typing import Iterable, Any, Dict, List, Optional, Tuple
 
 from blastradius.parser.ingress_rules import RULE_SOURCE, rule_source_lines
 from blastradius.parser.models import Risk, TerraformResource
@@ -54,6 +55,8 @@ class IngressFinding:
     source: str = ""
     # That standalone rule, so it can be shown as it is declared.
     rule: Dict[str, Any] = field(default_factory=dict)
+    # Every range behind `cidr`, which shows only some of them.
+    ranges: Tuple[str, ...] = ()
 
     @property
     def covers_everyone(self) -> bool:
@@ -107,14 +110,22 @@ class S3AccessFinding:
         return f'"Action": {self.actions}, "Resource": {scope}'
 
 
-def _open_ranges(cidrs: List[Any]) -> List[str]:
+def opens_more(old: Iterable[str], new: Iterable[str]) -> bool:
+    """Whether another very large part of the internet is let in than before."""
+    had = [ip_network(cidr) for cidr in old]
+    added = [cidr for cidr in new if not any(
+        network.version == ip_network(cidr).version and ip_network(cidr).subnet_of(network) for network in had)]  # type: ignore[arg-type]
+    return bool(broad_public_ranges(added))
+
+
+def _open_ranges(cidrs: List[Any]) -> List[Tuple[str, Tuple[str, ...]]]:
     """What a rule opens to the internet, one entry per IP version."""
     shown = []
     ranges = broad_public_ranges(cidrs)
     for version in ([r for r in ranges if ":" not in r], [r for r in ranges if ":" in r]):
         if version:
             more = len(version) - 3
-            shown.append(", ".join(version[:3]) + (f" and {more} more" if more > 0 else ""))
+            shown.append((", ".join(version[:3]) + (f" and {more} more" if more > 0 else ""), tuple(version)))
     return shown
 
 
@@ -164,20 +175,21 @@ def public_ingress_findings(security_group: TerraformResource) -> List[IngressFi
             continue
         cidrs = as_list(rule.get("cidr_blocks")) + as_list(rule.get("ipv6_cidr_blocks"))
         opened = _open_ranges(cidrs)
-        findings.extend(_ingress_finding(cidr, from_port, to_port, protocol, rule) for cidr in opened)
+        findings.extend(_ingress_finding(cidr, from_port, to_port, protocol, rule, ranges) for cidr, ranges in opened)
         if not opened:
             narrow.setdefault((protocol, from_port, to_port), []).append((cidrs, rule))
     # Rules that are narrow on their own can still open the internet together.
     for (protocol, from_port, to_port), rules in narrow.items():
         if len(rules) > 1:
             findings.extend(
-                _ingress_finding(cidr, from_port, to_port, protocol, rules[-1][1])
-                for cidr in _open_ranges([c for cidrs, _ in rules for c in cidrs])
+                _ingress_finding(cidr, from_port, to_port, protocol, rules[-1][1], ranges)
+                for cidr, ranges in _open_ranges([c for cidrs, _ in rules for c in cidrs])
             )
     return findings
 
 
-def _ingress_finding(cidr: str, from_port: int, to_port: int, protocol: str, rule: Dict[str, Any]) -> IngressFinding:
+def _ingress_finding(cidr: str, from_port: int, to_port: int, protocol: str, rule: Dict[str, Any],
+                     ranges: Tuple[str, ...]) -> IngressFinding:
     admin_port = _covers_admin_port(from_port, to_port, protocol)
     is_broad_range = protocol in ("-1", "all") or (to_port - from_port) >= 100
     label = _port_label(from_port, to_port, protocol)
@@ -201,6 +213,7 @@ def _ingress_finding(cidr: str, from_port: int, to_port: int, protocol: str, rul
         reason=f"Security group allows {cidr} on {label}",
         source=str(rule.get(RULE_SOURCE) or ""),
         rule=rule if rule.get(RULE_SOURCE) else {},
+        ranges=ranges,
     )
 
 

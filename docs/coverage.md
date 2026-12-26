@@ -519,7 +519,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_ebs_volume` | `size`, `iops`, `throughput` |
 | `aws_db_instance` | `instance_class`, `allocated_storage`, `max_allocated_storage`, `iops`, `backup_window`, `maintenance_window` |
 | `aws_rds_cluster`, `aws_rds_cluster_instance` | `preferred_backup_window` (cluster), `preferred_maintenance_window`, `instance_class` (instance) |
-| `aws_db_instance`, `aws_rds_cluster` | `backup_retention_period` increasing between known positive integers up to 35 days |
+| `aws_db_instance`, `aws_rds_cluster` | `backup_retention_period` increasing between known positive integers up to 35 days; switching `deletion_protection` on |
 | `aws_dynamodb_table` | `read_capacity`, `write_capacity`, switching `billing_mode` between `PROVISIONED` and `PAY_PER_REQUEST` |
 | `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, `maintenance_window`, `snapshot_window` |
 | `aws_lb`, `aws_lb_target_group` | `idle_timeout`; `deregistration_delay`, `slow_start`, `health_check` |
@@ -549,8 +549,9 @@ seen: a `dynamic` block of a new bucket whose *number* is known only after apply
 
 One change outside these lists and every gap asks for review again: another new resource, a
 removed, replaced, moved or imported one, another setting, a value not known until apply, or a changed
-output. A shorter backup period, switching backups on or off, switching deletion protection off
-and changing encryption need review, also for a database that is known to be private, that is renamed
+output. A shorter backup period, switching backups on or off, switching deletion protection off, keeping no
+final snapshot or no automated backups after deletion, and changing encryption need review, also when the value comes
+from `for_each` or `count`, and also for a database that is known to be private, that is renamed
 with a `moved` block, or that a plan replaces (almost always: a plan does not know the key of the new one). CloudFront behaviors are compared
 in order. Adding a behavior or changing its origin, viewer rules or `min_ttl` needs review. The list is `blastradius/parser/harmless.py`.
 
