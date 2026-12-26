@@ -42,6 +42,7 @@ from blastradius.server.github_redelivery import (
     MissedDeliveries,
 )
 from blastradius.server.github_service import MAX_ATTEMPTS
+from blastradius.server.github_failures import FAILURE_DETAILS, failure_details
 from blastradius.server.github_publish import MARKER, publish, summary
 from blastradius.server.github_routes import register_installation
 from blastradius.server.github_types import PullEvent, Repository
@@ -94,6 +95,9 @@ class Provider:
         self.requests = []
         self.writes = []
         self.truncated = False
+        self.without_files = set()
+        self.more = {}   # commit -> further files, as path and text
+        self.elsewhere = {}   # commit -> path of its only file, in place of `entry_path`
         self.entry_path = "main.tf"
         self.entry_mode = "100644"
         self.transient_reads = 0
@@ -211,13 +215,16 @@ class Provider:
                     "truncated": self.truncated,
                     "tree": [
                         {
-                            "path": self.entry_path,
+                            "path": self.elsewhere.get(sha, self.entry_path),
                             "mode": self.entry_mode,
                             "type": "blob",
                             "sha": git_blob(data),
                             "size": len(data),
                         }
-                    ],
+                    ] + [
+                        {"path": path, "mode": "100644", "type": "blob", "sha": git_blob(text), "size": len(text)}
+                        for path, text in self.more.get(sha, [])
+                    ] if sha not in self.without_files else [],
                 },
             )
         if "/git/blobs/" in path:
@@ -734,29 +741,14 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        (
-            "analysis_quota_exceeded",
-            "This workspace has used its monthly analysis quota. Ask the operator for a higher plan "
-            "or wait for the next period; the PR was not analyzed.",
-        ),
-        (
-            "github_no_terraform",
-            "No .tf files were found at the project's Terraform root. Check the Terraform root in the project settings. "
-            "Configured root: `.`.",
-        ),
-        (
-            "unknown_failure",
-            "Analysis unavailable. Review manually or use the safe Actions integration.",
-        ),
-        (
-            "github_budget_exceeded",
-            "Fetching the Terraform root exhausted the GitHub request budget (too many files/requests or a deadline). "
-            "Reduce the root or use the GitHub Actions integration.",
-        ),
-        (
-            "github_unsupported_terraform",
-            "The Terraform root contains .tf.json files, or .tf files with a name that BlastRadius cannot analyze from GitHub.",
-        ),
+        ("analysis_quota_exceeded", "New checks are possible again on the first day of next month (UTC). See [Usage and plans]("),
+        ("github_no_terraform", "This change has no `.tf` file in the top folder of the repository. If your"),
+        ("unknown_failure", "The check could not be finished. Push a new commit to try again."),
+        ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
+        ("github_budget_exceeded", "took too long or needed too many requests. Push a new commit to try again."),
+        ("github_unsupported_terraform", "a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git LFS"),
+        ("github_unsupported_tree", "is a symbolic link, which BlastRadius does not follow"),
+        ("github_installation_unavailable", "check that the App is installed, not suspended, and that this repository is selected"),
     ],
 )
 def test_publisher_failure_details(harness, error, expected):
@@ -765,12 +757,97 @@ def test_publisher_failure_details(harness, error, expected):
     drain(app)
     with app.state.db.session(write=True) as session:
         run = session.scalar(select(GitHubRun))
-        run.analysis_id = None
-        run.error = error
+        job = session.get(Analysis, run.analysis_id)
+        job.status, job.error, job.result, job.decision = "failed", error, None, None
+        run.error = "github_unavailable"   # an earlier attempt to publish; not the reason of the check
     title, conclusion, text, _ = summary(app.state.db, run_record(app), app.state.settings)
     assert title == "REVIEW REQUIRED"
     assert conclusion == "failure"
+    assert expected in text and "This change was not checked" in text
+
+
+@pytest.mark.parametrize("error,expected", [
+    ("invalid_analysis_input|candidate|7|main.tf|end",
+     "This change has a syntax error in `infra/main.tf`, line 7: the file ends too early, a closing `}` or a quote is missing. "
+     "Correct it and push again."),
+    ("invalid_analysis_input|candidate|3|../modules/web/main.tf|open",
+     "in `modules/web/main.tf`, line 3: this block has no opening `{`."),
+    ("invalid_analysis_input|baseline|2|main.tf|",
+     "The target branch has a syntax error in `infra/main.tf`, near line 2: look for a missing bracket, quote or value."),
+    ("invalid_analysis_input|candidate|2|a`b{url}.tf|", "`infra/aˋb{url}.tf`"),
+    ("invalid_analysis_input", "The Terraform files in the folder `infra` could not be analyzed. Run `terraform validate`"),
+    (None, "The check could not be finished."),
+])
+def test_a_broken_file_is_named_with_its_line(error, expected):
+    text = failure_details(error, "infra", "https://blast.example")
     assert expected in text
+
+
+def test_every_failure_text_can_be_filled_in():
+    for code in [*FAILURE_DETAILS, "something_new"]:
+        text = failure_details(code, "infra", "https://blast.example/")
+        assert "{" not in text and "https://blast.example//" not in text
+
+
+def test_the_first_terraform_files_of_a_repository_get_a_real_answer(harness):
+    app, _, provider, _, _ = harness
+    provider.without_files = {BASE}
+    send(harness)
+    drain(app)
+    assert run_record(app).error is None
+    body = provider.comments[0]["body"]
+    assert "BLOCK CHANGE" in body and provider.checks[0]["conclusion"] == "failure"
+    assert "so everything counts as new" in body
+
+
+@pytest.mark.parametrize("after", ["infra/main.tf", "old/main.tf"])
+def test_moved_terraform_files_are_not_compared_with_an_empty_folder(harness, after):
+    """The parts came from another folder, so what they lost on the way must not stay hidden."""
+    app, _, provider, _, _ = harness
+    with app.state.db.session(write=True) as session:
+        session.scalar(select(Project)).terraform_root = "infra"
+    provider.elsewhere = {BASE: "old/main.tf", HEAD: "infra/main.tf"}
+    if after == "old/main.tf":   # the old file stays and only loses a part
+        provider.more = {HEAD: [("old/main.tf", b"# moved")]}
+    send(harness)
+    drain(app)
+    assert run_record(app).error == "github_terraform_moved"
+    assert provider.checks[0]["conclusion"] == "failure"
+    body = provider.comments[0]["body"]
+    assert "This change was not checked" in body and "parts may have moved" in body
+
+
+def test_a_github_limit_is_not_called_missing_access(harness, monkeypatch):
+    app, _, provider, _, _ = harness
+
+    def limited(*args, **kwargs):
+        raise GitHubError("github_access_denied", rate_limited=True, status=403)
+
+    monkeypatch.setattr(GitHubAPI, "snapshot", limited)
+    send(harness)
+    drain(app)
+    body = provider.comments[0]["body"]
+    assert "can no longer read" not in body and "Push a new commit" in body
+
+
+def test_no_terraform_on_both_sides_names_the_folder(harness):
+    app, _, provider, _, _ = harness
+    provider.without_files = {BASE, HEAD}
+    send(harness)
+    drain(app)
+    assert run_record(app).error == "github_no_terraform"
+    assert "This change has no `.tf` file in the top folder of the repository." in provider.comments[0]["body"]
+
+
+def test_a_pull_request_with_a_syntax_error_says_where_it_is(harness):
+    app, _, provider, _, _ = harness
+    provider.files[HEAD] = b'resource "aws_s3_bucket" "logs" {\n  bucket = "logs"\n'
+    send(harness)
+    drain(app)
+    body = provider.comments[0]["body"]
+    assert run_record(app).error == "invalid_analysis_input"
+    assert "REVIEW REQUIRED" in body and "This change has a syntax error in `main.tf`" in body
+    assert provider.checks[0]["conclusion"] == "failure"
 
 
 @pytest.mark.parametrize(

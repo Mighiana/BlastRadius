@@ -24,6 +24,7 @@ from blastradius.server.failures import FailureCode
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
 from blastradius.server.github_repos import RepositoryLists
+from blastradius.server.github_failures import MOVED
 from blastradius.server.github_publish import active, publish
 from blastradius.server.github_types import LifecycleEvent, PullEvent
 from blastradius.server.jobs import JobManager, execute
@@ -730,7 +731,15 @@ class GitHubService:
                 response: dict
                 try:
                     blobs: dict[str, str] = {}
-                    before = api.snapshot(token, repository, pull.base.sha, root, blobs)
+                    try:
+                        before = api.snapshot(token, repository, pull.base.sha, root, blobs)
+                    except GitHubError as exc:
+                        if exc.code != "github_no_terraform":
+                            raise
+                        if api.changes_other_terraform(token, repository, pull.base.sha, pull.head.sha):
+                            raise GitHubError(MOVED) from None
+                        # The first Terraform files of this folder: everything in the change is new.
+                        before = {"main.tf": ""}
                     after = api.snapshot(token, repository, pull.head.sha, root, blobs)
                     inputs = AnalysisInput(
                         project_id=project.id,
@@ -751,7 +760,7 @@ class GitHubService:
                 except GitHubError as exc:
                     if exc.code == "service_stopping":
                         raise _Stopping
-                    response = {"error": exc.code}
+                    response = {"error": "github_rate_limited" if exc.rate_limited else exc.code}
                 except Exception:
                     response = {"error": FailureCode.GITHUB_ANALYSIS_FAILED}
                 if (

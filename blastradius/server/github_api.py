@@ -464,6 +464,15 @@ class GitHubAPI:
             raise GitHubError("github_tree_incomplete")
         return tree
 
+    def changes_other_terraform(self, token: str, repository: Repository, base_sha: str, head_sha: str) -> bool:
+        """Whether a Terraform file that the base commit has, in any folder, is changed, moved or gone."""
+        before, after = (
+            {(entry.path, entry.sha, entry.mode) for entry in self._tree(token, repository, sha).tree
+             if entry.path.endswith(TERRAFORM)}
+            for sha in (base_sha, head_sha)
+        )
+        return not before <= after
+
     def values_can_differ(
         self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str,
         known: Mapping[str, str] | None = None,
