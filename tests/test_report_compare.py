@@ -63,7 +63,8 @@ def test_paths_and_duplicates():
 def test_command(tmp_path, capsys):
     safe, risky, incomplete = [tmp_path / name for name in ("safe", "risky", "incomplete")]
     for path, example in zip((safe, risky, incomplete), ("safe", "vulnerable", "customer/review")):
-        path.write_text(json.dumps(report("examples/" + example)))
+        before = "customer/before" if example.startswith("customer/") else "safe"
+        path.write_text(json.dumps(report("examples/" + example, "examples/" + before)))
 
     def check(a, b, status):
         assert main([str(a), str(b), "--format", "json"]) == status

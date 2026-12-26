@@ -19,7 +19,7 @@ def fields(row, **types):
     ("restored", False, True)
 ])
 def test_output_contract(after, blocked, complete):
-    before = "vulnerable" if after == "restored" else "safe"
+    before = {"restored": "vulnerable", "customer/review": "customer/before"}.get(after, "safe")
     candidate = "safe" if after == "restored" else after
 
     def output(fmt):
