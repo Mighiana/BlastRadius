@@ -279,8 +279,8 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                         tags = with_defaults(resource.attributes.get("tags"), given)
                         if tags != resource.attributes.get("tags"):
                             resource.attributes["tags"] = tags
-                            if assumption:
-                                used["tags"] = {**used.get("tags", {}), **assumption}
+                        if assumption:
+                            used["tags"] = {**used.get("tags", {}), **assumption}
                     target.append(resource)
                     assumed.update({(resource.address, name): names for name, names in used.items()})
         for block in filled_in.get("data", []):

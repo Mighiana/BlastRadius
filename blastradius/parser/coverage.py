@@ -8,7 +8,9 @@ import re
 
 from blastradius.parser.ingress_rules import RULE_TYPES, linked_groups, standalone_ingress
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.values import as_list, broad_public_ranges, evaluate_policy_document, parse_policy_document, references
+from blastradius.parser.values import (
+    as_list, broad_public_ranges, evaluate_policy_document, parse_policy_document, policy_references, references,
+)
 
 SECURITY_ATTRIBUTES = {
     "aws_security_group": ("ingress",),
@@ -356,6 +358,26 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     return findings
 
 
+def _policy_names(policy: object) -> list[str]:
+    """The resources that a policy uses. Plain text that only looks like an address is not one.
+
+    A policy that was not read in full keeps every address in its text.
+    """
+    document, reason = evaluate_policy_document(policy)
+    if document is None or reason:
+        return references(policy)
+    found = policy_references(document)
+    pending: list[object] = [document]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            found += [ref for key in node if "${" in str(key) for ref in references(str(key)) if ref not in found]
+            pending += node.values()
+        elif isinstance(node, list):
+            pending += node
+    return found
+
+
 def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     findings = list(config.diagnostics)
     inert = INERT_TYPES if config.blocks is not None else INERT_TYPES | PLAN_INERT_TYPES   # files or a plan
@@ -421,7 +443,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
                         resource, "UNKNOWN_VALUE",
                         "Security-relevant value is null or unknown.", name,
                     ))
-            for ref in references(value):
+            for ref in _policy_names(value) if name == "policy" else references(value):
                 if ref not in addresses:
                     findings.append(diagnostic(resource, "UNRESOLVED_REFERENCE", "Referenced resource is absent from the model.", name))
         for name in ("permissions_boundary", "inline_policy", "managed_policy_arns", "grant", "access_control_policy"):

@@ -433,3 +433,29 @@ def test_reference_outside_arn_bucket_position_creates_no_edge(tmp_path, expr):
 def test_bucket_name_in_arn_position_creates_edge(tmp_path, expr):
     customer, other, _codes = _edges_for_resource(tmp_path, expr)
     assert customer and not other
+
+
+def test_hyphenated_policy_label(tmp_path):
+    _write_config(tmp_path, "0.0.0.0/0")
+    path = tmp_path / "main.tf"
+    path.write_text(path.read_text().replace("customer_data", "customer-data"))
+    result = analyze(build_graph(parse_directory(tmp_path)))
+    assert result.critical_paths
+
+
+@pytest.mark.parametrize("resource,missing", [
+    ('"aws_s3_bucket.absent.arn"', False),
+    ("aws_s3_bucket.absent.arn", True),
+])
+def test_policy_reference_provenance(tmp_path, resource, missing):
+    policy = 'jsonencode({Statement=[{Effect="Allow", Action="s3:GetObject", Resource=' + resource + '}]})'
+    _write_config(tmp_path, "0.0.0.0/0", policy)
+    codes = {d.code for d in parse_directory(tmp_path).diagnostics}
+    assert ("UNRESOLVED_REFERENCE" in codes) is missing
+
+
+def test_a_missing_resource_in_the_name_of_a_condition(tmp_path):
+    policy = ('jsonencode({Statement=[{Effect="Allow", Action="s3:GetObject", Resource="*", '
+              'Condition={StringEquals={"aws:${aws_ssm_parameter.absent.value}"="a"}}}]})')
+    _write_config(tmp_path, "0.0.0.0/0", policy)
+    assert "UNRESOLVED_REFERENCE" in {d.code for d in parse_directory(tmp_path).diagnostics}

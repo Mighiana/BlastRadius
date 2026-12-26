@@ -100,18 +100,40 @@ def _as_hcl(value: Any) -> Any:
     return value
 
 
+def _precedence(name: str) -> int:
+    if name == "terraform.tfvars":
+        return 1
+    if name == "terraform.tfvars.json":
+        return 2
+    if "/" not in name and name.endswith((".auto.tfvars", ".auto.tfvars.json")):
+        return 3
+    return 0
+
+
 def variable_file_values(directory: Path, defaults: dict[str, Any]) -> dict[str, dict[str, str]]:
-    """`{variable: {file: hash of its value}}`, without values that repeat the default."""
+    """Compare automatic assignments in load order and explicit variable files separately."""
     result: dict[str, dict[str, str]] = {}
+    automatic: dict[str, str] = {}
     total = 0
-    for path in variable_file_paths(directory):
+    paths = (path.relative_to(directory).as_posix() for path in variable_file_paths(directory))
+    for filename in sorted(paths, key=lambda name: (_precedence(name), name)):
+        path = directory / filename
         with path.open("rb") as handle:
             raw = handle.read(MAX_INPUT_BYTES + 1)
         total += len(raw)
         if total > MAX_INPUT_BYTES:
             raise InputLimitError(f"Variable files exceed {MAX_INPUT_BYTES} bytes")
         for name, value in _values(path, raw).items():
-            if name not in defaults or value != defaults[name]:
-                result.setdefault(name, {})[path.relative_to(directory).as_posix()] = (
-                    NAMES_A_FILE if names_a_file(value) else "") + _hash(value)
-    return result
+            digest = (NAMES_A_FILE if names_a_file(value) else "") + _hash(value)
+            if _precedence(filename) and name != ANY_VARIABLE:
+                automatic[name] = digest
+            else:
+                result.setdefault(name, {})[filename] = digest
+
+    for name, digest in automatic.items():
+        result.setdefault(name, {})["automatic"] = digest
+    if ANY_VARIABLE in result:
+        return result
+    # When every assignment repeats the default, the value is the default whichever file is used.
+    return {name: files for name, files in result.items()
+            if name not in defaults or set(files.values()) != {_hash(defaults[name])}}
