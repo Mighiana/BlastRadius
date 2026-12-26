@@ -35,6 +35,10 @@ EXPECTED = {
     "import_noop_p5": Decision.SAFE,
     "import_changed_p6": Decision.REVIEW,
     "import_and_public_p5": Decision.REVIEW,
+    # A replaced security group holds no data: a note.
+    "group_description_p6": Decision.SAFE,
+    "group_vpc_p5": Decision.SAFE,
+    "group_description_and_open_p6": Decision.REVIEW,
 }
 
 
@@ -125,7 +129,7 @@ def test_unknown_nested_blocks_never_stop_the_check(name):
 
 def notes(name):
     return {(d.code, d.resource, d.blocks_analysis) for d in diff_of(load(name)).after.diagnostics
-            if d.code in ("NO_LONGER_MANAGED", "IMPORTED_UNCHANGED", "UNREAD_SETTING_CHANGED")}
+            if d.code in ("NO_LONGER_MANAGED", "IMPORTED_UNCHANGED", "UNREAD_SETTING_CHANGED", "GROUP_REPLACED")}
 
 
 @pytest.mark.parametrize(("name", "expected"), [
@@ -134,6 +138,8 @@ def notes(name):
     ("forget_and_open_p6", {("NO_LONGER_MANAGED", "aws_cloudwatch_log_group.g", True)}),
     ("import_noop_p5", {("IMPORTED_UNCHANGED", "aws_cloudwatch_log_group.imp", False)}),
     ("import_changed_p6", {("UNREAD_SETTING_CHANGED", "aws_cloudwatch_log_group.imp", True)}),
+    ("group_description_p6", {("GROUP_REPLACED", "aws_security_group.adm", False)}),
+    ("group_vpc_p5", {("GROUP_REPLACED", "aws_security_group.adm", False)}),
 ])
 def test_a_note_names_the_resource(name, expected):
     assert notes(name) == expected
@@ -147,3 +153,9 @@ def test_a_resource_that_terraform_forgets_still_exists_in_aws():
 
 def test_an_open_group_beside_a_forgotten_one_is_still_found():
     assert any("aws_security_group.adm" in f.resource for f in diff_of(load("forget_and_open_p6")).new_findings)
+
+
+def test_the_note_on_a_replaced_group_names_the_setting():
+    [note] = [d for d in diff_of(load("group_vpc_p5")).after.diagnostics if d.code == "GROUP_REPLACED"]
+    assert note.message == ("aws_security_group.adm is replaced because its vpc_id changed. "
+                            "Deleting the old group fails or waits while servers still use it.")

@@ -23,7 +23,7 @@ from blastradius.parser.blocks import Block, command_blocks, value_digest, value
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
-from blastradius.parser.plan_parser import FORGOTTEN
+from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
 from blastradius.parser.protection import number, CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
 from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
 from blastradius.parser.tracked import changed_settings
@@ -779,6 +779,47 @@ def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
     return {**body, "retention_in_days": value} if type(value) is int else body
 
 
+# Settings whose change makes Terraform replace a security group, measured with AWS provider 5.100.0 and 6.75.0.
+_GROUP_REPLACE_SETTINGS = ("description", "name", "name_prefix", "vpc_id")
+_GROUP_DEFAULT_DESCRIPTION = '"Managed by Terraform"'
+
+
+def _replaced_groups(before: AnalysisResult, after: AnalysisResult, sources: set[str]) -> List[Diagnostic]:
+    """A replaced security group loses no data, but deleting it fails or waits while servers still use it."""
+    old, new = _managed(before) or {}, _managed(after) or {}
+    renamed, short = _renames(before, after), _short_names(before, after)
+    replacements = after.graph.graph.get("replacements") or {}
+    left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
+    aliases = after.graph.graph.get("aliases") or {}
+    notes = []
+    for address, kind in sorted(old.items()):
+        now = renamed.get(address, address)
+        if kind != "aws_security_group" or new.get(now) != kind:
+            continue
+        if now in replacements:
+            causes = list(replacements[now])
+        else:
+            was, current = left.get(short.get(address, address)), right.get(short.get(now, now))
+            if not was or not current or not isinstance(was.body, dict) or not isinstance(current.body, dict):
+                continue
+            causes = []
+            for key in _GROUP_REPLACE_SETTINGS:
+                prior, proposed = (with_instance_inputs(b.body, key) for b in (was, current))
+                if key == "description":
+                    prior, proposed = ([_GROUP_DEFAULT_DESCRIPTION if v[0] is None else v[0], *v[1:]] for v in (prior, proposed))
+                if not same_value(prior, proposed) or reached(proposed, sources):
+                    causes.append(key)
+            if not causes:
+                continue
+        named = " and ".join(causes)
+        notes.append(Diagnostic(
+            GROUP_REPLACED,
+            f"{aliases.get(now, now)} is replaced" + (f" because its {named} changed." if causes else ".")
+            + " Deleting the old group fails or waits while servers still use it.",
+            resource=aliases.get(now, now), blocks_analysis=False))
+    return notes
+
+
 def _with_forgotten(after: AnalysisResult) -> AnalysisResult:
     """A `removed` block with `destroy = false`: the resource stays in AWS, but Terraform no longer manages it."""
     aliases = after.graph.graph.get("aliases") or {}
@@ -993,6 +1034,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         changed=sources,
         plan=after.graph.graph.get("blocks") is None, existing=_block_names(before))
     removals = _removal_findings(before, after, sources, gaps)
+    gaps.extend(_replaced_groups(before, after, sources))
     if gaps:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
     previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]

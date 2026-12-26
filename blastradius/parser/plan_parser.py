@@ -67,6 +67,7 @@ KNOWN_TYPES = frozenset(SUPPORTED_TYPES) | frozenset(EXPOSURE_TYPES) | INERT_TYP
 HIDDEN_VALUES = "blastradius_hidden_values"
 IMPORTED_UNCHANGED = "IMPORTED_UNCHANGED"
 FORGOTTEN = "NO_LONGER_MANAGED"
+GROUP_REPLACED = "GROUP_REPLACED"
 UNREAD_TABLES = "blastradius_unread_tables"
 
 # Parts of a plan whose field names are the setting names of a resource, such as `configuration`.

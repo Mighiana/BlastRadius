@@ -351,6 +351,9 @@ or changing a resource it reaches (directly or through other resources) needs re
 block as a whole even when the trigger selects one attribute.
 Adding or changing an `import` block (or `importing` in a plan) also needs review because Terraform can modify or replace the existing AWS resource.
 In a plan, an imported resource whose action is `no-op` only gets a note (`IMPORTED_UNCHANGED`): the plan shows that Terraform does not change it.
+A security group whose `description`, `name`, `name_prefix` or `vpc_id` changes is replaced (measured with AWS provider
+5.100.0 and 6.75.0). It holds no data, so it only gets a note (`GROUP_REPLACED`): deleting the old group fails or waits
+while servers still use it. In a plan, every replaced security group gets this note.
 We report changed literals together. Rewriting a direct variable reference
 as its literal default (or the reverse) is unchanged if no variable file overrides it. A changed expression or input needs
 review when we cannot tell whether the value changed. So does a setting that
