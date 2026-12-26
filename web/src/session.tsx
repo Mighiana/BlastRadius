@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ApiError, request, sessionSchema, setCsrf, type Session } from './api';
 
 const Context = createContext<{
-  session: Session | null; error: Error | null; loading: boolean; originMismatch: boolean; refresh: () => Promise<void>;
+  session: Session | null; error: Error | null; loading: boolean; originMismatch: boolean; refresh: () => Promise<void>; signedOut: () => Promise<void>;
   organizationId: string; selectOrganization: (id: string) => void;
 } | null>(null);
 
@@ -30,14 +30,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     });
     return pending.current;
   }, []);
+  // After a sign-out nothing private stays on the page, even when the service cannot answer now.
+  const signedOut = useCallback(() => { setSession(null); setCsrf(''); return refresh(); }, [refresh]);
   useEffect(() => {
     void refresh();
-    const listener = () => { void refresh(); };
+    const listener = (event: Event) => { void ((event as CustomEvent<boolean>).detail ? signedOut() : refresh()); };
     window.addEventListener('br:session-refresh', listener);
     return () => window.removeEventListener('br:session-refresh', listener);
-  }, [refresh]);
+  }, [refresh, signedOut]);
   const originMismatch = !!session && new URL(session.auth.public_url).origin !== window.location.origin;
-  return <Context value={{ session, error, loading, originMismatch, refresh, organizationId, selectOrganization }}>{children}</Context>;
+  return <Context value={{ session, error, loading, originMismatch, refresh, signedOut, organizationId, selectOrganization }}>{children}</Context>;
 }
 export function useSession() {
   const context = useContext(Context);

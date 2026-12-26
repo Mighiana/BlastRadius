@@ -15,6 +15,16 @@ it('coalesces strict-mode session initialization to avoid racing CSRF cookies', 
   await waitFor(() => expect(screen.getByText('test-csrf')).toBeVisible());
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+it('shows nothing private after a sign-out, also when the service cannot answer', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(session)))
+    .mockResolvedValue(new Response(JSON.stringify({ detail: 'internal_error' }), { status: 500 })));
+  let leave: () => Promise<void> = async () => undefined;
+  function Leave() { leave = useSession().signedOut; return null; }
+  render(<SessionProvider><Status /><Leave /></SessionProvider>);
+  await screen.findByText('test-csrf');
+  await act(async () => { await leave(); });
+  expect(screen.queryByText('test-csrf')).not.toBeInTheDocument();
+});
 it.each([[500, 'internal_error', true], [401, 'authentication_required', false]] as const)('after %d keeps the signed-in person: %s %s', async (status, detail, kept) => {
   const fetcher = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(session)))
     .mockResolvedValue(new Response(JSON.stringify({ detail }), { status }));

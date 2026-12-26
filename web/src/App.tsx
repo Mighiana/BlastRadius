@@ -87,7 +87,7 @@ function ThemeToggle() {
   }}>{dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}</button>;
 }
 function Header() {
-  const { session, originMismatch, refresh } = useSession();
+  const { session, originMismatch, signedOut } = useSession();
   const { organization } = useOrganization();
   const [params] = useSearchParams();
   const context = new URLSearchParams();
@@ -118,7 +118,7 @@ function Header() {
   }, [open]);
   async function logout() {
     setBusy(true); setError(null);
-    try { await mutate('/api/auth/logout', 'POST'); await refresh(); navigate('/'); }
+    try { await mutate('/api/auth/logout', 'POST'); await signedOut(); navigate('/'); }
     catch (err) { setError(err instanceof Error ? err : new Error('Sign-out failed.')); }
     finally { setBusy(false); }
   }

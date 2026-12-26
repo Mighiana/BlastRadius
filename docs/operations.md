@@ -77,11 +77,13 @@ Interrupted uploads get their monthly check back; interrupted GitHub checks reru
 An interrupted upload starts again by itself, once, if the page that sent it is still open: the files
 are only in that page, never stored by the service.
 
-While a new version waits for the old one to release the database (some seconds), it answers every
-request with `503 service_starting` before anything is written, so the same request can be sent again.
-The website waits up to 90 seconds, says that the service is being updated, and keeps the person signed
-in. `503 service_lease_lost` comes from a service that lost the database while it worked: the website
-repeats only requests that read.
+While a new version waits for the old one to release the database and then tidies up (some seconds), it
+refuses every request that needs the database with `503 service_starting`, before limits, cookies or the
+database are touched. So the same request can be sent again. Pages, health checks, the plan list and the
+demo still answer, and GitHub webhooks are stored for later. The website waits up to 90 seconds, says that
+the service is being updated, and keeps the person signed in. A sign-in page reloads itself. `503
+service_lease_lost` comes from a service that lost the database while it worked: the website repeats only
+requests that read, and never a report download, because each one is counted.
 
 Terminal writes retry three times. If all attempts fail, readiness and new analysis
 admission return 503. Reads of unfinished analyses, including history pages that

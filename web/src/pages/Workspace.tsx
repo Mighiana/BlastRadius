@@ -16,7 +16,7 @@ import { ProjectPagination, useProjectSelection } from '../components/ProjectPic
 
 const INTERRUPTED = ['server_restarted', 'service_lease_lost'];
 
-function JobView({ id, onComplete, sendAgain }: { id: string; onComplete: () => void; sendAgain: (id: string) => Promise<boolean> }) {
+function JobView({ id, onComplete, sendAgain }: { id: string; onComplete: () => void; sendAgain: (id: string, signal: AbortSignal) => Promise<boolean> }) {
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [retry, setRetry] = useState(0);
@@ -36,7 +36,7 @@ function JobView({ id, onComplete, sendAgain }: { id: string; onComplete: () => 
       try {
         const next = await request(`/api/analyses/${encodeURIComponent(id)}`, jobSchema, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        if (next.status === 'failed' && INTERRUPTED.includes(next.error ?? '') && await sendAgain(id)) return;
+        if (next.status === 'failed' && INTERRUPTED.includes(next.error ?? '') && await sendAgain(id, controller.signal)) return;
         if (controller.signal.aborted) return;
         setJob(next);
         if (next.status === 'queued' || next.status === 'running') {
@@ -138,12 +138,15 @@ function WorkspaceContent() {
   }
   const latest = useRef(submitted);
   latest.current = submitted;
-  const sendAgain = useCallback(async (id: string) => {
+  const sendAgain = useCallback(async (id: string, signal: AbortSignal) => {
     const last = sent.current;
     if (!last || last.id !== id || last.again) return false;
     last.again = true;
-    try { latest.current(await request('/api/analyses', jobSchema, { method: 'POST', body: last.body }), last.body, true); return true; }
-    catch { return false; }
+    try {
+      const job = await request('/api/analyses', jobSchema, { method: 'POST', body: last.body, signal });
+      if (!signal.aborted) latest.current(job, last.body, true);   // else the person looks at something else now
+      return true;
+    } catch { return false; }
   }, []);
   return <>
     <WorkspaceNav />
