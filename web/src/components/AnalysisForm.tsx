@@ -100,7 +100,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   }, [mode, plan, before, after, example]);
   const baseLabel = typed.base ?? automatic.base;
   const candidateLabel = typed.candidate ?? automatic.candidate;
-  const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed } | null>(null);
+  const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed; mode: typeof mode } | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
@@ -121,9 +121,10 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
     setError(null); setReading(true);
     try {
       const loaded = await request('/api/demo/public_ssh/files', demoFilesSchema);
-      const own = [...Object.values(before), ...Object.values(after)].some(text => text.trim())
+      const files = [...Object.values(before), ...Object.values(after)].some(text => text.trim())
         && !(example && sameFiles(before, example.before) && sameFiles(after, example.after));
-      if (own) setReplaced({ before, after, typed });
+      const own = files || typed.base !== undefined || typed.candidate !== undefined || (mode === 'plan' && plan.trim() !== '');
+      if (own) setReplaced({ before, after, typed, mode });
       setBefore(loaded.before_files);
       setAfter(loaded.after_files);
       setExample({ before: loaded.before_files, after: loaded.after_files });
@@ -155,7 +156,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   }
   function putBack() {
     if (!replaced) return;
-    setBefore(replaced.before); setAfter(replaced.after); setTyped(replaced.typed);
+    setBefore(replaced.before); setAfter(replaced.after); setTyped(replaced.typed); setMode(replaced.mode);
     setReplaced(null); setError(null);
   }
   function submit(event: FormEvent) {
@@ -169,7 +170,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
         <button type="button" disabled={busy} aria-pressed={mode === 'plan'} onClick={() => { setMode('plan'); setError(null); }}>Plan JSON</button>
       </div></div>
     <p className="muted form-hint">Before is what you have now. After is your change. Do not upload secrets. Upload .tf files from one folder here. For subfolders or local modules, use the command line tool or GitHub. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Loading example…' : 'Load an example'}</button></p>
-    {replaced && <div className="notice" role="status"><span>The example replaced your files.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={putBack}>Put my files back</button></div>}
+    {replaced && <div className="notice" role="status"><span>The example replaced your input.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={putBack}>Put my input back</button></div>}
     <fieldset disabled={busy || reading} className="form-fields">
       <div className="form-grid"><label>Before label<input required maxLength={120} value={baseLabel} onChange={e => setTyped({ ...typed, base: e.target.value })} /></label><label>After label<input required maxLength={120} value={candidateLabel} onChange={e => setTyped({ ...typed, candidate: e.target.value })} /></label></div>
       {mode === 'hcl' ? <div className="form-grid"><FileEditor title="Before (current files)" files={before} setFiles={setBefore} disabled={busy} /><FileEditor title="After (your change)" files={after} setFiles={setAfter} disabled={busy} /></div>

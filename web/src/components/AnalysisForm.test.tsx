@@ -40,11 +40,24 @@ describe('AnalysisForm public example loader', () => {
     await user.type(screen.getByLabelText('After label'), 'my label');
     await user.click(screen.getByRole('button', { name: 'Load an example' }));
     expect(await screen.findByLabelText('Before (current files) HCL')).toHaveValue(example.before_files['main.tf']);
-    await user.click(screen.getByRole('button', { name: 'Put my files back' }));
+    await user.click(screen.getByRole('button', { name: 'Put my input back' }));
     expect(screen.getByLabelText('Before (current files) HCL')).toHaveValue('my own text');
     expect(screen.queryByLabelText('After (your change) HCL')).toBeNull();
     expect(screen.getByLabelText('After label')).toHaveValue('my label');
-    expect(screen.queryByRole('button', { name: 'Put my files back' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Put my input back' })).toBeNull();
+  });
+
+  it('gives back labels and the plan view', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Plan JSON' }));
+    await user.clear(screen.getByLabelText('Before label'));
+    await user.type(screen.getByLabelText('Before label'), 'release 7');
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
+    await user.click(await screen.findByRole('button', { name: 'Put my input back' }));
+    expect(screen.getByRole('button', { name: 'Plan JSON' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Before label')).toHaveValue('release 7');
   });
 
   it('offers nothing to put back when only the example was there', async () => {
@@ -55,7 +68,7 @@ describe('AnalysisForm public example loader', () => {
       await user.click(await screen.findByRole('button', { name: 'Load an example' }));
       await screen.findByLabelText('Before (current files) HCL');
     }
-    expect(screen.queryByRole('button', { name: 'Put my files back' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Put my input back' })).toBeNull();
   });
 
   it('renames the check when the example is edited, but keeps a typed name', async () => {
