@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import posixpath
 import threading
 import time
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from blastradius.server.config import Settings
 from blastradius.server.events import analysis_event
 from blastradius.server.db import Database
 from blastradius.server.failures import FailureCode
+from blastradius.parser.other_files import LOCK, linked_lock, unread_lock
 from blastradius.parser.script_files import changed_only
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
@@ -59,6 +61,31 @@ TERMINAL_DELIVERY_STATUSES = (
     DeliveryStatus.IGNORED,
     DeliveryStatus.REJECTED,
 )
+
+
+def _lock_texts(api: GitHubAPI, token: str, repository, shas: tuple[str, str], root: str) -> tuple[str | None, str | None]:
+    """The provider lock file of the Terraform folder at both commits, from the trees that were read already."""
+    folder = posixpath.normpath(root or ".")
+    path = LOCK if folder == "." else f"{folder}/{LOCK}"
+    texts: list[str | None] = []
+    previous: tuple[str, str] | None = None
+    for sha in shas:
+        tree = api._tree(token, repository, sha).tree
+        entry = next((item for item in tree if item.path == path and item.type != "tree"), None)
+        if entry is None:
+            texts.append(None)
+        elif previous is not None and (entry.sha, entry.mode) == previous and entry.mode != "120000":
+            texts.append(texts[-1])
+        elif entry.type != "blob" or entry.size > 262144:
+            texts.append(unread_lock(entry.sha))
+        elif entry.mode in {"100644", "100755"}:
+            texts.append(api._blob_bytes(token, repository, entry).decode("utf-8", "replace"))
+        else:
+            texts.append(linked_lock(api._blob_bytes(token, repository, entry), {
+                posixpath.relpath(item.path, folder): f"{item.mode} {item.sha}"
+                for item in tree if item.type == "blob" and item.mode in {"100644", "100755"}}))
+        previous = (entry.sha, entry.mode) if entry else None
+    return texts[0], texts[1]
 
 
 class DispatchStatus(StrEnum):
@@ -748,11 +775,15 @@ class GitHubService:
                         before = {"main.tf": ""}
                     if after is None:
                         after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
-                    same_files = api.only_read_files_differ(
+                    same_files = not (before_diags or after_diags) and api.only_read_files_differ(
                         token, repository, pull.base.sha, pull.head.sha, root, before, after)
                     # Only the files that differ are sent: the names of the others are not needed.
                     old_files, new_files = changed_only(api.file_digests(token, repository, pull.base.sha, root, before),
                                                         api.file_digests(token, repository, pull.head.sha, root, after))
+                    locks = _lock_texts(api, token, repository, (pull.base.sha, pull.head.sha), root)
+                    values_file = (api.values_file(token, repository, pull.base.sha, pull.head.sha, root, blobs)
+                                   if not same_files and any(word in text for files in (before, after)
+                                                             for text in files.values() for word in ("variable", "module")) else "")
                     inputs = AnalysisInput(
                         project_id=project.id,
                         before_files=before,
@@ -763,10 +794,14 @@ class GitHubService:
                         before_file_digests=dict(old_files.digests),
                         after_file_digests=dict(new_files.digests),
                         file_digests_complete=old_files.complete and new_files.complete,
+                        file_digests_cut=old_files.cut or new_files.cut,
+                        before_lock=locks[0],
+                        after_lock=locks[1],
+                        locks_read=True,
                         before_diagnostics=before_diags,
                         after_diagnostics=after_diags,
-                        values_can_differ=not same_files and any(word in text for files in (before, after) for text in files.values() for word in ("variable", "module"))
-                        and api.values_can_differ(token, repository, pull.base.sha, pull.head.sha, root, blobs),
+                        values_can_differ=bool(values_file),
+                        values_file=values_file[:1024],
                     )
                     if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:
                         raise GitHubError("github_source_limit")

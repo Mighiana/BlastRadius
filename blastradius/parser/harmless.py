@@ -18,7 +18,7 @@ from typing import Any, Iterable, Iterator, Mapping
 
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.provider_tags import marks_data
-from blastradius.parser.protection import SETTINGS, keeps_more, number, weaker
+from blastradius.parser.protection import SETTINGS, equal_setting, keeps_more, number, renamed_rules, weaker
 from blastradius.parser.tracked import TRACKED_SETTINGS
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
@@ -138,8 +138,11 @@ LB_ALIASES: Mapping[str, str] = {f"aws_alb{rest}": f"aws_lb{rest}" for rest in (
 def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     """Whether this setting of this type can go from `old` to `new` without any effect on reachability."""
     kind = LB_ALIASES.get(kind, kind)
+    if old != new and (equal_setting(kind, name, old, new) or renamed_rules(kind, name, old, new)):
+        return True
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "backup_retention_period":
-        return type(old) is int and old > 0 and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
+        old, new = map(number, (old, new))
+        return type(old) is int and old > 0 and type(new) is int and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "deletion_protection":
         return keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if kind == "aws_lb" and name == "enable_deletion_protection":
@@ -342,6 +345,11 @@ def neutral_tags(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
     return all(_PLAIN_KEY.fullmatch(key) and not _sensitive_key(key) for key in changed)
 
 
+def defers(data: Mapping[str, Any]) -> bool:
+    """Whether Terraform left a part of the change for a later plan. A value in another form counts as such a part."""
+    return data.get("deferred_changes") is not None and data["deferred_changes"] != []
+
+
 def harmless_change(data: Mapping[str, Any]) -> bool:
     """Whether a plan changes nothing but listed settings and plain tags. Every doubt answers no."""
     told = data.get(HARMLESS_CHANGE)
@@ -349,7 +357,7 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
     if told is False:
         return False
     # Terraform before 1.8 does not say whether the plan covers the whole change.
-    if (data.get("complete") is not True or data.get("errored") or data.get("deferred_changes")
+    if (data.get("complete") is not True or data.get("errored") or defers(data)
             or data.get("action_invocations") or data.get("deferred_action_invocations")
             or not data.get("prior_state") or not data.get("planned_values")):
         return False
@@ -366,7 +374,7 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
     for entry in entries:
         change = entry.get("change") or {}
         if (entry.get("mode", "managed") != "managed" or entry.get("previous_address") or entry.get("deposed")
-                or change.get("importing")):
+                or change.get("importing") is not None):
             return False
         before, after = change.get("before"), change.get("after")
         if change.get("actions") == ["no-op"]:

@@ -21,6 +21,7 @@ from blastradius.server.jobs import execute
 from blastradius.server.models import Analysis, Organization
 from blastradius.server.schemas import AnalysisInput
 from test_server import login, project, submit
+from tests.log_capture import capture_once
 
 backend_client = test_server.backend_client
 demo_results = test_server.demo_results
@@ -171,7 +172,7 @@ def lease_events(caplog):
 def lease_log(caplog):
     logger = logging.getLogger("blastradius.server.lease")
     caplog.handler.setLevel(logging.WARNING)
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     try:
         yield
     finally:

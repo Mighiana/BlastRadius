@@ -123,6 +123,39 @@ def locked_versions(text: str) -> Optional[str]:
     return "\n".join(sorted(found)) if found and len(found) == text.count("provider ") else None
 
 
+def aws_provider_major(blocks: Optional[Mapping[str, Block]], lock_text: Optional[str] = None) -> Optional[int]:
+    """Major version of `hashicorp/aws` when proven by `.terraform.lock.hcl` or `required_providers`."""
+    if lock_text:
+        for name, body in _LOCKED.findall(lock_text):
+            if name.endswith("/hashicorp/aws"):
+                version = _LOCKED_VERSION.search(body)
+                if version:
+                    return int(version[1].split(".")[0])
+    for block in (blocks or {}).values():
+        if block.type != "terraform" or not isinstance(block.body, dict):
+            continue
+        listed = block.body.get("required_providers")
+        if not isinstance(listed, list):
+            continue
+        for entry in listed:
+            aws = entry.get("aws") if isinstance(entry, dict) else None
+            if not isinstance(aws, dict):
+                continue
+            source = str(aws.get("source") or "").strip('"')
+            if source not in ("hashicorp/aws", "registry.terraform.io/hashicorp/aws"):
+                continue
+            limits = _limits(aws.get("version"))
+            if not limits:
+                continue
+            if any(how in ("~>", ">=", "=") and int(major) >= 6 for how, major, _ in limits):
+                return 6
+            if any((how == "~>" and int(major) == 5 and minor == "True")
+                   or (how == "<" and int(major) <= 6)
+                   or (how in ("=", "<=") and int(major) < 6) for how, major, minor in limits):
+                return 5
+    return None
+
+
 def harmless_output(block: Block) -> bool:
     """A new output of the root folder: nobody reads it yet. Not one that shows a secret."""
     return block.kind == "other" and block.type == "output" and not SECRET.search(str(block.body))

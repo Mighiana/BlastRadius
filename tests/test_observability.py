@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 
 from blastradius.server.config import Settings
+from tests.log_capture import capture_once
 from blastradius.server.observability import (
     REDACTED,
     ErrorWebhookHandler,
@@ -69,7 +70,7 @@ def test_json_formatter_merges_json_and_sanitizes_exceptions():
 def test_log_event_emits_a_json_event_line_at_the_requested_level(caplog, monkeypatch):
     logger = logging.getLogger("blastradius.test.log_event")
     monkeypatch.setattr(logger, "propagate", False)   # else caplog sees each line twice
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     try:
         with caplog.at_level(logging.INFO, logger=logger.name):
             log_event(logger, logging.WARNING, "service.lease_released", held=True, duration_ms=3)

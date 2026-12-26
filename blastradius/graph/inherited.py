@@ -25,10 +25,12 @@ from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 from blastradius.parser.blocks import Block, floating_module, pinned_module, ranged_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
-    COUNTS, HARMLESS_SETTINGS, ONLY_COPIES, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
+    COUNTS, DESCRIPTION_TYPES, HARMLESS_SETTINGS, LB_ALIASES, ONLY_COPIES, START_SCRIPTS, TAG_ATTRIBUTES,
+    decoded, harmless_new, harmless_setting, readable)
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
+from blastradius.parser.protection import equal_setting, renamed_rules
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
@@ -51,8 +53,9 @@ _HIDDEN_POLICY = frozenset({
 _MAY_HIDE_A_POLICY = frozenset({
     "UNRESOLVED_EXPRESSION", "UNRESOLVED_RELATIONSHIP", "UNRESOLVED_REFERENCE", "UNEXPANDED_RESOURCE", "UNSUPPORTED_CONTROL"})
 # In a plan also these: the setting was read in full, only what lies behind it is not modeled.
+# A plan lists every instance of a module or of `count`/`for_each` with its values.
 _READ_IN_PLAN = frozenset({
-    "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
+    "UNEXPANDED_RESOURCE", "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
     "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
 _TAG_WORD = re.compile(r"(?<!\be)tag", re.IGNORECASE)   # an `etag` is the digest of a file
 _FROM_A_FILE = re.compile(r"file\w*\s*\(")
@@ -192,9 +195,17 @@ def _tags_of(text: str, retagged_at: Container[str], everywhere: bool) -> Iterat
             yield key if key is not None and _TAG_KEY.fullmatch(key) and "${" not in key else None
 
 
+def _is_moved(block: Block) -> bool:
+    """A `moved { from = ...; to = ... }` block renames state addresses and reads no resource settings."""
+    return (block.kind == "other" and block.address.startswith("moved[")
+            and isinstance(block.body, dict) and block.body.keys() <= {"from", "to"})
+
+
 def _reads(blocks: Mapping[str, Block], changed: Mapping[str, set[str]]) -> bool:
     """Whether any expression uses a changed setting, or a changed resource in a way that does not name one setting."""
     for block in blocks.values():
+        if _is_moved(block):
+            continue
         body = {k: v for k, v in block.body.items() if k != "depends_on"} if isinstance(block.body, dict) else block.body
         for text in _strings(body):
             for address, settings in changed.items():
@@ -283,16 +294,55 @@ def _above_zero(value: Any, blocks: Mapping[str, Block]) -> Optional[int]:
     return default if isinstance(default, int) and not isinstance(default, bool) and default > 0 else None
 
 
+# Resource/data types that are two names for the same AWS object in Terraform.
+_TYPE_ALIASES: Mapping[str, str] = {
+    **LB_ALIASES,
+    "aws_s3_bucket_object": "aws_s3_object",
+    "aws_s3_bucket_objects": "aws_s3_objects",
+    "aws_elasticsearch_domain": "aws_opensearch_domain",
+}
+
+
+def _plain_description(value: Any) -> bool:
+    """Whether a description is absent or plain text with no `${` or `%{` (after removing `$${`/`%%{`)."""
+    if value is None:
+        return True
+    if not isinstance(value, str):
+        return False
+    unescaped = value.replace("$${", "").replace("%%{", "")
+    return "${" not in unescaped and "%{" not in unescaped
+
+
+def _changed_parts(was: Any, now: Any, sources: set[str]) -> Optional[list[Any]]:
+    """Values that actually changed between `was` and `now` (inside a single block, only differing keys)."""
+    if (isinstance(was, list) and len(was) == 1 and isinstance(was[0], dict)
+            and isinstance(now, list) and len(now) == 1 and isinstance(now[0], dict)):
+        left, right = was[0], now[0]
+        changed: list[Any] = []
+        for key in left.keys() | right.keys():
+            lv, rv = left.get(key), right.get(key)
+            if same_value(lv, rv) and not reached(rv, sources):
+                continue
+            changed.extend((lv, rv))
+        if changed:
+            return changed
+    return [*_parts(was), *_parts(now)]
+
+
 def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
                     before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
     if kind == "aws_cloudfront_distribution" and name in _VIEWER_BLOCKS:
         return harmless_setting(kind, name, was, now) and not any(
             reached(value, sources) for value in (was, now))
+    if renamed_rules(kind, name, was, now):   # what reads an ID is looked for afterwards, as for every setting
+        return not any(reached(value, sources) for value in (was, now))
     if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
         return harmless_setting(kind, name, str(was)[1:-1], str(now)[1:-1])
     if harmless_setting(kind, name, was, now) and all(
-            v is None or _literal(v) for side in (was, now) for v in _parts(side)):
+            v is None or _literal(v) for v in (_changed_parts(was, now, sources) or ())):
         return True
+    if name == "description" and kind in DESCRIPTION_TYPES:
+        return _plain_description(was) and _plain_description(now)
     if name in COUNTS.get(kind, ()):
         # The same variable with another default. What else can set it is the same on both sides.
         numbers = [_above_zero(value, side) for value, side in ((was, before), (now, after))]
@@ -386,7 +436,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             return None
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
-            if same_value(was, now) and not reached(now, sources):
+            if (same_value(was, now) or equal_setting(new.type, name, was, now)) and not reached(now, sources):
                 continue
             changed.setdefault(address, set()).add(name)
             if new.kind == "module":
@@ -421,9 +471,28 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
     if any(_reads(side, untagged) for side in (before, after)):
         return None
     if settings:
-        read = re.compile(rf"\.\s*(?:{'|'.join(sorted(settings))})\b")
-        if any(_mentions(side, read, ()) for side in (before, after)):
-            return None
+        joined = "|".join(sorted(settings))
+        read = re.compile(rf"\.\s*(?:{joined})\b")
+        var_read = re.compile(rf"(?<![\w.-])var\s*\.\s*(?:{joined})\b")
+        changed_types = {_TYPE_ALIASES.get(address.split(".", 1)[0], address.split(".", 1)[0]) for address in changed}
+        other_res = re.compile(
+            rf"(?<![\w.-])(data\s*\.\s*)?((aws_[a-z0-9_]+)\s*\.\s*[\w-]+)"
+            rf"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*(?:{joined})\b"
+        )
+        def _strip_unrelated(text: str) -> str:
+            text = var_read.sub("", text)
+            return other_res.sub(
+                lambda m: m[0] if (m[1] and _TYPE_ALIASES.get(m[3], m[3]) in changed_types)
+                or re.sub(r"\s+", "", m[2]) in changed else "",
+                text,
+            )
+        for side in (before, after):
+            for block in side.values():
+                body = block.body
+                if block.kind == "variable" and isinstance(body, dict):
+                    body = body.get("default")
+                if block.duplicate or read.search(_strip_unrelated(without_names([json.dumps(body, sort_keys=True, default=str)]))):
+                    return None
     return tags_changed
 
 
