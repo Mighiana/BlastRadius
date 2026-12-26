@@ -235,7 +235,7 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
                 gaps.append(Diagnostic(code, "The Elastic IP association target changed.", resource=address,
                                        attribute=next(iter(state.association or targets))))
         for key in sorted(state.unchecked.keys() | prior.unchecked.keys()):
-            if prior.unchecked.get(key) != state.unchecked.get(key) or reached(state.sources.get(key), changed):
+            if not same_value(prior.unchecked.get(key), state.unchecked.get(key)) or reached(state.sources.get(key), changed):
                 reason = ("A dynamic route block changed and cannot be expanded." if key == "dynamic"
                           else "An unchecked default route table setting changed.")
                 gaps.append(Diagnostic(code, reason, resource=address, attribute=key))

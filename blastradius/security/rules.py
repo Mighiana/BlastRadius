@@ -12,7 +12,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from ipaddress import IPv4Network, IPv6Network, collapse_addresses, ip_network
 from typing import Iterable, Any, Dict, List, Optional, Tuple
 
 from blastradius.parser.ingress_rules import RULE_SOURCE, rule_source_lines
@@ -24,7 +23,8 @@ from blastradius.parser.terraform_parser import (
     policy_statements,
     references,
 )
-from blastradius.parser.values import broad_public_ranges, named_resource, policy_references
+from blastradius.parser.values import (
+    BROAD, broad_public_ranges, interval_size, named_resource, policy_references, public_intervals, subtract_intervals)
 
 # CIDRs that mean "anyone on the internet".
 PUBLIC_CIDRS = {"0.0.0.0/0", "::/0"}
@@ -112,13 +112,9 @@ class S3AccessFinding:
 
 def opens_more(old: Iterable[str], new: Iterable[str]) -> bool:
     """Whether another very large part of the internet is let in than before."""
-    had = [ip_network(cidr) for cidr in old]
-    joined: list[IPv4Network | IPv6Network] = [
-        *collapse_addresses(n for n in had if isinstance(n, IPv4Network)),
-        *collapse_addresses(n for n in had if isinstance(n, IPv6Network))]
-    added = [cidr for cidr in new if not any(
-        network.version == ip_network(cidr).version and ip_network(cidr).subnet_of(network) for network in joined)]  # type: ignore[arg-type]
-    return bool(broad_public_ranges(added))
+    had, has = list(old), list(new)
+    return any(interval_size(subtract_intervals(public_intervals(has, family), public_intervals(had, family))) >= broad
+               for family, broad in BROAD.items())
 
 
 def _open_ranges(cidrs: List[Any]) -> List[Tuple[str, Tuple[str, ...]]]:

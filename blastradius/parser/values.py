@@ -296,6 +296,9 @@ def cidr_intervals(cidrs: Iterable[object], family: str) -> Intervals:
     return merge_intervals(spans)
 
 
+BROAD = {"ipv4": _BROAD_V4, "ipv6": _BROAD_V6}   # so many public addresses are much of the internet
+
+
 def public_intervals(cidrs: Iterable[object], family: str) -> Intervals:
     """The public addresses of one family that `cidrs` cover (same reserved space as `broad_public_ranges`)."""
     return subtract_intervals(cidr_intervals(cidrs, family), _RESERVED_V4 if family == "ipv4" else _OUTSIDE_V6)
