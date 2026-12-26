@@ -157,7 +157,7 @@ def test_copy_brings_only_complete_backups_to_the_second_place(
     def stops(source: object, target: object, length: int = 0) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(pg_backup.shutil, "copyfileobj", stops)
+    monkeypatch.setattr(shutil, "copyfileobj", stops)
     with pytest.raises(OSError):
         pg_backup.copy(here, there)
     monkeypatch.undo()
