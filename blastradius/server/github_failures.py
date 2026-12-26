@@ -40,8 +40,8 @@ FAILURE_DETAILS: dict[str, str] = {
         f"Add the new folder in a pull request of its own, or {_SAVED_PLAN}."
     ),
     "github_unsupported_terraform": (
-        "In {root}, or in a local module it calls, there is a `.tf.json` file, a `.tf` file with an unusual name, or "
-        f"one that is stored with Git LFS. {NAME} cannot read these from GitHub. Change that file, or {_SAVED_PLAN}."
+        "{root} has only `.tf.json` files, `.tf` files with an unusual name, or ones that are stored with Git LFS. "
+        f"{NAME} cannot read these from GitHub, so nothing is left to check. Change these files, or {_SAVED_PLAN}."
     ),
     "github_blob_invalid": "A `.tf` file of this project is not plain UTF-8 text. Save it as UTF-8 and push again.",
     "github_unsupported_tree": (

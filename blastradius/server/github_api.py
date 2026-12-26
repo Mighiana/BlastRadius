@@ -66,6 +66,8 @@ MAX_LISTED_REPOSITORIES = 2000
 MAX_USER_PAGES = 5
 # Changed files outside the Terraform files that are read to see whether they can set variables.
 MAX_CHECKED_FILES = 40
+FILE_NOT_READ = "TERRAFORM_FILE_NOT_READ"   # a file of the analyzed folder that was left out
+MAX_NAMED_FILES = 100   # more are left out as well, but not named
 MAX_CHECKED_BYTES = 256 * 1024
 
 
@@ -602,6 +604,10 @@ class GitHubAPI:
         Symbolic links whose target is a regular file in the same commit are followed; links
         that leave the repository, point to a folder, or make a circle are not followed and
         record a blocking `UNFOLLOWED_LINK` diagnostic when `diagnostics` is provided.
+        In `root` itself, a `.tf.json` file, a `.tf` file with an unusual name, one stored with Git LFS and
+        something that is not a file are left out and recorded in `diagnostics` in the same way, so the rest
+        is analyzed and the answer is never SAFE; when nothing else is there, or without `diagnostics`, this
+        stops with `github_unsupported_terraform`.
         Other folders are not read. A module folder that does not fit in the limits, or that holds
         something else than plain `.tf` files or valid in-repo file links, is left out, and the
         analysis then reports that the module was not read. `blobs` keeps texts by their digest,
@@ -647,6 +653,21 @@ class GitHubAPI:
             return (entry.type == "blob" and entry.mode in {"100644", "100755"}
                     and terraform_file_name(posixpath.relpath(f"{folder}/{name}", directory)))
 
+        def not_read(entry: TreeEntry, hcl_json: bool) -> None:
+            """A file of the analyzed folder that is left out: the rest is read, and the answer is REVIEW at best."""
+            if diagnostics is None:
+                raise GitHubError("github_unsupported_terraform")
+            skipped.append(entry.path)
+            if len(diagnostics) < MAX_NAMED_FILES:
+                diagnostics.append({
+                    "code": "UNSUPPORTED_HCL_JSON" if hcl_json else FILE_NOT_READ,
+                    "message": (f"{entry.path[:200]} was not read: " + (
+                        "Terraform .tf.json files are not modeled; supply a full Terraform plan JSON." if hcl_json
+                        else "its name has an unusual form, it is stored with Git LFS, or it is not a normal file. "
+                             "What it defines is not part of this answer.")),
+                    "source_file": entry.path[:300],
+                })
+
         def read(folder: str) -> dict[str, str]:
             nonlocal total
             entries = folders.get(folder, {})
@@ -658,7 +679,8 @@ class GitHubAPI:
                 for name, entry in entries.items():
                     rel_name = posixpath.relpath(f"{folder}/{name}", directory)
                     if not terraform_file_name(rel_name):
-                        raise GitHubError("github_unsupported_terraform")
+                        not_read(entry, name.endswith(".tf.json"))
+                        continue
                     if entry.mode == "120000":
                         resolved, reason = resolve_link(
                             entry.path, modes, read_link, folders=all_folders, tf_folders=tf_folders
@@ -678,7 +700,7 @@ class GitHubAPI:
                     elif plain(folder, name, entry):
                         resolved_entries[name] = entry
                     else:
-                        raise GitHubError("github_unsupported_terraform")
+                        not_read(entry, False)
             else:
                 for name, entry in entries.items():
                     rel_name = posixpath.relpath(f"{folder}/{name}", directory)
@@ -705,14 +727,27 @@ class GitHubAPI:
             texts: dict[str, str] = {}
             for name, entry in resolved_entries.items():
                 if entry.sha not in blobs:
-                    blobs[entry.sha] = self._terraform_text(token, repository, entry)
+                    try:
+                        blobs[entry.sha] = self._terraform_text(token, repository, entry)
+                    except GitHubError as error:
+                        if error.code != "github_unsupported_terraform":   # stored with Git LFS
+                            raise
+                        if folder != directory:   # the module is then one that was not read
+                            for known in texts:
+                                del files[posixpath.relpath(f"{folder}/{known}", directory)]
+                            return {}
+                        not_read(entry, False)
+                        continue
                 texts[name] = files[posixpath.relpath(f"{folder}/{name}", directory)] = blobs[entry.sha]
             if folder == directory and not resolved_entries and unfollowed:
                 files[unfollowed[0]] = ""
                 texts[unfollowed[0]] = ""
+            if folder == directory and skipped and not texts:
+                raise GitHubError("github_unsupported_terraform")   # nothing is left to read
             return texts
 
         files: dict[str, str] = {}
+        skipped: list[str] = []
         called_folders(directory, read)
         if not folders.get(directory):
             raise GitHubError("github_no_terraform")

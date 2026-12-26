@@ -748,7 +748,7 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
         ("unknown_failure", "The check could not be finished. Push a new commit to try again."),
         ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
         ("github_budget_exceeded", "took too long or needed too many requests. Push a new commit to try again."),
-        ("github_unsupported_terraform", "a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git LFS"),
+        ("github_unsupported_terraform", "has only `.tf.json` files, `.tf` files with an unusual name, or ones that are stored with Git LFS"),
         ("github_unsupported_tree", "is a symbolic link or a Git submodule, which BlastRadius does not follow"),
         ("github_rate_limited", "GitHub limits how many requests it answers, and that limit is reached."),
         ("github_installation_unavailable", "check that the App is installed, not suspended, and that this repository is selected"),
