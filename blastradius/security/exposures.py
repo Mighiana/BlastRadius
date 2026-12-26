@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field, replace
-from typing import Iterable, List, Mapping, Optional
+from typing import Container, Iterable, List, Mapping, Optional
 
 from blastradius.brand import NAME
 from blastradius.parser.blocks import Block, value_digest
@@ -33,6 +33,7 @@ API_ROUTE = "aws_apigatewayv2_route"
 ADMIN_PERMISSIONS = "admin_permissions"
 PUBLIC_SENSITIVE_PORT = "public_sensitive_port"
 PUBLIC_ADMIN_PORT = "public_admin_port"
+DATA_READ = "sensitive_data_read"
 MARKER_REMOVED = "sensitive_marker_removed"
 ALL_REMOVED = "all_resources_removed"
 PROTECTED_REMOVED = "protected_resource_removed"
@@ -566,6 +567,29 @@ def _identity_permission_findings(config: ParsedConfig, reach: dict[str, bool]) 
                 severity=Risk.HIGH if power or user else Risk.MEDIUM,
                 resource=policy, subject=who, scope=policy, allows=tuple(granted), grants=tuple(actions),
             ))
+    return findings
+
+
+def data_read_findings(before: Mapping[tuple[str, str], list], after: Mapping[tuple[str, str], list], renamed: Mapping[str, str],
+                       stayed: Container[str]) -> List[ExposureFinding]:
+    """Who may newly read a sensitive bucket that was there before, or more of it."""
+    old: dict[tuple[str, str], list] = {}
+    for (who, bucket), grants in before.items():
+        old.setdefault((renamed.get(who, who), renamed.get(bucket, bucket)), []).extend(grants)
+    findings = []
+    for (who, bucket), grants in sorted(after.items()):
+        had = old.get((who, bucket), [])
+        if bucket not in stayed or all(
+                any(_includes(have, replace(grant, resources=(objects,))) for have in had)
+                for grant in grants for objects in grant.resources):
+            continue
+        findings.append(ExposureFinding(
+            kind=DATA_READ,
+            title=f"{who} may read {'more of ' if had else ''}{bucket}, which is marked as sensitive",
+            detail="The change gives this access to whoever can use it.",
+            current=f"Read {_shown(', '.join(sorted({o for g in grants for o in g.resources})))}",
+            fix="Allow only the folders that are really needed, or confirm that the access is intended.",
+            severity=Risk.MEDIUM, resource=who, subject=who, scope=bucket))
     return findings
 
 

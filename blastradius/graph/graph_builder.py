@@ -35,7 +35,7 @@ from blastradius.parser.plan_addresses import restore
 from blastradius.parser.limits import MAX_RESOURCES, InputLimitError, check_structure
 from blastradius.parser.values import as_list
 from blastradius.parser.terraform_parser import references
-from blastradius.security import exposures, network, resource_policy, rules
+from blastradius.security import exposures, network, permissions, resource_policy, rules
 
 # Words that should stay upper-case when we prettify Terraform names for display.
 _ACRONYMS = {"sg": "SG", "iam": "IAM", "s3": "S3", "ec2": "EC2", "db": "DB", "ssh": "SSH", "vpc": "VPC"}
@@ -204,6 +204,8 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     graph.graph["covered_ports"] = []
     graph.graph["exposures"] = exposures.exposure_findings(config, graph.graph["covered_ports"])
     graph.graph["diagnostics"].extend(exposures.permission_notes(config))
+    graph.graph["object_reads"] = permissions.object_reads(config, only_sensitive=False)
+    graph.graph["sensitive_reads"] = permissions.object_reads(config, only_sensitive=True)
     graph.graph["bucket_guards"] = exposures.bucket_guards(config)
     graph.graph["bucket_encryption"] = exposures.bucket_encryption(config)
     graph.graph["denies"] = _managed_denies(config, exposures.deny_statements(config))

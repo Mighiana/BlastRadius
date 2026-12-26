@@ -92,7 +92,7 @@ const REFERENCE: Guide[] = [
     <ul><li><strong>New ways from the internet to your data:</strong> through security groups, EC2 servers, IAM roles and S3 buckets.</li>
       <li><strong>Some settings that allow public access:</strong> in KMS, SNS, SQS, Secrets Manager, ECR, RDS, Lambda, API Gateway, ECS, load balancers and networks. Not every public setting is found.</li>
       <li><strong>Data that is deleted, replaced or less protected:</strong> databases, buckets, disks, file systems, queues, keys, secrets and logs.</li></ul>
-    <p>Mark your important buckets with a tag such as <code>DataClassification = "sensitive"</code>. Only the tag counts, not the name. Making a marked bucket public can give BLOCK CHANGE; without the tag it usually gives REVIEW REQUIRED.</p>
+    <p>Mark your important buckets with a tag such as <code>DataClassification = "sensitive"</code> or <code>Sensitive = "true"</code>. Only the tag counts, not the name. Making a marked bucket public can give BLOCK CHANGE; without the tag it usually gives REVIEW REQUIRED.</p>
     <h3>Often needs a person</h3>
     <p>These are read only in small parts or not at all. When you change one, the answer is usually REVIEW REQUIRED:</p>
     <ul><li>Other AWS services, for example CloudFront, Step Functions and network ACLs, and other clouds.</li>
@@ -102,6 +102,7 @@ const REFERENCE: Guide[] = [
     <ul><li>Passwords or keys written into the files.</li>
       <li>Costs, for example a much larger server.</li>
       <li>What your servers may reach on the internet (outgoing traffic).</li>
+      <li>Wider access inside your private network, for example from <code>10.8.0.0/24</code> to <code>10.0.0.0/8</code>.</li>
       <li>New public servers and new public networks.</li>
       <li>New permissions that the report says it did not check, for example of a private server.</li>
       <li>What a new version of your program does with the permissions it has.</li>

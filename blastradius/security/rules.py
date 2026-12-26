@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from blastradius.parser.ingress_rules import RULE_SOURCE, rule_source_lines
 from blastradius.parser.models import Risk, TerraformResource
-from blastradius.parser.provider_tags import SENSITIVE_TAG_KEYS
+from blastradius.parser.provider_tags import says_sensitive
 from blastradius.parser.terraform_parser import (
     as_list,
     parse_policy_document,
@@ -31,11 +31,6 @@ PUBLIC_CIDRS = {"0.0.0.0/0", "::/0"}
 
 # Ports whose public exposure we treat as administrative access to the host.
 ADMIN_PORTS: Dict[int, str] = {22: "SSH", 3389: "RDP"}
-
-# Tag keys/values that mark a resource as holding sensitive data.
-SENSITIVE_DATA_CLASSES = ("pii", "phi", "secret", "confidential", "restricted", "sensitive")
-SENSITIVE_LEVELS = ("high", "critical")
-
 
 
 @dataclass
@@ -530,24 +525,13 @@ def public_bucket_findings(
 
 
 def is_sensitive_bucket(bucket: TerraformResource) -> bool:
-    """A bucket is sensitive if its tags say so.
-
-    Supported markers: `Sensitive = "true"`, `Sensitivity = "high"`/`"critical"`,
-    or a `DataClass`/`DataClassification` tag set to a known sensitive class
-    (pii, phi, secret, confidential, restricted, sensitive).
-    """
+    """A bucket is sensitive if its tags say so; `says_sensitive` has the keys and values."""
     return sensitive_tag(bucket) is not None
 
 
 def sensitive_tag(bucket: TerraformResource) -> Optional[str]:
     """Return the tag that marks this bucket sensitive, as `Key = "value"`."""
     for key, value in bucket.tags().items():
-        normalized_key = key.strip().lower()
-        normalized_value = str(value).strip().lower()
-        if normalized_key in SENSITIVE_TAG_KEYS and normalized_value in ("true", "yes", "1"):
-            return f'{key} = "{value}"'
-        if normalized_key == "sensitivity" and normalized_value in SENSITIVE_LEVELS:
-            return f'{key} = "{value}"'
-        if "dataclass" in normalized_key and normalized_value in SENSITIVE_DATA_CLASSES:
+        if says_sensitive(key, value):
             return f'{key} = "{value}"'
     return None

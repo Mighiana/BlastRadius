@@ -118,12 +118,46 @@ def _statement_grant(statement: dict, buckets: list[TerraformResource]) -> Grant
             and not (followed and a.startswith(_S3_READS))]
     if not left:
         return None
+    return Grant(("holder",), tuple(dict.fromkeys(left)), tuple(resources), _limits(statement))
+
+
+def _limits(statement: dict) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     conditions = statement.get("Condition")
-    limits = tuple(sorted(
+    return tuple(sorted(
         (str(op).lower(), str(key).lower(), tuple(str(v) for v in as_list(values)))
         for op, keys in conditions.items() if isinstance(keys, dict) for key, values in keys.items()
     )) if isinstance(conditions, dict) else ()
-    return Grant(("holder",), tuple(dict.fromkeys(left)), tuple(resources), limits)
+
+
+def _objects(pattern: str, bucket: TerraformResource) -> str | None:
+    """The objects of this bucket that a resource pattern names, however the bucket is written: `/exports/*`."""
+    if pattern == "*":
+        return "/*"
+    if rules.bucket_resource_matches([pattern], bucket, objects_only=True):
+        return "/" + pattern.partition("/")[2]
+    # `arn:aws:s3:::name*` has no slash and still names every object.
+    return "/*" if pattern.endswith("*") and rules.bucket_resource_matches([pattern], bucket) else None
+
+
+def object_reads(config: ParsedConfig, only_sensitive: bool) -> dict[tuple[str, str], list[Grant]]:
+    """{(who, bucket): what may be read from it}. `only_sensitive` also leaves out access to all storage, which is a finding of its own."""
+    buckets = [r for r in _all(config) if r.type == "aws_s3_bucket" and (not only_sensitive or rules.is_sensitive_bucket(r))]
+    found: dict[tuple[str, str], list[Grant]] = {}
+    for who, policies in holders(config).items():
+        for policy in policies:
+            for statement in policy_statements(parse_policy_document(policy.get("policy"))):
+                actions = [a for a in as_list(statement.get("Action")) if isinstance(a, str)]
+                if statement.get("Effect") != "Allow" or not rules.permits_object_read(actions):
+                    continue
+                patterns = [r if isinstance(r, str) else str(r) for r in as_list(statement.get("Resource"))]
+                if only_sensitive and any(p.strip() in ("*", "arn:aws:s3:::*", "arn:aws:s3:::*/*") for p in patterns):
+                    continue
+                for bucket in buckets:
+                    objects = dict.fromkeys(o for p in patterns if (o := _objects(p, bucket)) is not None)
+                    if objects:
+                        found.setdefault((who, bucket.address), []).append(
+                            Grant(("holder",), ("s3:getobject",), tuple(objects), _limits(statement)))
+    return found
 
 
 def grants(policies: Iterable[TerraformResource], config: ParsedConfig) -> dict[str, list[Grant]]:

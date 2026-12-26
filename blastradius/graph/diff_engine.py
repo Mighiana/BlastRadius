@@ -47,6 +47,7 @@ from blastradius.security.exposures import (
     file_names,
     deny_removed_finding,
     guard_removed_finding,
+    data_read_findings,
     marker_removed_finding,
     new_findings,
     protected_removed_finding,
@@ -1527,9 +1528,13 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
     diff.after, weakened = _weaker_settings(diff.after)
     previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]
+    told = {*diff.newly_reachable_sensitive, *(node for path in diff.new_attack_paths for node in path.nodes)}
     diff.new_findings = [
         *new_findings(with_new_names(previous, renamed), after.exposures), *paths, *map(marker_removed_finding, unmarked),
         *removals, *_weakened_findings(before, after), *weakened,
+        # When the change opens a path from the internet to the data, the path says so.
+        *(f for f in data_read_findings(before.graph.graph.get("object_reads", {}), after.graph.graph.get("sensitive_reads", {}), renamed,
+                                        {renamed.get(name, name) for name in before_nodes}) if f.scope not in told),
     ]
     from_files, unseen = _script_file_findings(before, after, files)
     written = {(f.kind, f.subject) for f in diff.new_findings}
