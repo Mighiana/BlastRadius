@@ -71,18 +71,46 @@ def _key(text: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _literal_list(text: str, blocks: Blocks, *, string_set: bool = False) -> list | None:
+    source = blocks.get(text)
+    if not source or source.duplicate or source.overrides:
+        return None
+    items = source.body
+    if source.kind == "variable" and isinstance(items, dict):
+        kind = items.get("type")
+        if string_set:
+            if kind != "${set(string)}":
+                return None
+        elif kind is not None and not re.fullmatch(r"\$\{list\(.*\)\}", str(kind)):
+            return None
+        items = items.get("default")
+    elif string_set or source.kind != "local":
+        return None
+    if not isinstance(items, list) or any(marker in str(items) for marker in ("${", "%{")):
+        return None
+    return items
+
+
 def keys(block: Block, blocks: Blocks) -> Keys | None:
     body = block.body
     if block.duplicate or not isinstance(body, dict):
         return None
     if "count" in body:
         count = _resolve(body["count"], blocks)
+        match = re.fullmatch(rf"\$\{{length\(({_REFERENCE})\)\}}", str(body["count"]))
+        if match and (items := _literal_list(match[1], blocks)) is not None:
+            count = len(items)
         if "for_each" not in body and type(count) in (int, float) and 0 <= count < 2**63 and int(count) == count:
             return range(int(count))
         return None
     if "for_each" not in body:
         return {None}
     value = _resolve(body["for_each"], blocks, collection=True)
+    if isinstance(value, list):
+        match = re.fullmatch(rf"\$\{{({_REFERENCE})\}}", str(body["for_each"]))
+        items = _literal_list(match[1], blocks, string_set=True) if match else None
+        if items is not None and all(isinstance(item, str) for item in items):
+            value = set(items)
     if not isinstance(value, (dict, set)) or CONVERTED in value:
         return None
     names = set()
@@ -103,6 +131,26 @@ def inputs_changed(old: Block, new: Block, sources: set[str]) -> bool:
 
     current = inputs(new)
     return not same_value(inputs(old), current) or reached(current, sources)
+
+
+def changed_collections(left: Blocks, right: Blocks, sources: set[str]) -> set[str]:
+    """Follow collection sizes through resources, data lookups and locals."""
+    changed = sources.copy()
+    pending = {a for a, b in {**left, **right}.items() if b.kind in ("resource", "data", "local")}
+    while True:
+        more = set()
+        for address in pending - changed:
+            old, new = left.get(address), right.get(address)
+            if not old or not new:
+                more.add(address)
+            elif new.kind == "resource":
+                if inputs_changed(old, new, changed):
+                    more.add(address)
+            elif old.fingerprint != new.fingerprint or reached(new.body, changed):
+                more.add(address)
+        if not more:
+            return changed
+        changed.update(more)
 
 
 def _address(address, key):

@@ -180,6 +180,7 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     graph.graph["blocks"] = config.blocks
     graph.graph["tracked"] = dict(config.tracked)
     graph.graph["harmless_change"] = config.harmless_change
+    graph.graph["replacements"] = config.replacements
     graph.graph["tags_change"] = config.tags_change
     graph.graph["policies_without_tags"] = [
         r.address for r in config.resources if r.type == "aws_iam_role_policy_attachment" and r.get("policy_arn") in POLICIES_WITHOUT_TAGS]
