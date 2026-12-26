@@ -512,9 +512,8 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
             continue
         prior, proposed = instances.keys(was, left), instances.keys(current, right)
         forced, unknown = _replacement_changes(was, current, sources, left, right, changed)
-        prov = _provider_address(current)
-        if old_regions.get(prov, "") != new_regions.get(prov, ""):
-            forced.append("provider region")
+        if _effective_region(was, left, old_regions) != _effective_region(current, right, new_regions):
+            forced.append("region" if _own_region(was, left) != _own_region(current, right) else "provider region")
         unresolved = False
         lost = ""
         if prior is None or proposed is None:
@@ -577,11 +576,37 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
                       for short, real in (side.graph.graph.get("aliases") or {}).items()}
         findings.extend(provider_changed_finding(in_modules.get(address, address)) for address in changed)
         old_regions, new_regions = _provider_regions(old_blocks), _provider_regions(new_blocks)
-        region_changed = [address for address, digest in new_regions.items()
-                          if digest != old_regions.get(address, "") and address not in changed]
-        region_changed += [address for address, digest in old_regions.items()
-                           if digest and address not in new_regions and address not in changed]
-        findings.extend(provider_region_changed_finding(in_modules.get(address, address)) for address in region_changed)
+        if old_blocks is not None and new_blocks is not None:
+            short = _short_names(before, after)
+            region_providers: set[str] = set()
+            region_resources: set[str] = set()
+            for address, resource_type in sorted(managed.items()):
+                now = renamed.get(address, address)
+                if now not in present or not resource_type.startswith("aws_"):
+                    continue
+                was, current = old_blocks.get(short.get(address, address)), new_blocks.get(short.get(now, now))
+                if not was or not current:
+                    continue
+                if _effective_region(was, old_blocks, old_regions) != _effective_region(current, new_blocks, new_regions):
+                    old_prov, new_prov = _provider_address(was), _provider_address(current)
+                    if old_prov == new_prov and _own_region(was, old_blocks) == _own_region(current, new_blocks):
+                        if new_prov not in changed:
+                            region_providers.add(new_prov)
+                    else:
+                        region_resources.add(now)
+            for mod_addr, mod_block in old_blocks.items():
+                if mod_block.kind != "module" or mod_addr not in new_blocks:
+                    continue
+                for prov in _module_providers(mod_block) | _module_providers(new_blocks[mod_addr]):
+                    if prov not in changed and old_regions.get(prov, "") != new_regions.get(prov, ""):
+                        region_providers.add(prov)
+            findings.extend(provider_region_changed_finding(in_modules.get(address, address))
+                            for address in sorted(region_providers))
+            findings.extend(provider_region_changed_finding(address) for address in sorted(region_resources))
+        else:
+            for address, attrs in sorted((after.graph.graph.get("replacements") or {}).items()):
+                if "region" in attrs and managed.get(address) not in _PROTECTED:
+                    findings.append(provider_region_changed_finding(address))
     scripts = old_blocks is not None and new_blocks is not None
     for address in before.graph.nodes:
         now = renamed.get(address, address)
@@ -600,14 +625,58 @@ def _provider_address(block: Block) -> str:
     return "provider.aws"
 
 
+def _resolve_region(value: object, blocks: Dict[str, Block]) -> str:
+    """Canonical key for an AWS region setting; literal values and unoverridden variable defaults match."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = value.strip()
+        if "${" not in text and "%{" not in text:
+            return "lit:" + text.strip('"')
+        match = re.fullmatch(r"\$\{\s*var\.([\w-]+)\s*\}", text)
+        if match:
+            variable = blocks.get("var." + match[1])
+            if (variable and not variable.duplicate and not variable.overrides and not variable.outside
+                    and isinstance(variable.body, dict)):
+                default = variable.body.get("default")
+                if isinstance(default, str) and "${" not in default and "%{" not in default:
+                    return "lit:" + default.strip('"')
+    return value_digest(value, blocks)
+
+
+def _own_region(block: Block, blocks: Dict[str, Block]) -> Optional[str]:
+    raw = block.body.get("region") if isinstance(block.body, dict) else None
+    return _resolve_region(raw, blocks) if raw is not None else None
+
+
+def _effective_region(block: Block, blocks: Dict[str, Block], provider_regions: Dict[str, str]) -> str:
+    own = _own_region(block, blocks)
+    return own if own is not None else provider_regions.get(_provider_address(block), "")
+
+
+def _module_providers(block: Block) -> set[str]:
+    given = block.body.get("providers") if isinstance(block.body, dict) else None
+    found: set[str] = set()
+    if isinstance(given, dict):
+        for outer in given.values():
+            if isinstance(outer, str):
+                name = outer[2:-1] if outer.startswith("${") and outer.endswith("}") else outer.strip('"')
+                if name == "aws" or name.startswith("aws."):
+                    found.add(f"provider.{name}")
+    return found or {"provider.aws"}
+
+
 def _provider_regions(blocks: Optional[Dict[str, Block]]) -> Dict[str, str]:
-    """{AWS provider block: digest of its region setting}."""
+    """{AWS provider block: canonical key or digest of its region setting}."""
     found = {}
     for address, block in (blocks or {}).items():
         if block.kind == "provider" and address.startswith("provider.aws"):
-            body = block.body if isinstance(block.body, dict) else {"duplicate": block.fingerprint}
-            kept = {k: v for k, v in body.items() if k in ("region", "duplicate")}
-            found[address] = value_digest(kept, blocks or {}) if kept else ""
+            if block.duplicate or not isinstance(block.body, dict):
+                found[address] = value_digest({"duplicate": block.fingerprint}, blocks or {})
+            elif "region" in block.body:
+                found[address] = _resolve_region(block.body["region"], blocks or {})
+            else:
+                found[address] = ""
     return found
 
 

@@ -586,3 +586,144 @@ def test_data_holding_types_removal_and_replacement(tmp_path, kind, attr, old_va
     p_rep = diff_of(plan_of(kind, {attr: old_val}, {attr: new_val}, actions=["delete", "create"]))
     assert decide(p_rep).decision is Decision.REVIEW
     assert any(f.kind == PROTECTED_REMOVED and loss_phrase in f.detail for f in p_rep.new_findings)
+
+
+# --- 12. Provider alias moves, AWS v6 resource region, unused aliases, var default ---
+
+
+def test_resource_and_module_provider_alias_region_moves(tmp_path):
+    provs = (
+        'provider "aws" {\n  region = "eu-west-1"\n}\n'
+        'provider "aws" {\n  alias  = "u"\n  region = "us-east-1"\n}\n'
+        'provider "aws" {\n  alias  = "same"\n  region = "eu-west-1"\n}\n'
+    )
+    topic = 'resource "aws_sns_topic" "t" {\n  name = "events"\n%s}\n'
+
+    # Non-protected resource moving to alias with different region -> REVIEW.
+    d_move = _diff(tmp_path / "sns_move", provs + topic % "", provs + topic % "  provider = aws.u\n")
+    assert decide(d_move).decision is Decision.REVIEW
+    assert any(f.kind == PROVIDER_TARGET_CHANGED and "aws_sns_topic.t" in f.title for f in d_move.new_findings)
+
+    # Harmless control: moving to alias with the same region -> SAFE.
+    assert decide(_diff(tmp_path / "sns_same", provs + topic % "", provs + topic % "  provider = aws.same\n")).decision is Decision.SAFE
+
+    # Local module moving via providers = { aws = aws.u } -> REVIEW.
+    mod_tf = 'resource "aws_sns_topic" "t" {\n  name = "events"\n}\n'
+    root_before = provs + 'module "m" {\n  source = "./m"\n}\n'
+    root_after = provs + 'module "m" {\n  source = "./m"\n  providers = { aws = aws.u }\n}\n'
+    root_same = provs + 'module "m" {\n  source = "./m"\n  providers = { aws = aws.same }\n}\n'
+    d_mod = _dir_diff(tmp_path / "mod_move", {"main.tf": root_before, "m/main.tf": mod_tf},
+                      {"main.tf": root_after, "m/main.tf": mod_tf})
+    assert decide(d_mod).decision is Decision.REVIEW
+    assert any(f.kind == PROVIDER_TARGET_CHANGED and "module.m.aws_sns_topic.t" in f.title for f in d_mod.new_findings)
+
+    # Harmless control: local module switching to same-region alias -> SAFE.
+    assert decide(_dir_diff(tmp_path / "mod_same", {"main.tf": root_before, "m/main.tf": mod_tf},
+                            {"main.tf": root_same, "m/main.tf": mod_tf})).decision is Decision.SAFE
+
+    # Git mode for resource & local module alias moves.
+    assert _git_decision(tmp_path / "git_sns", {"main.tf": provs + topic % ""},
+                         {"main.tf": provs + topic % "  provider = aws.u\n"})["decision"] == "REVIEW REQUIRED"
+    assert _git_decision(tmp_path / "git_mod", {"main.tf": root_before, "m/main.tf": mod_tf},
+                         {"main.tf": root_after, "m/main.tf": mod_tf})["decision"] == "REVIEW REQUIRED"
+
+
+def test_aws_provider_v6_per_resource_region_argument(tmp_path):
+    prov = 'provider "aws" {\n  region = "eu-west-1"\n}\n'
+    bucket = 'resource "aws_s3_bucket" "b" {\n  bucket = "app-assets"\n%s}\n'
+    topic = 'resource "aws_sns_topic" "t" {\n  name = "events"\n%s}\n'
+
+    # Adding region != provider region -> REVIEW (bucket & non-protected topic).
+    d_b_add = _diff(tmp_path / "b_add", prov + bucket % "", prov + bucket % '  region = "us-east-1"\n')
+    assert decide(d_b_add).decision is Decision.REVIEW
+    assert any(f.kind == PROTECTED_REMOVED for f in d_b_add.new_findings)
+
+    d_t_add = _diff(tmp_path / "t_add", prov + topic % "", prov + topic % '  region = "us-east-1"\n')
+    assert decide(d_t_add).decision is Decision.REVIEW
+    assert any(f.kind == PROVIDER_TARGET_CHANGED and "aws_sns_topic.t" in f.title for f in d_t_add.new_findings)
+
+    # Changing or removing per-resource region -> REVIEW.
+    assert decide(_diff(tmp_path / "b_chg", prov + bucket % '  region = "us-east-1"\n',
+                        prov + bucket % '  region = "ap-south-1"\n')).decision is Decision.REVIEW
+    assert decide(_diff(tmp_path / "b_rm", prov + bucket % '  region = "us-east-1"\n',
+                        prov + bucket % "")).decision is Decision.REVIEW
+    assert decide(_diff(tmp_path / "t_rm", prov + topic % '  region = "us-east-1"\n',
+                        prov + topic % "")).decision is Decision.REVIEW
+
+    # Harmless control: region equals known provider region -> SAFE.
+    assert decide(_diff(tmp_path / "b_same", prov + bucket % "",
+                        prov + bucket % '  region = "eu-west-1"\n')).decision is Decision.SAFE
+    assert decide(_diff(tmp_path / "t_same", prov + topic % "",
+                        prov + topic % '  region = "eu-west-1"\n')).decision is Decision.SAFE
+
+    # Git mode.
+    assert _git_decision(tmp_path / "git_b", {"main.tf": prov + bucket % ""},
+                         {"main.tf": prov + bucket % '  region = "us-east-1"\n'})["decision"] == "REVIEW REQUIRED"
+    assert _git_decision(tmp_path / "git_b_ok", {"main.tf": prov + bucket % ""},
+                         {"main.tf": prov + bucket % '  region = "eu-west-1"\n'})["decision"] == "SAFE TO MERGE"
+
+    # Saved plans: replacing bucket or non-protected resource due to region change -> REVIEW.
+    p_bucket = diff_of(plan_of("aws_s3_bucket", {"bucket": "app-assets", "region": "eu-west-1"},
+                               {"bucket": "app-assets", "region": "us-east-1"}, actions=["delete", "create"]))
+    assert decide(p_bucket).decision is Decision.REVIEW
+    assert any(f.kind == PROTECTED_REMOVED for f in p_bucket.new_findings)
+
+    p_topic = diff_of(plan_of("aws_sns_topic", {"name": "events", "region": "eu-west-1"},
+                              {"name": "events", "region": "us-east-1"}, actions=["delete", "create"]))
+    assert decide(p_topic).decision is Decision.REVIEW
+    assert any(f.kind == PROVIDER_TARGET_CHANGED and "aws_sns_topic.x" in f.title for f in p_topic.new_findings)
+
+
+def test_unused_and_new_only_provider_aliases_stay_safe(tmp_path):
+    prov_main = 'provider "aws" {\n  region = "eu-west-1"\n}\n'
+    prov_alias = 'provider "aws" {\n  alias  = "u"\n  region = "us-east-1"\n}\n'
+    new_vpc = 'resource "aws_vpc" "extra" {\n  provider   = aws.u\n  cidr_block = "10.2.0.0/16"\n}\n'
+
+    prov_alias_other = 'provider "aws" {\n  alias  = "u"\n  region = "ap-south-1"\n}\n'
+    # Adding, removing, or editing an unused alias -> SAFE.
+    assert decide(_diff(tmp_path / "add_unused", prov_main + VPC, prov_main + prov_alias + VPC)).decision is Decision.SAFE
+    assert decide(_diff(tmp_path / "rm_unused", prov_main + prov_alias + VPC, prov_main + VPC)).decision is Decision.SAFE
+    assert decide(_diff(tmp_path / "edit_unused", prov_main + prov_alias + VPC, prov_main + prov_alias_other + VPC)).decision is Decision.SAFE
+    # Adding a new alias used only by a new harmless resource -> SAFE.
+    assert decide(_diff(tmp_path / "new_only", prov_main + VPC, prov_main + prov_alias + VPC + new_vpc)).decision is Decision.SAFE
+
+    # Git mode.
+    assert _git_decision(tmp_path / "git_add", {"main.tf": prov_main + VPC},
+                         {"main.tf": prov_main + prov_alias + VPC})["decision"] == "SAFE TO MERGE"
+    assert _git_decision(tmp_path / "git_rm", {"main.tf": prov_main + prov_alias + VPC},
+                         {"main.tf": prov_main + VPC})["decision"] == "SAFE TO MERGE"
+    assert _git_decision(tmp_path / "git_edit", {"main.tf": prov_main + prov_alias + VPC},
+                         {"main.tf": prov_main + prov_alias_other + VPC})["decision"] == "SAFE TO MERGE"
+    assert _git_decision(tmp_path / "git_new", {"main.tf": prov_main + VPC},
+                         {"main.tf": prov_main + prov_alias + VPC + new_vpc})["decision"] == "SAFE TO MERGE"
+
+
+def test_provider_region_variable_default_equivalence_and_overrides(tmp_path):
+    lit = 'provider "aws" {\n  region = "eu-west-1"\n}\n' + VPC
+    var_same = 'variable "r" {\n  default = "eu-west-1"\n}\nprovider "aws" {\n  region = var.r\n}\n' + VPC
+    var_diff = 'variable "r" {\n  default = "us-east-1"\n}\nprovider "aws" {\n  region = var.r\n}\n' + VPC
+    var_none = 'variable "r" {}\nprovider "aws" {\n  region = var.r\n}\n' + VPC
+
+    # Same literal default with no tfvars override -> SAFE (both directions).
+    assert decide(_diff(tmp_path / "var_same", lit, var_same)).decision is Decision.SAFE
+    assert decide(_diff(tmp_path / "var_same_rev", var_same, lit)).decision is Decision.SAFE
+    # Different default or no default -> REVIEW.
+    assert decide(_diff(tmp_path / "var_diff", lit, var_diff)).decision is Decision.REVIEW
+    assert decide(_diff(tmp_path / "var_none", lit, var_none)).decision is Decision.REVIEW
+
+    # With a terraform.tfvars override -> REVIEW (cannot trust default alone).
+    d_tfvars = _dir_diff(
+        tmp_path / "var_tfvars",
+        {"main.tf": lit, "terraform.tfvars": 'r = "us-east-1"\n'},
+        {"main.tf": var_same, "terraform.tfvars": 'r = "us-east-1"\n'},
+    )
+    assert decide(d_tfvars).decision is Decision.REVIEW
+
+    # Git mode: same default -> SAFE (both directions); with tfvars -> REVIEW.
+    assert _git_decision(tmp_path / "git_var_ok", {"main.tf": lit}, {"main.tf": var_same})["decision"] == "SAFE TO MERGE"
+    assert _git_decision(tmp_path / "git_var_rev", {"main.tf": var_same}, {"main.tf": lit})["decision"] == "SAFE TO MERGE"
+    assert _git_decision(
+        tmp_path / "git_var_tfvars",
+        {"main.tf": lit, "terraform.tfvars": 'r = "us-east-1"\n'},
+        {"main.tf": var_same, "terraform.tfvars": 'r = "us-east-1"\n'},
+    )["decision"] == "REVIEW REQUIRED"

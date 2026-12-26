@@ -743,11 +743,13 @@ def replacement_settings(change: dict) -> list[str] | None:
     if change.get("actions") not in (["create", "delete"], ["delete", "create"]):
         return None
     paths = change.get("replace_paths")
-    if not isinstance(paths, list):
-        return []
     # Later steps may be user-supplied map keys.
-    return sorted({p[0] for p in paths if isinstance(p, list) and p and isinstance(p[0], str)
-                   and re.fullmatch(r"[a-z_][a-z0-9_]*", p[0])})
+    names = {p[0] for p in paths if isinstance(p, list) and p and isinstance(p[0], str)
+             and re.fullmatch(r"[a-z_][a-z0-9_]*", p[0])} if isinstance(paths, list) else set()
+    before, after = change.get("before"), change.get("after")
+    if isinstance(before, dict) and isinstance(after, dict) and before.get("region") != after.get("region"):
+        names.add("region")
+    return sorted(names)
 
 
 def _commands(data: Dict[str, Any]) -> Dict[str, str]:
