@@ -307,6 +307,14 @@ empty configuration says nothing about safety. Git mode still exits 2 when no
 `.tf` file exists at either ref, and a `.tf.json` file still adds
 `UNSUPPORTED_HCL_JSON`.
 
+### Data loss checks
+
+A change counts as a data-loss risk (REVIEW) when it removes or replaces a data-holding resource,
+changes its effective AWS region (through a provider block, provider alias, local module `providers` map,
+or AWS provider v6 per-resource `region`), removes `lifecycle.prevent_destroy = true`, weakens a
+data-protection setting (final snapshots, backups, deletion protection, retention, versioning, logging,
+encryption, or object lock), removes an IAM `Deny` policy or `permissions_boundary`, or adds an `import` block.
+
 `protected_resource_removed` (HIGH, REVIEW) covers sensitive S3 buckets,
 databases (`aws_db_instance`, `aws_rds_cluster`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
 DynamoDB tables, Kinesis streams, SQS queues, ECR repositories, KMS keys and replicas,
@@ -318,6 +326,11 @@ It applies to whole blocks and individual copies, including those in local modul
 Removing `lifecycle.prevent_destroy = true` (or a resource/local module that had it),
 changing an AWS provider's `region`, or removing a managed IAM `Deny` policy, its attachment,
 or a role's `permissions_boundary` also requires REVIEW.
+
+What is **not** covered:
+- Replacements that a Terraform provider decides only at `plan` or `apply` time beyond the short list below (check a saved Terraform plan to see what Terraform will actually replace).
+- Snapshots, backups, or replication configured outside this Terraform configuration.
+- Retention policies or deletes inside the data itself (such as SQL statements, application deletes, or object expiry managed outside Terraform).
 
 Replacing one of these resources also needs REVIEW. Terraform destroys the old
 object. A volume created from a snapshot contains the data in that snapshot.
