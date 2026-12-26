@@ -366,6 +366,9 @@ comments are never changed. The marker is `<!-- blastradius-app-result -->`.
 The comment contains the decision, the new path, the changed lines, the score, the commit,
 the private analysis link and model/retention limitations. New heads update the same comment.
 
+When the target branch has no `.tf` file in the project's folder yet, the App compares with an empty
+folder, so the first Terraform files get a normal answer and everything in them counts as new.
+
 When a change could not be checked, the comment says why and what helps: the file and line of a
 syntax error (and whether the target branch already had it), a folder without `.tf` files, a folder
 that is too large, a used-up monthly limit, or missing access on GitHub. The texts are in

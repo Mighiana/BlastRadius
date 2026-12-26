@@ -24,7 +24,6 @@ from blastradius.server.failures import FailureCode
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
 from blastradius.server.github_repos import RepositoryLists
-from blastradius.server.github_failures import NO_BASELINE
 from blastradius.server.github_publish import active, publish
 from blastradius.server.github_types import LifecycleEvent, PullEvent
 from blastradius.server.jobs import JobManager, execute
@@ -734,7 +733,10 @@ class GitHubService:
                     try:
                         before = api.snapshot(token, repository, pull.base.sha, root, blobs)
                     except GitHubError as exc:
-                        raise GitHubError(NO_BASELINE) if exc.code == "github_no_terraform" else exc
+                        if exc.code != "github_no_terraform":
+                            raise
+                        # The first Terraform files of this folder: everything in the change is new.
+                        before = {"main.tf": ""}
                     after = api.snapshot(token, repository, pull.head.sha, root, blobs)
                     inputs = AnalysisInput(
                         project_id=project.id,

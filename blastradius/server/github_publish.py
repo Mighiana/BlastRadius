@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pydantic import TypeAdapter, ValidationError
 
+from blastradius.graph.diff_engine import EMPTY_BASELINE
 from blastradius.security.decision import Decision
 from blastradius.server.config import Settings
 from blastradius.server.db import Database, LeaseLost
@@ -122,6 +123,8 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
                     f"New critical paths: {job.critical_paths_added}; "
                     f"removed: {job.critical_paths_removed}."
                 )
+                if any(isinstance(d, dict) and d.get("code") == EMPTY_BASELINE for d in result.get("diagnostics") or []):
+                    details += " The target branch had no Terraform resources in this folder, so everything counts as new."
                 if partly and title == Decision.SAFE.value:
                     details += " SAFE for this change. Some existing, unchanged parts were not analyzed."
                 if not complete and title == Decision.SAFE.value:

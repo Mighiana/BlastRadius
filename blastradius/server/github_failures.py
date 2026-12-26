@@ -12,7 +12,6 @@ from blastradius.brand import NAME
 from blastradius.server.failures import FailureCode, failure_location
 from blastradius.server.github_comment import _code
 
-NO_BASELINE = "github_no_terraform_on_target"
 NOT_CHECKED = "This change was not checked, so somebody should look at it."
 _ACTION = "The [GitHub Action]({url}/guide#actions) accepts larger folders and can also read a saved plan."
 _SMALLER = f"Choose a smaller folder in the [project settings]({{url}}/settings). {_ACTION}"
@@ -33,11 +32,6 @@ FAILURE_DETAILS: dict[str, str] = {
     "github_no_terraform": (
         "There is no `.tf` file in {root}. If your Terraform files are in another folder, change "
         "“Terraform root” in the [project settings]({url}/settings), then push a new commit."
-    ),
-    NO_BASELINE: (
-        "The target branch has no `.tf` file in {root} yet, so there is nothing to compare this change with. "
-        "Changes after the first merge are checked. If the Terraform files are in another folder, change "
-        "“Terraform root” in the [project settings]({url}/settings)."
     ),
     "github_unsupported_terraform": (
         "In {root} there is a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git "

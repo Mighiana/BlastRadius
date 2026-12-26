@@ -741,7 +741,6 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
         ("unknown_failure", "The check could not be finished. Push a new commit to try again."),
         ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
         ("github_budget_exceeded", "took too long or needed too many requests. Push a new commit to try again."),
-        ("github_no_terraform_on_target", "The target branch has no `.tf` file in the top folder of the repository yet"),
         ("github_unsupported_terraform", "a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git LFS"),
         ("github_unsupported_tree", "is a symbolic link, which BlastRadius does not follow"),
         ("github_installation_unavailable", "check that the App is installed, not suspended, and that this repository is selected"),
@@ -784,15 +783,24 @@ def test_every_failure_text_can_be_filled_in():
         assert "{" not in text and "https://blast.example//" not in text
 
 
-def test_the_first_terraform_files_of_a_repository_are_not_called_a_wrong_folder(harness):
+def test_the_first_terraform_files_of_a_repository_get_a_real_answer(harness):
     app, _, provider, _, _ = harness
     provider.without_files = {BASE}
     send(harness)
     drain(app)
-    assert run_record(app).error == "github_no_terraform_on_target"
+    assert run_record(app).error is None
     body = provider.comments[0]["body"]
-    assert "REVIEW REQUIRED" in body and "nothing to compare this change with" in body
-    assert provider.checks[0]["conclusion"] == "failure"
+    assert "BLOCK CHANGE" in body and provider.checks[0]["conclusion"] == "failure"
+    assert "so everything counts as new" in body
+
+
+def test_no_terraform_on_both_sides_names_the_folder(harness):
+    app, _, provider, _, _ = harness
+    provider.without_files = {BASE, HEAD}
+    send(harness)
+    drain(app)
+    assert run_record(app).error == "github_no_terraform"
+    assert "There is no `.tf` file in the top folder of the repository." in provider.comments[0]["body"]
 
 
 def test_a_pull_request_with_a_syntax_error_says_where_it_is(harness):

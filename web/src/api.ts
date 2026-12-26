@@ -261,7 +261,6 @@ const errorMessages: Record<string, string> = {
   github_project_has_results: 'This project already holds pull request results from its previous repository. Reconnect that repository, or create a new project for a different one.',
   github_repository_already_connected: 'This repository belongs to another project, also when that project is disconnected. Open that project and connect the repository there, or choose a different repository here.',
   github_no_terraform: 'There is no .tf file in the folder of this project. If your Terraform files are in another folder, change “Terraform root” in the project settings, then push a new commit.',
-  github_no_terraform_on_target: 'The target branch has no .tf file in the folder of this project yet, so there was nothing to compare the change with. Changes after the first merge are checked. If the Terraform files are in another folder, change “Terraform root” in the project settings.',
   github_unsupported_terraform: 'The folder contains a .tf.json file, a .tf file with an unusual name, or one that is stored with Git LFS. These cannot be read from GitHub. Change that file, or check a saved plan by upload or with the GitHub Action.',
   github_blob_invalid: 'A .tf file of this project is not plain UTF-8 text. Save it as UTF-8 and push again.',
   github_unsupported_tree: 'A .tf file in the folder is a symbolic link, which is not followed. Use a normal file there, or check a saved plan by upload or with the GitHub Action.',
