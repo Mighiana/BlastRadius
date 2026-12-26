@@ -2,20 +2,21 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
-import type { Role } from '../api';
+import type { Job, Role } from '../api';
 import { SessionProvider } from '../session';
-import { account, queued } from '../test/fixtures';
+import { account, queued, safe } from '../test/fixtures';
 import { Approvals } from './Approvals';
 
 const approval = { id: 'a1', analysis_id: 'job', approved_by: { id: 'someone', name: 'Dana' }, reason: 'Test network only', decision: 'BLOCK CHANGE', candidate_sha: null, created_at: 10 };
-function mount(role: Role, answers: object[], post = () => new Response(JSON.stringify({ approval }), { status: 201 })) {
+const safeJob: Job = { ...queued, status: 'succeeded', result: safe };
+function mount(role: Role, answers: object[], post = () => new Response(JSON.stringify({ approval }), { status: 201 }), job: Job = queued) {
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/api/me') return new Response(JSON.stringify({ ...account, organizations: [{ ...account.organizations[0]!, id: queued.organization_id, role }] }));
     if (options?.method === 'POST') return post();
     return new Response(JSON.stringify({ approvals: answers.length > 1 ? answers.shift() : answers[0] }));
   });
   vi.stubGlobal('fetch', fetcher);
-  render(<MemoryRouter><SessionProvider><Approvals job={queued} /></SessionProvider></MemoryRouter>);
+  render(<MemoryRouter><SessionProvider><Approvals job={job} /></SessionProvider></MemoryRouter>);
   return fetcher;
 }
 
@@ -43,4 +44,33 @@ it('keeps the text when saving fails', async () => {
   await user.click(screen.getByRole('button', { name: 'Approve and save the reason' }));
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('The first reason stays'));
   expect(screen.getByLabelText('Why is this change acceptable?')).toHaveValue('Another reason');
+});
+it('shows the approval of somebody who was faster', async () => {
+  const user = userEvent.setup();
+  mount('admin', [[], [approval]], () => new Response(JSON.stringify({ detail: 'approval_limit_reached' }), { status: 409 }));
+  await user.type(await screen.findByLabelText('Why is this change acceptable?'), 'Mine');
+  await user.click(screen.getByRole('button', { name: 'Approve and save the reason' }));
+  expect(await screen.findByText('Dana')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('already has 20 approvals');
+});
+it('offers no form when no more approvals are kept', async () => {
+  mount('owner', [Array.from({ length: 20 }, (_, i) => ({ ...approval, id: `a${i}` }))]);
+  expect(await screen.findByText(/This check has 20 approvals/)).toBeVisible();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+it('needs a word in the reason', async () => {
+  const user = userEvent.setup();
+  mount('owner', [[]]);
+  await user.type(await screen.findByLabelText('Why is this change acceptable?'), '...');
+  expect(screen.getByRole('button', { name: 'Approve and save the reason' })).toBeDisabled();
+});
+it('keeps earlier approvals readable when the result is now SAFE, without a form', async () => {
+  mount('owner', [[approval]], undefined, safeJob);
+  expect(await screen.findByText('Test network only')).toBeVisible();
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+it('says nothing about approvals for a SAFE result that never had one', async () => {
+  const fetcher = mount('owner', [[]], undefined, safeJob);
+  await waitFor(() => expect(fetcher).toHaveBeenCalledWith(`/api/analyses/${queued.id}/approvals`, expect.anything()));
+  expect(screen.queryByText('Who approved this change')).not.toBeInTheDocument();
 });
