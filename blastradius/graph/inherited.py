@@ -183,7 +183,8 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
             reached(value, sources) for value in (was, now))
     if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
         return harmless_setting(kind, name, str(was)[1:-1], str(now)[1:-1])
-    if harmless_setting(kind, name, was, now) and all(v is None or _literal(v) for v in (was, now)):
+    if harmless_setting(kind, name, was, now) and all(
+            v is None or _literal(v) for side in (was, now) for v in _parts(side)):
         return True
     if name in COUNTS.get(kind, ()):
         # The same variable with another default. What else can set it is the same on both sides.

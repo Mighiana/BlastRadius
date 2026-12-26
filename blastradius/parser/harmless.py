@@ -18,7 +18,8 @@ from typing import Any, Iterable, Iterator, Mapping
 
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.provider_tags import marks_data
-from blastradius.parser.tracked import TRACKED_SETTINGS, keeps_more, longer_backups
+from blastradius.parser.protection import SETTINGS, keeps_more, weaker
+from blastradius.parser.tracked import TRACKED_SETTINGS
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
 # against deletion, program code, environment values, schedules and network settings.
@@ -122,9 +123,11 @@ _ONLY_COPIES = frozenset({"copy_tags_to_snapshot", "propagate_tags", "image_tag_
 def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     """Whether this setting of this type can go from `old` to `new` without any effect on reachability."""
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "backup_retention_period":
-        return longer_backups(old, new)
+        return type(old) is int and old > 0 and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "deletion_protection":
-        return keeps_more(name, old, new)
+        return keeps_more(SETTINGS["aws_db_instance"][name], old, new)
+    if kind in _STRONGER and name in _STRONGER[kind]:
+        return not weaker(kind, {name: old}, {name: new}) and _only_protection(kind, name, old, new)
     if kind == "aws_dynamodb_table" and name == "billing_mode":
         return all(value in ("PROVISIONED", "PAY_PER_REQUEST") for value in (old, new))
     if kind == "aws_cloudfront_distribution" and name in ("default_cache_behavior", "ordered_cache_behavior"):
@@ -132,6 +135,21 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     if name in COUNTS.get(kind, ()):
         return all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in (old, new))
     return name in HARMLESS_SETTINGS.get(kind, ()) or name == "description" and kind in DESCRIPTION_TYPES
+
+
+# Switched on in place, without a new resource.
+_STRONGER = {"aws_dynamodb_table": {"point_in_time_recovery", "deletion_protection_enabled", "server_side_encryption"}, "aws_kms_key": {"enable_key_rotation"}}
+
+
+def _only_protection(kind: str, name: str, old: Any, new: Any) -> bool:
+    """Whether nothing else in the same block changes, such as for how many days it can be recovered."""
+    if name in SETTINGS[kind]:
+        return True
+    known = {path.partition(".")[2] for path in SETTINGS[kind] if path.startswith(name + ".")}
+    rest = [[{key: value for key, value in item.items() if key not in known} for item in side or [] if isinstance(item, dict)]
+            for side in (old, new)]
+    return all(side is None or isinstance(side, list) and len(side) <= 1 for side in (old, new)) and (
+        not old or not new or json.dumps(rest[0], sort_keys=True) == json.dumps(rest[1], sort_keys=True))
 
 
 def _cache_times(old: Any, new: Any) -> bool:
@@ -229,8 +247,10 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
             continue
         if change.get("actions") != ["update"] or not isinstance(before, dict) or not isinstance(after, dict):
             return False
+        if reduced:
+            before, after = ({k: v for k, v in side.items() if k != TRACKED_SETTINGS} for side in (before, after))
         names = _harmless_update(str(entry.get("type")), change, before, after)
-        # A reduced plan leaves settings out. The full plan was looked at when it was made.
+        # A reduced plan leaves settings out, or keeps only their digest. The full plan was looked at when it was made.
         if names is None or not names and not reduced:
             return False
         changed = True

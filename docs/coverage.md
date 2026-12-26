@@ -502,6 +502,31 @@ them reliably, and a script loaded with `file()` can change without a visible
 difference. A policy that contains only deny statements does not need review by itself.
 Pure plan input shows provisioners only for resources that the plan creates.
 
+### Data protection on resources that stay
+
+A change that weakens one of these settings needs REVIEW, even on a private resource.
+Adding a key is fine. Removing it or choosing another key needs review.
+
+| Resource | What is checked |
+| --- | --- |
+| RDS database | Backup retention, final snapshot, automated backups after deletion, deletion protection, storage encryption and key, IAM authentication and logs sent to CloudWatch |
+| Redshift cluster | Encryption and key, snapshot retention and final snapshot |
+| KMS key or alias | Whether the key stays enabled, rotation and its interval, time before deletion and which key an alias names |
+| SQS queue and SNS topic | Encryption key, plus managed encryption for queues |
+| DynamoDB table | Point-in-time recovery, deletion protection, encryption with a KMS key and which key |
+| Secrets Manager secret and SSM parameter | Encryption key, secret recovery time, blocking public policies and whether a parameter stays a SecureString |
+| ECR repository | Whether tags can be overwritten, scanning on push, forced deletion, encryption and key |
+| EBS volume and EC2 disks | Encryption and key, plus whether root and other disks are deleted with the server |
+| S3 bucket | Forced deletion, object lock, inline versioning and MFA for deletion |
+| CloudWatch log group | Encryption key, log retention and keeping the group when Terraform removes it |
+
+Shortening log retention needs review even though it cannot change reachability.
+An omitted setting counts as its known default. Zero days keeps CloudWatch logs forever.
+Disk and Redshift encryption can depend on defaults outside the files. Removing the setting,
+or switching encryption off where it was omitted, then needs review. Switching it on does not. An unchanged expression
+needs review only if its inputs can have changed. A reduced plan keeps the review
+decision for each affected setting and leaves its values out.
+
 ### Changes that cannot affect what is reachable
 
 Many projects have parts that are not read, for example a load balancer. They ask for
@@ -520,7 +545,8 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_db_instance` | `instance_class`, `allocated_storage`, `max_allocated_storage`, `iops`, `backup_window`, `maintenance_window` |
 | `aws_rds_cluster`, `aws_rds_cluster_instance` | `preferred_backup_window` (cluster), `preferred_maintenance_window`, `instance_class` (instance) |
 | `aws_db_instance`, `aws_rds_cluster` | `backup_retention_period` increasing between known positive integers up to 35 days; switching `deletion_protection` on |
-| `aws_dynamodb_table` | `read_capacity`, `write_capacity`, switching `billing_mode` between `PROVISIONED` and `PAY_PER_REQUEST` |
+| `aws_dynamodb_table` | `read_capacity`, `write_capacity`, switching `billing_mode` between `PROVISIONED` and `PAY_PER_REQUEST` ; switching on `point_in_time_recovery`, `deletion_protection_enabled` or `server_side_encryption` |
+| `aws_kms_key` | switching `enable_key_rotation` on |
 | `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, `maintenance_window`, `snapshot_window` |
 | `aws_lb`, `aws_lb_target_group` | `idle_timeout`; `deregistration_delay`, `slow_start`, `health_check` |
 | `aws_ecs_task_definition` | `cpu`, `memory` |

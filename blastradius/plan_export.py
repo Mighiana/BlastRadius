@@ -21,10 +21,11 @@ from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_ta
 from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.plan_parser import (
-    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNREAD_TABLES, unread_tables, PlanParseError, check_plan, validate_shape,
+    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNREAD_TABLES, unknown_masks, unread_tables, PlanParseError, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
-from blastradius.parser.tracked import RDS_REVIEW, SECRET_TYPES, database_review, exported_settings, from_other_data
+from blastradius.parser.protection import REVIEW, SETTINGS, plan_review
+from blastradius.parser.tracked import SECRET_TYPES, exported_settings, from_other_data
 from blastradius.parser.values import DuplicateKeyError, unique_object
 
 MAX_FULL_PLAN_BYTES = 64 * 1024 * 1024
@@ -66,7 +67,8 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     if "prior_state" in data:
         plan["prior_state"] = {"values": _values((data["prior_state"] or {}).get("values"), hidden)}
     if "resource_changes" in data:
-        plan["resource_changes"] = [_change(c, hidden) for c in data["resource_changes"] or []]
+        masks = unknown_masks(dict(data))
+        plan["resource_changes"] = [_change(c, hidden, masks) for c in data["resource_changes"] or []]
     if "proposed_unknown" in data:
         plan["proposed_unknown"] = _values(data["proposed_unknown"], hidden)
     root = (data.get("configuration") or {}).get("root_module")
@@ -114,6 +116,10 @@ def _settings(entry: Mapping[str, Any], values: object, sensitive: object, hidde
     for name in KEPT_ATTRIBUTES & values.keys():
         if sensitive is True or isinstance(sensitive, dict) and _marked(sensitive.get(name)):
             hidden.add(str(entry.get("address")))
+        elif name in SETTINGS.get(str(entry.get("type")), {}):
+            # The secret policy guard is also in the policy allowlist. Preserve review for malformed values.
+            if values[name] is not None and not isinstance(values[name], bool):
+                hidden.add(str(entry.get("address")))
         else:
             kept[name] = _fields(name, values[name])
     every = values.get("tags_all")
@@ -158,11 +164,11 @@ def _module(module: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
     return {**kept, "child_modules": children} if children else kept
 
 
-def _change(entry: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
+def _change(entry: Mapping[str, Any], hidden: set[str], masks: Mapping[str, list[Any]]) -> dict[str, Any]:
     change = entry.get("change") or {}
     kept: dict[str, Any] = {"actions": [a for a in change.get("actions") or [] if isinstance(a, str)]}
-    if entry.get("type") == "aws_db_instance" and database_review(change):
-        kept[RDS_REVIEW] = True
+    if reasons := plan_review(entry, masks):
+        kept[REVIEW] = reasons
     if change.get("importing"):
         kept["importing"] = {"id": ""}   # that it exists already, not which one it is
     for side in ("before", "after"):

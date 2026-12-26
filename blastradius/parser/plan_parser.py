@@ -47,6 +47,7 @@ from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES, SUPPORTED_TYPES
+from blastradius.parser.protection import plan_review, review_note
 from blastradius.parser.tracked import plan_digests
 from blastradius.parser.values import DuplicateKeyError, flat, nested, unique_object
 
@@ -436,7 +437,7 @@ def _link_policy_documents(
     resource.attributes["policy"] = policy
 
 
-def _unknown_masks(data: dict) -> dict[str, list[Any]]:
+def unknown_masks(data: dict) -> dict[str, list[Any]]:
     masks: Dict[str, List[Any]] = {}
     for change in data.get("resource_changes") or []:
         masks.setdefault(str(change.get("address")), []).append((change.get("change") or {}).get("after_unknown"))
@@ -453,7 +454,7 @@ def unread_tables(data: dict) -> set[str]:
              if r.get("type") == "aws_default_route_table"}
     if not prior:
         return unread
-    masks = _unknown_masks(data)
+    masks = unknown_masks(data)
     checked = TABLE_METADATA | {"route"}
     for entry in _values_resources(data, "after"):
         address = str(entry.get("address"))
@@ -698,7 +699,9 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         (data.get("configuration") or {}).get("root_module") or {}, inventory) if phase == "after" else None
     _relink([*resources, *exposure_resources], configuration, aliases)
     if configuration:
-        masks = _unknown_masks(data)
+        masks = unknown_masks(data)
+        diagnostics.extend(review_note(str(entry.get("address")), reasons)
+                           for entry in data.get("resource_changes") or [] if (reasons := plan_review(entry, masks)))
         short_names = {real: short for short, real in aliases.items()}
         actions = {str(c.get("address")): (c.get("change") or {}).get("actions") or []
                    for c in data.get("resource_changes") or []}
