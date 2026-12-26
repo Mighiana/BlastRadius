@@ -257,34 +257,48 @@ class JobManager:
             )
         )
 
-    def _run(self, analysis_id: str, payload: AnalysisInput) -> None:
-        started = time.monotonic()
-        context: dict = {"analysis_id": analysis_id, "outcome": "deleted"}
-        try:
-            with self.db.session(write=True) as session:
-                org_id = session.scalar(
-                    select(Analysis.organization_id).where(Analysis.id == analysis_id)
-                )
-                if org_id is None or not lock_org_if_exists(session, org_id):
-                    return
-                job = session.scalar(
-                    select(Analysis)
-                    .where(Analysis.id == analysis_id)
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
-                if not job or job.status != AnalysisStatus.QUEUED:
-                    return
-                job.status, job.started_at = AnalysisStatus.RUNNING, time.time()
-                analysis_event(session, job, "analysis_started")
-                policy_snapshot = job.policy_snapshot
-                context.update(
-                    {
+    def _start(self, analysis_id: str) -> tuple[dict | None, dict] | None:
+        """Mark a queued check as running. Its policy and what the log says about it, None when it is gone."""
+        for attempt in range(3):
+            try:
+                with self.db.session(write=True) as session:
+                    org_id = session.scalar(
+                        select(Analysis.organization_id).where(Analysis.id == analysis_id)
+                    )
+                    if org_id is None or not lock_org_if_exists(session, org_id):
+                        return None
+                    job = session.scalar(
+                        select(Analysis)
+                        .where(Analysis.id == analysis_id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                    if not job or job.status != AnalysisStatus.QUEUED:
+                        return None
+                    job.status, job.started_at = AnalysisStatus.RUNNING, time.time()
+                    analysis_event(session, job, "analysis_started")
+                    started = job.policy_snapshot, {
                         "request_id": job.request_id,
                         "organization_id": job.organization_id,
                         "project_id": job.project_id,
                     }
-                )
+                return started
+            except SQLAlchemyError as error:
+                if attempt == 2 or retryable_db_conflict_code(error) is None:
+                    raise
+                self._log_persistence_error(analysis_id, attempt, error)
+                time.sleep(0.05 * (attempt + 1))
+        return None
+
+    def _run(self, analysis_id: str, payload: AnalysisInput) -> None:
+        started = time.monotonic()
+        context: dict = {"analysis_id": analysis_id, "outcome": "deleted"}
+        try:
+            found = self._start(analysis_id)
+            if found is None:
+                return
+            policy_snapshot, about = found
+            context.update(about)
             response = (
                 {"error": FailureCode.SERVER_RESTARTED}
                 if self.stopping.is_set()

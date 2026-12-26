@@ -58,7 +58,7 @@ function FileEditor({ title, files, setFiles, disabled, onReading }: {
     if (!list.length) return;
     setError(null); setReading(true); onReading(1);
     try {
-      if (list.length > 60 || list.reduce((total, file) => total + file.size, 0) > 1_048_576) throw new Error('Choose up to 60 files totaling less than 1 MiB.');
+      if (list.length > 60 || list.reduce((total, file) => total + file.size, 0) > 1_048_576) throw new Error('Choose up to 60 files with less than 1 MB in total.');
       if (new Set(list.map(file => file.name)).size !== list.length) throw new Error('Duplicate filenames are not supported.');
       const uploaded = Object.fromEntries(await Promise.all(list.map(async file => [file.name, await file.text()] as const)));
       validateFiles(uploaded);
@@ -116,7 +116,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
     if (!file) return;
     setError(null); track(1);
     try {
-      if (file.size > 1_048_576) throw new Error('The plan must be smaller than 1 MiB.');
+      if (file.size > 1_048_576) throw new Error('The plan must be smaller than 1 MB.');
       const text = await file.text(); validatePlan(text); setPlan(text);
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not read this plan.')); }
     finally { track(-1); }
@@ -150,7 +150,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
         payload = { ...labels, plan: validatePlan(plan) };
       }
       const body = JSON.stringify(payload);
-      if (new TextEncoder().encode(body).length > 1_048_576) throw new Error('The full request exceeds 1 MiB. Use a smaller Terraform scope.');
+      if (new TextEncoder().encode(body).length > 1_048_576) throw new Error('The files together are larger than 1 MB. Check a smaller Terraform folder.');
       const job = await request('/api/analyses', jobSchema, { method: 'POST', body });
       setTyped({});
       onSubmitted(job, body);
@@ -185,6 +185,6 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
     {nothingToAnalyze && <p className="notice warning" role="status">No <code>resource</code>, <code>module</code>, or <code>data</code> block was found in these files. You can still run the check, and the server will decide.</p>}
     {identical && <div className="notice warning" role="status"><span>Both sides are identical. Choose the changed file on the After side, or run it anyway.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={event => { if (event.currentTarget.form?.reportValidity()) void runSubmit(true); }}>Analyze anyway</button></div>}
     <ErrorNotice error={error} />
-    <div className="submit-row"><span className="muted">Up to 1 MB total and 60 files per side</span><button className="button primary" disabled={busy || reading || identical} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
+    <div className="submit-row"><span className="muted">{mode === 'hcl' ? 'Up to 60 files and 300 resources per side, 1 MB in total' : 'Up to 300 resources and 1 MB'}</span><button className="button primary" disabled={busy || reading || identical} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
   </form>;
 }

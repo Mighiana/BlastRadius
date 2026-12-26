@@ -277,6 +277,48 @@ def test_finish_retries_with_original_result_on_transient_db_conflict(
             assert db.scalar(select(func.count(Finding.id)).where(Finding.analysis_id == aid)) == 3
 
 
+@pytest.mark.parametrize(("failures", "status"), [(1, AnalysisStatus.RUNNING), (3, AnalysisStatus.QUEUED)])
+def test_the_start_of_a_check_is_tried_again_after_a_database_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: int, status: AnalysisStatus,
+) -> None:
+    monkeypatch.setattr(app_mod, "build_demos", lambda _settings: {})
+    app = create_app(Settings(
+        environment="test", auth_mode="demo", public_url="http://testserver", data_dir=tmp_path / "data",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+    ))
+    with TestClient(app):
+        with app.state.db.session(write=True) as db:
+            org = Organization(name="Start Org", plan="team")
+            user = User(issuer="https://idp.test", subject="start-u", name="U", email="start@test.local", email_verified=True)
+            db.add_all([org, user])
+            db.flush()
+            project = Project(name="Start Proj", organization_id=org.id)
+            db.add(project)
+            db.flush()
+            job = Analysis(project_id=project.id, organization_id=org.id, created_by=user.id, base_label="main",
+                           candidate_label="pr", input_type="hcl", status=AnalysisStatus.QUEUED)
+            db.add(job)
+            db.flush()
+            aid = job.id
+        real, calls = jobs_mod.analysis_event, []
+
+        def flaky(*args) -> None:
+            calls.append(args)
+            if len(calls) <= failures:
+                raise OperationalError("UPDATE analyses", {}, _PgError("55P03"))
+            real(*args)
+
+        monkeypatch.setattr(jobs_mod, "analysis_event", flaky)
+        if failures < 3:
+            assert app.state.jobs._start(aid) is not None
+        else:
+            with pytest.raises(OperationalError):
+                app.state.jobs._start(aid)
+        assert len(calls) == min(failures + 1, 3)
+        with app.state.db.session() as db:
+            assert db.get(Analysis, aid).status == status
+
+
 def test_verify_two_workspaces_refuses_non_loopback_and_non_empty_database(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="non-loopback"):
         validate_disposable_database_url("postgresql+psycopg://user:pass@db.prod.example:5432/prod")
