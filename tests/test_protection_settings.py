@@ -373,6 +373,9 @@ def test_an_unknown_effect_is_never_told_as_a_fact(tmp_path, before, after):
     assert decide(diff).decision is Decision.REVIEW and not diff.complete
     assert not any(f.kind == WEAKER_PROTECTION for f in diff.new_findings)
     assert any("may lose protection" in d.message for d in diff.after.diagnostics)
+    from blastradius.report import build_pr_comment
+    line = next(text for text in build_pr_comment(diff).splitlines() if "may lose protection" in text)
+    assert line.count("aws\\_cloudwatch\\_log\\_group.l") == 1 and line.endswith("[UNREAD_SETTING_CHANGED]")
 
 
 def test_a_plan_tells_the_same_as_the_files_and_a_reduced_plan_less(tmp_path):

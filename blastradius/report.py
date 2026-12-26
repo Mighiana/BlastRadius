@@ -137,7 +137,8 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
         if by_type:
             types.setdefault((side, about, item.blocks_analysis), []).append(_safe_markdown(kind))
             continue
-        location = ": ".join(part for part in (item.source_file, item.resource, item.attribute) if part)
+        resource = "" if item.resource and item.message.startswith(f"{item.resource} ") else item.resource   # said once
+        location = ": ".join(part for part in (item.source_file, resource, item.attribute) if part)
         line = f"- {side}" + (f"{_safe_markdown(location)}: " if location else "") + _safe_markdown(item.message) + f" [{item.code}]"
         (gaps if item.blocks_analysis else notes).append(line)
     for (side, about, blocks), kinds in types.items():

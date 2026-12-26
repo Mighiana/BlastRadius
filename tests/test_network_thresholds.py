@@ -245,7 +245,7 @@ def test_no_policy_file_uses_the_default_limits(tmp_path):
 def test_a_small_range_is_a_note_only(tmp_path):
     decision = decide(_diff(tmp_path, group(), group(rule(22, 22, "8.8.8.0/24"))), policy(STRICT))
     assert decision.decision is Decision.SAFE
-    assert any("below the limits" in note and "8.8.8.0/24" in note for note in decision.policy_notes)
+    assert any("that the policy allows" in note and "8.8.8.0/24" in note for note in decision.policy_notes)
 
 
 # --- trusted ranges
