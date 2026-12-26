@@ -95,6 +95,7 @@ class Provider:
         self.requests = []
         self.writes = []
         self.truncated = False
+        self.without_files = set()
         self.entry_path = "main.tf"
         self.entry_mode = "100644"
         self.transient_reads = 0
@@ -218,7 +219,7 @@ class Provider:
                             "sha": git_blob(data),
                             "size": len(data),
                         }
-                    ],
+                    ] if sha not in self.without_files else [],
                 },
             )
         if "/git/blobs/" in path:
@@ -738,9 +739,11 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
         ("analysis_quota_exceeded", "New checks are possible again on the first day of next month (UTC). See [Usage and plans]("),
         ("github_no_terraform", "There is no `.tf` file in the top folder of the repository. If your"),
         ("unknown_failure", "The check could not be finished. Push a new commit to try again."),
-        ("github_budget_exceeded", "too large files in the top folder of the repository for a check from GitHub."),
-        ("github_unsupported_terraform", "`.tf.json` file or a file that is not plain Terraform text"),
-        ("github_unsafe_tree", "which BlastRadius does not follow"),
+        ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
+        ("github_budget_exceeded", "took too long or needed too many requests. Push a new commit to try again."),
+        ("github_no_terraform_on_target", "The target branch has no `.tf` file in the top folder of the repository yet"),
+        ("github_unsupported_terraform", "a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git LFS"),
+        ("github_unsupported_tree", "is a symbolic link, which BlastRadius does not follow"),
         ("github_installation_unavailable", "check that the App is installed, not suspended, and that this repository is selected"),
     ],
 )
@@ -779,6 +782,17 @@ def test_every_failure_text_can_be_filled_in():
     for code in [*FAILURE_DETAILS, "something_new"]:
         text = failure_details(code, None, "infra", "https://blast.example/")
         assert "{" not in text and "https://blast.example//" not in text
+
+
+def test_the_first_terraform_files_of_a_repository_are_not_called_a_wrong_folder(harness):
+    app, _, provider, _, _ = harness
+    provider.without_files = {BASE}
+    send(harness)
+    drain(app)
+    assert run_record(app).error == "github_no_terraform_on_target"
+    body = provider.comments[0]["body"]
+    assert "REVIEW REQUIRED" in body and "nothing to compare this change with" in body
+    assert provider.checks[0]["conclusion"] == "failure"
 
 
 def test_a_pull_request_with_a_syntax_error_says_where_it_is(harness):

@@ -12,19 +12,15 @@ from blastradius.brand import NAME
 from blastradius.server.failures import FailureCode, failure_location
 from blastradius.server.github_comment import _code
 
+NO_BASELINE = "github_no_terraform_on_target"
 NOT_CHECKED = "This change was not checked, so somebody should look at it."
 _ACTION = "The [GitHub Action]({url}/guide#actions) accepts larger folders and can also read a saved plan."
-_TOO_LARGE = (
-    "There are too many or too large files in {root} for a check from GitHub. Choose a smaller folder in the "
-    f"[project settings]({{url}}/settings). {_ACTION}"
-)
+_SMALLER = f"Choose a smaller folder in the [project settings]({{url}}/settings). {_ACTION}"
+_AGAIN = f"Push a new commit to try again. If it happens again: {_SMALLER[0].lower()}{_SMALLER[1:]}"
+_SAVED_PLAN = "check a saved plan with the [GitHub Action]({url}/guide#actions)"
 _NO_ACCESS = (
     f"{NAME} can no longer read this repository. On GitHub, check that the App is installed, not suspended, "
     "and that this repository is selected. Then push a new commit."
-)
-_NOT_A_PLAIN_FILE = (
-    f"There is a symbolic link, a submodule or a Git LFS file in {{root}}, which {NAME} "
-    "does not follow. Use a normal file there, or check a saved plan with the [GitHub Action]({url}/guide#actions)."
 )
 _INTERRUPTED = "The service restarted during this check. Push a new commit to start a new one."
 _NO_ANSWER = "GitHub did not answer as expected. Push a new commit in a few minutes to try again."
@@ -38,19 +34,34 @@ FAILURE_DETAILS: dict[str, str] = {
         "There is no `.tf` file in {root}. If your Terraform files are in another folder, change "
         "“Terraform root” in the [project settings]({url}/settings), then push a new commit."
     ),
-    "github_unsupported_terraform": (
-        f"There is a `.tf.json` file or a file that is not plain Terraform text in {{root}}, which {NAME} cannot "
-        "read. Check a saved plan with the [GitHub Action]({url}/guide#actions) instead."
+    NO_BASELINE: (
+        "The target branch has no `.tf` file in {root} yet, so there is nothing to compare this change with. "
+        "Changes after the first merge are checked. If the Terraform files are in another folder, change "
+        "“Terraform root” in the [project settings]({url}/settings)."
     ),
-    "github_unsafe_tree": _NOT_A_PLAIN_FILE,
-    "github_unsupported_tree": _NOT_A_PLAIN_FILE,
-    "github_source_limit": _TOO_LARGE,
-    "github_response_limit": _TOO_LARGE,
-    "github_budget_exceeded": _TOO_LARGE,
-    "github_tree_incomplete": _TOO_LARGE,
-    FailureCode.RESOURCE_LIMIT_EXCEEDED: _TOO_LARGE,
-    FailureCode.RESULT_TOO_LARGE: _TOO_LARGE,
-    FailureCode.ANALYSIS_TIMEOUT: _TOO_LARGE,
+    "github_unsupported_terraform": (
+        "In {root} there is a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git "
+        f"LFS. {NAME} cannot read these from GitHub. Change that file, or {_SAVED_PLAN}."
+    ),
+    "github_blob_invalid": "A `.tf` file of this project is not plain UTF-8 text. Save it as UTF-8 and push again.",
+    "github_unsupported_tree": (
+        f"In {{root}} a `.tf` file is a symbolic link, which {NAME} does not follow. Use a normal file there, or "
+        f"{_SAVED_PLAN}."
+    ),
+    "github_unsafe_tree": (
+        f"A file or folder name in this repository has a form that {NAME} does not accept, for example a backslash. "
+        "Rename it and push again."
+    ),
+    "github_source_limit": f"There are too many files in {{root}}, or they are too large, for a check from GitHub. {_SMALLER}",
+    "github_response_limit": f"This repository has a file or a list of files that is too large to read from GitHub. {_ACTION}",
+    "github_tree_incomplete": (
+        "GitHub did not give the complete list of files, which happens in very large repositories. "
+        f"Push a new commit to try again. {_ACTION}"
+    ),
+    "github_budget_exceeded": f"Reading the files from GitHub took too long or needed too many requests. {_AGAIN}",
+    FailureCode.ANALYSIS_TIMEOUT: f"The check took longer than the time limit. {_AGAIN}",
+    FailureCode.RESOURCE_LIMIT_EXCEEDED: f"The check needed more than the resources it may use. {_AGAIN}",
+    FailureCode.RESULT_TOO_LARGE: f"The result is too large to keep. {_SMALLER}",
     "github_installation_unavailable": _NO_ACCESS,
     "github_access_denied": _NO_ACCESS,
     "github_token_invalid": _NO_ACCESS,
