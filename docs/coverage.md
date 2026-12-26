@@ -205,7 +205,8 @@ A new `aws_eip` or `aws_eip_association` attached to an existing instance also
 needs REVIEW. Attaching it to a new instance can be SAFE. Changing an association's
 `instance_id` or `network_interface_id` needs REVIEW, as does a new association or
 attached Elastic IP that cannot be matched to an instance in the input, including an
-interface target. A route table that is not in the input counts as existing.
+interface target. A route table that is not in the input counts as existing,
+and so does a default route table, unless its VPC is new in the same change.
 
 A disabled network setting that becomes unreadable needs REVIEW. An enabled
 setting becoming unreadable adds no exposure. When both values are unreadable,

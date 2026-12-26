@@ -196,3 +196,156 @@ def test_split_across_tables(check):
     before = {**BASE, other: {"id": "rtb-2"}, "aws_route.a": standalone("0.0.0.0/1")}
     second = {**standalone("128.0.0.0/1"), "route_table_id": other + ".id"}
     check(before, {**before, "aws_route.b": second}, Decision.SAFE)
+
+
+NEW_PROJECT = {
+    "count": """resource "aws_route_table" "t" { count = 2 }
+        resource "aws_route" "r" {
+          count = 2
+          route_table_id = aws_route_table.t[count.index].id
+          destination_cidr_block = "0.0.0.0/0"
+          gateway_id = "igw-1"
+        }""",
+    "first": """resource "aws_route_table" "t" { count = 1 }
+        resource "aws_route" "r" {
+          route_table_id = aws_route_table.t[0].id
+          destination_cidr_block = "0.0.0.0/0"
+          gateway_id = "igw-1"
+        }""",
+    "for_each": """resource "aws_route_table" "t" { for_each = toset(["a", "b"]) }
+        resource "aws_route" "r" {
+          for_each = aws_route_table.t
+          route_table_id = each.value.id
+          destination_cidr_block = "0.0.0.0/0"
+          gateway_id = "igw-1"
+        }""",
+    "element": """resource "aws_route_table" "t" { count = 2 }
+        resource "aws_route" "r" {
+          count = 2
+          route_table_id = element(aws_route_table.t[*].id, count.index)
+          destination_cidr_block = "0.0.0.0/0"
+          gateway_id = "igw-1"
+        }""",
+    "main table": """resource "aws_vpc" "t" { cidr_block = "10.0.0.0/16" }
+        resource "aws_route" "r" {
+          route_table_id = aws_vpc.t.main_route_table_id
+          destination_cidr_block = "0.0.0.0/0"
+          gateway_id = "igw-1"
+        }""",
+    "default table": """resource "aws_vpc" "t" { cidr_block = "10.0.0.0/16" }
+        resource "aws_default_route_table" "r" {
+          default_route_table_id = aws_vpc.t.default_route_table_id
+          route {
+            cidr_block = "0.0.0.0/0"
+            gateway_id = "igw-1"
+          }
+        }""",
+}
+
+
+@pytest.mark.parametrize("text", NEW_PROJECT.values(), ids=NEW_PROJECT)
+def test_a_new_table_or_server_is_quiet_and_an_existing_one_is_not(tmp_path, text):
+    first = text.split('resource "aws_', 2)
+    old = 'resource "aws_' + first[1]
+    assert decide(_hcl_diff(tmp_path, "", text)).decision is Decision.SAFE
+    assert decide(_hcl_diff(tmp_path, old, text)).decision is Decision.REVIEW
+    assert decide(_hcl_diff(tmp_path, text, text)).decision is Decision.SAFE
+
+
+def test_an_address_for_each_server_of_a_count(tmp_path):
+    server = 'resource "aws_instance" "t" { count = 2 }'
+    text = server + """
+    resource "aws_eip" "r" {
+      count = 2
+      instance = aws_instance.t[count.index].id
+    }"""
+    # A server with `count` asks for a review by itself, so only the finding is compared.
+    assert not _hcl_diff(tmp_path, "", text).new_findings
+    assert len(_hcl_diff(tmp_path, server, text).new_findings) == 1
+
+
+def test_a_second_instance_of_a_table_is_compared_for_itself(tmp_path):
+    text = """resource "aws_route_table" "t" { count = 2 }
+    resource "aws_route" "a" {
+      route_table_id = aws_route_table.t[0].id
+      destination_cidr_block = "0.0.0.0/0"
+      gateway_id = "igw-1"
+    }
+    """
+    second = text + text[text.index('resource "aws_route" "a"'):].replace('"a"', '"b"').replace("[0]", "[1]")
+    assert decide(_hcl_diff(tmp_path, text, second)).decision is Decision.REVIEW
+
+
+@pytest.mark.parametrize("table", ['"rtb-1"', "data.aws_route_table.x.id", "var.table"])
+def test_taking_over_a_default_table_with_an_internet_route(tmp_path, table):
+    text = f"""resource "aws_default_route_table" "d" {{
+      default_route_table_id = {table}
+      route {{
+        cidr_block = "0.0.0.0/0"
+        gateway_id = "igw-1"
+      }}
+    }}"""
+    assert decide(_hcl_diff(tmp_path, "", text)).decision is Decision.REVIEW
+    assert decide(_hcl_diff(tmp_path, "", text.replace("igw-1", "local"))).decision is Decision.SAFE
+
+
+def test_a_route_can_get_another_name(tmp_path):
+    text = """resource "aws_route" "a" {
+      route_table_id = data.aws_route_table.x.id
+      destination_cidr_block = "0.0.0.0/0"
+      gateway_id = "igw-1"
+    }"""
+    assert decide(_hcl_diff(tmp_path, text, text.replace('"a"', '"b"'))).decision is Decision.SAFE
+
+
+def test_a_route_whose_table_comes_from_a_changed_variable(tmp_path):
+    text = """variable "table" { type = string }
+    resource "aws_route" "a" {
+      route_table_id = var.table
+      destination_cidr_block = "0.0.0.0/0"
+      gateway_id = "igw-1"
+    }"""
+    for side in ("before", "after"):
+        (tmp_path / side).mkdir(exist_ok=True)
+    assert decide(_hcl_diff(tmp_path, text, text)).decision is Decision.SAFE
+    (tmp_path / "after" / "terraform.tfvars").write_text('table = "rtb-2"\n')
+    assert decide(_hcl_diff(tmp_path, text, text)).decision is Decision.REVIEW
+
+
+def created(kind, values, unknown, expressions, *others):
+    """A plan that creates one resource, with settings that Terraform knows only after the apply."""
+    address = f"{kind}.x"
+    return {
+        "terraform_version": "1.9.0", "format_version": "1.2", "prior_state": {"values": {}},
+        "planned_values": {"root_module": {"resources": [_entry(kind, "x", values)]}},
+        "resource_changes": [{"address": address, "mode": "managed", "type": kind, "name": "x", "change": {
+            "actions": ["create"], "before": None, "after": values, "after_unknown": unknown}}, *others],
+        "configuration": {"root_module": {"resources": [
+            {"address": address, "mode": "managed", "type": kind, "name": "x", "expressions": expressions}]}}}
+
+
+ROUTE = {"destination_cidr_block": "0.0.0.0/0", "gateway_id": "igw-1"}
+REFERS = {"references": ["aws_route_table.t", "count.index"]}
+LOOKUP = {"address": "data.aws_route_table.t", "mode": "data", "type": "aws_route_table", "name": "t",
+          "change": {"actions": ["read"], "before": None, "after": {}, "after_unknown": {}}}
+
+
+@pytest.mark.parametrize("reduced", [False, True])
+@pytest.mark.parametrize("plan,expected", [
+    (created("aws_eip", {"domain": "vpc"}, {"id": True, "instance": True, "network_interface": True},
+             {"domain": {"constant_value": "vpc"}}), Decision.SAFE),
+    (created("aws_eip", {"domain": "vpc"}, {"instance": True, "network_interface": True},
+             {"instance": {"references": ["aws_instance.t", "count.index"]}}), Decision.SAFE),
+    (created("aws_eip", {"instance": "i-1"}, {"network_interface": True},
+             {"instance": {"references": ["data.aws_instance.t"]}}), Decision.REVIEW),
+    (created("aws_eip", {}, {"instance": True, "network_interface": True},
+             {"network_interface": {"references": ["aws_network_interface.t"]}}), Decision.REVIEW),
+    (created("aws_route", ROUTE, {"route_table_id": True}, {"route_table_id": REFERS}), Decision.SAFE),
+    (created("aws_route", ROUTE, {"route_table_id": True}, {"route_table_id": REFERS}, LOOKUP), Decision.REVIEW),
+    (created("aws_route", {**ROUTE, "route_table_id": "rtb-1"}, {}, {"route_table_id": REFERS}), Decision.REVIEW),
+], ids=["address alone", "new server", "known server", "interface", "new table", "table looked up later", "known table"])
+def test_unknown_ids_in_a_plan(plan, expected, reduced):
+    if reduced:
+        plan = reduce_plan(plan)
+    diff = compare(*(analyze(build_graph(parse_plan(plan, side))) for side in ("before", "after")))
+    assert decide(diff).decision is expected

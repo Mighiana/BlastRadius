@@ -3,10 +3,12 @@
 import re
 from dataclasses import dataclass, field
 from ipaddress import ip_network
+from typing import Collection
 
 from blastradius.parser.coverage import NETWORK_ATTRIBUTES, TABLE_METADATA
 from blastradius.parser.models import Diagnostic, ParsedConfig, Risk, TerraformResource
 from blastradius.parser.plan_addresses import parse_address
+from blastradius.parser.plan_parser import CREATED
 from blastradius.parser.traced import reached
 from blastradius.parser.values import as_list, named_resource
 from blastradius.security.exposures import ExposureFinding
@@ -25,7 +27,10 @@ _REASONS = {
 class Settings:
     # None means that the value could not be read.
     values: dict[str, bool | None] = field(default_factory=dict)
-    route_resource: str = ""
+    route_resource: str = ""   # the first route of a table that is not a resource of its own
+    owner: str = ""            # the resource that the table or server belongs to, when the text names one
+    takes_over: bool = False   # a default table always exists before Terraform manages it
+    created: bool = False      # a plan shows that the table or server is new
     server: str = ""
     association: dict[str, str] | None = None
     unchecked: dict[str, object] = field(default_factory=dict)
@@ -44,6 +49,21 @@ _FAMILIES = {
     "cidr_block": ("0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1"),
     "ipv6_cidr_block": ("::/0", "::/1", "8000::/1"),
 }
+
+
+_RESOURCE = re.compile(r"(?<![\w.])(aws_[a-z0-9_]+\.[A-Za-z_][\w-]*)")
+
+
+def _owner(value: object, resource: TerraformResource, types: tuple[str, ...], declared: Collection[str]) -> str:
+    """`aws_route_table.t` for `aws_route_table.t[count.index].id`, or "" when something else takes part."""
+    text = str(value or "")
+    if "each.value" in text:
+        text += f" {resource.get('for_each')}"
+    if re.search(r"(?<![\w.])(?:data|var|local|module|path|terraform)\.", text):
+        return ""
+    names = set(_RESOURCE.findall(text))
+    owner = names.pop() if len(names) == 1 else ""
+    return owner if owner in declared and owner.split(".")[0] in types else ""
 
 
 def _destination(route: object, key: str) -> str | None:
@@ -102,18 +122,24 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
             target = r.get("route_table_id")
             table = _reference(target) or tables.get(str(target), "")
             if table not in table_addresses:
-                # A literal external table ID still groups sibling routes. Never
-                # merge unrelated routes just because both IDs are unknown.
-                table = str(target) if re.fullmatch(r"rtb-[\w-]+", str(target)) else r.address
+                # The same text names the same table, unless it changes from one instance to the next.
+                same = target and not re.search(r"\b(?:count|each)\.|\(known after apply\)|" + re.escape(CREATED), str(target))
+                table = str(target) if same else r.address
             state = result.setdefault(table, Settings())
             if table not in table_addresses:
-                state.route_resource = r.address
+                state.route_resource = state.route_resource or r.address
+                state.owner = _owner(target, r, (*_TABLES, "aws_vpc"), blocks)
+                state.created = target == CREATED
             routes.setdefault(table, []).append((r.attributes, "destination_"))
             state.sources.setdefault("route", []).append([body.get(k) for k in NETWORK_ATTRIBUTES[r.type]])
             continue
 
         state = result[r.address]
         if r.type in _TABLES:
+            if r.type == "aws_default_route_table":
+                table_id = r.get("default_route_table_id")
+                state.takes_over = True
+                state.owner, state.created = _owner(table_id, r, ("aws_vpc",), blocks), table_id == CREATED
             routes.setdefault(r.address, []).extend((item, "") for item in as_list(r.get("route")))
             state.sources.setdefault("route", []).append(body.get("route"))
             if r.type == "aws_default_route_table" and block:
@@ -128,6 +154,7 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
         if r.type in ("aws_eip", "aws_eip_association"):
             value = r.get("instance" if r.type == "aws_eip" else "instance_id")
             state.server = _reference(value) or instances.get(str(value), "")
+            state.owner, state.created = _owner(value, r, ("aws_instance",), blocks), value == CREATED
         if r.type == "aws_eip_association":
             state.association = {}
         for key in NETWORK_ATTRIBUTES[r.type]:
@@ -158,8 +185,16 @@ def _finding(address: str, key: str, subject: str = "") -> ExposureFinding:
 
 
 def changes(before: dict[str, Settings], after: dict[str, Settings],
-            renamed: dict[str, str], *, plan: bool, changed: set[str]) -> tuple[list[ExposureFinding], list[Diagnostic]]:
-    old = {renamed.get(address, address): state for address, state in before.items()}
+            renamed: dict[str, str], *, plan: bool, changed: set[str],
+            existing: set[str]) -> tuple[list[ExposureFinding], list[Diagnostic]]:
+    """`existing` are the addresses in the files before the change. A plan names new ones itself."""
+    def name(address: str, state: Settings) -> str:
+        if state.owner and address not in renamed:
+            return address.replace(state.owner, renamed.get(state.owner, state.owner), 1)
+        return renamed.get(address, address)
+
+    old = {name(address, state): state for address, state in before.items()}
+    existing = {renamed.get(address, address) for address in existing}
     findings: list[ExposureFinding] = []
     gaps: list[Diagnostic] = []
     code = "UNKNOWN_PLAN_VALUE" if plan else "UNRESOLVED_EXPRESSION"
@@ -167,7 +202,9 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
         prior = old.get(address)
         address = state.route_resource or address
         if prior is None:
-            server = state.server
+            if state.created or state.owner and state.owner not in existing:
+                continue
+            server = state.server if state.server in after else state.owner
             if server in after and "associate_public_ip_address" in after[server].values:
                 if server in old:
                     findings.append(_finding(address, "instance_id", server))
@@ -177,9 +214,10 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
             elif target := next((k for k in ("instance", "network_interface") if state.values.get(k, False) is not False), ""):
                 gaps.append(Diagnostic(code, "Cannot match the new Elastic IP to a server in this input.",
                                        resource=address, attribute=target))
-            elif state.route_resource:
-                # A table outside the input exists already.
-                findings += [_finding(address, key) for key, value in state.values.items() if value]
+            elif state.route_resource or state.takes_over:
+                # The table exists already, in this input or outside it.
+                known = old[state.owner].values if state.owner in old else {}
+                findings += [_finding(address, key) for key, value in state.values.items() if value and not known.get(key)]
                 if None in state.values.values():
                     gaps.append(Diagnostic(code, "Internet access cannot be determined for the new route.",
                                            resource=address, attribute="route"))
@@ -202,4 +240,6 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
                                        resource=address, attribute=attr))
             elif value and previous is False:
                 findings.append(_finding(address, key))
+            elif value and state.route_resource and not state.owner and reached(state.sources["route"], changed):
+                gaps.append(Diagnostic(code, "The route may now belong to another table.", resource=address, attribute="route"))
     return findings, list(dict.fromkeys(gaps))

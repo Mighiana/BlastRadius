@@ -52,7 +52,7 @@ NETWORK_ATTRIBUTES = {
     "aws_subnet": ("map_public_ip_on_launch",),
     "aws_route": ("route_table_id", "destination_cidr_block", "destination_ipv6_cidr_block", "gateway_id"),
     "aws_route_table": ("route",),
-    "aws_default_route_table": ("route",),
+    "aws_default_route_table": ("default_route_table_id", "route"),
     "aws_eip": ("instance", "network_interface"),
     "aws_eip_association": ("instance_id", "network_interface_id"),
 }

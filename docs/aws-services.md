@@ -30,7 +30,7 @@ A direct check flags a setting without tracing a path.
 - Enabling public IPs on an existing server or subnet, or adding a default internet gateway route to an existing table.
   Inline and standalone routes count together. Two complementary /1 routes count as a default.
 - Attaching an existing Elastic IP, attaching a new one to an existing server, changing an association target or adding an association or attached Elastic IP whose server cannot be matched.
-- Adding a default internet gateway route to a table that is not in the input, because such a table exists already.
+- Adding a default internet gateway route to a table that is not in the input, because such a table exists already. Taking over the default table of an existing VPC counts too.
 - Changing a dynamic route on an existing table or an unchecked default table setting such as gateway propagation.
 - Changing an input used by an unreadable network setting, or losing visibility into a previously disabled setting.
 - Changing a setting the checker cannot assess, including the unread examples above and network ACL rules.

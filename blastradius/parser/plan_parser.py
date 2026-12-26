@@ -468,6 +468,29 @@ def unread_tables(data: dict) -> set[str]:
     return unread
 
 
+CREATED = "(created by this change)"
+# Terraform computes these when the code leaves them out, so unknown does not mean attached.
+_COMPUTED_TARGETS = ("instance", "instance_id", "network_interface", "network_interface_id")
+_CREATED_LINKS = ("route_table_id", "default_route_table_id", "instance", "instance_id")
+
+
+def _unknown_ids_are_new(data: dict) -> bool:
+    """Whether an ID that is not known yet can only belong to something this change creates.
+
+    A lookup that waits for the apply can also find something that exists. A replaced
+    table or server has a new ID, but what it can reach is compared with the old one.
+    """
+    changes = data.get("resource_changes")
+    if not isinstance(changes, list):
+        return False
+    for entry in changes:
+        actions = (entry.get("change") or {}).get("actions") or []
+        if entry.get("mode") == "data" and "read" in actions or "delete" in actions and entry.get("type") in (
+                "aws_instance", "aws_route_table", "aws_default_route_table", "aws_vpc"):
+            return False
+    return True
+
+
 _NETWORK_LINKS = {
     "route_table_id": ("aws_route_table", "aws_default_route_table"),
     "gateway_id": ("aws_internet_gateway", "aws_vpn_gateway", "aws_vpc_endpoint"),
@@ -477,10 +500,14 @@ _NETWORK_LINKS = {
 
 
 def _network_values(resource: TerraformResource, address: str, masks: list[Any],
-                    configuration: PlanReferences, short: dict[str, str]) -> None:
+                    configuration: PlanReferences, short: dict[str, str], new_ids: bool) -> None:
     """Only the candidate may use configuration references for unknown plan settings."""
+    configured = configuration.configured(address)
+
     def fill(values: dict, key: str, unknown: bool, expression: object) -> None:
         if not unknown and key in values:
+            return
+        if key in _COMPUTED_TARGETS and configured is not None and key not in configured:
             return
         types = _NETWORK_LINKS.get(key)
         refs = _expression_references(expression) if types else []
@@ -488,7 +515,7 @@ def _network_values(resource: TerraformResource, address: str, masks: list[Any],
         if targets and len(targets) == 1:
             values[key] = short.get(targets[0], targets[0])
         elif unknown or refs:
-            values[key] = _UNKNOWN_LINK
+            values[key] = CREATED if unknown and new_ids and key in _CREATED_LINKS else _UNKNOWN_LINK
 
     for key in NETWORK_ATTRIBUTES.get(resource.type, ()):
         parts = [True if m is True else m.get(key) for m in masks if m is True or isinstance(m, dict)]
@@ -678,9 +705,10 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     if configuration:
         masks = _unknown_masks(data)
         short_names = {real: short for short, real in aliases.items()}
+        new_ids = _unknown_ids_are_new(data)
         for resource in [*resources, *exposure_resources]:
             real = aliases.get(resource.address, resource.address)
-            _network_values(resource, real, masks.get(real, []), configuration, short_names)
+            _network_values(resource, real, masks.get(real, []), configuration, short_names, new_ids)
         diagnostics += _unknown_encryption(data, masks, exposure_resources, configuration)
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",

@@ -468,7 +468,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     paths, gaps = network.changes(
         before.graph.graph.get("network", {}), after.graph.graph.get("network", {}), renamed,
         changed=changed_sources(before.graph.graph.get("blocks") or {}, after.graph.graph.get("blocks") or {}),
-        plan=after.graph.graph.get("blocks") is None)
+        plan=after.graph.graph.get("blocks") is None, existing=set(before.graph.graph.get("blocks") or {}))
     if gaps:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
     previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]
