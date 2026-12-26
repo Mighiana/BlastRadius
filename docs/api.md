@@ -191,6 +191,58 @@ Findings/paths/hops/artifacts are committed with results and summary/status in o
 worker completion transaction. Legacy normalized lists are empty with a null
 version. Deleting analyses cascades all children.
 
+## Approvals
+
+A record of who looked at a REVIEW REQUIRED or BLOCK CHANGE answer, when, and why.
+An approval **changes nothing else**: not the decision, the stored result, the
+report or the GitHub check, and the analysis payload has no approval field.
+
+| Request | Who | Answer |
+|---|---|---|
+| `GET /api/analyses/{analysis_id}/approvals` | every member of the workspace | `200 {"approvals":[...]}`, oldest first, at most 20 |
+| `POST /api/analyses/{analysis_id}/approvals` with `{"reason":"..."}` | owner, admin; CSRF token and exact Origin | `201 {"approval":{...}}` |
+
+```json
+{
+  "id": "<approval UUID>",
+  "analysis_id": "<analysis UUID>",
+  "approved_by": {"id": "<user UUID>", "name": "Ada Example"},
+  "reason": "Agreed with the network team.",
+  "decision": "REVIEW REQUIRED",
+  "candidate_sha": "<commit or null>",
+  "created_at": 1798300000.0
+}
+```
+
+* `reason` is required plain text: 1 to 500 characters after trimming, no line
+  break, tab, other control character or mark that changes the reading
+  direction. Unknown fields are rejected (`422`).
+  Show it as text, never as HTML or Markdown.
+* `decision` and `candidate_sha` are the analysis's values at the moment of the
+  approval.
+* `approved_by.name` is looked up when reading. It is `null` when the account no
+  longer exists; the id stays.
+* One approval per person per analysis, never edited or withdrawn. The same
+  person with the same reason gets `200` and the existing record; with another
+  reason `409 already_approved`. Another owner or admin adds a record of their
+  own, up to 20 per analysis (`409 approval_limit_reached`).
+
+| Case | Answer |
+|---|---|
+| Not signed in | `401` |
+| Developer or viewer writes | `403 insufficient_role` |
+| Wrong Origin or CSRF token | `403` |
+| Another workspace, unknown, deleted or expired analysis | `404 not_found` |
+| Analysis queued, running or failed | `409 analysis_not_finished` |
+| Answer is SAFE TO MERGE, or there is none | `409 nothing_to_approve` |
+
+Approvals are audit events with the action `analysis.approved`, so owners and
+admins on a plan with the audit list also see them there. They are kept when
+the analysis is deleted or expires, but can then be read only in the audit
+list. Nothing removes them by age. When the workspace is deleted, the reason
+texts are removed in the same step; the rest of the event stays without a
+workspace, like every audit event.
+
 ## Public real-engine demo
 
 `GET /api/demo/scenarios` and `GET /api/demo/{scenario_id}?stage=safe|risky|remediated`
