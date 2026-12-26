@@ -85,7 +85,10 @@ function sameFiles(a: Record<string, string>, b: Record<string, string>) {
   return keysA.length > 0 && keysA.length === keysB.length && keysA.every(key => key in b && a[key] === b[key]);
 }
 
-export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; onSubmitted: (job: Job, body: string) => void }) {
+export const FIRST_PROJECT = 'My first project';
+
+/** Without a project, `createProject` makes one when the first check is sent. */
+export function AnalysisForm({ projectId, createProject, onSubmitted }: { projectId?: string; createProject?: () => Promise<string>; onSubmitted: (job: Job, body: string) => void }) {
   const [mode, setMode] = useState<'hcl' | 'plan'>('hcl');
   const [before, setBefore] = useState<Record<string, string>>({});
   const [after, setAfter] = useState<Record<string, string>>({});
@@ -139,7 +142,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   async function runSubmit(allowIdentical = false) {
     setError(null); setBusy(true);
     try {
-      const labels = { project_id: projectId, base_label: baseLabel.trim(), candidate_label: candidateLabel.trim() };
+      const labels = { project_id: projectId ?? '', base_label: baseLabel.trim(), candidate_label: candidateLabel.trim() };
       let payload: AnalysisInput;
       if (mode === 'hcl') {
         validateFiles(before); validateFiles(after);
@@ -149,8 +152,10 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
         if (!plan.trim()) throw new Error('Choose or paste a Terraform plan JSON file first.');
         payload = { ...labels, plan: validatePlan(plan) };
       }
+      if (new TextEncoder().encode(JSON.stringify(payload)).length > 1_048_576) throw new Error('The files together are larger than 1 MB. Check a smaller Terraform folder.');
+      // Only after the input is known to be fine, so that a mistake leaves no empty project behind.
+      if (!projectId && createProject) payload.project_id = await createProject();
       const body = JSON.stringify(payload);
-      if (new TextEncoder().encode(body).length > 1_048_576) throw new Error('The files together are larger than 1 MB. Check a smaller Terraform folder.');
       const job = await request('/api/analyses', jobSchema, { method: 'POST', body });
       setTyped({});
       onSubmitted(job, body);
@@ -174,6 +179,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
         <button type="button" disabled={busy} aria-pressed={mode === 'plan'} onClick={() => { setMode('plan'); setError(null); }}>Plan JSON</button>
       </div></div>
     <p className="muted form-hint">Before is what you have now. After is your change. Do not upload secrets. Upload .tf files from one folder here. For subfolders or local modules, use the command line tool or GitHub. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Reading…' : 'Load an example'}</button></p>
+    {!projectId && createProject && <p className="muted form-hint">This check also creates a project named “{FIRST_PROJECT}” for its results. You can rename it in Settings.</p>}
     {replaced.length > 0 && <div className="notice" role="status"><span>The example replaced your input.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={putBack}>Put my input back</button></div>}
     <fieldset disabled={busy || reading} className="form-fields">
       <div className="form-grid"><label>Before label<input required maxLength={120} value={baseLabel} onChange={e => setTyped({ ...typed, base: e.target.value })} /></label><label>After label<input required maxLength={120} value={candidateLabel} onChange={e => setTyped({ ...typed, candidate: e.target.value })} /></label></div>

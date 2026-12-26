@@ -161,3 +161,106 @@ describe('workspace roles and polling', () => {
     expect(screen.queryByText(/we started the check again/)).not.toBeInTheDocument();
   });
 });
+
+const reply = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status });
+const historyPage = { analyses: [], total: 0, limit: 50, offset: 0 };
+
+describe('the first check without a project', () => {
+  /** A small server: it holds the project once it is made, and refuses the first `refusals` checks. */
+  function server(role: 'owner' | 'developer' = 'owner', refusals = 0) {
+    const made: string[] = [], checks: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/projects') { made.push(options?.body as string); return reply({ ...project, name: 'My first project' }, 201); }
+      if (url === '/api/analyses') {
+        checks.push(options?.body as string);
+        return checks.length <= refusals ? reply({ detail: 'job_capacity_exceeded' }, 429) : reply(queued, 202);
+      }
+      if (url === '/api/me') return reply({ ...account, organizations: [{ ...account.organizations[0]!, role }] });
+      if (url.startsWith('/api/demo/')) return reply({ scenario_id: 'public_ssh', title: 'Example', before_files: { 'main.tf': 'resource "a" "b" {}' }, after_files: { 'main.tf': 'resource "a" "c" {}' } });
+      if (url.startsWith('/api/projects?')) return reply({ projects: made.length ? [{ ...project, name: 'My first project' }] : [] });
+      if (url === '/api/analyses/job') return reply(queued);
+      return reply(historyPage);
+    }));
+    return { made, checks };
+  }
+  it('makes one project, keeps the files when the check is refused, and sends them again', async () => {
+    const user = userEvent.setup();
+    const { made, checks } = server('owner', 1);
+    mount();
+    expect(await screen.findByText(/also creates a project named “My first project”/)).toBeVisible();
+    expect(made).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Too many requests|busy|queue|full/i);
+    await screen.findByRole('heading', { name: 'Analysis history' });   // the project is here now
+    expect(screen.getByLabelText('After (your change) HCL')).toHaveValue('resource "a" "c" {}');
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    expect(await screen.findByText(/Queued — waiting/)).toBeVisible();
+    expect(made).toEqual([JSON.stringify({ organization_id: 'org', name: 'My first project' })]);
+    expect(checks.map(body => (JSON.parse(body) as { project_id: string }).project_id)).toEqual(['project', 'project']);
+    expect(screen.getByLabelText('After (your change) HCL')).toHaveValue('resource "a" "c" {}');
+  });
+  it('makes no project for an input that cannot be sent', async () => {
+    const user = userEvent.setup();
+    const { made, checks } = server();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Plan JSON' }));
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose or paste a Terraform plan JSON file first.');
+    expect([...made, ...checks]).toEqual([]);
+  });
+  it('keeps the files when a project is made with an own name first', async () => {
+    const user = userEvent.setup();
+    const { made } = server();
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
+    await user.type(screen.getByLabelText('Project name'), 'Payments');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
+    await screen.findByRole('heading', { name: 'Analysis history' });
+    expect(made).toHaveLength(1);
+    expect(screen.getByLabelText('After (your change) HCL')).toHaveValue('resource "a" "c" {}');
+    expect(screen.queryByText(/also creates a project/)).not.toBeInTheDocument();
+  });
+  it('offers no upload to someone who may not create the project', async () => {
+    server('developer');
+    mount();
+    expect(await screen.findByText(/An owner or admin creates the first project\. Then you can add/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Analyze change' })).not.toBeInTheDocument();
+  });
+});
+
+describe('deleting an opened result', () => {
+  const failed = { ...queued, status: 'failed', error: 'analysis_failed' };
+  function open(role: 'owner' | 'viewer') {
+    const deleted: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (options?.method === 'DELETE') { deleted.push(url); return reply(null, 204); }
+      if (url === '/api/me') return reply({ ...account, organizations: [{ ...account.organizations[0]!, role }] });
+      if (url.startsWith('/api/projects?')) return reply({ projects: [project] });
+      if (url === '/api/analyses/job') return reply(failed);
+      return reply(historyPage);
+    }));
+    mount('/dashboard?organization=org&project=project&analysis=job');
+    return deleted;
+  }
+  it('asks once, deletes, and says so', async () => {
+    const user = userEvent.setup();
+    const deleted = open('owner');
+    await user.click(await screen.findByRole('button', { name: 'Delete this result' }));
+    expect(deleted).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Keep it' }));
+    await user.click(screen.getByRole('button', { name: 'Delete this result' }));
+    await user.click(screen.getByRole('button', { name: 'Yes, delete it' }));
+    expect(await screen.findByText('The result was deleted.')).toBeVisible();
+    expect(deleted).toEqual(['/api/analyses/job']);
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Analysis result' })).not.toBeInTheDocument());
+  });
+  it('is not offered to a viewer', async () => {
+    open('viewer');
+    await screen.findByRole('heading', { name: 'Analysis result' });
+    await screen.findByRole('heading', { name: 'Analysis history' });
+    expect(screen.queryByRole('button', { name: 'Delete this result' })).not.toBeInTheDocument();
+  });
+});

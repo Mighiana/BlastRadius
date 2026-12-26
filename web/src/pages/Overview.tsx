@@ -59,8 +59,7 @@ function Results({ data }: { data: OverviewData }) {
 function FirstSteps({ data, org }: { data: OverviewData; org: Organization }) {
   const connected = data.projects.some(project => project.repository);
   const steps = [
-    { done: data.project_total > 0, title: 'Create a project', text: 'One project for each Terraform folder you want to check.', to: link('/dashboard', org), action: 'Create a project', show: canManage(org.role) },
-    { done: false, title: 'Check your first change', text: 'Add the files you have now and the files you want.', to: link('/dashboard', org), action: 'Check a change', show: canAnalyze(org.role) && data.project_total > 0 },
+    { done: false, title: 'Check your first change', text: canManage(org.role) || data.project_total > 0 ? 'Add the files you have now and the files you want. There is an example too.' : 'An owner or admin creates the first project. Then changes can be checked.', to: link('/dashboard', org), action: 'Check a change', show: canManage(org.role) || (canAnalyze(org.role) && data.project_total > 0) },
     { done: connected, title: 'Connect GitHub (optional)', text: 'Pull requests are then checked without uploads.', to: link('/integrations', org), action: 'Open GitHub settings', show: canManage(org.role) && data.project_total > 0 },
   ];
   return <section className="panel" aria-labelledby="first-steps"><h2 id="first-steps">Get to your first result</h2>

@@ -3,9 +3,9 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { ArrowRight, FolderPlus, RefreshCw, Trash2 } from 'lucide-react';
 import { canAnalyze, canManage, historySchema, jobError, jobSchema, jobStatus, mutate, projectSchema, request, type Job, type Organization } from '../api';
-import { useResource } from '../hooks';
+import { useAction, useResource } from '../hooks';
 import { useOrganization, useSession } from '../session';
-import { AnalysisForm } from '../components/AnalysisForm';
+import { AnalysisForm, FIRST_PROJECT } from '../components/AnalysisForm';
 import { CheckComparison } from '../components/CheckComparison';
 import { AnalysisFeedback } from '../components/AnalysisFeedback';
 import { Approvals } from '../components/Approvals';
@@ -17,7 +17,16 @@ import { ProjectPagination, useProjectSelection } from '../components/ProjectPic
 
 const INTERRUPTED = ['server_restarted', 'service_lease_lost'];
 
-function JobView({ id, onComplete, sendAgain }: { id: string; onComplete: () => void; sendAgain: (id: string, signal: AbortSignal) => Promise<boolean> }) {
+function DeleteReport({ job, onDeleted }: { job: Job; onDeleted: (job: Job) => void }) {
+  const [asked, setAsked] = useState(false);
+  const { busy, error, run } = useAction();
+  if (!asked) return <p><button className="button secondary" onClick={() => setAsked(true)}><Trash2 size={16} aria-hidden="true" />Delete this result</button></p>;
+  return <><ErrorNotice error={error} /><div className="confirm-delete" role="group" aria-label="Delete this result"><span>Delete this result and its report for everyone in the workspace? It cannot be brought back. The check still counts.</span>
+    <button className="button danger" disabled={busy} onClick={() => { void run(async () => { await mutate(`/api/analyses/${encodeURIComponent(job.id)}`, 'DELETE'); onDeleted(job); }); }}>Yes, delete it</button>
+    <button className="button secondary" autoFocus disabled={busy} onClick={() => setAsked(false)}>Keep it</button></div></>;
+}
+function JobView({ id, onComplete, sendAgain, onDeleted }: { id: string; onComplete: () => void; sendAgain: (id: string, signal: AbortSignal) => Promise<boolean>; onDeleted: (job: Job) => void }) {
+  const { session } = useSession();
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [retry, setRetry] = useState(0);
@@ -67,6 +76,7 @@ function JobView({ id, onComplete, sendAgain }: { id: string; onComplete: () => 
       {(job.status === 'succeeded' || job.status === 'failed') && <AnalysisFeedback key={job.id} analysisId={job.id} />}
       <div className="analysis-heading"><h3>{job.base_label} <ArrowRight size={20} aria-hidden="true" /> {job.candidate_label}</h3></div>
       <details className="panel"><summary>Analysis provenance & trusted policy</summary><dl className="facts"><div><dt>Input</dt><dd>{job.input_type ?? 'Not recorded'}</dd></div><div><dt>Before ref / SHA</dt><dd><code>{job.base_ref ?? 'Not recorded'} / {job.base_sha ?? 'Not recorded'}</code></dd></div><div><dt>After ref / SHA</dt><dd><code>{job.candidate_ref ?? 'Not recorded'} / {job.candidate_sha ?? 'Not recorded'}</code></dd></div></dl>{job.policy_snapshot ? <pre><code>{JSON.stringify(job.policy_snapshot, null, 2)}</code></pre> : <p>No policy snapshot was recorded for this analysis.</p>}</details>
+      {(job.status === 'succeeded' || job.status === 'failed') && canAnalyze(session?.organizations.find(item => item.id === job.organization_id)?.role) && <DeleteReport job={job} onDeleted={onDeleted} />}
     </>}
   </section>;
 }
@@ -96,11 +106,39 @@ function WorkspaceContent() {
   const [notice, setNotice] = useState('');
   const [confirmDelete, setConfirmDelete] = useState('');
   const canWrite = canAnalyze(org?.role);
+  // Someone who may create projects can check right away: the first check creates the project.
+  // The form stays the same one while that project appears, so that its files are not lost.
+  const firstRun = !!org && canManage(org.role) && !selection.page && !params.get('project') && projects.data?.projects.length === 0;
+  const [first, setFirst] = useState({ org: '', project: '' });
+  const orgId = org?.id, shownProject = project?.id;
+  useEffect(() => {
+    if (!orgId || (!firstRun && !shownProject)) return;
+    setFirst(old => {
+      if (firstRun) return old.org === orgId && !old.project ? old : { org: orgId, project: '' };
+      return old.org === orgId && !old.project ? { org: orgId, project: shownProject ?? '' } : old;
+    });
+  }, [orgId, firstRun, shownProject]);
+  const appearing = !!org && first.org === org.id && !project && !projects.data;
+  const showForm = !historyOnly && canWrite && (project ? !project.archived_at : firstRun || appearing || (first.org === orgId && linkedProject.loading));
+  const formKey = project && (first.org !== org?.id || (first.project && first.project !== project.id)) ? project.id : 'first';
+  const made = useRef<{ org: string; id: string } | null>(null);
   useEffect(() => { setHistoryPage(0); setConfirmDelete(''); }, [org?.id]);
   const workspaceLimitReached = (session?.organizations.filter(item => item.role === 'owner').length ?? 0) >= 5;
   const complete = useCallback(() => { reloadHistory(); void refresh(); }, [reloadHistory, refresh]);
   function selectProject(id: string) {
     setParams({ organization: org?.id ?? '', project: id }); setHistoryPage(0); setConfirmDelete('');
+  }
+  async function createFirstProject() {
+    if (!org) throw new Error('Choose a workspace first.');
+    if (made.current?.org !== org.id) {
+      const created = await request('/api/projects', projectSchema, { method: 'POST', body: JSON.stringify({ organization_id: org.id, name: FIRST_PROJECT }) });
+      made.current = { org: org.id, id: created.id };
+      projects.reload(); void refresh();
+    }
+    return made.current.id;
+  }
+  function deleted(job: Job) {
+    setParams({ organization: job.organization_id, project: job.project_id }); setNotice('The result was deleted.'); history.reload();
   }
   async function createProject(event: FormEvent) {
     event.preventDefault();
@@ -118,7 +156,7 @@ function WorkspaceContent() {
       const created = await request('/api/organizations', z.object({ id: z.string(), name: z.string() }), { method: 'POST', body: JSON.stringify({ name: organizationName.trim() }) });
       setOrganizationName(''); await refresh();
       setOrgId(created.id); setParams({ organization: created.id }); setHistoryPage(0); setConfirmDelete('');
-      setNotice(`Workspace “${created.name}” created. Create your first project below.`);
+      setNotice(`Workspace “${created.name}” created. You can check your first change now.`);
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not create workspace.')); }
     finally { setBusy(false); }
   }
@@ -155,13 +193,13 @@ function WorkspaceContent() {
         {notice && <p role="status" className="notice">{notice}</p>}
     <ErrorNotice error={error} />
     <ErrorNotice error={linkedProject.error} retry={linkedProject.reload} />
-    {analysisId && <><JobView key={analysisId} id={analysisId} onComplete={complete} sendAgain={sendAgain} /><p className="analysis-back"><a className="button secondary" href="#analysis-inputs">{historyOnly ? 'Browse analysis history' : canWrite ? 'Edit inputs or run another analysis' : 'Browse projects and history'}<ArrowRight size={16} aria-hidden="true" /></a></p></>}
-    <div className="workspace-layout" id="analysis-inputs"><aside className="project-sidebar panel">
+    {analysisId && <><JobView key={analysisId} id={analysisId} onComplete={complete} sendAgain={sendAgain} onDeleted={deleted} /><p className="analysis-back"><a className="button secondary" href="#analysis-inputs">{historyOnly ? 'Browse analysis history' : canWrite ? 'Edit inputs or run another analysis' : 'Browse projects and history'}<ArrowRight size={16} aria-hidden="true" /></a></p></>}
+    <div className={`workspace-layout${firstRun && !historyOnly ? ' first-run' : ''}`} id="analysis-inputs"><aside className="project-sidebar panel">
       <div className="panel-heading"><h2>Projects</h2><button className="icon-button" aria-label="Refresh projects" onClick={projects.reload}><RefreshCw size={16} aria-hidden="true" /></button></div>
       {projects.loading && <Loading>Loading projects…</Loading>}
       <ErrorNotice error={projects.error} retry={projects.reload} />
       <div className="project-list">{selection.choices.map(item => <button key={item.id} aria-pressed={item.id === project?.id} onClick={() => selectProject(item.id)}>{item.name}{item.archived_at ? ' · archived' : ''}<ArrowRight size={15} aria-hidden="true" /></button>)}</div>
-      {projects.data?.projects.length === 0 && <p>{selection.page ? 'No projects on this page. Go back to the previous page.' : canManage(org?.role) ? 'No projects yet. Create your first to get started.' : 'No projects yet. An owner or admin can create one.'}</p>}
+      {projects.data?.projects.length === 0 && <p>{selection.page ? 'No projects on this page. Go back to the previous page.' : canManage(org?.role) ? 'No projects yet. Your first check creates one, or name one here.' : 'No projects yet. An owner or admin can create one.'}</p>}
       <ProjectPagination selection={selection} />
       {canManage(org?.role) && org && <form className="project-form" onSubmit={event => { void createProject(event); }}><label>Project name<input placeholder="e.g. payments-production" required maxLength={100} value={projectName} onChange={event => setProjectName(event.target.value)} /></label><button className="button secondary" disabled={busy || org.usage.projects >= org.usage.limits.projects}><FolderPlus size={16} aria-hidden="true" />Create project</button>{org.usage.projects >= org.usage.limits.projects && <p className="notice">Your {org.plan} plan allows {org.usage.limits.projects} {org.usage.limits.projects === 1 ? 'project' : 'projects'}. Archive a project or <Link to="/beta">request early access</Link> for more.</p>}</form>}
       {org && <div className="workspace-usage"><p><strong>{org.usage.analyses} / {org.usage.limits.analyses_per_month}</strong> checks this month</p><progress max={org.usage.limits.analyses_per_month} value={org.usage.analyses} aria-label="Checks used this month" /><small>{org.plan} plan · results kept {org.usage.limits.retention_days} days</small><Link to={`/billing?organization=${encodeURIComponent(org.id)}`}>View usage<ArrowRight size={14} aria-hidden="true" /></Link></div>}
@@ -169,10 +207,12 @@ function WorkspaceContent() {
     </aside>
       <div className="workspace-main">
         {!org && !projects.loading && <Empty title="No workspace yet"><p>Create a workspace to add projects and check your Terraform. No AWS keys needed, and none of your code is run.</p><Link className="text-link" to="/demo">Try an example in the public demo<ArrowRight size={16} aria-hidden="true" /></Link></Empty>}
-        {org && !project && !projects.loading && <Empty title="Your first comparison starts here"><p>{canManage(org.role) ? 'Create a project, then add your Terraform.' : canWrite ? 'An owner or admin creates the first project. Then you can add your Terraform here.' : 'An owner or admin creates the first project. Its results will be shown here.'} No AWS keys needed, and none of your code is run.</p><Link className="text-link" to="/demo">Try an example in the public demo<ArrowRight size={16} aria-hidden="true" /></Link></Empty>}
+        {org && !project && !projects.loading && !showForm && <Empty title="Your first comparison starts here"><p>{canManage(org.role) ? 'Choose “Check a change” and add your Terraform. The result is then shown here.' : canWrite ? 'An owner or admin creates the first project. Then you can add your Terraform here.' : 'An owner or admin creates the first project. Its results will be shown here.'} No AWS keys needed, and none of your code is run.</p><Link className="text-link" to="/demo">Try an example in the public demo<ArrowRight size={16} aria-hidden="true" /></Link></Empty>}
         {project && <>
           {project.archived_at && <p className="notice">This project is archived. Retained history remains available. An owner or admin can restore it in settings.</p>}
-          {!historyOnly && canWrite && !project.archived_at && <AnalysisForm key={`${org?.id}-${project.id}`} projectId={project.id} onSubmitted={submitted} />}
+        </>}
+        {showForm && <AnalysisForm key={`${org?.id}-${formKey}`} projectId={project?.id} createProject={createFirstProject} onSubmitted={submitted} />}
+        {project && <>
           {!canWrite && <div className="notice">Viewer access: you can read and export analyses. Ask a workspace owner for write access.</div>}
           <section className="panel history-panel"><div className="panel-heading"><div><p className="eyebrow">{project.name}</p><h2>Analysis history</h2></div><button className="button secondary" onClick={history.reload}><RefreshCw size={15} aria-hidden="true" />Refresh</button></div>
             <details className="history-filter-box" open={historyOnly}><summary>Filter results</summary><form className="history-filters" onSubmit={e => {

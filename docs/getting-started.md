@@ -22,7 +22,8 @@ Keep the browser origin equal to `BR_PUBLIC_URL`, including scheme and port.
 1. Try the public SSH, IAM and bucket scenarios without login.
 2. Sign in with demo auth to create a local Free workspace. Real accounts use
    [OIDC](auth.md). Demo sign-in creates a new random identity each time.
-3. Create a project. Supply two `.tf` snapshots, using
+3. Open **Check a change**. The first check creates a project; you can also
+   create one with your own name before. Supply two `.tf` snapshots, using
    `examples/safe/main.tf` and `examples/vulnerable/main.tf` to reproduce the
    one-line public-SSH regression.
 4. Inspect the persisted job, decision, graph, attack path, evidence and coverage.
