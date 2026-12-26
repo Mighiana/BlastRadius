@@ -192,8 +192,9 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
         if finding.kind == PUBLIC_SENSITIVE_PORT:
             return not set(finding.grants) <= ports.get(finding.subject, set())
         old = known.get((finding.kind, finding.subject, finding.scope))
-        if finding.kind == PUBLIC_DATABASE and old and old.severity is finding.severity:
-            return rules.opens_more(old.grants, finding.grants)
+        if finding.kind == PUBLIC_DATABASE and old:
+            opened = finding.severity is Risk.CRITICAL and old.severity is not Risk.CRITICAL
+            return opened or rules.opens_more(old.grants, finding.grants)
         if finding.allows:
             # Going from everyone to one account is not new access. Only a full match counts.
             # What a role may do and who may use it are separate questions about one subject.
@@ -860,8 +861,8 @@ def _database_findings(database: TerraformResource, groups: List[TerraformResour
         fix="Set publicly_accessible = false and connect through a private network or VPN.",
         severity=Risk.CRITICAL if opened_by is not None else Risk.HIGH,
         resource=database.address, subject=database.address,
-        # Opened to a larger part of the internet, or also over IPv6, is new access to the same database.
-        grants=tuple(sorted({cidr for ingress in openings for cidr in ingress.ranges})),
+        # Every range that reaches it, also a narrow one: together they show what a change opens further.
+        grants=tuple(sorted({cidr for group in attached for cidr in rules.sources_of(group, ports)})),
     )]
 
 
