@@ -118,8 +118,9 @@ def test_open_port_for_another_service_does_not_confirm_database_exposure(tmp_pa
     assert decide(_hcl_diff(tmp_path, _database("false", PRIVATE), after)).decision is Decision.REVIEW
 
 
-def test_private_database_changes_and_repairs_report_nothing(tmp_path):
-    assert not _hcl_diff(tmp_path, _database("false", PRIVATE), _database("false", PUBLIC)).new_findings
+def test_private_database_only_reports_the_open_port(tmp_path):
+    opened = _hcl_diff(tmp_path, _database("false", PRIVATE), _database("false", PUBLIC))
+    assert [f.kind for f in opened.new_findings] == ["public_sensitive_port"]
     repaired = _hcl_diff(tmp_path, _database("true", PUBLIC), _database("false", PRIVATE))
     assert not repaired.new_findings and repaired.score_delta > 0
     narrowed = _hcl_diff(tmp_path, _database("true", PUBLIC), _database("true", PRIVATE))

@@ -20,7 +20,7 @@ from lark.exceptions import UnexpectedInput
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.blocks import command_blocks, read_blocks
 from blastradius.parser.provider_tags import default_tags, marks_data, provider_name, readable, with_defaults
-from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, config_diagnostics
+from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, NETWORK_ATTRIBUTES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.local_modules import expand, module_path, with_locals
 from blastradius.parser.limits import (
@@ -55,6 +55,7 @@ SUPPORTED_TYPES = (
 # are not graph nodes, so paths through them still count as outside coverage, except
 # standalone security group rules, which are merged into the group they belong to.
 EXPOSURE_TYPES = (
+    *(kind for kind in NETWORK_ATTRIBUTES if kind not in SUPPORTED_TYPES),
     "aws_db_instance",
     "aws_rds_cluster_instance",
     "aws_redshift_cluster",

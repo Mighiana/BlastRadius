@@ -170,7 +170,7 @@ ports are judged separately.
 ### Direct exposure checks
 
 These settings are named when a change introduces them, even without a complete
-attack path. They are single-resource checks (`blastradius/security/exposures.py`),
+attack path. They are single-resource checks (`blastradius/security/exposures.py` and `blastradius/security/network.py`),
 not graph nodes, so most of these resource types stay listed as outside path coverage.
 
 | Finding | Detected from | Result by default |
@@ -184,6 +184,17 @@ not graph nodes, so most of these resource types stay listed as outside path cov
 | Public repository policy | Pull, push or delete images, delete a repository or change its policy | REVIEW |
 | Full administrator permissions | `Action *` on `Resource *` in IAM policies or `aws_iam_policy_document`, or an attached `AdministratorAccess` | REVIEW |
 | SSH/RDP open to the internet | inline ingress, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | REVIEW; BLOCK with `block_public_admin_ports` |
+| Sensitive port open to the internet | The same three ingress forms allow everyone on TCP or UDP port 1433, 1521, 2375, 2376, 3306, 5432, 5439, 6379, 9200, 11211 or 27017, including ranges and unattached groups | REVIEW |
+| Existing resource gains internet access | Enable `aws_instance.associate_public_ip_address` or `aws_subnet.map_public_ip_on_launch`, point a default route at an internet gateway, or attach an Elastic IP | REVIEW |
+
+SSH, RDP and all-port rules keep their administrative finding. A database already
+reported open to the internet covers its own port.
+
+The network check compares existing resources. It checks IPv4 and IPv6 default
+routes in `aws_route`, `aws_route_table` and `aws_default_route_table`. It also checks
+`instance` and `network_interface` on an existing `aws_eip` and a new
+`aws_eip_association` naming an existing instance. A previously readable setting
+that becomes unknown needs review. These settings alone do not prove reachability.
 
 A database counts as covered, so an ordinary change to it can be SAFE, only when its
 public access is known: `publicly_accessible` is `false` (or absent in HCL, where

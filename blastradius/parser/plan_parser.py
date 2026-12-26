@@ -38,7 +38,7 @@ from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResourc
 from blastradius.parser.plan_defaults import REFERENCE_ATTRS, left_to_aws, settle, starts_empty
 from blastradius.parser.plan_addresses import PlanReferences, alias, parse_address, restore, without_keys
 from blastradius.parser.coverage import (
-    ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
+    ACCESS_ATTRIBUTES, DATABASE_TYPES, INERT_TYPES, NETWORK_ATTRIBUTES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES,
     RULE_ATTRIBUTES, SECURITY_ATTRIBUTES, config_diagnostics, safe_source,
 )
 from blastradius.parser.harmless import changes_tags, harmless_change
@@ -435,7 +435,59 @@ def _link_policy_documents(
     resource.attributes["policy"] = policy
 
 
-def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource],
+def _unknown_masks(data: dict) -> dict[str, list[Any]]:
+    masks: Dict[str, List[Any]] = {}
+    for change in data.get("resource_changes") or []:
+        masks.setdefault(str(change.get("address")), []).append((change.get("change") or {}).get("after_unknown"))
+    for entry in _iter_module_resources((data.get("proposed_unknown") or {}).get("root_module") or {}):
+        masks.setdefault(str(entry.get("address")), []).append(entry.get("values"))
+    return masks
+
+
+_NETWORK_LINKS = {
+    "gateway_id": ("aws_internet_gateway", "aws_vpn_gateway", "aws_vpc_endpoint"),
+    "instance": ("aws_instance",), "instance_id": ("aws_instance",),
+    "network_interface": ("aws_network_interface",),
+}
+
+
+def _network_values(resource: TerraformResource, address: str, masks: list[Any],
+                    configuration: PlanReferences, short: dict[str, str]) -> None:
+    """Only the candidate may use configuration references for unknown plan settings."""
+    def fill(values: dict, key: str, unknown: bool, expression: object) -> None:
+        if not unknown and key in values:
+            return
+        types = _NETWORK_LINKS.get(key)
+        refs = _expression_references(expression) if types else []
+        targets = configuration.targets(address, refs, types) if types and refs else None
+        if targets and len(targets) == 1:
+            values[key] = short.get(targets[0], targets[0])
+        elif unknown or refs:
+            values[key] = _UNKNOWN_LINK
+
+    for key in NETWORK_ATTRIBUTES.get(resource.type, ()):
+        parts = [True if m is True else m.get(key) for m in masks if m is True or isinstance(m, dict)]
+        expression = configuration.expressions(address).get(key)
+        if key != "route":
+            fill(resource.attributes, key, _has_unknown(parts), expression)
+            continue
+        routes = resource.get(key)
+        if True in parts or not isinstance(routes, list):
+            if _has_unknown(parts):
+                resource.attributes[key] = _UNKNOWN_LINK
+            continue
+        # Inline routes are a set. Never guess which gateway belongs to which destination.
+        for i, route in enumerate(routes):
+            if not isinstance(route, dict):
+                continue
+            marks = [m[i] for m in parts if isinstance(m, list) and i < len(m)]
+            for name in ("cidr_block", "ipv6_cidr_block", "gateway_id"):
+                unknown = any(m is True or isinstance(m, dict) and m.get(name) is True for m in marks)
+                refs = nested(expression, name) if len(routes) == 1 else None
+                fill(route, name, unknown, refs)
+
+
+def _unknown_encryption(data: Dict[str, Any], masks: dict[str, list[Any]], resources: List[TerraformResource],
                         configuration: Optional[PlanReferences]) -> List[Diagnostic]:
     """Fill in encryption settings that a plan leaves out because they are not known yet.
 
@@ -443,14 +495,9 @@ def _unknown_encryption(data: Dict[str, Any], resources: List[TerraformResource]
     the Terraform files whether it is exactly that one (`settled_by_files`).
     """
     notes: List[Diagnostic] = []
-    masks: Dict[str, List[Any]] = {}
-    for change in data.get("resource_changes") or []:
-        masks.setdefault(str(change.get("address")), []).append((change.get("change") or {}).get("after_unknown"))
     # A replaced key keeps its address, but it is another key.
     new_keys = {str(change.get("address")) for change in data.get("resource_changes") or []
                 if (change.get("change") or {}).get("actions") == ["create"]}
-    for entry in _iter_module_resources((data.get("proposed_unknown") or {}).get("root_module") or {}):
-        masks.setdefault(str(entry.get("address")), []).append(entry.get("values"))
     for resource in resources:
         address = resource.module_address or resource.address
         unknown = [True if mask is True else mask.get("rule") if isinstance(mask, dict) else None
@@ -598,8 +645,13 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     configuration = PlanReferences(
         (data.get("configuration") or {}).get("root_module") or {}, inventory) if phase == "after" else None
     _relink([*resources, *exposure_resources], configuration, aliases)
-    if phase == "after":
-        diagnostics += _unknown_encryption(data, exposure_resources, configuration)
+    if configuration:
+        masks = _unknown_masks(data)
+        short_names = {real: short for short, real in aliases.items()}
+        for resource in [*resources, *exposure_resources]:
+            real = aliases.get(resource.address, resource.address)
+            _network_values(resource, real, masks.get(real, []), configuration, short_names)
+        diagnostics += _unknown_encryption(data, masks, exposure_resources, configuration)
     resources.sort(key=lambda r: (SUPPORTED_TYPES.index(r.type), r.name, aliases.get(r.address, "")))
     config = ParsedConfig(resources=resources, source_dir=f"{source}#{phase}",
                           unsupported=sorted(unsupported), diagnostics=diagnostics,

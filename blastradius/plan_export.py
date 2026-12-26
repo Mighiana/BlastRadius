@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
-from blastradius.parser.coverage import INERT_TYPES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
+from blastradius.parser.coverage import INERT_TYPES, NETWORK_ATTRIBUTES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
 from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_tags, harmless_change
 from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.limits import MAX_INPUT_BYTES
@@ -31,7 +31,7 @@ MAX_FULL_PLAN_BYTES = 64 * 1024 * 1024
 
 # Settings that some check reads, for every resource type the engine knows.
 KEPT_ATTRIBUTES = frozenset(
-    {name for table in (SECURITY_ATTRIBUTES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES)
+    {name for table in (SECURITY_ATTRIBUTES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, NETWORK_ATTRIBUTES)
      for names in table.values() for name in names}
     | {"id", "arn", "name", "bucket", "tags", "url",
        "security_group_id", "source_security_group_id", "referenced_security_group_id",
@@ -41,6 +41,7 @@ KEPT_ATTRIBUTES = frozenset(
 )
 # Fields inside settings that are lists of blocks.
 _KEPT_FIELDS = {
+    "route": ("cidr_block", "ipv6_cidr_block", "gateway_id"),
     "ingress": ("from_port", "to_port", "protocol", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
                 "prefix_list_ids", "self"),
     "metadata_options": ("http_tokens",),
@@ -167,6 +168,8 @@ def _change(entry: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
     elif isinstance(unknown, dict):
         kept["after_unknown"] = {name: unknown[name] is True or [True] for name in sorted(KEPT_ATTRIBUTES & unknown.keys())
                                  if _marked(unknown[name])}
+        if "route" in kept["after_unknown"]:
+            kept["after_unknown"]["route"] = _unknown_fields("route", unknown["route"])
         if entry.get("type") == ENCRYPTION and "rule" in kept["after_unknown"]:
             kept["after_unknown"]["rule"] = _unknown_fields("rule", unknown["rule"])
         if entry.get("type") in PLAN_INERT_TYPES:

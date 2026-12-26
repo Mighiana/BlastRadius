@@ -60,6 +60,10 @@ policies = {
 }
 method = 'http_method = "GET"\n  authorization = "@"'
 direct = {
+    "VPC and networking": (
+        *change("subnet", "map_public_ip_on_launch = @", "false", "true"),
+        "internet_path",
+    ),
     **{name: (*policy_change(*args), finding) for name, (finding, *args) in policies.items()},
     "RDS": (_database("false", PRIVATE), _database("true", PUBLIC), "public_database"),
     "Lambda": (
@@ -95,13 +99,14 @@ unread = {
             "*",
         ),
     ),
-    "VPC and networking": (
-        "Network ACLs, routes and public IPs",
-        *change(
-            "network_acl_rule", 'cidr_block = "0.0.0.0/0"\n  rule_action = "@"', "deny", "allow"
-        ),
-    ),
 }
+
+
+network_limit = (
+    "Network ACLs",
+    *change("network_acl_rule", 'cidr_block = "0.0.0.0/0"\n  rule_action = "@"', "deny", "allow"),
+    Decision.REVIEW,
+)
 
 
 def rows():
@@ -136,7 +141,7 @@ def test_service(tmp_path, name):
         assert finding in {f.kind for f in diff.new_findings}
         assert not diff.new_attack_paths
     else:
-        assert status == "Not read"
+        assert status == "REVIEW for unread changes"
         description, before, after = unread[name]
         assert limit == description
         diff = _hcl_diff(tmp_path, before, after)
@@ -146,6 +151,7 @@ def test_service(tmp_path, name):
 
 
 limits = {
+    "VPC and networking": network_limit,
     "Security groups": (
         "Outbound rules",
         *change(
@@ -157,8 +163,9 @@ limits = {
         Decision.SAFE,
     ),
     "EC2": (
-        "Public IP assignment",
-        *change("instance", "associate_public_ip_address = @", "false", "true"),
+        "Public IP on a new instance",
+        "",
+        resource("instance", "associate_public_ip_address = true"),
         Decision.SAFE,
     ),
     "IAM": (
@@ -218,7 +225,7 @@ def test_limit(tmp_path, name):
     assert decide(diff).decision is expected
 
 
-@pytest.mark.parametrize("port", [80, 443, 8080, 5432])
+@pytest.mark.parametrize("port", [80, 443, 8080, 8443, 5432])
 def test_public_port_without_attachment(tmp_path, port):
     rule = f"""ingress {{
       protocol = "tcp"
@@ -229,7 +236,7 @@ def test_public_port_without_attachment(tmp_path, port):
     before, after = change("security_group", rule, PRIVATE, PUBLIC)
     diff = _hcl_diff(tmp_path, before, after)
     assert diff.new_ingress_facts
-    assert decide(diff).decision is Decision.SAFE
+    assert decide(diff).decision is (Decision.REVIEW if port == 5432 else Decision.SAFE)
     instance = resource("instance", "vpc_security_group_ids = [aws_security_group.x.id]")
     assert (
         decide(_hcl_diff(tmp_path, before + instance, after + instance)).decision is Decision.REVIEW
@@ -252,13 +259,14 @@ def test_single_public_address(tmp_path):
             'nat_gateway_id = "nat-123"',
             'gateway_id = "igw-123"',
         ),
-        ("subnet", "map_public_ip_on_launch = @", "false", "true"),
+        ("instance", "associate_public_ip_address = @", "false", "true"),
         ("eip", "@", "", 'instance = "i-123"'),
     ],
 )
-def test_unread_network_changes(tmp_path, kind, body, old, new):
+def test_network_changes(tmp_path, kind, body, old, new):
     diff = _hcl_diff(tmp_path, *change(kind, body, old, new))
-    assert decide(diff).decision is Decision.SAFE
+    assert [f.kind for f in diff.new_findings] == ["internet_path"]
+    assert decide(diff).decision is Decision.REVIEW
 
 
 def test_plan_identifies_public_instance(tmp_path):

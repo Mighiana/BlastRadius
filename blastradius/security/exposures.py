@@ -30,6 +30,7 @@ PUBLIC_FUNCTION = "public_function"
 PUBLIC_API_ROUTE = "public_api_route"
 API_ROUTE = "aws_apigatewayv2_route"
 ADMIN_PERMISSIONS = "admin_permissions"
+PUBLIC_SENSITIVE_PORT = "public_sensitive_port"
 PUBLIC_ADMIN_PORT = "public_admin_port"
 MARKER_REMOVED = "sensitive_marker_removed"
 ALL_REMOVED = "all_resources_removed"
@@ -58,6 +59,7 @@ PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST) + tuple(
 )
 
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
+_SENSITIVE_PORTS = (*_DATABASE_PORTS, 2375, 2376, 6379, 9200, 11211, 27017)
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
 _ATTACHMENT_TYPES = (
     "aws_iam_role_policy_attachment", "aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment",
@@ -90,30 +92,32 @@ class ExposureFinding:
     allows: tuple[Grant, ...] = field(default=(), repr=False, compare=False)
 
 
-def exposure_findings(config: ParsedConfig) -> List[ExposureFinding]:
+def exposure_findings(config: ParsedConfig, covered: Optional[List[ExposureFinding]] = None) -> List[ExposureFinding]:
     """Every named exposure in one configuration, in a stable order."""
     groups = [r for r in _all(config) if r.type == "aws_security_group"]
     graph_groups = {r.address for r in config.of_type("aws_security_group")}
     effective = {r.address: r for r in with_standalone_ingress(groups, _all(config))}
     findings: List[ExposureFinding] = []
-    for group in effective.values():
-        findings.extend(_admin_port_findings(group, group.address in graph_groups))
+    database_ports: dict[str, set[int]] = {}
     sockets = {r.get("api_id") for r in _all(config) if r.type == API_ROUTE and r.get("route_key") == "$connect"} - {None}
     for resource in _all(config):
         if _disabled(resource):
             continue
         rule = standalone_ingress(resource)
         if rule is not None and _linked_group(resource, groups) is None:
-            findings.extend(_admin_port_findings(
-                TerraformResource("aws_security_group", "", {"ingress": [rule]}, module_address=resource.address), False))
+            findings.extend(_port_findings(
+                TerraformResource("aws_security_group", "", {"ingress": [rule]}, module_address=resource.address),
+                False, covered=covered))
         elif resource.type in DATABASE_TYPES:
-            findings.extend(_database_findings(resource, list(effective.values())))
+            findings.extend(_database_findings(resource, list(effective.values()), database_ports))
         elif resource.type == "aws_lambda_function_url":
             findings.extend(_function_url_findings(resource))
         elif resource.type in (API_ROUTE, "aws_api_gateway_method"):
             findings.extend(_api_route_findings(resource, sockets))
         else:
             findings.extend(_admin_permission_findings(resource))
+    for group in effective.values():
+        findings.extend(_port_findings(group, group.address in graph_groups, database_ports.get(group.address), covered))
     findings.extend(_role_trust_findings(config))
     findings.extend(_access_policy_findings(config))
     findings.extend(_identity_permission_findings(config, permissions.role_reach(
@@ -178,7 +182,15 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
     """Exposures that are absent from `before`, or were less severe there."""
     known = {(f.kind, f.subject, f.scope): f for f in before}
 
+    # Compare individual ports even when a range was split or narrowed.
+    ports: dict[str, set[str]] = {}
+    for item in known.values():
+        if item.kind == PUBLIC_SENSITIVE_PORT:
+            ports.setdefault(item.subject, set()).update(item.grants)
+
     def added(finding: ExposureFinding) -> bool:
+        if finding.kind == PUBLIC_SENSITIVE_PORT:
+            return not set(finding.grants) <= ports.get(finding.subject, set())
         old = known.get((finding.kind, finding.subject, finding.scope))
         if finding.allows:
             # Going from everyone to one account is not new access. Only a full match counts.
@@ -766,12 +778,38 @@ def _audience(ingress: rules.IngressFinding) -> str:
     return "the whole internet" if ingress.covers_everyone else "a very large part of the internet"
 
 
-def _admin_port_findings(group: TerraformResource, in_graph: bool) -> List[ExposureFinding]:
+def _sensitive_ports(group: str, ingress: rules.IngressFinding, protocols: tuple[str, ...],
+                     ports: set[int]) -> ExposureFinding:
+    numbers = ", ".join(map(str, sorted(ports)))
+    opened = f"Sensitive port {numbers} is" if len(ports) == 1 else f"Sensitive ports {numbers} are"
+    source = ingress.source or group
+    grants = tuple(f"{ingress.cidr} {protocol} {port}" for protocol in protocols for port in sorted(ports))
+    return ExposureFinding(
+        kind=PUBLIC_SENSITIVE_PORT, title=f"{opened} open to the internet on {source}",
+        detail=f"The security group allows anyone on the internet to send traffic to {ingress.port_label}.",
+        current=ingress.source_block, fix="Limit access to the networks or security groups that need it.",
+        severity=Risk.HIGH, resource=source, subject=group, scope=",".join(grants), grants=grants)
+
+
+def _port_findings(group: TerraformResource, in_graph: bool, database_ports: Optional[set[int]] = None,
+                   covered: Optional[List[ExposureFinding]] = None) -> List[ExposureFinding]:
     findings = []
     for ingress in rules.public_ingress_findings(group):
+        all_traffic = ingress.protocol in ("-1", "all")
+        if not _disabled(group) and ingress.covers_everyone and (all_traffic or ingress.protocol in ("tcp", "6", "udp", "17")):
+            ports = {p for p in _SENSITIVE_PORTS if all_traffic or ingress.from_port <= p <= ingress.to_port}
+            tcp = ingress.protocol in ("tcp", "6")
+            protocols = ("tcp", "udp") if all_traffic else ("tcp" if tcp else "udp",)
+            visible = ports - (database_ports or set()) if tcp else ports
+            if ingress.is_admin_port:
+                visible = set()
+            # When another finding covers a port, remember it for the next comparison.
+            if covered is not None and ports - visible:
+                covered.append(_sensitive_ports(group.address, ingress, protocols, ports - visible))
+            if visible:
+                findings.append(_sensitive_ports(group.address, ingress, protocols, visible))
         if not ingress.is_admin_port:
             continue
-        all_traffic = ingress.protocol in ("-1", "all")
         opened = "Every port, including SSH and RDP," if all_traffic else (
             f"{rules.ADMIN_PORTS[rules.covered_admin_port(ingress.from_port, ingress.to_port)]} access")
         source = ingress.source or group.address
@@ -793,12 +831,16 @@ def _admin_port_findings(group: TerraformResource, in_graph: bool) -> List[Expos
 
 # --- databases -------------------------------------------------------------
 
-def _database_findings(database: TerraformResource, groups: List[TerraformResource]) -> List[ExposureFinding]:
+def _database_findings(database: TerraformResource, groups: List[TerraformResource],
+                       database_ports: dict[str, set[int]]) -> List[ExposureFinding]:
     if not _is_true(database.get("publicly_accessible")):
         return []
     ports = _database_ports(database)
+    attached = linked_groups(database.get("vpc_security_group_ids"), groups)
+    for group in attached:
+        database_ports.setdefault(group.address, set()).update(ports)
     opened_by = next((
-        ingress for group in linked_groups(database.get("vpc_security_group_ids"), groups)
+        ingress for group in attached
         for ingress in rules.public_ingress_findings(group)
         if ingress.protocol in ("-1", "all") or ingress.protocol in ("tcp", "6")
         and any(ingress.from_port <= port <= ingress.to_port for port in ports)
