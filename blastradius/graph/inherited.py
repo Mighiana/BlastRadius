@@ -477,7 +477,8 @@ def mark_inherited(
             PROGRAM, "A new program version or a new setting of a program is not checked: " + ", ".join(names[:5])
             + (" and more" if len(names) > 5 else "") + ". It can use every right that is already there.", blocks_analysis=False)]
     if inherited and used:
-        names = sorted(used)
+        full = {inner: name for name, inner in short.items()}
+        names = sorted(full.get(name, name) for name in used)
         after_diagnostics = [*after_diagnostics, Diagnostic(
             MODULE_VERSION, "Terraform may load a newer version of " + ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
             + ", with or without this change, because the version is a range. An exact version prevents this.", blocks_analysis=False)]

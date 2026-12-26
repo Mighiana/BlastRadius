@@ -41,6 +41,15 @@ def test_an_exact_version_needs_no_note(tmp_path, version):
     assert result.decision is Decision.SAFE and CODE not in [d.code for d in diff.after.diagnostics]
 
 
+@pytest.mark.parametrize("version, safe", [("~> 5.0", True), (">= 5.0", False)])
+def test_a_module_that_a_local_module_calls(tmp_path, version, safe):
+    before, after = ({"infra/main.tf": 'module "net" {\n  source = "./net"\n}\n' + text, "infra/net/main.tf": _module(version)}
+                     for text in (BUCKET, TAGGED))
+    result = _repo_result(tmp_path, before, after)
+    assert result["decision"] == ("SAFE TO MERGE" if safe else "REVIEW REQUIRED")
+    assert ("newer version of module.net.module.vpc, with" in json.dumps(result)) is safe
+
+
 @pytest.mark.parametrize("before, after", [
     (_module(), _module("~> 5.1")),
     (_module(), _module(name="network")),
