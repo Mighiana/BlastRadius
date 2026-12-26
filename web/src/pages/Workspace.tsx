@@ -145,7 +145,11 @@ function WorkspaceContent() {
     if (!org) throw new Error('Choose a workspace first.');
     return making.current?.org === org.id ? making.current.id : makeProject(org.id, FIRST_PROJECT);
   }
+  const opened = useRef('');
+  opened.current = `${orgId} ${analysisId}`;
   function deleted(job: Job) {
+    // Someone who has gone on to another workspace or result stays there.
+    if (opened.current !== `${job.organization_id} ${job.id}`) return;
     setParams({ organization: job.organization_id, project: job.project_id }); setNotice(''); setDeletedIn(job.organization_id); history.reload();
   }
   async function createProject(event: FormEvent) {
