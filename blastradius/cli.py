@@ -318,7 +318,7 @@ def _run_analysis(args, out):
         return _report(args, before, after, before_dir, after_dir, out,
                        patched_dir=Path(workdir) / "patched", inherit=inherit, same_values=same_values,
                        same_files=comparison.same_files if git_mode else None, prefix=prefix, saved=saved,
-                       files=files)
+                       files=files, before_config=before_config, after_config=after_config)
 
 
 def _read_plan(args, comparison, head_config):
@@ -352,6 +352,8 @@ def _report(
     prefix: Optional[Path] = None,
     saved: Optional[list] = None,
     files: Optional[tuple] = None,
+    before_config=None,
+    after_config=None,
 ) -> int:
     diff = compare(before, after, inherit=inherit, same_values=same_values, same_files=same_files, files=files)
     try:
@@ -373,7 +375,10 @@ def _report(
     if (patched_dir and after_dir and after_dir.is_dir()
             and (decision.decision is not Decision.SAFE or disabled_safeguards(before, after))):
         try:
-            plan = generate_safer_config(after_dir, prefix or Path("."), before_dir)
+            plan = generate_safer_config(
+                after_dir, prefix or Path("."), before_dir,
+                config=after_config, baseline_config=before_config,
+            )
             if plan.can_autofix:
                 check = verify_fix(before, after, plan, after_dir, patched_dir, policy,
                                    inherit=inherit, same_values=same_values, same_files=same_files, prefix=prefix,
