@@ -13,7 +13,6 @@ export function WorkspaceNav() {
   }, [requested, selectOrganization, session]);
   const menu = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
-  const loaded = !!organization;
   useEffect(() => {
     // On a phone the menu is wider than the screen. Show the open page in it, also after the phone is turned.
     const show = () => {
@@ -25,7 +24,7 @@ export function WorkspaceNav() {
     const resized = () => { if (window.innerWidth !== width) { width = window.innerWidth; show(); } };
     window.addEventListener('resize', resized);
     return () => window.removeEventListener('resize', resized);
-  }, [pathname, loaded]);
+  }, [pathname, organization?.id, organization?.role]);
   const context = new URLSearchParams();
   if (organization) context.set('organization', organization.id);
   const project = params.get('project');
