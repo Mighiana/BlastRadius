@@ -1,0 +1,249 @@
+"""Changes to public addressing and default routes on existing resources."""
+
+import re
+from dataclasses import dataclass, field
+from ipaddress import ip_network
+from typing import Collection
+
+from blastradius.parser.coverage import NETWORK_ATTRIBUTES, TABLE_METADATA
+from blastradius.parser.models import Diagnostic, ParsedConfig, Risk, TerraformResource
+from blastradius.parser.plan_addresses import parse_address
+from blastradius.parser.plan_parser import CREATED
+from blastradius.parser.traced import reached
+from blastradius.parser.values import as_list, named_resource
+from blastradius.security.exposures import ExposureFinding
+
+NETWORK_PATH = "internet_path"
+_REASONS = {
+    "associate_public_ip_address": "The server now requests a public IP address.",
+    "map_public_ip_on_launch": "New servers in this subnet now get public IP addresses by default.",
+    "instance": "The Elastic IP is now attached to a server.",
+    "network_interface": "The Elastic IP is now attached to a network interface.",
+    "instance_id": "An Elastic IP is now associated with this existing server.",
+}
+
+
+@dataclass
+class Settings:
+    # None means that the value could not be read.
+    values: dict[str, bool | None] = field(default_factory=dict)
+    route_resource: str = ""   # the first route of a table that is not a resource of its own
+    owner: str = ""            # the resource that the table or server belongs to, when the text names one
+    takes_over: bool = False   # a default table always exists before Terraform manages it
+    created: bool = False      # a plan shows that the table or server is new
+    server: str = ""
+    association: dict[str, str] | None = None
+    targets: dict[str, str] = field(default_factory=dict)   # what an Elastic IP is attached to
+    unchecked: dict[str, object] = field(default_factory=dict)
+    sources: dict[str, list[object]] = field(default_factory=dict)
+
+
+def _reference(value: object) -> str:
+    # A resolved plan target may include its parent modules.
+    if isinstance(value, str) and value.startswith("module.") and parse_address(value):
+        return value
+    return named_resource(value)
+
+
+_TABLES = ("aws_route_table", "aws_default_route_table")
+_FAMILIES = {
+    "cidr_block": ("0.0.0.0/0", "0.0.0.0/1", "128.0.0.0/1"),
+    "ipv6_cidr_block": ("::/0", "::/1", "8000::/1"),
+}
+
+
+_RESOURCE = re.compile(r"(?<![\w.])(aws_[a-z0-9_]+\.[A-Za-z_][\w-]*)")
+
+
+def _owner(value: object, resource: TerraformResource, types: tuple[str, ...], declared: Collection[str]) -> str:
+    """`aws_route_table.t` for `aws_route_table.t[count.index].id`, or "" when something else takes part."""
+    text = str(value or "")
+    if "each.value" in text:
+        text += f" {resource.get('for_each')}"
+    if re.search(r"(?<![\w.])(?:data|var|local|module|path|terraform)\.", text):
+        return ""
+    if '"' in re.sub(r'\[[^\[\]]*\]|""', "", text):   # `try(aws_route_table.t[0].id, "rtb-1")`
+        return ""
+    names = set(_RESOURCE.findall(text))
+    owner = names.pop() if len(names) == 1 else ""
+    return owner if owner in declared and owner.split(".")[0] in types else ""
+
+
+def _destination(route: object, key: str) -> str | None:
+    """Internet gateway destination, empty for other routes, None if unreadable."""
+    if not isinstance(route, dict):
+        return None
+    target = route.get(key)
+    gateway = route.get("gateway_id")
+    if not target or not gateway or gateway == "local":
+        return ""
+    address = parse_address(_reference(gateway))
+    if address and address.type != "aws_internet_gateway":
+        return ""
+    if re.fullmatch(r"(?:nat|vpce|tgw|pcx|eigw|vgw)-[\w-]+", str(gateway)):
+        return ""
+    try:
+        network = ip_network(str(target), strict=False)
+    except ValueError:
+        return None
+    if network.prefixlen > 1:
+        return ""
+    if address or re.fullmatch(r"igw-[\w-]+", str(gateway)):
+        return str(network)
+    return None
+
+
+def _routes(state: Settings, routes: list[tuple[object, str]]) -> None:
+    for key, (whole, low, high) in _FAMILIES.items():
+        covered = {_destination(route, prefix + key) for route, prefix in routes}
+        default = whole in covered or {low, high} <= covered
+        state.values[whole] = True if default else None if None in covered else False
+
+
+def _ids(resources: list[TerraformResource], types: tuple[str, ...]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for resource in resources:
+        identity = resource.get("id")
+        if resource.type in types and isinstance(identity, str) and identity:
+            result[identity] = resource.address if identity not in result else ""
+    return result
+
+
+def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[str, Settings]:
+    blocks = config.blocks or {}
+    overridden = {a.removeprefix("var.") for a, b in blocks.items() if b.overrides}
+    active = [r for r in resources if r.type in NETWORK_ATTRIBUTES and r.get("count") not in (0, "0")]
+    instances = _ids(active, ("aws_instance",))
+    tables = _ids(active, _TABLES)
+    table_addresses = {r.address for r in active if r.type in _TABLES}
+    result = {r.address: Settings() for r in active if r.type != "aws_route"}
+    routes: dict[str, list[tuple[object, str]]] = {}
+    for r in active:
+        block = blocks.get(r.address)
+        body = block.body if block and isinstance(block.body, dict) else {}
+        if r.type == "aws_route":
+            target = r.get("route_table_id")
+            table = _reference(target) or tables.get(str(target), "")
+            if table not in table_addresses:
+                # The same text names the same table, unless it changes from one instance to the next.
+                same = target and not re.search(r"\b(?:count|each)\.|\(known after apply\)|" + re.escape(CREATED), str(target))
+                table = str(target) if same else r.address
+            state = result.setdefault(table, Settings())
+            if table not in table_addresses:
+                state.route_resource = state.route_resource or r.address
+                state.owner = _owner(target, r, (*_TABLES, "aws_vpc"), blocks)
+                state.created = target == CREATED
+            routes.setdefault(table, []).append((r.attributes, "destination_"))
+            state.sources.setdefault("route", []).append([body.get(k) for k in NETWORK_ATTRIBUTES[r.type]])
+            continue
+
+        state = result[r.address]
+        if r.type in _TABLES:
+            if r.type == "aws_default_route_table":
+                table_id = r.get("default_route_table_id")
+                state.takes_over = True
+                state.owner, state.created = _owner(table_id, r, ("aws_vpc",), blocks), table_id == CREATED
+            routes.setdefault(r.address, []).extend((item, "") for item in as_list(r.get("route")))
+            state.sources.setdefault("route", []).append(body.get("route"))
+            if r.type == "aws_default_route_table" and block:
+                state.unchecked = {k: v for k, v in r.attributes.items() if k not in TABLE_METADATA and k != "route"}
+            dynamic = [d["route"] for d in as_list(r.get("dynamic")) if isinstance(d, dict) and "route" in d]
+            if dynamic:
+                state.unchecked["dynamic"] = dynamic
+            for key in state.unchecked:
+                state.sources[key] = [body.get(key)]
+            continue
+
+        if r.type in ("aws_eip", "aws_eip_association"):
+            value = r.get("instance" if r.type == "aws_eip" else "instance_id")
+            state.server = _reference(value) or instances.get(str(value), "")
+            state.owner, state.created = _owner(value, r, ("aws_instance",), blocks), value == CREATED
+        if r.type == "aws_eip_association":
+            state.association = {}
+        for key in NETWORK_ATTRIBUTES[r.type]:
+            state.sources[key] = [body.get(key)]
+            value = r.get(key)
+            if state.association is not None:
+                if value:
+                    state.association[key] = state.server if key == "instance_id" and state.server else str(value)
+            elif overridden.intersection(config.assumed_defaults.get((r.address, key), {})):
+                state.values[key] = None
+            elif r.type == "aws_eip":
+                known = _reference(value) or re.fullmatch(r"(?:i|eni)-[\w-]+", str(value))
+                state.values[key] = False if not value else True if known else None
+                state.targets[key] = state.server if key == "instance" and state.server else str(value) if known else ""
+            else:
+                state.values[key] = False if value is None else {"true": True, "false": False}.get(str(value).lower())
+    for address, entries in routes.items():
+        _routes(result[address], entries)
+    return result
+
+
+def _finding(address: str, key: str, subject: str = "") -> ExposureFinding:
+    reason = _REASONS.get(key, f"The default route for {key} now uses an internet gateway.")
+    return ExposureFinding(
+        kind=NETWORK_PATH, title=f"{subject or address} gains a path to the internet", detail=reason,
+        current=f"{key} = true" if key in ("associate_public_ip_address", "map_public_ip_on_launch") else reason,
+        fix="Confirm that this resource needs internet access.",
+        severity=Risk.MEDIUM, resource=address, subject=subject or address, scope=key)
+
+
+def changes(before: dict[str, Settings], after: dict[str, Settings],
+            renamed: dict[str, str], *, plan: bool, changed: set[str],
+            existing: set[str]) -> tuple[list[ExposureFinding], list[Diagnostic]]:
+    """`existing` are the addresses in the files before the change. A plan names new ones itself."""
+    def name(address: str, state: Settings) -> str:
+        if state.owner and address not in renamed:
+            return address.replace(state.owner, renamed.get(state.owner, state.owner), 1)
+        return renamed.get(address, address)
+
+    old = {name(address, state): state for address, state in before.items()}
+    existing = {renamed.get(address, address) for address in existing}
+    findings: list[ExposureFinding] = []
+    gaps: list[Diagnostic] = []
+    code = "UNKNOWN_PLAN_VALUE" if plan else "UNRESOLVED_EXPRESSION"
+    for address, state in sorted(after.items()):
+        prior = old.get(address)
+        address = state.route_resource or address
+        if prior is None:
+            if state.created or state.owner and state.owner not in existing:
+                continue
+            server = state.server if state.server in after else state.owner
+            if server in after and "associate_public_ip_address" in after[server].values:
+                if server in old:
+                    findings.append(_finding(address, "instance_id", server))
+            elif state.association is not None:
+                gaps.append(Diagnostic(code, "Cannot match the Elastic IP association to a server in this input.",
+                                       resource=address, attribute=next(iter(state.association), "instance_id")))
+            elif target := next((k for k in ("instance", "network_interface") if state.values.get(k, False) is not False), ""):
+                gaps.append(Diagnostic(code, "Cannot match the new Elastic IP to a server in this input.",
+                                       resource=address, attribute=target))
+            elif state.route_resource or state.takes_over:
+                # The table exists already, in this input or outside it.
+                known = old[state.owner].values if state.owner in old else {}
+                findings += [_finding(address, key) for key, value in state.values.items() if value and not known.get(key)]
+                if None in state.values.values():
+                    gaps.append(Diagnostic(code, "Internet access cannot be determined for the new route.",
+                                           resource=address, attribute="route"))
+            continue
+        if state.association is not None:
+            targets = {k: renamed.get(v, v) for k, v in (prior.association or {}).items()}
+            if targets != state.association or any(reached(state.sources[k], changed) for k in state.association):
+                gaps.append(Diagnostic(code, "The Elastic IP association target changed.", resource=address,
+                                       attribute=next(iter(state.association or targets))))
+        for key in sorted(state.unchecked.keys() | prior.unchecked.keys()):
+            if prior.unchecked.get(key) != state.unchecked.get(key) or reached(state.sources.get(key), changed):
+                reason = ("A dynamic route block changed and cannot be expanded." if key == "dynamic"
+                          else "An unchecked default route table setting changed.")
+                gaps.append(Diagnostic(code, reason, resource=address, attribute=key))
+        for key, value in state.values.items():
+            previous = prior.values.get(key)
+            attr = "route" if "/" in key else key
+            if value is None and (previous is False or previous is None and reached(state.sources.get(attr), changed)):
+                gaps.append(Diagnostic(code, "Internet access cannot be determined for the changed setting.",
+                                       resource=address, attribute=attr))
+            elif value and (previous is False or state.targets.get(key, "") != renamed.get(prior.targets.get(key, ""), prior.targets.get(key, ""))):
+                findings.append(_finding(address, key))
+            elif value and state.route_resource and not state.owner and reached(state.sources["route"], changed):
+                gaps.append(Diagnostic(code, "The route may now belong to another table.", resource=address, attribute="route"))
+    return findings, list(dict.fromkeys(gaps))

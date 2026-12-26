@@ -9,7 +9,7 @@ separates verified implementation, external configuration and launch blockers.
 | Getting started | [Local application and CLI](getting-started.md) |
 | Architecture and schema | [Architecture](architecture.md) |
 | Security model | [AWS model and decision semantics](security-model.md) |
-| Supported resources | [Coverage, diagnostics and budgets](coverage.md) |
+| Supported resources | [AWS services](aws-services.md), [Coverage, diagnostics and budgets](coverage.md) |
 | GitHub | [GitHub App setup](github.md), [Hosted beta owner worksheet](github-app-owner-setup.md), [Actions onboarding](github-actions.md) |
 | CLI | [Inputs, output formats and exits](cli.md) |
 | Performance | [Analysis engine benchmark](performance.md) |

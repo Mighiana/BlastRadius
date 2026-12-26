@@ -20,8 +20,9 @@ from blastradius.graph.inherited import mark_inherited
 from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
+from blastradius.parser.traced import changed_sources
 from blastradius.parser.tracked import changed_settings
-from blastradius.security import explain
+from blastradius.security import explain, network
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
 from blastradius.security.exposures import (
     ALL_REMOVED,
@@ -371,6 +372,11 @@ def _has_variables(result: AnalysisResult) -> bool:
     return any(block.kind == "variable" for block in (result.graph.graph.get("blocks") or {}).values())
 
 
+def _block_names(side: AnalysisResult) -> set[str]:
+    aliases = side.graph.graph.get("aliases") or {}
+    return {aliases.get(address, address) for address in side.graph.graph.get("blocks") or {}}
+
+
 def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True, same_values: bool = True) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
@@ -464,8 +470,15 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     diff.new_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
     diff.removed_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
 
+    paths, gaps = network.changes(
+        before.graph.graph.get("network", {}), after.graph.graph.get("network", {}), renamed,
+        changed=changed_sources(before.graph.graph.get("blocks") or {}, after.graph.graph.get("blocks") or {}),
+        plan=after.graph.graph.get("blocks") is None, existing=_block_names(before))
+    if gaps:
+        diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
+    previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]
     diff.new_findings = [
-        *new_findings(with_new_names(before.exposures, renamed), after.exposures), *map(marker_removed_finding, unmarked),
+        *new_findings(with_new_names(previous, renamed), after.exposures), *paths, *map(marker_removed_finding, unmarked),
         *_removal_findings(before, after), *_weakened_findings(before, after),
     ]
     # Dropping the tag does not make opening the bucket less serious.
