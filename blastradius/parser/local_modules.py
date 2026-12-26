@@ -24,6 +24,7 @@ from typing import Any, Callable, Iterator, Mapping, Optional
 from blastradius.parser.limits import MAX_DEPTH, MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, read_bounded
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.plan_addresses import alias
+from blastradius.parser.traced import CONVERTED
 
 Document = tuple[str, dict]                       # file name relative to the root folder, parsed HCL
 Load = Callable[[str], "list[Document] | str"]    # the files of a folder, or why they cannot be read
@@ -559,7 +560,7 @@ class _Writer:
             value = read()
             self._open.pop()
             self._values[key] = value if converted is None or value is None else self._as_local(
-                module, kind, name, {"value": value, "type": converted})   # its parts are not known exactly
+                module, kind, name, {CONVERTED: converted, "value": value})   # its parts are not known exactly
         value = self._values[key]
         if isinstance(value, (str, list, dict)):
             self._count(len(value) if isinstance(value, str) else len(json.dumps(value, default=str)))
@@ -574,7 +575,8 @@ class _Writer:
 
     def _text(self, module: _Module, text: str, depth: int) -> str:
         if text.startswith('"') and text.endswith('"') and len(text) > 1:
-            return f'"{self._template(module, text[1:-1], depth, quoted=not text.startswith('"<<'))}"'
+            quoted = not text.startswith('"<<')
+            return f'"{self._template(module, text[1:-1], depth, quoted=quoted)}"'
         if text.startswith("${") and text.endswith("}"):
             return "${" + self._code(module, text[2:-1], depth) + "}"
         return self._template(module, text, depth, quoted=False)

@@ -34,8 +34,11 @@ def variable_defaults(documents: list[dict]) -> dict[str, Any]:
                 name = raw_name.strip('"')
                 if name in seen:
                     defaults.pop(name, None)
-                elif isinstance(body, dict) and body.get("default") is not None and _is_literal(body["default"]):
-                    defaults[name] = body["default"]
+                elif isinstance(body, dict):
+                    # Object conversion can add optional defaults and discard undeclared keys.
+                    default = body.get("default")
+                    if _is_literal(default) and not re.search(r"\bobject\s*\(", str(body.get("type"))):
+                        defaults[name] = default
                 seen.add(name)
     return defaults
 

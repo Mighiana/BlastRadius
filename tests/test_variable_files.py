@@ -103,3 +103,69 @@ def test_git_comparison_sees_variable_files(tmp_path, folder, name):
     results = [analyze(build_graph(parse_directory(d))) for d in (comparison.before_dir, comparison.after_dir)]
     assert comparison.head_files == ["main.tf"]
     assert decide(compare(*results)).decision is Decision.REVIEW
+
+
+@pytest.mark.parametrize("remove", [False, True])
+@pytest.mark.parametrize("first,last", [
+    ("terraform.tfvars", "terraform.tfvars.json"),
+    ("terraform.tfvars.json", "a.auto.tfvars"),
+    ("a.auto.tfvars.json", "b.auto.tfvars"),
+])
+def test_effective_assignment(tmp_path, first, last, remove):
+    public = '{"cidr":"0.0.0.0/0"}' if first.endswith(".json") else OPEN
+    default = '{"cidr":"10.0.0.0/8"}' if last.endswith(".json") else 'cidr = "10.0.0.0/8"'
+    sides = [{first: public}, {first: public, last: default}]
+    if remove:
+        sides.reverse()
+    assert _judge(tmp_path, *sides) is Decision.REVIEW
+
+
+def test_shadowed_assignment(tmp_path):
+    last = {"z.auto.tfvars": 'cidr = "10.0.0.0/8"'}
+    assert _judge(tmp_path, last, {**last, "terraform.tfvars": OPEN}) is Decision.SAFE
+
+
+def test_empty_provider_default(tmp_path):
+    base = {"main.tf": '''variable "tags" { default = {} }
+provider "aws" {
+  default_tags { tags = var.tags }
+}
+resource "aws_s3_bucket" "b" {}
+'''}
+    assert _judge(tmp_path, base, {**base, "terraform.tfvars": 'tags = { Sensitive = "true" }'}) is Decision.REVIEW
+
+
+def test_default_beside_unread_file(tmp_path):
+    unknown = {"terraform.tfvars": "cidr = "}
+    assert _judge(tmp_path, unknown, {**unknown, "a.auto.tfvars": 'cidr = "10.0.0.0/8"'}) is Decision.REVIEW
+
+
+def test_a_file_that_only_repeats_the_default(tmp_path):
+    same = 'cidr = "10.0.0.0/8"'
+    assert _judge(tmp_path, {}, {"env/dev.tfvars": same}) is Decision.SAFE
+    assert _judge(tmp_path, {"terraform.tfvars": OPEN}, {"terraform.tfvars": OPEN, "env/dev.tfvars": same}) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("name", ["__tags", "__tags__"])
+def test_a_name_that_starts_with_two_underscores(tmp_path, name):
+    text = 'variable "%s" { default = {} }\nresource "aws_s3_bucket" "b" { tags = var.%s }\n' % (name, name)
+    base = {"main.tf": text}
+    assert _judge(tmp_path, base, {**base, "terraform.tfvars": name + ' = { Sensitive = "true" }'}) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("files, decision", [
+    ({}, Decision.SAFE),
+    ({"terraform.tfvars": 'tags = { Team = "a" }'}, Decision.SAFE),
+    ({"terraform.tfvars": 'tags = { Team = "a", Sensitive = "true" }'}, Decision.REVIEW),
+    ({"terraform.tfvars": "tags = "}, Decision.REVIEW),
+])
+def test_provider_tags_from_a_variable_do_not_disturb_other_changes(tmp_path, files, decision):
+    """Many projects write `default_tags { tags = var.tags }`; only a tag that marks data matters."""
+    text = """variable "tags" { default = {} }
+provider "aws" {
+  default_tags { tags = var.tags }
+}
+resource "aws_s3_bucket" "b" {}
+"""
+    new = 'resource "aws_security_group" "s" {}\nresource "aws_s3_bucket" "c" {}\n'
+    assert _judge(tmp_path, {**files, "main.tf": text}, {**files, "main.tf": text + new}) is decision

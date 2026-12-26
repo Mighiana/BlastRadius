@@ -45,8 +45,8 @@ REFERENCE_RE = re.compile(
     r"(?<![\w.])(aws_[a-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_-]*)(?![\w\[-])"
 )
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_TRAVERSAL_TAIL = re.compile(r"\.[A-Za-z_][A-Za-z0-9_]*|\[\d+\]")
-_AWS_TRAVERSAL = re.compile(r"aws_[A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[\d+\])+")
+_TRAVERSAL_TAIL = re.compile(r"\.[A-Za-z_][A-Za-z0-9_-]*|\[\d+\]")
+_AWS_TRAVERSAL = re.compile(r"aws_[A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_-]*|\[\d+\])+")
 _SIMPLE_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\"}
 
 
