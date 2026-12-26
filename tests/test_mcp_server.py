@@ -451,6 +451,29 @@ def test_working_tree(tmp_path: Path) -> None:
         mcp_server._check([repo], "working", str(repo), "HEAD", None)
 
 
+def test_working_tree_like_a_commit(tmp_path: Path) -> None:
+    """Files that a sparse checkout leaves out stay in the change; an empty nested repository is no error."""
+    pytest.importorskip("mcp")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = init_repo(repo)
+    text = Path("examples/safe/main.tf").read_text()
+    profile = "  iam_instance_profile   = aws_iam_instance_profile.app.name\n"
+    assert text.count(profile) == 1
+    (repo / "main.tf").write_text(text.replace(profile, ""))
+    (repo / "rule.tf").write_text(
+        'resource "aws_security_group_rule" "ssh" {\n  type = "ingress"\n  protocol = "tcp"\n  from_port = 22\n'
+        '  to_port = 22\n  cidr_blocks = ["0.0.0.0/0"]\n  security_group_id = aws_security_group.web.id\n}\n')
+    git("add", ".")
+    git("commit", "-qm", "baseline")
+    git("sparse-checkout", "set", "--no-cone", "/*", "!/rule.tf")
+    assert not (repo / "rule.tf").exists()
+    (repo / "main.tf").write_text(text)
+    (repo / "nested").mkdir()
+    git("init", "-q", "nested")
+    assert mcp_server._check([repo], "working", str(repo), "HEAD", None)["decision"] == "BLOCK CHANGE"
+
+
 def test_demo_ai_workflow() -> None:
     pytest.importorskip("mcp")
     demo = subprocess.check_output(

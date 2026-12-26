@@ -254,23 +254,34 @@ def _working_tree(roots: list[Path], repo: str, base: str, terraform_dir: str | 
             if name.endswith(TERRAFORM_FILES) and _file(path, roots) != path:
                 raise _InputError("Use regular files without links in the working tree.")
             paths.append(name)
+    # A sparse checkout leaves files out on purpose; a commit would still hold them.
+    entries = gitsource._run(folder, ["-c", "core.fsmonitor=false", "ls-files", "-t", "-s", "-z"], binary=True)
+    left_out = [entry[2:] for entry in entries.split(b"\0")
+                if entry.startswith(b"S ") and not (folder / os.fsdecode(entry.partition(b"\t")[2])).exists()]
 
     # Isolate Git configuration too, so staging cannot invoke repository clean filters.
     del os.environ["GIT_DIR"], os.environ["GIT_WORK_TREE"]
     gitsource._run(scratch, ["init", "-q", "--template=", f"--object-format={fmt}"])
     os.environ.update(GIT_DIR=str(scratch / ".git"), GIT_WORK_TREE=str(folder),
                       GIT_LITERAL_PATHSPECS="1")
-    if paths:
-        subprocess.run(
-            ["git", "add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"],
-            input=b"\0".join(paths) + b"\0", cwd=folder, capture_output=True, check=True,
-        )
+    os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = json.dumps(str(store), ensure_ascii=False)
+
+    def write_index(command: list[str], entries: list[bytes], check: bool = True) -> None:
+        if entries:
+            subprocess.run(["git", *command], input=b"\0".join(entries) + b"\0", cwd=folder,
+                           capture_output=True, check=check)
+
+    add = ["add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul"]
+    write_index(add, [name for name in paths if not name.endswith(b"/")])
+    for name in paths:   # another repository inside this one; Git refuses it while it has no commit
+        if name.endswith(b"/"):
+            write_index(add, [name], check=False)
+    write_index(["update-index", "-z", "--index-info"], left_out)
     tree = gitsource._run(folder, ["write-tree"]).strip()
     snapshot = gitsource._run(folder, [
         "-c", "user.name=BlastRadius", "-c", "user.email=local@example.invalid",
         "commit-tree", tree, "-m", "Temporary working tree",
     ]).strip()
-    os.environ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = json.dumps(str(store), ensure_ascii=False)
     args[1:3] = [f"--base={sha}", f"--head={snapshot}"]
     return args
 
