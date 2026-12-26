@@ -85,6 +85,7 @@ def test_customer_block_has_the_full_modeled_evidence_chain(generated: Path) -> 
     ("remediated", "SAFE TO MERGE", 0, True),
     ("review-default", "REVIEW REQUIRED", 0, False),
     ("review-strict", "REVIEW REQUIRED", 1, False),
+    ("data-loss", "REVIEW REQUIRED", 1, True),
 ])
 def test_customer_result_and_process_exits(
     generated: Path, case: str, decision: str, exit_code: int, complete: bool,
@@ -98,6 +99,12 @@ def test_customer_result_and_process_exits(
     if case.startswith("review"):
         assert result["coverage_diagnostics"]
         assert result["verdict"] == "INCOMPLETE ANALYSIS"
+    if case == "data-loss":
+        assert any(f["kind"] == "protected_resource_removed"
+                   and f["title"] == "aws_rds_cluster_instance.orders is replaced"
+                   for f in result["new_findings"])
+        report = (generated / "output/data-loss/report.md").read_text()
+        assert "is replaced" in report and "identifier" in report
     if case in ("baseline", "remediated"):
         assert result["new_critical_paths"] == []
         assert result["score"]["after"] == 100

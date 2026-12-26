@@ -34,6 +34,7 @@ CASES = (
     Case("remediated", "after", "remediated", 0),
     Case("review-default", "before", "review", 0, strict=False),
     Case("review-strict", "before", "review", 1),
+    Case("data-loss", "data-loss-before", "data-loss-after", 1),
     Case("error", "before", None, 2),
 )
 
@@ -67,6 +68,12 @@ def generate(output: Path) -> None:
     write_text(output / "after/main.tf", candidate)
     write_text(output / "policy.yml", (SAMPLES / "policy.yml").read_text(encoding="utf-8"))
     write_text(output / "review/main.tf", before + REVIEW_MODULE)
+    db_before = (SAMPLES / "data-loss-before/main.tf").read_text(encoding="utf-8")
+    db_after = db_before.replace('"sample-orders-1"', '"sample-orders-2"', 1)
+    if db_after == db_before:
+        raise ValueError("Data-loss customer sample must contain sample-orders-1.")
+    write_text(output / "data-loss-before/main.tf", db_before)
+    write_text(output / "data-loss-after/main.tf", db_after)
 
     plan = generate_safer_config(output / "after")
     if not plan.can_autofix:
@@ -115,7 +122,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=SAMPLES)
     args = parser.parse_args()
     generate(args.output.resolve())
-    print("Generated customer samples; verified exits: 0, 1, 0, 0, 1, 2.")
+    print("Generated customer samples; verified exits: 0, 1, 0, 0, 1, 1, 2.")
 
 
 if __name__ == "__main__":

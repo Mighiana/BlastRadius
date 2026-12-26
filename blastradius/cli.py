@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import traceback
 import tempfile
 import json
 from dataclasses import asdict
@@ -204,7 +205,13 @@ def run(argv: Optional[Sequence[str]] = None, stream: Optional[TextIO] = None) -
     try:
         code = _run_analysis(args, out)
     except (OSError, InputLimitError, UnicodeError) as error:
-        print(f"error: input/output failure ({type(error).__name__})", file=sys.stderr)
+        reason = str(error) if isinstance(error, InputLimitError) else type(error).__name__
+        print(f"error: input/output failure ({reason})", file=sys.stderr)
+        code = EXIT_USAGE
+    except Exception as error:  # a fault of ours must not look like BLOCK, which is exit code 1
+        place = traceback.extract_tb(error.__traceback__)[-1]
+        print(f"error: the check stopped because of a fault in the analyzer ({type(error).__name__}, "
+              f"{Path(place.filename).name}:{place.lineno}). There is no result; do not read this as SAFE.", file=sys.stderr)
         code = EXIT_USAGE
     if code == EXIT_USAGE:
         try:
@@ -298,7 +305,7 @@ def _run_analysis(args, out):
             print(f"error: {error}", file=out)
             return EXIT_USAGE
         except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:
-            reason = str(error) if isinstance(error, TerraformSyntaxError) else type(error).__name__
+            reason = str(error) if isinstance(error, (TerraformSyntaxError, InputLimitError)) else type(error).__name__
             print(f"error: invalid analysis input ({reason})", file=out)
             return EXIT_USAGE
 

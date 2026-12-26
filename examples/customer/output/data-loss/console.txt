@@ -1,0 +1,18 @@
+BlastRadius change-impact analysis
+========================================
+Decision : REVIEW REQUIRED
+Verdict  : SECURITY REGRESSION
+Score    : 100 -> 100 (+0)
+Risk     : LOW -> LOW
+
+aws_rds_cluster_instance.orders is replaced. Review this before merging.
+
+Reasons:
+  - New critical attack paths: No new internet-to-sensitive-data path
+  - Newly reachable sensitive resources: No sensitive resource became reachable
+  - Newly internet-reachable resources: No resource became internet-reachable
+  - Security score delta: Score unchanged
+  ! aws_rds_cluster_instance.orders is replaced: Terraform destroys the old database and creates a new one. Settings forcing replacement include identifier. A snapshot omits later writes. The create_before_destroy option does not copy data. Fix: Run terraform plan, back up or migrate the data first, or revert the setting that forces replacement.
+
+Analysis coverage: complete within documented model
+- [UNSUPPORTED_RESOURCE] Checked for direct public access only; paths through servers are not modeled: aws\_rds\_cluster\_instance
