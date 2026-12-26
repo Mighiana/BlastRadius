@@ -79,6 +79,20 @@ describe('AnalysisForm public example loader', () => {
     expect(screen.getByLabelText('Before (current files) HCL')).toHaveValue('my own text');
   });
 
+  it('gives back the names of an example with one changed label', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
+    const label = await screen.findByLabelText('After label');
+    await waitFor(() => expect(label).toHaveValue('example-public-ssh'));
+    await user.clear(label); await user.type(label, 'mine');
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
+    await user.click(await screen.findByRole('button', { name: 'Put my input back' }));
+    expect(screen.getByLabelText('After label')).toHaveValue('mine');
+    expect(screen.getByLabelText('Before label')).toHaveValue('example-baseline');
+  });
+
   it('offers nothing to put back when only the example was there', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
     const user = userEvent.setup();

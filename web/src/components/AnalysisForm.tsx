@@ -95,7 +95,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   const [example, setExample] = useState<{ before: Record<string, string>; after: Record<string, string> } | null>(null);
   const automatic = useMemo(() => {
     if (mode === 'plan') return planLabels(plan);
-    if (example && before === example.before && after === example.after) return { base: 'example-baseline', candidate: 'example-public-ssh' };
+    if (example && sameFiles(before, example.before) && sameFiles(after, example.after)) return { base: 'example-baseline', candidate: 'example-public-ssh' };
     return fileLabels(before, after);
   }, [mode, plan, before, after, example]);
   const baseLabel = typed.base ?? automatic.base;
