@@ -62,21 +62,28 @@ describe('AnalysisForm public example loader', () => {
     await user.click(screen.getByRole('button', { name: 'Put my input back' }));
     expect(screen.getByRole('button', { name: 'Plan JSON' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText('Before label')).toHaveValue('release 7');
-    expect(document.getElementById('terraform-plan')).toHaveValue('{"first": 1}');
+    expect(document.getElementById('terraform-plan')).toHaveValue('{"second": 2}');   // the example never touches it
   });
 
-  it('keeps the first input when the example is loaded twice', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
+  it('gives back every replaced input, the newest first, also after sending', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/analyses' ? queued : example))));
     const user = userEvent.setup();
-    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    const onSubmitted = vi.fn();
+    render(<AnalysisForm projectId="project" onSubmitted={onSubmitted} />);
     await user.click(screen.getAllByRole('button', { name: 'Or paste Terraform into a new main.tf' })[0]!);
     await user.type(screen.getByLabelText('Before (current files) HCL'), 'my own text');
     await user.click(screen.getByRole('button', { name: 'Load an example' }));
     await user.type(await screen.findByLabelText('After (your change) HCL'), '# edited');
     await user.type(screen.getByLabelText('After label'), ' two');
     await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('After label')).not.toHaveValue('example-public-ssh two'));
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
     await user.click(await screen.findByRole('button', { name: 'Put my input back' }));
+    expect((screen.getByLabelText('After (your change) HCL') as HTMLTextAreaElement).value).toContain('# edited');
+    await user.click(screen.getByRole('button', { name: 'Put my input back' }));
     expect(screen.getByLabelText('Before (current files) HCL')).toHaveValue('my own text');
+    expect(screen.queryByRole('button', { name: 'Put my input back' })).toBeNull();
   });
 
   it('gives back the names of an example with one changed label', async () => {

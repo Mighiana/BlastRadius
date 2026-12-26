@@ -100,7 +100,8 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   }, [mode, plan, before, after, example]);
   const baseLabel = typed.base ?? automatic.base;
   const candidateLabel = typed.candidate ?? automatic.candidate;
-  const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed; mode: typeof mode; plan: string } | null>(null);
+  // What each load of the example replaced, the newest last. The example never touches the plan text.
+  const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed; mode: typeof mode }[]>([]);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
@@ -123,8 +124,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       const loaded = await request('/api/demo/public_ssh/files', demoFilesSchema);
       const files = [...Object.values(before), ...Object.values(after)].some(text => text.trim())
         && !(example && sameFiles(before, example.before) && sameFiles(after, example.after));
-      const own = files || typed.base !== undefined || typed.candidate !== undefined || (mode === 'plan' && plan.trim() !== '');
-      if (own && !replaced) setReplaced({ before, after, typed, mode, plan });   // the first input stays until it is put back
+      if (files || typed.base !== undefined || typed.candidate !== undefined) setReplaced([...replaced, { before, after, typed, mode }]);
       setBefore(loaded.before_files);
       setAfter(loaded.after_files);
       setExample({ before: loaded.before_files, after: loaded.after_files });
@@ -149,15 +149,16 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       const body = JSON.stringify(payload);
       if (new TextEncoder().encode(body).length > 1_048_576) throw new Error('The full request exceeds 1 MiB. Use a smaller Terraform scope.');
       const job = await request('/api/analyses', jobSchema, { method: 'POST', body });
-      setTyped({}); setReplaced(null);
+      setTyped({});
       onSubmitted(job, body);
     } catch (err) { setError(err instanceof Error ? err : new Error('Submission failed.')); }
     finally { setBusy(false); }
   }
   function putBack() {
-    if (!replaced) return;
-    setBefore(replaced.before); setAfter(replaced.after); setTyped(replaced.typed); setMode(replaced.mode); setPlan(replaced.plan);
-    setReplaced(null); setError(null);
+    const last = replaced.at(-1);
+    if (!last) return;
+    setBefore(last.before); setAfter(last.after); setTyped(last.typed); setMode(last.mode);
+    setReplaced(replaced.slice(0, -1)); setError(null);
   }
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -170,7 +171,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
         <button type="button" disabled={busy} aria-pressed={mode === 'plan'} onClick={() => { setMode('plan'); setError(null); }}>Plan JSON</button>
       </div></div>
     <p className="muted form-hint">Before is what you have now. After is your change. Do not upload secrets. Upload .tf files from one folder here. For subfolders or local modules, use the command line tool or GitHub. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Loading example…' : 'Load an example'}</button></p>
-    {replaced && <div className="notice" role="status"><span>The example replaced your input.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={putBack}>Put my input back</button></div>}
+    {replaced.length > 0 && <div className="notice" role="status"><span>The example replaced your input.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={putBack}>Put my input back</button></div>}
     <fieldset disabled={busy || reading} className="form-fields">
       <div className="form-grid"><label>Before label<input required maxLength={120} value={baseLabel} onChange={e => setTyped({ ...typed, base: e.target.value })} /></label><label>After label<input required maxLength={120} value={candidateLabel} onChange={e => setTyped({ ...typed, candidate: e.target.value })} /></label></div>
       {mode === 'hcl' ? <div className="form-grid"><FileEditor title="Before (current files)" files={before} setFiles={setBefore} disabled={busy} /><FileEditor title="After (your change)" files={after} setFiles={setAfter} disabled={busy} /></div>
