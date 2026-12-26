@@ -4,11 +4,10 @@
 
 1. Copy [github-action.yml](github-action.yml) into the Terraform repository as
    `.github/workflows/blastradius.yml` on a reviewed base branch.
-2. Keep default analyzer SHA `1bf0dd85f6484e002e814e3731479344cf316225`.
+2. Keep default analyzer SHA `358baf007989a36fd7e9264a085d0a35cfab4a18`.
    A `BLASTRADIUS_REVISION` repository-variable override must be a reviewed full
    40-character SHA with working packaging. Do not use `main`, `latest` or `v1`.
-   Update copies that pin an older SHA; older revisions can miss public access
-   split across ranges, in separate rules or behind variable defaults.
+   If you already have the workflow, see [Update the version](#update-the-version).
 3. For multiple Terraform roots, set `BLASTRADIUS_TERRAFORM_DIR=infra` as a
    repository variable, or commit `terraform_dir: infra` to the trusted policy.
 4. Open a controlled Terraform PR. Review the Actions summary, artifact, check
@@ -25,6 +24,24 @@ The original compatibility example remains at
 [`examples/github-action/blastradius-pr-check.yml`](../examples/github-action/blastradius-pr-check.yml).
 The onboarding copy adds explicit action SHA pins and seven-day artifact
 retention; both files pin the same analyzer revision.
+
+## Update the version
+
+The workflow never changes its version by itself. Update it in one of two ways:
+
+- In your copy of the workflow, replace the 40 characters behind `BLASTRADIUS_REVISION`
+  with the SHA from step 2 above, and commit this to the base branch.
+- Or set the repository variable `BLASTRADIUS_REVISION` to that SHA. It counts from the
+  next run; no commit is needed.
+
+Then open an ordinary Terraform pull request and read the result. To go back, restore
+the old SHA. Nothing else depends on it.
+
+A newer version can ask for a review where the old one said SAFE TO MERGE. Since the
+last version (`1bf0dd8`) it also reads sensitive tags that a bucket gets from its provider
+or through a typed module input, and `.tfvars` files in Terraform's order. Copies that are
+older can also miss public access that is split across ranges, in separate rules, in local
+modules or behind variable defaults.
 
 ## Checking a saved plan
 
