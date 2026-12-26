@@ -46,6 +46,7 @@ POLICY_CHECKED_TYPES = frozenset(POLICY_CHECKED_ATTRIBUTES)
 _REFERENCE = re.compile(r"aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?")
 _TRAVERSAL = re.compile(r"(?<![\w.-])([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_-]*)\.[A-Za-z_]")
 _EXPRESSION = re.compile(r"\$\{|(?:var|local|module|data|each|count)\.|\b\w+\s*\(")
+_ONE_ARN = re.compile(r"(\$\{)?[a-z][a-z0-9_]*\.[A-Za-z_][\w-]*(?:\[[^\[\]{}]*\])?\.arn(?(1)\})")
 TABLE_METADATA = {"id", "arn", "owner_id", "tags", "tags_all", "timeouts"}
 # These checks leave the rest of each resource outside coverage.
 PUBLIC_ADDRESS_SETTINGS = {
@@ -490,7 +491,10 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
                    and set(linked) & set(references(other.get("bucket"))) for other in config.resources):
                 findings.append(diagnostic(resource, "AMBIGUOUS_CONTROL",
                     "Multiple public access blocks target the same bucket; suppression is disabled."))
-        if resource.type == "aws_iam_role_policy_attachment" and not references(resource.get("policy_arn")):
+        arn = resource.get("policy_arn")
+        # Only the ARN of one resource is followed; a choice such as `x ? admin : read` is not.
+        if resource.type == "aws_iam_role_policy_attachment" and (not references(arn) or isinstance(arn, str)
+                                                                   and not _ONE_ARN.fullmatch(arn)):
             findings.append(diagnostic(resource, "EXTERNAL_POLICY", "Attached policy content is unavailable.", "policy_arn"))
         if resource.type in ("aws_s3_bucket", "aws_s3_bucket_acl") and resource.get("acl") == "authenticated-read":
             findings.append(diagnostic(resource, "AUTHENTICATED_S3_ACL",
