@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
+from typing import Any
 import subprocess
 import uuid
 from collections.abc import Iterator
@@ -121,6 +123,23 @@ def test_prune_counts_calendar_months_and_weeks_not_the_ones_that_hold_a_backup(
     assert names(tmp_path) == ["20261105", "20261220", "20270110"]
 
 
+def test_prune_keeps_the_first_good_backup_of_a_period_not_a_damaged_one(tmp_path: Path) -> None:
+    damaged = fake(tmp_path, "20261101T000000Z")
+    fake(tmp_path, "20261102T000000Z")
+    fake(tmp_path, "20261103T000000Z")
+    lost = fake(tmp_path, "20261001T000000Z")
+    fake(tmp_path, "20261220T000000Z")
+    damaged.write_bytes(b"y")
+    lost.write_bytes(b"y")
+    now = datetime(2026, 12, 26, tzinfo=UTC)
+
+    pg_backup.prune(tmp_path, 1, now, keep_months=3)
+
+    # November: the damaged first one goes, the first good one stays. October has only
+    # a damaged one, which stays for somebody to look at.
+    assert names(tmp_path) == ["20261001", "20261102", "20261220"]
+
+
 @pytest.mark.parametrize("damage", ["changed", "empty", "no manifest"])
 def test_prune_deletes_nothing_while_the_newest_backup_is_damaged(
     tmp_path: Path, damage: str, capsys: pytest.CaptureFixture[str]
@@ -216,6 +235,60 @@ def test_copy_brings_only_complete_backups_to_the_second_place(
     assert "incomplete in the destination" in capsys.readouterr().err
     assert pg_backup.main(["copy", str(here), str(here)]) == 1
     assert pg_backup.main(["copy", str(here), str(tmp_path / "absent")]) == 1
+    (there / third.name).unlink()
+    capsys.readouterr()
+
+    # Other content under the same name with a manifest of its own that fits it.
+    (there / first.name).unlink()
+    pg_backup.manifest_path(there / first.name).unlink()
+    fake(there, "20270101T000000Z", b"other")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err.endswith(f"not replaced: {first.name}\n")
+    assert (there / first.name).read_bytes() == b"other"
+    fake(there, "20270101T000000Z", b"first")
+
+    # A backup that only the second place still holds is checked as well.
+    only_there = fake(there, "20261201T000000Z", b"older")
+    assert pg_backup.copy(here, there) == []
+    only_there.write_bytes(b"oldex")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err.endswith(f"not replaced: {only_there.name}\n")
+    only_there.unlink()
+    pg_backup.manifest_path(only_there).unlink()
+
+
+def test_two_copies_at_once_do_not_remove_each_others_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir()
+    there.mkdir()
+    backup = fake(here, "20270101T000000Z", b"first")
+    started, go_on = threading.Event(), threading.Event()
+    really_copy = shutil.copyfileobj
+
+    def slow(source: Any, target: Any, length: int = 0) -> None:
+        if not started.is_set():
+            started.set()
+            assert go_on.wait(30)
+        really_copy(source, target, length)
+
+    monkeypatch.setattr(shutil, "copyfileobj", slow)
+    first: list[Any] = []
+    thread = threading.Thread(target=lambda: first.append(pg_backup.copy(here, there)))
+    thread.start()
+    assert started.wait(30)
+
+    # The first run holds its unfinished file open; the second run starts now.
+    with pytest.raises(pg_backup.BackupError, match="another copy"):
+        pg_backup.copy(here, there)
+    assert (there / f".{backup.name}.partial").exists()
+
+    go_on.set()
+    thread.join(30)
+    assert first == [[backup.name]]
+    assert (there / backup.name).read_bytes() == b"first" and not list(there.glob(".*"))
+    assert pg_backup.copy(here, there) == []
 
 
 def test_check_fails_when_the_newest_backup_is_missing_old_or_changed(

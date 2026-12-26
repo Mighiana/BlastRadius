@@ -297,7 +297,8 @@ def prune(
     """Delete backups older than `keep_days`, never the newest one.
 
     The first backup of each of the last `keep_weeks` weeks and `keep_months`
-    months stays as well. Nothing is deleted while the newest backup is damaged.
+    months stays as well: the first that still matches its manifest. Nothing is
+    deleted while the newest backup is damaged.
     """
     if keep_days < 1:
         raise BackupError("--keep-days must be at least 1")
@@ -318,12 +319,28 @@ def prune(
         f"{number // 12:04d}-{number % 12 + 1:02d}"
         for number in range(newest_month - keep_months + 1, newest_month + 1)
     }
+    good: dict[str, bool] = {}
+
+    def intact(name: str) -> bool:
+        if name not in good:
+            try:
+                matches_manifest(directory / name)
+                good[name] = True
+            except BackupError:
+                good[name] = False
+        return good[name]
+
+    # Of each period the first backup that still matches its manifest stays. A period
+    # without one loses nothing: a damaged file may be all that is left of it.
     kept: set[str] = set()
     for periods, form in ((weeks, "%G-%V"), (months, "%Y-%m")):
-        first: dict[str, str] = {}
+        of_period: dict[str, list[str]] = {}
         for name in found:
-            first.setdefault(taken_at(name).strftime(form), name)
-        kept.update(name for key, name in first.items() if key in periods)
+            of_period.setdefault(taken_at(name).strftime(form), []).append(name)
+        for key, names in of_period.items():
+            if key in periods:
+                first = next((name for name in names if intact(name)), None)
+                kept.update(names if first is None else [first])
     removed = []
     for name in old:
         if name not in kept:
@@ -353,7 +370,11 @@ def copy(directory: Path, destination: Path) -> list[str]:
         record = manifest_path(target)
         if target.exists() and record.exists():
             try:
-                matches_manifest(target)
+                # Its own manifest could have been changed together with the file.
+                here = load_manifest(directory / name)
+                there = matches_manifest(target)
+                if (there["bytes"], there["sha256"]) != (here.get("bytes"), here.get("sha256")):
+                    raise BackupError("differs from the source")
             except BackupError:
                 damaged.append(name)
             continue
@@ -387,10 +408,17 @@ def copy(directory: Path, destination: Path) -> list[str]:
                 path.unlink(missing_ok=True)
             raise
         copied.append(name)
+    # Backups that only the destination still holds, because it keeps them longer.
+    for name in found_backups(destination):
+        if name not in names:
+            try:
+                matches_manifest(destination / name)
+            except BackupError:
+                damaged.append(name)
     if damaged:
         raise BackupError(
             f"copied {len(copied)} backup(s); damaged in the destination, not replaced: "
-            + ", ".join(damaged)
+            + ", ".join(sorted(damaged))
         )
     return copied
 

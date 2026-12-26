@@ -109,8 +109,10 @@ no storage credentials and speaks to no provider; the mount does.
   manifest, so a stopped copy never looks like a backup.
 - An existing file is never replaced. Half a pair in `DEST` fails the run and
   must be removed by hand.
-- Every copy that `DEST` holds already is compared with its manifest on each
-  run. A damaged one is named, the run fails after the missing backups were
+- Every backup that `DEST` holds is compared with its manifest on each run,
+  also the older ones that the source no longer has. One that the source still
+  has must also have the size and checksum of the source's manifest, so a file
+  and manifest that were exchanged together are found. A damaged one is named, the run fails after the missing backups were
   copied, and the file stays as it is: look at it, then remove the pair by hand
   and run `copy` again. `check` looks only at the newest backup.
 - A run removes only the unfinished files it made itself. When it finds the
@@ -137,6 +139,8 @@ when the mount is missing.
 Weeks and months are those of the calendar, counted back from today and with
 the present one included: `--keep-months 2` in December keeps the first backup of
 November and of December. A month without a backup keeps nothing in its place.
+"The first" is the first one that still matches its manifest; when a week or
+month has no such backup, nothing of it is deleted.
 
 Without the two new options `prune` behaves as before. It never deletes the
 newest backup, and it deletes nothing at all while the newest backup is missing
