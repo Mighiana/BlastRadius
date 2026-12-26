@@ -100,6 +100,22 @@ describe('AnalysisForm public example loader', () => {
     expect(screen.getByLabelText('Before label')).toHaveValue('example-baseline');
   });
 
+  it('sends and replaces nothing while files are being read', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    let finish: (text: string) => void = () => {};
+    const slow = new File(['x'], 'main.tf');
+    slow.text = () => new Promise(resolve => { finish = resolve; });
+    await user.upload(screen.getByLabelText('Before (current files) Terraform files'), slow);
+    expect(screen.getByRole('button', { name: 'Analyze change' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reading…' })).toBeDisabled();
+    finish('resource "aws_vpc" "v" {}');
+    expect(await screen.findByLabelText('Before (current files) HCL')).toHaveValue('resource "aws_vpc" "v" {}');
+    expect(screen.getByRole('button', { name: 'Analyze change' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Load an example' })).toBeEnabled();
+  });
+
   it('offers nothing to put back when only the example was there', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
     const user = userEvent.setup();

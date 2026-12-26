@@ -44,8 +44,8 @@ export function validatePlan(text: string): Record<string, unknown> {
   if (!planShape.safeParse(parsed).success) throw new Error('Invalid Terraform plan structure. Use unmodified terraform show -json output.');
   return parsed as Record<string, unknown>;
 }
-function FileEditor({ title, files, setFiles, disabled }: {
-  title: string; files: Record<string, string>; setFiles: (files: Record<string, string>) => void; disabled: boolean;
+function FileEditor({ title, files, setFiles, disabled, onReading }: {
+  title: string; files: Record<string, string>; setFiles: (files: Record<string, string>) => void; disabled: boolean; onReading: (change: 1 | -1) => void;
 }) {
   const [selected, setSelected] = useState('');
   const [error, setError] = useState<Error | null>(null);
@@ -56,7 +56,7 @@ function FileEditor({ title, files, setFiles, disabled }: {
     const list = Array.from(event.target.files ?? []);
     event.target.value = '';
     if (!list.length) return;
-    setError(null); setReading(true);
+    setError(null); setReading(true); onReading(1);
     try {
       if (list.length > 60 || list.reduce((total, file) => total + file.size, 0) > 1_048_576) throw new Error('Choose up to 60 files totaling less than 1 MiB.');
       if (new Set(list.map(file => file.name)).size !== list.length) throw new Error('Duplicate filenames are not supported.');
@@ -64,7 +64,7 @@ function FileEditor({ title, files, setFiles, disabled }: {
       validateFiles(uploaded);
       setFiles(uploaded); setSelected(list[0]?.name ?? '');
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not read the selected files.')); }
-    finally { setReading(false); }
+    finally { setReading(false); onReading(-1); }
   }
   return <fieldset className="file-editor" disabled={disabled || reading}><legend>{title}</legend>
     <label className="upload"><FileUp size={20} aria-hidden="true" /><span>{reading ? 'Reading files…' : 'Choose .tf files'}<small>Up to 60 files</small></span>
@@ -104,22 +104,25 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed; mode: typeof mode }[]>([]);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
-  const [reading, setReading] = useState(false);
+  // Files or the example being read. Nothing can be sent or replaced meanwhile.
+  const [pending, setPending] = useState(0);
+  const reading = pending > 0;
+  const track = (change: 1 | -1) => setPending(count => count + change);
   const nothingToAnalyze = mode === 'hcl' && (Object.keys(before).length > 0 || Object.keys(after).length > 0) && !hasBlocks(before) && !hasBlocks(after);
   const identical = mode === 'hcl' && !nothingToAnalyze && sameFiles(before, after);
   async function uploadPlan(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    setError(null); setReading(true);
+    setError(null); track(1);
     try {
       if (file.size > 1_048_576) throw new Error('The plan must be smaller than 1 MiB.');
       const text = await file.text(); validatePlan(text); setPlan(text);
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not read this plan.')); }
-    finally { setReading(false); }
+    finally { track(-1); }
   }
   async function loadExample() {
-    setError(null); setReading(true);
+    setError(null); track(1);
     try {
       const loaded = await request('/api/demo/public_ssh/files', demoFilesSchema);
       const files = [...Object.values(before), ...Object.values(after)].some(text => text.trim())
@@ -131,7 +134,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       setTyped({});
       setMode('hcl');
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not load the example.')); }
-    finally { setReading(false); }
+    finally { track(-1); }
   }
   async function runSubmit(allowIdentical = false) {
     setError(null); setBusy(true);
@@ -170,11 +173,11 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
         <button type="button" disabled={busy} aria-pressed={mode === 'hcl'} onClick={() => { setMode('hcl'); setError(null); }}>Terraform files (.tf)</button>
         <button type="button" disabled={busy} aria-pressed={mode === 'plan'} onClick={() => { setMode('plan'); setError(null); }}>Plan JSON</button>
       </div></div>
-    <p className="muted form-hint">Before is what you have now. After is your change. Do not upload secrets. Upload .tf files from one folder here. For subfolders or local modules, use the command line tool or GitHub. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Loading example…' : 'Load an example'}</button></p>
+    <p className="muted form-hint">Before is what you have now. After is your change. Do not upload secrets. Upload .tf files from one folder here. For subfolders or local modules, use the command line tool or GitHub. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Reading…' : 'Load an example'}</button></p>
     {replaced.length > 0 && <div className="notice" role="status"><span>The example replaced your input.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={putBack}>Put my input back</button></div>}
     <fieldset disabled={busy || reading} className="form-fields">
       <div className="form-grid"><label>Before label<input required maxLength={120} value={baseLabel} onChange={e => setTyped({ ...typed, base: e.target.value })} /></label><label>After label<input required maxLength={120} value={candidateLabel} onChange={e => setTyped({ ...typed, candidate: e.target.value })} /></label></div>
-      {mode === 'hcl' ? <div className="form-grid"><FileEditor title="Before (current files)" files={before} setFiles={setBefore} disabled={busy} /><FileEditor title="After (your change)" files={after} setFiles={setAfter} disabled={busy} /></div>
+      {mode === 'hcl' ? <div className="form-grid"><FileEditor title="Before (current files)" files={before} setFiles={setBefore} disabled={busy} onReading={track} /><FileEditor title="After (your change)" files={after} setFiles={setAfter} disabled={busy} onReading={track} /></div>
         : <div className="plan-editor"><label className="upload"><FileUp size={20} aria-hidden="true" /><span>Choose Terraform plan JSON<input aria-label="Terraform plan file" type="file" accept=".json" onChange={event => { void uploadPlan(event); }} /></span></label>
           <label htmlFor="terraform-plan">Plan JSON</label><textarea id="terraform-plan" rows={12} spellCheck={false} value={plan} onChange={e => setPlan(e.target.value)} placeholder="Paste terraform show -json output" />
           <p className="muted">The plan contains both prior and proposed state. Source patch generation is unavailable for plan input.</p></div>}
