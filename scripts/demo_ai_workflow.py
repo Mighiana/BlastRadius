@@ -3,6 +3,7 @@
 import asyncio
 from pathlib import Path
 import sys
+from typing import Any
 
 from mcp import ClientSession, StdioServerParameters, stdio_client
 
@@ -17,11 +18,11 @@ async def main() -> None:
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
         await client.initialize()
 
-        async def call(tool: str, **args: str) -> dict:
+        async def call(tool: str, **args: str) -> dict[str, Any]:
             result = await client.call_tool(tool, args)
             if result.is_error or not result.structured_content:
                 raise RuntimeError(result.content)
-            return result.structured_content
+            return dict(result.structured_content)
 
         print("Replay only. No AI model runs here.")
         print("1. Proposed change: examples/safe -> examples/vulnerable")
