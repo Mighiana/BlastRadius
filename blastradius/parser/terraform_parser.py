@@ -169,6 +169,10 @@ def parse_directory(path: PathLike) -> ParsedConfig:
     if not files:
         raise FileNotFoundError(f"No .tf files found in {directory}")
     config = _parse_files(files, source_dir=str(directory), variable_files=directory)
+    lock_file = directory / ".terraform.lock.hcl"
+    lock_text = read_bounded(lock_file) if lock_file.is_file() else None
+    from blastradius.parser.program import aws_provider_major
+    config.aws_provider_major = aws_provider_major(config.blocks, lock_text)
     if config.blocks is not None and any(d.code == NOT_READ for d in config.diagnostics):
         config.blocks[MODULE_FILES] = _module_files_block(directory)
     if next(directory.glob("*.tf.json"), None) is not None:

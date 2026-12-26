@@ -76,9 +76,7 @@ def test_directions(tmp_path, kind, path):
                                     ("aws_ecr_repository", "encryption_configuration.encryption_type"),
                                     ("aws_ecr_repository", "encryption_configuration.kms_key"),
                                     ("aws_instance", "root_block_device.encrypted"),
-                                    ("aws_instance", "root_block_device.kms_key_id"),
-                                    ("aws_instance", "ebs_block_device.encrypted"),
-                                    ("aws_instance", "ebs_block_device.kms_key_id")}
+                                    ("aws_instance", "root_block_device.kms_key_id")}
         block_key = path.split(".")[0]
         file_expected = Decision.REVIEW if replaces and (
             new.get(path) not in (None, False, old.get(path))

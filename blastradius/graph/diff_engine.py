@@ -290,6 +290,15 @@ _PROTECTED = {
     "aws_docdb_cluster": "document database cluster",
     "aws_neptune_cluster": "graph database cluster",
     "aws_cloudwatch_log_group": "log group",
+    "aws_msk_cluster": "Kafka cluster",
+    "aws_mq_broker": "message broker",
+    "aws_fsx_lustre_file_system": "FSx file system",
+    "aws_fsx_windows_file_system": "FSx file system",
+    "aws_fsx_ontap_file_system": "FSx file system",
+    "aws_fsx_openzfs_file_system": "FSx file system",
+    "aws_memorydb_cluster": "MemoryDB cluster",
+    "aws_timestreamwrite_table": "Timestream table",
+    "aws_glacier_vault": "Glacier vault",
 }
 
 _LOSS_NOTES = {
@@ -310,6 +319,15 @@ _LOSS_NOTES = {
     "aws_elasticache_replication_group": "All cached data in this replication group is lost.",
     "aws_docdb_cluster": "All data in this DocumentDB cluster is deleted.",
     "aws_neptune_cluster": "All data in this Neptune cluster is deleted.",
+    "aws_msk_cluster": "Kafka topics and messages in this cluster are lost.",
+    "aws_mq_broker": "Queues and messages on this broker are lost.",
+    "aws_fsx_lustre_file_system": "All files on this FSx file system are deleted.",
+    "aws_fsx_windows_file_system": "All files on this FSx file system are deleted.",
+    "aws_fsx_ontap_file_system": "All files on this FSx file system are deleted.",
+    "aws_fsx_openzfs_file_system": "All files on this FSx file system are deleted.",
+    "aws_memorydb_cluster": "All durable data in this MemoryDB cluster is lost.",
+    "aws_timestreamwrite_table": "All time-series records in this table are deleted.",
+    "aws_glacier_vault": "Archives stored in this Glacier vault are at risk (deletion fails while archives exist).",
 }
 
 
@@ -348,6 +366,20 @@ _REPLACE_SETTINGS = {
                             "storage_encrypted", "kms_key_id", "snapshot_identifier"),
     "aws_cloudwatch_log_group": ("name", "name_prefix"),
     "aws_s3_bucket": ("bucket", "bucket_prefix"),
+    "aws_msk_cluster": ("cluster_name", "encryption_info"),
+    "aws_mq_broker": ("broker_name", "deployment_mode", "engine_type", "publicly_accessible",
+                      "storage_type", "subnet_ids", "encryption_options"),
+    "aws_fsx_lustre_file_system": ("deployment_type", "kms_key_id", "subnet_ids", "storage_type"),
+    "aws_fsx_windows_file_system": ("deployment_type", "kms_key_id", "subnet_ids", "preferred_subnet_id",
+                                    "storage_type", "active_directory_id"),
+    "aws_fsx_ontap_file_system": ("deployment_type", "kms_key_id", "subnet_ids", "preferred_subnet_id",
+                                  "storage_type"),
+    "aws_fsx_openzfs_file_system": ("deployment_type", "kms_key_id", "subnet_ids", "preferred_subnet_id",
+                                    "storage_type"),
+    "aws_memorydb_cluster": ("name", "name_prefix", "kms_key_arn", "subnet_group_name",
+                             "tls_enabled", "data_tiering"),
+    "aws_timestreamwrite_table": ("database_name", "table_name"),
+    "aws_glacier_vault": ("name",),
 }
 
 
@@ -363,8 +395,10 @@ _REPLACE_DEFAULTS: Dict[str, object] = {
 
 
 def _literal(value: object) -> bool:
-    return isinstance(value, bool) or (isinstance(value, str) and value.startswith('"') and value.endswith('"')
-                                      and "${" not in value and "%{" not in value)
+    return (isinstance(value, bool)
+            or (isinstance(value, str) and value.startswith('"') and value.endswith('"')
+                and "${" not in value and "%{" not in value)
+            or (isinstance(value, list) and all(_literal(item) for item in value)))
 
 
 def _matches_default(expression: object, literal: object, blocks: Blocks) -> bool:
@@ -445,7 +479,8 @@ _UNMARKED_BUCKET_DETAIL = (
 )
 
 
-# Standalone aws_instance ForceNew attributes in HashiCorp terraform-provider-aws v5 & v6
+# Standalone aws_instance ForceNew attributes measured with Terraform 1.17.3,
+# hashicorp/aws 5.100.0 and 6.75.0 (one argument changed at a time).
 # Source: internal/service/ec2/ec2_instance.go and
 # https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/instance
 _INSTANCE_REPLACE_SETTINGS = (
@@ -454,26 +489,70 @@ _INSTANCE_REPLACE_SETTINGS = (
     "subnet_id",
     "key_name",
     "private_ip",
-    "placement_group",
-    "placement_partition_number",
     "host_id",
-    "host_resource_group_arn",
     "ipv6_addresses",
     "hibernation",
     "enclave_options",
     "cpu_core_count",
     "cpu_threads_per_core",
-    "cpu_options",
+    # launch_template (name or id); a new version alone was not measured and is treated as replacing today.
     "launch_template",
     "network_interface",
     "ephemeral_block_device",
+    "associate_public_ip_address",
+    "ebs_optimized",
+    "security_groups",
+    "tenancy",
+    "instance_market_options",
+    "private_dns_name_options",
+    # AWS provider 6.x only attributes (always ForceNew when present and changed):
+    "primary_network_interface",
+    "secondary_network_interface",
 )
-# Nested ForceNew fields inside aws_instance block devices (v5 & v6); volume_size, volume_type,
-# iops, throughput, delete_on_termination, and tags update in place.
+# Replace in provider 5.x, update in place in provider 6.x:
+_INSTANCE_V5_ONLY_SETTINGS = (
+    "placement_group",
+    "placement_partition_number",
+)
+# Nested ForceNew fields in both 5.x & 6.x.
+# ebs_block_device: only device_name and snapshot_id replace; encrypted/kms_key_id/size/type are no-ops in plan.
+# cpu_options: amd_sev_snp replaces in both; nested_virtualization updates in place.
 _INSTANCE_NESTED_REPLACE: Dict[str, tuple[str, ...]] = {
     "root_block_device": ("encrypted", "kms_key_id"),
-    "ebs_block_device": ("device_name", "encrypted", "kms_key_id", "snapshot_id"),
+    "ebs_block_device": ("device_name", "snapshot_id"),
+    "cpu_options": ("amd_sev_snp",),
 }
+# Nested fields that replace in 5.x and update in place in 6.x:
+_INSTANCE_V5_ONLY_NESTED: Dict[str, tuple[str, ...]] = {
+    "cpu_options": ("core_count", "threads_per_core"),
+}
+
+
+def _private_dns_key(value: Any) -> Any:
+    """Normalize `private_dns_name_options` so unset matches AWS defaults."""
+    entries = [e for e in (value or []) if isinstance(e, dict)] if isinstance(value, list) else []
+    if not entries:
+        return ("ip-name", False, False)
+    if len(entries) == 1:
+        e = entries[0]
+        known = {"hostname_type", "enable_resource_name_dns_a_record", "enable_resource_name_dns_aaaa_record", "__is_block__"}
+        if set(e.keys()) <= known:
+            ht = str(e.get("hostname_type") or '"ip-name"').strip('"')
+            return (ht, bool(e.get("enable_resource_name_dns_a_record") or False),
+                    bool(e.get("enable_resource_name_dns_aaaa_record") or False))
+    return value
+
+
+def _same_instance_default(key: str, prior_val: Any, proposed_val: Any) -> bool:
+    if key in ("hibernation", "associate_public_ip_address"):
+        return (False if prior_val is None else prior_val) == (False if proposed_val is None else proposed_val)
+    if key == "tenancy":
+        a = "default" if prior_val is None else str(prior_val).strip('"')
+        b = "default" if proposed_val is None else str(proposed_val).strip('"')
+        return a == b
+    if key == "private_dns_name_options":
+        return _private_dns_key(prior_val) == _private_dns_key(proposed_val)
+    return False
 
 
 def _ignored_changes(block: Block) -> tuple[bool, set[str]]:
@@ -516,7 +595,7 @@ def _nested_block_force_new(old_body: dict, new_body: dict, block_name: str, key
         return []
     old_entries = [e for e in (old_body.get(block_name) or []) if isinstance(e, dict)]
     new_entries = [e for e in (new_body.get(block_name) or []) if isinstance(e, dict)]
-    if block_name == "root_block_device":
+    if block_name in ("root_block_device", "cpu_options"):
         old_entries = old_entries or [{}]
         new_entries = new_entries or [{}]
     elif block_name == "ebs_block_device":
@@ -550,14 +629,16 @@ def _nested_block_force_new(old_body: dict, new_body: dict, block_name: str, key
 
 def _server_replacement_changes(was: Block, current: Block, sources: set[str], left: Dict[str, Block],
                                 right: Dict[str, Block], changed: set[str],
-                                old_regions: Dict[str, str], new_regions: Dict[str, str]) -> list[str]:
+                                old_regions: Dict[str, str], new_regions: Dict[str, str],
+                                provider_major: Optional[int] = None) -> tuple[list[str], list[str]]:
     if was.duplicate or current.duplicate or not isinstance(was.body, dict) or not isinstance(current.body, dict):
-        return []
+        return [], []
     ignore_all, ignored = _ignored_changes(current)
     if ignore_all:
-        return []
+        return [], []
     value_sources = sources | {a for a in changed if (b := right.get(a) or left.get(a)) is not None and b.kind == "data"}
     forced: list[str] = []
+    maybe: list[str] = []
     triggers = _triggers(current)
     if triggers and (not same_value(_triggers(was), triggers) or reached(triggers, changed)):
         forced.append("replace_triggered_by")
@@ -575,31 +656,44 @@ def _server_replacement_changes(was: Block, current: Block, sources: set[str], l
             continue
         if _matches_default(prior[0], proposed[0], left) or _matches_default(proposed[0], prior[0], right):
             continue
-        if key == "hibernation":
-            hib_old = False if prior[0] is None else prior[0]
-            hib_new = False if proposed[0] is None else proposed[0]
-            if hib_old == hib_new and not reached(proposed, value_sources):
-                continue
+        if _same_instance_default(key, prior[0], proposed[0]) and not reached(proposed, value_sources):
+            continue
         forced.append(key)
     for block_name, nested_keys in _INSTANCE_NESTED_REPLACE.items():
         forced.extend(_nested_block_force_new(was.body, current.body, block_name, nested_keys, value_sources, ignored))
-    return forced
+    if provider_major != 6:
+        target = forced if provider_major == 5 else maybe
+        for key in _INSTANCE_V5_ONLY_SETTINGS:
+            if key in ignored:
+                continue
+            prior, proposed = (with_instance_inputs(b.body, key) for b in (was, current))
+            if same_value(prior, proposed) and not reached(proposed, value_sources):
+                continue
+            if _matches_default(prior[0], proposed[0], left) or _matches_default(proposed[0], prior[0], right):
+                continue
+            target.append(key)
+        for block_name, nested_keys in _INSTANCE_V5_ONLY_NESTED.items():
+            target.extend(_nested_block_force_new(was.body, current.body, block_name, nested_keys, value_sources, ignored))
+    return forced, maybe
 
 
 def _server_replacement(address: str, settings: list[str], *,
                         before_body: Optional[Mapping[str, Any]] = None,
-                        create_before_destroy: bool = False) -> ExposureFinding:
+                        create_before_destroy: bool = False,
+                        uncertain_version: bool = False) -> ExposureFinding:
     body = before_body if isinstance(before_body, Mapping) else {}
     root_blocks = [e for e in (body.get("root_block_device") or []) if isinstance(e, dict)]
     root_kept = any(e.get("delete_on_termination") is False for e in root_blocks)
     ebs_blocks = [e for e in (body.get("ebs_block_device") or []) if isinstance(e, dict)]
     eph_blocks = [e for e in (body.get("ephemeral_block_device") or [])
                   if isinstance(e, dict) and e.get("no_device") is not True]
+    verb = "may replace" if uncertain_version else "replaces"
+    delete_verb = "delete" if uncertain_version else "deletes"
     if root_kept:
-        detail = ("Terraform replaces this server; its root disk is kept (delete_on_termination = false), "
+        detail = (f"Terraform {verb} this server; its root disk is kept (delete_on_termination = false), "
                   "but the new server starts with an empty root disk.")
     else:
-        detail = "Terraform replaces this server and deletes its root disk (delete_on_termination is true by default)."
+        detail = f"Terraform {verb} this server and {delete_verb} its root disk (delete_on_termination is true by default)."
     notes: list[str] = []
     if ebs_blocks:
         if any(e.get("delete_on_termination") is not False for e in ebs_blocks):
@@ -615,8 +709,9 @@ def _server_replacement(address: str, settings: list[str], *,
         detail += f" {second[0].upper()}{second[1:]}."
     if settings:
         detail += f" Caused by: {', '.join(settings)}."
+    title = f"{address} may be replaced" if uncertain_version else f"{address} is replaced"
     return ExposureFinding(
-        kind=PROTECTED_REMOVED, title=f"{address} is replaced", detail=detail,
+        kind=PROTECTED_REMOVED, title=title, detail=detail,
         current="Replacement",
         fix="Run terraform plan; back up data on the server's disks, or add lifecycle { ignore_changes = [...] } if replacement is not intended.",
         severity=Risk.MEDIUM, resource=address, subject=address,
@@ -735,18 +830,23 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
         prior, proposed = instances.keys(was, left), instances.keys(current, right)
         if prior is not None and not prior or proposed is not None and not proposed:
             continue
-        forced = _server_replacement_changes(was, current, sources, left, right, changed, old_regions, new_regions)
+        provider_major = after.graph.graph.get("aws_provider_major")
+        forced, maybe = _server_replacement_changes(
+            was, current, sources, left, right, changed, old_regions, new_regions, provider_major=provider_major
+        )
         key_swap = (
             prior is not None and proposed is not None
             and bool(instances.missing(address, now, prior, proposed, moves))
             and bool(set(proposed) - set(prior))
         )
-        if forced or key_swap:
-            if key_swap and not forced:
-                forced = ["count/for_each"]
+        if forced or maybe or key_swap:
+            causes = forced + maybe
+            if key_swap and not causes:
+                causes = ["count/for_each"]
             findings.append(_server_replacement(
-                now, forced, before_body=was.body if isinstance(was.body, dict) else {},
+                now, causes, before_body=was.body if isinstance(was.body, dict) else {},
                 create_before_destroy=_is_create_before_destroy(current),
+                uncertain_version=bool(maybe) and not forced and not key_swap,
             ))
     return findings
 

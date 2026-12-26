@@ -134,6 +134,7 @@ class ParsedConfig:
     tags_change: bool = True   # whether such a plan changes tags, or could
 
     replacements: dict[str, list[str]] = field(default_factory=dict)
+    aws_provider_major: Optional[int] = None
 
     @property
     def managed(self) -> dict[str, str]:

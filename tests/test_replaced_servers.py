@@ -38,18 +38,43 @@ BASE_SERVER = """resource "aws_instance" "web" {{
         "root_block_device.kms_key_id",
     ),
     (
-        '  ebs_block_device {\n    device_name = "/dev/sdf"\n    encrypted   = false\n  }\n',
-        '  ebs_block_device {\n    device_name = "/dev/sdf"\n    encrypted   = true\n  }\n',
-        "ebs_block_device.encrypted",
+        '  ebs_block_device {\n    device_name = "/dev/sdf"\n    snapshot_id = "snap-1"\n  }\n',
+        '  ebs_block_device {\n    device_name = "/dev/sdf"\n    snapshot_id = "snap-2"\n  }\n',
+        "ebs_block_device.snapshot_id",
     ),
     (
         '  ephemeral_block_device {\n    device_name  = "/dev/sdb"\n    virtual_name = "ephemeral0"\n  }\n',
         '  ephemeral_block_device {\n    device_name  = "/dev/sdc"\n    virtual_name = "ephemeral0"\n  }\n',
         "ephemeral_block_device",
     ),
+    ("  ebs_optimized = false\n", "  ebs_optimized = true\n", "ebs_optimized"),
+    ('  security_groups = ["sg-a"]\n', '  security_groups = ["sg-b"]\n', "security_groups"),
+    ('  tenancy = "default"\n', '  tenancy = "dedicated"\n', "tenancy"),
+    (
+        '  instance_market_options {\n    market_type = "spot"\n  }\n',
+        '  instance_market_options {\n    market_type = "capacity-block"\n  }\n',
+        "instance_market_options",
+    ),
+    (
+        '  private_dns_name_options {\n    hostname_type = "ip-name"\n  }\n',
+        '  private_dns_name_options {\n    hostname_type = "resource-name"\n  }\n',
+        "private_dns_name_options",
+    ),
+    (
+        '  cpu_options {\n    amd_sev_snp = "disabled"\n  }\n',
+        '  cpu_options {\n    amd_sev_snp = "enabled"\n  }\n',
+        "cpu_options.amd_sev_snp",
+    ),
+    (
+        '  primary_network_interface {\n    network_interface_id = "eni-1"\n  }\n',
+        '  primary_network_interface {\n    network_interface_id = "eni-2"\n  }\n',
+        "primary_network_interface",
+    ),
 ], ids=[
     "subnet", "az", "key_name", "private_ip", "user_data_replace",
-    "root_encrypted", "root_kms", "ebs_encrypted", "ephemeral",
+    "root_encrypted", "root_kms", "ebs_snapshot", "ephemeral",
+    "ebs_optimized", "security_groups", "tenancy", "market_options",
+    "private_dns", "cpu_amd_sev_snp", "primary_eni",
 ])
 def test_aws_instance_force_new_settings_produce_one_review_finding(tmp_path, before_extra, after_extra, expected_cause):
     before = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra=before_extra)
@@ -263,3 +288,110 @@ def test_aws_instance_saved_plan_replace_vs_update():
         actions=["update"],
     )
     assert decide(diff_of(plan_upd)).decision is Decision.SAFE
+
+
+def test_measured_v5_v6_differences_and_defaults(tmp_path):
+    # host_resource_group_arn & cpu_options.nested_virtualization update in place in both -> SAFE
+    hrg1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  host_resource_group_arn = "arn:aws:resource-groups:eu-west-1:111122223333:group/a"\n')
+    hrg2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  host_resource_group_arn = "arn:aws:resource-groups:eu-west-1:111122223333:group/b"\n')
+    assert decide(_diff(tmp_path / "hrg", hrg1, hrg2)).decision is Decision.SAFE
+
+    nv1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  cpu_options {\n    nested_virtualization = "disabled"\n  }\n')
+    nv2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  cpu_options {\n    nested_virtualization = "enabled"\n  }\n')
+    assert decide(_diff(tmp_path / "nv", nv1, nv2)).decision is Decision.SAFE
+
+    # ebs_block_device.encrypted false -> true is a provider no-op: no "is replaced" finding
+    eb1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  ebs_block_device {\n    device_name = "/dev/sdf"\n    encrypted = false\n  }\n')
+    eb2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  ebs_block_device {\n    device_name = "/dev/sdf"\n    encrypted = true\n  }\n')
+    assert not any(f.kind == PROTECTED_REMOVED for f in _diff(tmp_path / "ebs_enc", eb1, eb2).new_findings)
+
+    # Unset vs default for associate_public_ip_address, tenancy, private_dns_name_options -> SAFE
+    plain = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra="")
+    defaults = BASE_SERVER.format(
+        ami="ami-1", itype="t3.micro",
+        extra='  associate_public_ip_address = false\n  tenancy = "default"\n  private_dns_name_options {\n    hostname_type = "ip-name"\n  }\n',
+    )
+    assert decide(_diff(tmp_path / "defaults", plain, defaults)).decision is Decision.SAFE
+
+    # 5.x replaces, 6.x updates in place: placement_group and cpu_options.core_count
+    pg1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group = "pg-1"\n')
+    pg2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group = "pg-2"\n')
+    d_unknown = _diff(tmp_path / "pg_unk", pg1, pg2)
+    assert decide(d_unknown).decision is Decision.REVIEW
+    assert "may replace" in d_unknown.new_findings[0].detail
+
+    req_v6 = 'terraform {\n  required_providers {\n    aws = {\n      source = "hashicorp/aws"\n      version = "~> 6.0"\n    }\n  }\n}\n'
+    assert decide(_diff(tmp_path / "pg_v6", req_v6 + pg1, req_v6 + pg2)).decision is Decision.SAFE
+
+    lock_v6 = 'provider "registry.terraform.io/hashicorp/aws" {\n  version = "6.75.0"\n}\n'
+    d_lock = _dir_diff(tmp_path / "pg_lock", {"main.tf": pg1, ".terraform.lock.hcl": lock_v6},
+                       {"main.tf": pg2, ".terraform.lock.hcl": lock_v6})
+    assert decide(d_lock).decision is Decision.SAFE
+
+    req_v5 = req_v6.replace("~> 6.0", "~> 5.0")
+    d_v5 = _diff(tmp_path / "pg_v5", req_v5 + pg1, req_v5 + pg2)
+    assert decide(d_v5).decision is Decision.REVIEW
+    assert "replaces this server" in d_v5.new_findings[0].detail
+
+    cc1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra="  cpu_options {\n    core_count = 1\n  }\n")
+    cc2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra="  cpu_options {\n    core_count = 2\n  }\n")
+    assert "may replace" in _diff(tmp_path / "cc_unk", cc1, cc2).new_findings[0].detail
+    assert decide(_diff(tmp_path / "cc_v6", req_v6 + cc1, req_v6 + cc2)).decision is Decision.SAFE
+
+
+@pytest.mark.parametrize(("before_hcl", "after_hcl", "expected_loss"), [
+    (
+        'resource "aws_msk_cluster" "x" {\n  cluster_name = "k1"\n  kafka_version = "3.5.1"\n  number_of_broker_nodes = 3\n}\n',
+        'resource "aws_msk_cluster" "x" {\n  cluster_name = "k2"\n  kafka_version = "3.5.1"\n  number_of_broker_nodes = 3\n}\n',
+        "Kafka topics and messages",
+    ),
+    (
+        'resource "aws_mq_broker" "x" {\n  broker_name = "b1"\n  engine_type = "RabbitMQ"\n  engine_version = "3.11"\n  host_instance_type = "mq.t3.micro"\n}\n',
+        'resource "aws_mq_broker" "x" {\n  broker_name = "b2"\n  engine_type = "RabbitMQ"\n  engine_version = "3.11"\n  host_instance_type = "mq.t3.micro"\n}\n',
+        "Queues and messages",
+    ),
+    (
+        'resource "aws_fsx_lustre_file_system" "x" {\n  storage_capacity = 1200\n  subnet_ids = ["subnet-1"]\n}\n',
+        'resource "aws_fsx_lustre_file_system" "x" {\n  storage_capacity = 1200\n  subnet_ids = ["subnet-2"]\n}\n',
+        "All files on this FSx file system",
+    ),
+    (
+        'resource "aws_fsx_windows_file_system" "x" {\n  storage_capacity = 300\n  subnet_ids = ["subnet-1"]\n  throughput_capacity = 32\n}\n',
+        'resource "aws_fsx_windows_file_system" "x" {\n  storage_capacity = 300\n  subnet_ids = ["subnet-2"]\n  throughput_capacity = 32\n}\n',
+        "All files on this FSx file system",
+    ),
+    (
+        'resource "aws_fsx_ontap_file_system" "x" {\n  storage_capacity = 1024\n  subnet_ids = ["subnet-1"]\n  deployment_type = "SINGLE_AZ_1"\n  throughput_capacity = 128\n}\n',
+        'resource "aws_fsx_ontap_file_system" "x" {\n  storage_capacity = 1024\n  subnet_ids = ["subnet-2"]\n  deployment_type = "SINGLE_AZ_1"\n  throughput_capacity = 128\n}\n',
+        "All files on this FSx file system",
+    ),
+    (
+        'resource "aws_fsx_openzfs_file_system" "x" {\n  storage_capacity = 64\n  subnet_ids = ["subnet-1"]\n  deployment_type = "SINGLE_AZ_1"\n  throughput_capacity = 64\n}\n',
+        'resource "aws_fsx_openzfs_file_system" "x" {\n  storage_capacity = 64\n  subnet_ids = ["subnet-2"]\n  deployment_type = "SINGLE_AZ_1"\n  throughput_capacity = 64\n}\n',
+        "All files on this FSx file system",
+    ),
+    (
+        'resource "aws_memorydb_cluster" "x" {\n  name = "m1"\n  node_type = "db.t4g.small"\n  acl_name = "open-access"\n}\n',
+        'resource "aws_memorydb_cluster" "x" {\n  name = "m2"\n  node_type = "db.t4g.small"\n  acl_name = "open-access"\n}\n',
+        "durable data in this MemoryDB cluster",
+    ),
+    (
+        'resource "aws_timestreamwrite_table" "x" {\n  database_name = "db"\n  table_name = "t1"\n}\n',
+        'resource "aws_timestreamwrite_table" "x" {\n  database_name = "db"\n  table_name = "t2"\n}\n',
+        "time-series records",
+    ),
+    (
+        'resource "aws_glacier_vault" "x" {\n  name = "v1"\n}\n',
+        'resource "aws_glacier_vault" "x" {\n  name = "v2"\n}\n',
+        "Archives stored in this Glacier vault",
+    ),
+], ids=["msk", "mq", "fsx_lustre", "fsx_windows", "fsx_ontap", "fsx_openzfs", "memorydb", "timestream", "glacier"])
+def test_new_data_holding_types_named_replace_and_delete(tmp_path, before_hcl, after_hcl, expected_loss):
+    keep = 'resource "aws_vpc" "keep" {\n  cidr_block = "10.0.0.0/16"\n}\n'
+    d_rep = _diff(tmp_path / "rep", keep + before_hcl, keep + after_hcl)
+    assert decide(d_rep).decision is Decision.REVIEW
+    assert any(f.kind == PROTECTED_REMOVED and expected_loss in f.detail for f in d_rep.new_findings)
+
+    d_del = _diff(tmp_path / "del", keep + before_hcl, keep)
+    assert decide(d_del).decision is Decision.REVIEW
+    assert any(f.kind == PROTECTED_REMOVED and expected_loss in f.detail for f in d_del.new_findings)
