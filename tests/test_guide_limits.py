@@ -5,6 +5,7 @@ import pytest
 from blastradius.security.decision import Decision, decide
 from tests.conftest import ROOT
 from tests.test_direct_exposure import _hcl_diff
+from tests.test_unchecked_access import priv
 
 GROUP = """resource "aws_security_group" "x" {{
   tags = {{ Team = "{tag}" }}
@@ -76,12 +77,25 @@ def section() -> str:
 
 @pytest.mark.parametrize("sentence, before, after", NOT_CHECKED, ids=[str(i) for i in range(len(NOT_CHECKED))])
 def test_a_safe_answer_does_not_cover_it(tmp_path, section, sentence, before, after):
-    assert f"<li>{sentence}</li>" in section.split("Look at these yourself")[1]
+    assert f"<li>{sentence}</li>" in section.split("Check these yourself")[1]
     diff = _hcl_diff(tmp_path, before, after)
     decision = decide(diff)
     assert decision.decision is Decision.SAFE
-    # Nothing in the answer points at it: no note, no lost point.
+    # Nothing in the answer says that this needs a look: no note, no lost point, no message about the setting.
     assert decision.policy_notes == [] and diff.score_delta == 0
+    # A subnet is not a modeled type, and the coverage list names it. Its public address setting is not mentioned.
+    allowed = {"UNSUPPORTED_RESOURCE"} if after is public_network else set()
+    known = {(d.code, d.message) for d in diff.before.diagnostics}
+    assert {d.code for d in diff.after.diagnostics if (d.code, d.message) not in known} == allowed
+    assert not any("map_public_ip" in d.message for d in diff.after.diagnostics)
+
+
+def test_new_permissions_of_private_servers_are_named_and_not_judged(tmp_path, section):
+    assert "<li>New permissions of private servers. The report names them but does not judge them.</li>" in section
+    decision = decide(_hcl_diff(tmp_path, priv(None), priv('"dynamodb:*"')))
+    assert decision.decision is Decision.SAFE
+    assert "Some new permissions were not judged; see the notes." in decision.headline
+    assert any("dynamodb:*" in note for note in decision.policy_notes)
 
 
 def test_what_a_new_program_does_is_named_as_not_checked(tmp_path, section):
@@ -102,7 +116,7 @@ def test_problems_from_before_can_remain_and_count_in_the_score(tmp_path, sectio
 
 @pytest.mark.parametrize("name, before, after, reason", NEEDS_A_PERSON, ids=[case[0] for case in NEEDS_A_PERSON])
 def test_a_person_has_to_look(tmp_path, section, name, before, after, reason):
-    assert name in section.split("Not read, so")[1].split("Look at these yourself")[0]
+    assert name in section.split("Often needs a person")[1].split("Check these yourself")[0]
     diff = _hcl_diff(tmp_path, before, after)
     assert decide(diff).decision is Decision.REVIEW
     assert reason in {d.code for d in diff.after.diagnostics}

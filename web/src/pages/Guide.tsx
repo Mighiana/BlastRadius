@@ -92,17 +92,18 @@ const REFERENCE: Guide[] = [
     <ul><li><strong>New ways from the internet to your data:</strong> through security groups, EC2 servers, IAM roles and S3 buckets.</li>
       <li><strong>Some settings that allow public access:</strong> in KMS, SNS, SQS, Secrets Manager, ECR, RDS, Lambda, API Gateway, ECS, load balancers and networks. Not every public setting is found.</li>
       <li><strong>Data that is deleted, replaced or less protected:</strong> databases, buckets, disks, file systems, queues, keys, secrets and logs.</li></ul>
-    <p>Mark your important buckets with a tag such as <code>DataClassification = "sensitive"</code>. Only the tag counts, not the name. Without it, a bucket that becomes public gets REVIEW REQUIRED instead of BLOCK CHANGE.</p>
-    <h3>Not read, so a person has to look</h3>
-    <p>When you change one of these, the answer is usually REVIEW REQUIRED:</p>
+    <p>Mark your important buckets with a tag such as <code>DataClassification = "sensitive"</code>. Only the tag counts, not the name. Making a marked bucket public can give BLOCK CHANGE; without the tag it usually gives REVIEW REQUIRED.</p>
+    <h3>Often needs a person</h3>
+    <p>These are read only in small parts or not at all. When you change one, the answer is usually REVIEW REQUIRED:</p>
     <ul><li>Other AWS services, for example CloudFront, Step Functions and network ACLs, and other clouds.</li>
       <li>Modules from the internet, unless you give a saved plan.</li>
       <li>Values that are not in the files.</li></ul>
-    <h3>Look at these yourself, also after SAFE TO MERGE</h3>
+    <h3>Check these yourself, even after SAFE TO MERGE</h3>
     <ul><li>Passwords or keys written into the files.</li>
       <li>Costs, for example a much larger server.</li>
       <li>What your servers may reach on the internet (outgoing traffic).</li>
       <li>New public servers and new public networks.</li>
+      <li>New permissions of private servers. The report names them but does not judge them.</li>
       <li>What a new version of your program does with the permissions it has.</li>
       <li>Your live AWS account, and changes made there by hand.</li>
       <li>Whether Terraform can apply the change, and whether everything still works after it.</li></ul>
