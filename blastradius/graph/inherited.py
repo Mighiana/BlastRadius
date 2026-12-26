@@ -349,7 +349,8 @@ def _source_arn_policy(address: str, blocks: Mapping[str, Block]) -> bool:
         for condition in conditions:
             if not isinstance(condition, dict) or condition.keys() != {"test", "variable", "values"}:
                 return False
-            if condition["variable"] != '"AWS:SourceArn"' or condition["test"] not in ('"StringEquals"', '"ArnEquals"'):
+            # AWS reads the names of condition keys in any case.
+            if str(condition["variable"]).lower() != '"aws:sourcearn"' or condition["test"] not in ('"StringEquals"', '"ArnEquals"'):
                 return False
             values = condition["values"]
             if not isinstance(values, list) or not values or not all(

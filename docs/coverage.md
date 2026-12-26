@@ -549,8 +549,9 @@ seen: a `dynamic` block of a new bucket whose *number* is known only after apply
 
 One change outside these lists and every gap asks for review again: another new resource, a
 removed, replaced, moved or imported one, another setting, a value not known until apply, or a changed
-output. A shorter backup period, switching backups on or off, and changing deletion protection
-or encryption need review, also for a database that is known to be private. CloudFront behaviors are compared
+output. A shorter backup period, switching backups on or off, switching deletion protection off
+and changing encryption need review, also for a database that is known to be private, that is renamed
+with a `moved` block, or that a plan replaces. CloudFront behaviors are compared
 in order. Adding a behavior or changing its origin, viewer rules or `min_ttl` needs review. The list is `blastradius/parser/harmless.py`.
 
 The list is used for Terraform files and for plans. In a plan, all notes about parts that
@@ -563,7 +564,7 @@ it is complete (Terraform 1.8 or later). For Terraform files the rules of the ne
 
 In Terraform files, a bucket policy can refer to a CloudFront distribution ARN that
 the checker cannot resolve. A plain tag change can still pass when the policy document
-uses only fixed `AWS:SourceArn` conditions with distribution ARN values and nothing
+uses only fixed `AWS:SourceArn` conditions (in any case) with distribution ARN values and nothing
 else can select by tag. A dynamic condition key or a tag-based condition needs review.
 
 A start script counts as a reader of tags when it mentions them, also in base64, and when it

@@ -216,6 +216,11 @@ def test_bucket_tag_when_the_condition_can_read_tags(tmp_path, selector):
     assert decision(tmp_path, "website", TAG, baseline=text.replace('"AWS:SourceArn"', selector)) is not Decision.SAFE
 
 
+def test_the_name_of_a_condition_key_has_no_fixed_case(tmp_path):
+    text = (PROJECTS / "website" / "main.tf").read_text(encoding="utf-8")
+    assert decision(tmp_path, "website", TAG, baseline=text.replace('"AWS:SourceArn"', '"aws:SourceArn"')) is Decision.SAFE
+
+
 def test_new_tag_on_the_bucket_itself(tmp_path):
     edit = ("bucket = local.domain", 'bucket = local.domain\n  tags = { Owner = "team" }')
     assert decision(tmp_path, "website", edit) is Decision.SAFE

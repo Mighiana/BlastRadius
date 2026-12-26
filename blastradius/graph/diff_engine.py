@@ -360,10 +360,13 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     # A known private address settles public exposure, but says nothing about data protection.
     left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
     sources = changed_sources(left, right)
-    for address in sorted(left.keys() & right.keys()):
-        if right[address].type != "aws_db_instance":
+    short = _short_names(before, after)
+    names = {short.get(was, was): short.get(now, now) for was, now in renamed.items()}
+    for source in sorted(left):
+        address = names.get(source, source)
+        if address not in right or right[address].type != "aws_db_instance":
             continue
-        was, now = left[address].body, right[address].body
+        was, now = left[source].body, right[address].body
         if isinstance(was, dict) and isinstance(now, dict) and (
                 changed_database(was, now) or any(reached(now.get(key), sources) for key in RDS_SETTINGS)):
             changed.append((after.graph.graph.get("aliases") or {}).get(address, address))

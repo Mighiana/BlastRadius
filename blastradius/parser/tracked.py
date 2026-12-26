@@ -51,15 +51,19 @@ def changed_database(before: Mapping[str, Any], after: Mapping[str, Any]) -> boo
         old, new = before.get(name), after.get(name)
         if type(old) is type(new) and old == new:
             continue
-        if name != "backup_retention_period" or not longer_backups(old, new):
+        stronger = longer_backups(old, new) if name == "backup_retention_period" else (
+            name == "deletion_protection" and old in (None, False) and new is True)
+        if not stronger:
             return True
     return False
 
 
 def database_review(change: Mapping[str, Any]) -> bool:
+    """Whether an updated or replaced database can lose protection. A new or removed one is judged elsewhere."""
     unknown = change.get("after_unknown") or {}
     old, new = change.get("before"), change.get("after")
-    return change.get(RDS_REVIEW) is True or change.get("actions") == ["update"] and (
+    actions = change.get("actions") or []
+    return change.get(RDS_REVIEW) is True or ("update" in actions or {"create", "delete"} <= set(actions)) and (
         not isinstance(unknown, dict) or any(unknown.get(key) for key in RDS_SETTINGS)
         or not isinstance(old, dict) or not isinstance(new, dict) or changed_database(old, new))
 

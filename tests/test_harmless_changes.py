@@ -370,6 +370,64 @@ def test_database_retention(tmp_path, kind, old, new):
     assert (update_decision(kind, old, new) is Decision.SAFE) == safe
 
 
+PRIVATE_DB = {"publicly_accessible": False, "backup_retention_period": 14, "storage_encrypted": True,
+              "deletion_protection": True}
+WEAKER_DB = [("backup_retention_period", 7), ("storage_encrypted", False), ("deletion_protection", False)]
+
+
+def _database(name, values):
+    return f'resource "aws_db_instance" "{name}" {{\n' + "".join(
+        f"{key} = {json.dumps(value)}\n" for key, value in values.items()) + "}\n"
+
+
+@pytest.mark.parametrize("setting,weaker", [(None, None), *WEAKER_DB])
+@pytest.mark.parametrize("module", [False, True])
+def test_a_renamed_database_does_not_hide_weaker_protection(tmp_path, module, setting, weaker):
+    before, after = tmp_path / "before", tmp_path / "after"
+    before.mkdir()
+    (after / "db").mkdir(parents=True)
+    new = {**PRIVATE_DB, **({setting: weaker} if setting else {})}
+    (before / "main.tf").write_text(_database("x", PRIVATE_DB), encoding="utf-8")
+    target = "module.db.aws_db_instance.y" if module else "aws_db_instance.y"
+    moved = f"moved {{\n from = aws_db_instance.x\n to = {target}\n}}\n"
+    if module:
+        (after / "db" / "main.tf").write_text(_database("y", new), encoding="utf-8")
+        moved += 'module "db" {\n source = "./db"\n}\n'
+    else:
+        moved += _database("y", new)
+    (after / "main.tf").write_text(moved, encoding="utf-8")
+    sides = [analyze(build_graph(parse_directory(folder)), folder.name) for folder in (before, after)]
+    result = compare(*sides)
+    assert decide(result).decision is (Decision.REVIEW if setting else Decision.SAFE)
+
+
+def _only_the_database(old, new, actions):
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    added(plan, "aws_db_instance", old, new)
+    for root in (plan["planned_values"], plan["prior_state"]["values"]):
+        root["root_module"] = {"resources": root["root_module"]["resources"][-1:]}
+    plan["resource_changes"] = plan["resource_changes"][-1:]
+    plan["resource_changes"][0]["change"]["actions"] = actions
+    return plan
+
+
+@pytest.mark.parametrize("actions", [["update"], ["delete", "create"], ["create", "delete"]])
+@pytest.mark.parametrize("setting,weaker", [("engine_version", "16"), *WEAKER_DB])
+def test_a_replaced_database_does_not_hide_weaker_protection(actions, setting, weaker):
+    plan = _only_the_database(PRIVATE_DB, {**PRIVATE_DB, setting: weaker}, actions)
+    expected = Decision.SAFE if setting == "engine_version" else Decision.REVIEW
+    assert decision(plan) is expected
+    assert decision(reduce_plan(plan)) is expected
+
+
+def test_switching_deletion_protection_on_needs_no_review(tmp_path):
+    old = {**PRIVATE_DB, "deletion_protection": False}
+    assert decision(_only_the_database(old, PRIVATE_DB, ["update"])) is Decision.SAFE
+    body = [_database("x", values).split("\n", 1)[1].rsplit("}", 1)[0] for values in (old, PRIVATE_DB)]
+    assert file_decision(tmp_path, "aws_db_instance", *body) is Decision.SAFE
+
+
 @pytest.mark.parametrize("behavior", ["default_cache_behavior", "ordered_cache_behavior"])
 @pytest.mark.parametrize("other", [
     "", 'viewer_protocol_policy = "allow-all"', 'trusted_key_groups = ["new"]',
