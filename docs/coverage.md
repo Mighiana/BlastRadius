@@ -735,6 +735,7 @@ file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
 
 `.md` files do not count. A file that a script reads without naming Terraform
 (`config/prod.json`), and commands behind a name (`$(TF) apply $(ARGS)`), are not noticed.
+Nor is a reusable workflow that is called with `upgrade: true`, or `init` and `-upgrade` on two lines.
 The same is true for a data file that only a calling module reads
 (`yamldecode(file("env.yaml"))`). The GitHub App reads at most 40 such files. Above that it
 keeps REVIEW. With `--before`/`--after` folders and uploads,
