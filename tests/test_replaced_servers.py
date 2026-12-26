@@ -320,7 +320,7 @@ def test_measured_v5_v6_differences_and_defaults(tmp_path):
         assert decide(d_pub).decision is Decision.REVIEW
         assert any(f.kind == PROTECTED_REMOVED and "may replace" in f.detail for f in d_pub.new_findings)
 
-    # 5.x replaces, 6.x updates in place unless Spot or disable_api_stop/force_destroy set:
+    # 5.x replaces. 6.x replaces some, such as Spot servers, and the files need not say that a server is one:
     pg1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group = "pg-1"\n')
     pg2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group = "pg-2"\n')
     d_unknown = _diff(tmp_path / "pg_unk", pg1, pg2)
@@ -328,7 +328,12 @@ def test_measured_v5_v6_differences_and_defaults(tmp_path):
     assert "may replace" in d_unknown.new_findings[0].detail
 
     req_v6 = 'terraform {\n  required_providers {\n    aws = {\n      source = "hashicorp/aws"\n      version = "~> 6.0"\n    }\n  }\n}\n'
-    assert decide(_diff(tmp_path / "pg_v6", req_v6 + pg1, req_v6 + pg2)).decision is Decision.SAFE
+    template = '  launch_template {\n    id = "lt-0a"\n  }\n'
+    for name, extra in (("pg_v6", ""), ("pg_v6_template", template)):
+        with_extra = [BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra=f'  placement_group = "{group}"\n{extra}')
+                      for group in ("pg-1", "pg-2")]
+        d_v6 = _diff(tmp_path / name, *(req_v6 + text for text in with_extra))
+        assert decide(d_v6).decision is Decision.REVIEW and "may replace" in d_v6.new_findings[0].detail
 
     # 6.x placement_group_id + disable_api_stop/force_destroy or Spot -> "may be replaced"
     pgid1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group_id = "pg-1"\n  disable_api_stop = true\n  force_destroy = true\n')
@@ -343,11 +348,6 @@ def test_measured_v5_v6_differences_and_defaults(tmp_path):
     assert decide(d_spot).decision is Decision.REVIEW
     assert "may replace" in d_spot.new_findings[0].detail
 
-    lock_v6 = 'provider "registry.terraform.io/hashicorp/aws" {\n  version = "6.75.0"\n}\n'
-    d_lock = _dir_diff(tmp_path / "pg_lock", {"main.tf": pg1, ".terraform.lock.hcl": lock_v6},
-                       {"main.tf": pg2, ".terraform.lock.hcl": lock_v6})
-    assert decide(d_lock).decision is Decision.SAFE
-
     req_v5 = req_v6.replace("~> 6.0", "~> 5.0")
     d_v5 = _diff(tmp_path / "pg_v5", req_v5 + pg1, req_v5 + pg2)
     assert decide(d_v5).decision is Decision.REVIEW
@@ -357,6 +357,11 @@ def test_measured_v5_v6_differences_and_defaults(tmp_path):
     cc2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra="  cpu_options {\n    core_count = 2\n  }\n")
     assert "may replace" in _diff(tmp_path / "cc_unk", cc1, cc2).new_findings[0].detail
     assert decide(_diff(tmp_path / "cc_v6", req_v6 + cc1, req_v6 + cc2)).decision is Decision.SAFE
+
+    lock_v6 = 'provider "registry.terraform.io/hashicorp/aws" {\n  version = "6.75.0"\n}\n'
+    d_lock = _dir_diff(tmp_path / "cc_lock", {"main.tf": cc1, ".terraform.lock.hcl": lock_v6},
+                       {"main.tf": cc2, ".terraform.lock.hcl": lock_v6})
+    assert decide(d_lock).decision is Decision.SAFE
 
 
 @pytest.mark.parametrize(("before_hcl", "after_hcl", "expected_loss"), [

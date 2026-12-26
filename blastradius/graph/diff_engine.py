@@ -614,20 +614,6 @@ def _same_instance_default(key: str, prior_val: Any, proposed_val: Any) -> bool:
     return False
 
 
-def _placement_safe_in_v6(was: Block, current: Block) -> bool:
-    """In provider 6.x placement edits update in place only if not Spot and disable_api_stop/force_destroy are false/absent."""
-    for block in (was, current):
-        body = block.body if isinstance(block.body, dict) else {}
-        if body.get("disable_api_stop") not in (None, False):
-            return False
-        if body.get("force_destroy") not in (None, False):
-            return False
-        imo = body.get("instance_market_options")
-        if imo not in (None, []):
-            return False
-    return True
-
-
 def _ignored_changes(block: Block) -> tuple[bool, set[str]]:
     """Return `(ignore_all, ignored_paths)` from `lifecycle.ignore_changes`."""
     if not isinstance(block.body, dict):
@@ -737,17 +723,17 @@ def _server_replacement_changes(was: Block, current: Block, sources: set[str], l
         forced.append(key)
     for block_name, nested_keys in _INSTANCE_NESTED_REPLACE.items():
         forced.extend(_nested_block_force_new(was.body, current.body, block_name, nested_keys, value_sources, ignored))
-    if not (provider_major == 6 and _placement_safe_in_v6(was, current)):
-        placement_target = forced if provider_major == 5 else maybe
-        for key in _INSTANCE_PLACEMENT_SETTINGS:
-            if key in ignored:
-                continue
-            prior, proposed = (with_instance_inputs(b.body, key) for b in (was, current))
-            if same_value(prior, proposed) and not reached(proposed, value_sources):
-                continue
-            if _matches_default(prior[0], proposed[0], left) or _matches_default(proposed[0], prior[0], right):
-                continue
-            placement_target.append(key)
+    # Provider 6 replaces a Spot server, which the files need not say: a launch template or the server's state can.
+    placement_target = forced if provider_major == 5 else maybe
+    for key in _INSTANCE_PLACEMENT_SETTINGS:
+        if key in ignored:
+            continue
+        prior, proposed = (with_instance_inputs(b.body, key) for b in (was, current))
+        if same_value(prior, proposed) and not reached(proposed, value_sources):
+            continue
+        if _matches_default(prior[0], proposed[0], left) or _matches_default(proposed[0], prior[0], right):
+            continue
+        placement_target.append(key)
     if provider_major != 6:
         nested_target = forced if provider_major == 5 else maybe
         for block_name, nested_keys in _INSTANCE_V5_ONLY_NESTED.items():

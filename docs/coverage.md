@@ -347,9 +347,8 @@ and replication groups, MemoryDB clusters, DocumentDB and Neptune clusters, MSK 
 MQ brokers, Timestream tables, Glacier vaults, and CloudWatch log groups.
 Unmarked S3 buckets and standalone `aws_instance` replacements (root disk deletion/replacement,
 measured against AWS provider 5.100.0 and 6.75.0; version-dependent settings such as
-`placement_group`, `placement_group_id`, `placement_partition_number` — which also report
-"may replace" in 6.x unless `disable_api_stop` and `force_destroy` are false/absent and the
-instance is not Spot — `cpu_options.{core_count,threads_per_core}`, and `associate_public_ip_address`
+`placement_group`, `placement_group_id`, `placement_partition_number` (in 6.x always "may replace":
+the files need not say that a server is a Spot server; a saved plan does), `cpu_options.{core_count,threads_per_core}`, and `associate_public_ip_address`
 when one side is omitted report "may replace" unless proven safe)
 are also covered at MEDIUM (REVIEW).
 It applies to whole blocks and individual copies, including those in local modules.
