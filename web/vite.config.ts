@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vitest/config';
@@ -15,6 +16,8 @@ function readBrand(): Brand {
 }
 
 const brand = readBrand();
+// The picture for shared links; scripts/social-card.mjs draws it under the same name.
+const card = `social-${createHash('sha256').update([brand.name, brand.headline, brand.tagline].join('\n')).digest('hex').slice(0, 8)}.png`;
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
 export default defineConfig({
@@ -22,7 +25,7 @@ export default defineConfig({
     name: 'brand',
     transformIndexHtml: {
       order: 'pre',
-      handler: html => html.replace(/%BRAND_([A-Z]+)%/g, (_, key: string) => escapeHtml(brand[key.toLowerCase() as keyof Brand])),
+      handler: html => html.replace(/%BRAND_([A-Z]+)%/g, (_, key: string) => escapeHtml({ ...brand, card }[key.toLowerCase() as keyof Brand | 'card'])),
     },
   }],
   define: { __BRAND__: JSON.stringify(brand) },

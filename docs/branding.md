@@ -8,7 +8,8 @@ The name, tagline, page title, description and logo that people see come from on
 | `name`, `logo` | Navigation, footer, browser tab |
 | `name` | Reports, pull request comments, demo and page texts |
 | `stage` | Label next to the name |
-| `tagline`, `headline`, `description` | Footer, page title, search results |
+| `tagline`, `headline`, `description` | Footer, page title, search results, preview of a shared link |
+| `site` | Address of the picture in that preview |
 
 `logo` is an SVG path under `web/public` or a `data:image/svg+xml` address.
 
@@ -20,6 +21,9 @@ A preview changes only the website on your machine and nothing in the repository
 cd web
 BRAND_PREVIEW=example npm run dev
 ```
+
+After a change of the name, `headline` or `tagline`, run `npm run social-card` in `web`. It draws the picture
+that chats and social networks show for a link. A test fails when the picture is older than the name.
 
 Previews are in `web/brand-previews`. Git ignores every file there except the example, so that
 a candidate name does not become public by accident. Without `BRAND_PREVIEW` the normal brand is used.
@@ -43,12 +47,12 @@ Nothing here is done yet. Each step needs the owner's decision.
 Before the change
 - [ ] Trademark search by a professional for the EU, UK and US, software classes 9 and 42
 - [ ] Domain, GitHub organization, PyPI and npm names registered by the owner
-- [ ] New logo and favicon
+- [ ] New logo and favicon. The brand colour is `--brand` at the top of `web/src/styles.css`, once for the
+      dark and once for the light theme.
 
 The visible name
 - [ ] Change `blastradius/brand.json`, then run `python scripts/generate_customer_samples.py`
-- [ ] Texts that still contain the old name: `blastradius/evidence_text.py`, `blastradius/gitsource.py`,
-      `blastradius/security/verify_fix.py`, messages in `blastradius/server/github_publish.py`
+      and `npm run social-card`
 - [ ] README, pages in `docs`, screenshots, texts in `docs/launch`
 - [ ] Legal pages: name of the service and of the operator
 

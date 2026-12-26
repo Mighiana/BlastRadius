@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Collection, List, Literal, Optional, Sequence, overload
 
+from blastradius.brand import NAME
 from blastradius.parser.limits import MAX_FILES, check_text_depth
 from blastradius.parser.local_modules import called_folders, stored_path
 
@@ -408,7 +409,7 @@ def prepare_comparison(
     if not base_files:
         raise NoTerraformFiles(
             f"No .tf files in '{directory}' at base ref {base_ref} - "
-            "BlastRadius needs a baseline to compare against"
+            f"{NAME} needs a baseline to compare against"
         )
     if not head_files:
         raise NoTerraformFiles(

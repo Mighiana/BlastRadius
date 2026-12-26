@@ -7,6 +7,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, NoReturn, NotRequired, TypedDict
 
+from blastradius.brand import NAME
 from blastradius.security.decision import Decision
 
 
@@ -170,7 +171,7 @@ def _coverage_gaps(entries: list[Any], field: str, summary: bool) -> list[Statem
             elif code in ("unsupported", "model_limitations"):
                 sentence = "The report notes a coverage limit."
             else:
-                sentence = f"BlastRadius could not analyze {subject}."
+                sentence = f"{NAME} could not analyze {subject}."
             sentence += reason
         elif code in ("model_limitations", "unsupported"):
             sentence = "The report lists limits on what the analysis covers."

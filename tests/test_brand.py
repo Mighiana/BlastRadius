@@ -1,5 +1,6 @@
 """The name that people see is set in one file; technical names never follow it."""
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -16,9 +17,6 @@ TECHNICAL = {
     "blastradius/server/fixtures.py": "generated from the bundled examples",
     "blastradius/mcp_server.py": "MCP server name in client settings",
     "blastradius/showcase.py": "repository address",
-    "blastradius/evidence_text.py": "to be moved, see docs/branding.md",
-    "blastradius/security/verify_fix.py": "to be moved, see docs/branding.md",
-    "blastradius/gitsource.py": "to be moved, see docs/branding.md",
     "web/src/pages/Trust.tsx": "repository address",
     "web/src/pages/Guide.tsx": "repository address",
     "web/src/App.tsx": "repository address",
@@ -60,3 +58,9 @@ def test_a_new_name_changes_reports_but_not_technical_names(monkeypatch):
     comment = report.build_pr_comment(diff)
     assert comment.startswith(MARKER) and "## Example Name Security Check" in comment
     assert build_sarif(diff)["runs"][0]["tool"]["driver"]["name"] == CHECK_NAME == "BlastRadius"
+
+
+def test_the_picture_for_shared_links_shows_the_current_name():
+    text = "\n".join(BRAND[field] for field in ("name", "headline", "tagline"))
+    cards = [path.name for path in (ROOT / "web/public").glob("social-*.png")]
+    assert cards == [f"social-{sha256(text.encode()).hexdigest()[:8]}.png"], "run `npm run social-card` in web"
