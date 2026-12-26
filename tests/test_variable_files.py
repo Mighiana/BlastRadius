@@ -146,7 +146,26 @@ def test_a_file_that_only_repeats_the_default(tmp_path):
     assert _judge(tmp_path, {"terraform.tfvars": OPEN}, {"terraform.tfvars": OPEN, "env/dev.tfvars": same}) is Decision.REVIEW
 
 
-def test_a_name_that_starts_with_two_underscores(tmp_path):
-    text = 'variable "__tags" { default = {} }\nresource "aws_s3_bucket" "b" { tags = var.__tags }\n'
+@pytest.mark.parametrize("name", ["__tags", "__tags__"])
+def test_a_name_that_starts_with_two_underscores(tmp_path, name):
+    text = 'variable "%s" { default = {} }\nresource "aws_s3_bucket" "b" { tags = var.%s }\n' % (name, name)
     base = {"main.tf": text}
-    assert _judge(tmp_path, base, {**base, "terraform.tfvars": '__tags = { Sensitive = "true" }'}) is Decision.REVIEW
+    assert _judge(tmp_path, base, {**base, "terraform.tfvars": name + ' = { Sensitive = "true" }'}) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("files, decision", [
+    ({}, Decision.SAFE),
+    ({"terraform.tfvars": 'tags = { Team = "a" }'}, Decision.SAFE),
+    ({"terraform.tfvars": 'tags = { Team = "a", Sensitive = "true" }'}, Decision.REVIEW),
+    ({"terraform.tfvars": "tags = "}, Decision.REVIEW),
+])
+def test_provider_tags_from_a_variable_do_not_disturb_other_changes(tmp_path, files, decision):
+    """Many projects write `default_tags { tags = var.tags }`; only a tag that marks data matters."""
+    text = """variable "tags" { default = {} }
+provider "aws" {
+  default_tags { tags = var.tags }
+}
+resource "aws_s3_bucket" "b" {}
+"""
+    new = 'resource "aws_security_group" "s" {}\nresource "aws_s3_bucket" "c" {}\n'
+    assert _judge(tmp_path, {**files, "main.tf": text}, {**files, "main.tf": text + new}) is decision

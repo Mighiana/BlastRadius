@@ -32,7 +32,7 @@ from blastradius.parser.values import (
     policy_statements as policy_statements, references as references,
 )
 from blastradius.parser.plan_addresses import restore
-from blastradius.parser.variable_files import ANY_VARIABLE, NAMES_A_FILE, variable_file_values
+from blastradius.parser.variable_files import ANY_VARIABLE, MARKS_DATA, NAMES_A_FILE, variable_file_values
 from blastradius.parser.variables import apply_defaults, merged, variable_defaults
 
 # Resource types the MVP understands. Anything else is ignored rather than
@@ -223,6 +223,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
     exposure_resources: List[TerraformResource] = []
     unsupported = set()
     assumed: dict[tuple[str, str], dict[str, str]] = {}
+    unmarked: dict[str, dict[str, str]] = {}   # buckets whose provider tags come from variables without a marker
     inventory: dict[str, str] = {}
     moved: dict[str, str] = {}
     definitions: dict[str, str] = {}
@@ -279,8 +280,10 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                         tags = with_defaults(resource.attributes.get("tags"), given)
                         if tags != resource.attributes.get("tags"):
                             resource.attributes["tags"] = tags
-                        if assumption:
-                            used["tags"] = {**used.get("tags", {}), **assumption}
+                            if assumption:
+                                used["tags"] = {**used.get("tags", {}), **assumption}
+                        elif assumption:
+                            unmarked[resource.address] = assumption
                     target.append(resource)
                     assumed.update({(resource.address, name): names for name, names in used.items()})
         for block in filled_in.get("data", []):
@@ -302,6 +305,11 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
             if block.kind == "variable":
                 block.overrides = {**overrides.get(block.address.partition(".")[2], {}), **overrides.get(ANY_VARIABLE, {})}
                 block.outside |= any(value.startswith(NAMES_A_FILE) for value in block.overrides.values())
+        for address, names in unmarked.items():   # unless a variable file gives them one
+            marked = {name: text for name, text in names.items() if ANY_VARIABLE in overrides
+                      or any(MARKS_DATA in value for value in overrides.get(name, {}).values())}
+            if marked:
+                assumed[(address, "tags")] = {**assumed.get((address, "tags"), {}), **marked}
         # What may override a default is part of the assumption: changing it is a change.
         for names in assumed.values():
             for name in names:
