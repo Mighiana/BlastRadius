@@ -98,6 +98,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
     ? <button type="button" className="button primary" onClick={showFix}><Wrench size={18} aria-hidden="true" />See the fix</button> : undefined;
   return <div className="report-stack">
     <PathWorkbench report={report} toolbar={toolbar} action={action ?? reviewAction} footer={footer} dock={dock} reference={reference} />
+    {report.decision === 'SAFE TO MERGE' && !report.nothing_to_analyze && report.demo?.stage !== 'safe' && <p className="muted">This answer is about the change. It does not cover passwords in the files, costs or what your program does. <a className="inline-link" href="/guide#model">What is checked, and what is not</a></p>}
     <div className="wb-details">
       {section('remediation', <Wrench size={20} aria-hidden="true" />, 'How to fix it', <>
         <p className="muted">Proposed Terraform edits require review. Downloads do not change your infrastructure.</p>

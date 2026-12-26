@@ -85,10 +85,30 @@ const REFERENCE: Guide[] = [
     <p>For open SSH or RDP and for public bucket access lists, the report includes a patch. {brand.name} applies it to a temporary copy, analyses the copy again and tells you the result.</p>
     <ul><li><strong>Checked: safe to merge.</strong> The second analysis is complete and found no new problem.</li><li><strong>Helps, but does not solve everything.</strong> Something still needs review.</li></ul>
     <p>Always read a patch before you use it. If it contains <code>10.0.0.0/24</code>, replace that with your own private range.</p></> },
-  { id: 'model', title: 'What is covered', body: <>
-    <p>AWS only: security groups, EC2, IAM roles and policies, S3, KMS keys, SNS topics, public databases and Lambda URLs. How deeply each one is checked is in the coverage list.</p>
-    <p>Data counts as sensitive when a bucket has a tag such as <code>DataClassification = "sensitive"</code>, or a name that suggests it.</p>
-    <External href={doc('coverage.md')}>Coverage list</External></> },
+  // tests/test_guide_limits.py runs an example for each sentence that the engine can show.
+  { id: 'model', title: 'What is checked, and what is not', body: <>
+    <p>{brand.name} compares two versions of your Terraform for AWS and looks at what the change does.</p>
+    <h3>Checked</h3>
+    <ul><li><strong>New ways from the internet to your data:</strong> through security groups, EC2 servers, IAM roles and S3 buckets.</li>
+      <li><strong>Some settings that allow public access:</strong> in KMS, SNS, SQS, Secrets Manager, ECR, RDS, Lambda, API Gateway, ECS, load balancers and networks. Not every public setting is found.</li>
+      <li><strong>Data that is deleted, replaced or less protected:</strong> databases, buckets, disks, file systems, queues, keys, secrets and logs.</li></ul>
+    <p>Mark your important buckets with a tag such as <code>DataClassification = "sensitive"</code>. Only the tag counts, not the name. Making a marked bucket public can give BLOCK CHANGE; without the tag it usually gives REVIEW REQUIRED.</p>
+    <h3>Often needs a person</h3>
+    <p>These are read only in small parts or not at all. When you change one, the answer is usually REVIEW REQUIRED:</p>
+    <ul><li>Other AWS services, for example CloudFront, Step Functions and network ACLs, and other clouds.</li>
+      <li>Modules from the internet, unless you give a saved plan.</li>
+      <li>Values that are not in the files.</li></ul>
+    <h3>Check these yourself, even after SAFE TO MERGE</h3>
+    <ul><li>Passwords or keys written into the files.</li>
+      <li>Costs, for example a much larger server.</li>
+      <li>What your servers may reach on the internet (outgoing traffic).</li>
+      <li>New public servers and new public networks.</li>
+      <li>New permissions that the report says it did not check, for example of a private server.</li>
+      <li>What a new version of your program does with the permissions it has.</li>
+      <li>Your live AWS account, and changes made there by hand.</li>
+      <li>Whether Terraform can apply the change, and whether everything still works after it.</li></ul>
+    <p>SAFE TO MERGE is about the change. Problems from before the change can remain, and the score only counts those that were found. Read the notes in the report too: they name what could not be checked.</p>
+    <External href={doc('aws-services.md')}>Each AWS service in detail</External> <External href={doc('coverage.md')}>Full coverage list</External></> },
   { id: 'scripts', title: 'Start scripts and commands', body: <>
     <p>A server's start script or a command that Terraform runs can come from a file, such as <code>file("boot.sh")</code>. When that file changes, the answer is REVIEW REQUIRED. A changed variable that goes into the script counts too. The report names the file, never what it contains.</p>
     <p>Look at these yourself:</p>
@@ -98,7 +118,7 @@ const REFERENCE: Guide[] = [
     <p>Not covered: provider replacements decided only at apply time, snapshots outside Terraform, and retention or deletes inside the data itself. A saved plan shows what Terraform really replaces.</p>
     <External href={doc('coverage.md')}>Which services</External></> },
   { id: 'limits', title: 'Known limits', body: <>
-    <ul><li>Remote modules, <code>count</code> and <code>for_each</code> are not expanded. Local modules (<code>./modules/web</code>) are read from GitHub.</li><li>Values from outside the files are unknown. If they matter, the answer is REVIEW REQUIRED.</li><li>Routes, network ACLs and account-wide rules are not included, so a path can look open that your network still blocks.</li><li>It reads code, not your live account.</li><li>A path shows how your configuration connects. It is not proof that someone can use it.</li><li>This is a beta. Use it next to your normal review, not instead of it.</li></ul>
+    <ul><li>Remote modules, <code>count</code> and <code>for_each</code> are not expanded. Local modules (<code>./modules/web</code>) are read from GitHub.</li><li>Values from outside the files are unknown. If they matter, the answer is REVIEW REQUIRED.</li><li>Routes, network ACLs and account-wide rules are not part of a path, so a path can look open that your network still blocks.</li><li>It reads code, not your live account.</li><li>A path shows how your configuration connects. It is not proof that someone can use it.</li><li>This is a beta. Use it next to your normal review, not instead of it.</li></ul>
     <External href={doc('limitations.md')}>All limits</External></> },
   { id: 'privacy', title: 'Where your data goes', body: <>
     <table className="exit-codes"><thead><tr><th scope="col">You use</th><th scope="col">Your Terraform</th></tr></thead><tbody>
