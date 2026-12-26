@@ -18,8 +18,10 @@ from pathlib import Path
 from typing import Collection, Iterable, List, Literal, Optional, Sequence, overload
 
 from blastradius.brand import NAME
-from blastradius.parser.limits import MAX_FILES, check_text_depth
+from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, InputLimitError, check_text_depth
+from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, resolve_link, tree_folders
 from blastradius.parser.local_modules import called_folders, stored_path
+from blastradius.parser.models import Diagnostic
 from blastradius.parser.script_files import LINK, FileDigests
 
 GIT_TIMEOUT_SECONDS = 30
@@ -136,25 +138,121 @@ def _select_directory(
     return candidates[0]
 
 
-def materialize(repo: Path, ref: str, directory: str, target: Path) -> List[str]:
+def _tree_entries(repo: Path, ref: str) -> tuple[dict[str, str], dict[str, int]]:
+    """Every entry of `ref` as `(modes, sizes)` keyed by repo-relative POSIX path."""
+    modes: dict[str, str] = {}
+    sizes: dict[str, int] = {}
+    for entry in _run(repo, ["ls-tree", "-rzl", ref]).split("\0"):
+        if not entry:
+            continue
+        details, _, path = entry.partition("\t")
+        if not path:
+            continue
+        parts = details.split()
+        modes[path] = parts[0]
+        sizes[path] = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
+    return modes, sizes
+
+
+def _read_link_target(repo: Path, ref: str, sizes: dict[str, int]):
+    def reader(path: str) -> bytes:
+        if sizes.get(path, 0) > MAX_LINK_BYTES:
+            return b"x" * (MAX_LINK_BYTES + 1)
+        return _run(repo, ["show", f"{ref}:{path}"], binary=True)
+    return reader
+
+
+def materialize(
+    repo: Path,
+    ref: str,
+    directory: str,
+    target: Path,
+    *,
+    diagnostics: Optional[List[Diagnostic]] = None,
+) -> List[str]:
     """Write the `.tf` files of `directory` at `ref` into `target`, and its variable files.
 
     Returns the `.tf` file names written. Terraform itself is non-recursive, so only
-    files directly inside `directory` are extracted.
+    files directly inside `directory` are extracted. Symbolic links whose target is a
+    regular file in the same repository are read through `ref`; links that leave the
+    repository, point to a folder, or make a circle are not followed and emit a blocking
+    `UNFOLLOWED_LINK` diagnostic when `diagnostics` is provided.
     """
     target.mkdir(parents=True, exist_ok=True)
+    modes, sizes = _tree_entries(repo, ref)
+    folders, tf_folders = tree_folders(modes.keys())
+    read_link = _read_link_target(repo, ref, sizes)
     written: List[str] = []
-    for path in list_terraform_files(repo, ref):
+    unfollowed: List[str] = []
+
+    if directory != ".":
+        parts = directory.split("/")
+        for idx in range(len(parts)):
+            ancestor = "/".join(parts[: idx + 1])
+            anc_mode = modes.get(ancestor)
+            if anc_mode == "120000":
+                _, reason = resolve_link(ancestor, modes, read_link, folders=folders, tf_folders=tf_folders)
+                message = reason or f"Link {ancestor} points to a folder and was not followed."
+                if diagnostics is not None:
+                    diagnostics.append(Diagnostic(UNFOLLOWED_LINK, message, source_file=ancestor, blocks_analysis=True))
+                (target / "_unfollowed_link.tf").write_bytes(b"")
+                return ["_unfollowed_link.tf"]
+            if anc_mode == "160000":
+                if diagnostics is not None:
+                    diagnostics.append(Diagnostic(
+                        UNFOLLOWED_LINK, f"Entry {ancestor} is a Git submodule and was not followed.",
+                        source_file=ancestor, blocks_analysis=True))
+                (target / "_unfollowed_link.tf").write_bytes(b"")
+                return ["_unfollowed_link.tf"]
+
+    tf_paths = sorted(set(list_terraform_files(repo, ref)) | {p for p in modes if p.endswith(".tf")})
+    for path in tf_paths:
         parent = posixpath.dirname(path) or "."
         if parent != directory:
             continue
-        content = _run(repo, ["show", f"{ref}:{path}"], binary=True)
         name = posixpath.basename(path)
         if "\\" in name or ":" in name or name in (".", ".."):
             raise GitAnalysisError(f"Unsafe snapshot filename: {path!r}")
+        mode = modes.get(path, "100644")
+        source_path = path
+        if mode == "120000":
+            resolved, reason = resolve_link(path, modes, read_link, folders=folders, tf_folders=tf_folders)
+            if reason is not None or resolved is None:
+                if diagnostics is not None and len(diagnostics) < MAX_FILES:
+                    diagnostics.append(Diagnostic(UNFOLLOWED_LINK, reason or f"Link {path} was not followed.",
+                                                  source_file=path, blocks_analysis=True))
+                unfollowed.append(name)
+                continue
+            source_path = resolved
+        elif not mode.startswith("100"):
+            if diagnostics is not None and len(diagnostics) < MAX_FILES:
+                diagnostics.append(Diagnostic(
+                    UNFOLLOWED_LINK, f"Entry {path} is not a regular file and was not followed.",
+                    source_file=path, blocks_analysis=True))
+            unfollowed.append(name)
+            continue
+
+        if len(written) >= MAX_FILES:
+            raise InputLimitError(f"Input exceeds {MAX_FILES} files")
+        if sizes.get(source_path, 0) > MAX_INPUT_BYTES:
+            raise InputLimitError(f"Input exceeds {MAX_INPUT_BYTES} bytes: {name}")
+        content = _run(repo, ["show", f"{ref}:{source_path}"], binary=True)
+        if len(content) > MAX_INPUT_BYTES:
+            raise InputLimitError(f"Input exceeds {MAX_INPUT_BYTES} bytes: {name}")
         (target / name).write_bytes(content)
         written.append(name)
-    for path, content in _module_files(repo, ref, directory).items():
+
+    if not written and unfollowed:
+        (target / unfollowed[0]).write_bytes(b"")
+        written.append(unfollowed[0])
+
+    # A `.tf.json` file is not read, but Terraform applies it. An empty copy makes the parser say so.
+    for path in modes:
+        if path.endswith(".tf.json") and (posixpath.dirname(path) or ".") == directory:
+            (target / "_not_read.tf.json").write_bytes(b"")
+            break
+
+    for path, content in _module_files(repo, ref, directory, modes=modes, sizes=sizes).items():
         file = target / stored_path(posixpath.relpath(path, directory))
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(content)
@@ -162,30 +260,61 @@ def materialize(repo: Path, ref: str, directory: str, target: Path) -> List[str]
     return sorted(written)
 
 
-def _module_files(repo: Path, ref: str, directory: str) -> dict[str, bytes]:
+def _module_files(
+    repo: Path,
+    ref: str,
+    directory: str,
+    *,
+    modes: Optional[dict[str, str]] = None,
+    sizes: Optional[dict[str, int]] = None,
+) -> dict[str, bytes]:
     """The `.tf` files of the local modules that `directory` calls at `ref`, by their path in the repository.
 
-    A folder with a link or a `.tf.json` file, or with too many files, is left out, so that its call stays unread.
+    A folder with an unfollowed link or a `.tf.json` file, or with too many files, is left out, so that its call stays unread.
     """
+    if modes is None or sizes is None:
+        modes, sizes = _tree_entries(repo, ref)
+    all_folders, tf_folders = tree_folders(modes.keys())
+    read_link = _read_link_target(repo, ref, sizes)
     folders: dict[str, dict[str, str]] = {}
-    for entry in _run(repo, ["ls-tree", "-rz", ref]).split("\0"):
-        details, _, path = entry.partition("\t")
+    for path, mode in modes.items():
         if path.endswith((".tf", ".tf.json")):
-            folders.setdefault(posixpath.dirname(path) or ".", {})[posixpath.basename(path)] = details[:6]
+            folders.setdefault(posixpath.dirname(path) or ".", {})[posixpath.basename(path)] = mode
     contents: dict[str, bytes] = {}
 
     def read(folder: str) -> dict[str, str]:
         files = folders.get(folder, {})
+        if "\\" in folder or ":" in folder:
+            return {}
         if folder != directory and any(
-                not mode.startswith("100") or not name.endswith(".tf") or "\\" in name or ":" in name
-                for name, mode in files.items()) or "\\" in folder or ":" in folder:
+                not name.endswith(".tf") or "\\" in name or ":" in name or (not mode.startswith("100") and mode != "120000")
+                for name, mode in files.items()):
             return {}
         if folder != directory and len(contents) + len(files) > MAX_FILES:
             return {}
-        texts = {}
-        for name in files:
+        resolved_paths: dict[str, str] = {}
+        for name, mode in files.items():
             path = name if folder == "." else f"{folder}/{name}"
-            contents[path] = _run(repo, ["show", f"{ref}:{path}"], binary=True)
+            if mode == "120000":
+                resolved, reason = resolve_link(path, modes, read_link, folders=all_folders, tf_folders=tf_folders)
+                if reason is not None or resolved is None:
+                    if folder != directory:
+                        return {}
+                    continue
+                source_path = resolved
+            elif mode.startswith("100"):
+                source_path = path
+            else:
+                if folder != directory:
+                    return {}
+                continue
+            if sizes.get(source_path, 0) > MAX_INPUT_BYTES:
+                return {}
+            resolved_paths[name] = source_path
+        texts = {}
+        for name, source_path in resolved_paths.items():
+            path = name if folder == "." else f"{folder}/{name}"
+            contents[path] = _run(repo, ["show", f"{ref}:{source_path}"], binary=True)
             texts[name] = contents[path].decode("utf-8", "replace")
         return texts
 
@@ -400,6 +529,12 @@ _A_DOCUMENT = re.compile(r'\.md\b|"(?:docs|\.github)(?:/[^"]*)?"', re.IGNORECASE
 # `"./policies"`, but not `source = "./module"` or `"./policy.json"`.
 _A_FOLDER = re.compile(r'(?<!source)(?<!source")(?<!\s)\s*[=:,(\[]\s*"\.{1,2}(?:/(?![^"]*\.\w+")[^"]*)?"')
 # Every other type can read a file or run a program that does. A block starts on a new line or after a comment.
+_REMOTE_STATE = re.compile(
+    r'(?:^|\*/)[ \t]*data[ \t]*"?terraform_remote_state"?[ \t]+"?[\w-]+"?[ \t]*\{'
+    r'(?:[ \t]*(?:\r?\n|[a-z_][a-z0-9_]*[ \t]*=[ \t]*"[^"\n]*"[ \t]*\r?\n))*'
+    r'[ \t]*backend[ \t]*=[ \t]*"(?!local")[a-z0-9]+"[ \t]*(?=\r?\n|$|#|//|/\*)',
+    re.MULTILINE,
+)
 _OTHER_TYPE = (r'[ \t]*(?:/\*|(?:"|(?<=[ \t])(?=\w))'
                r'(?!(?:aws|awscc|random|tls|time|null)_|terraform_data\b|archive_file\b))')
 _OTHER_DATA = re.compile(rf"(?:^|\*/)[ \t]*data{_OTHER_TYPE}", re.MULTILINE)
@@ -425,7 +560,7 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
 
     def certain(text: str) -> bool:
         reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
-        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(text) or links and _A_DOCUMENT.search(text):
+        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(_REMOTE_STATE.sub("", text)) or links and _A_DOCUMENT.search(text):
             return False
         if not documents:
             return reads == named + len(_READS_TEMPLATE.findall(text))
@@ -465,6 +600,9 @@ class GitComparison:
     # Every file of the repository on both sides, so that a changed script is noticed.
     base_digests: Optional[FileDigests] = None
     head_digests: Optional[FileDigests] = None
+    # Blocking diagnostics from materialization (such as unfollowed symlinks).
+    base_diagnostics: List[Diagnostic] = field(default_factory=list)
+    head_diagnostics: List[Diagnostic] = field(default_factory=list)
 
     @property
     def added_files(self) -> List[str]:
@@ -535,8 +673,10 @@ def prepare_comparison(
     root = Path(workdir)
     before_dir = root / "before"
     after_dir = root / "after"
-    base_files = materialize(repository, base_sha, directory, before_dir)
-    head_files = materialize(repository, head_sha, directory, after_dir)
+    base_diagnostics: List[Diagnostic] = []
+    head_diagnostics: List[Diagnostic] = []
+    base_files = materialize(repository, base_sha, directory, before_dir, diagnostics=base_diagnostics)
+    head_files = materialize(repository, head_sha, directory, after_dir, diagnostics=head_diagnostics)
 
     if not base_files and not head_files:
         raise NoTerraformFiles(
@@ -578,4 +718,6 @@ def prepare_comparison(
             calls_remote_module(texts)),
         base_digests=file_digests(repository, base_sha, directory),
         head_digests=file_digests(repository, head_sha, directory),
+        base_diagnostics=base_diagnostics,
+        head_diagnostics=head_diagnostics,
     )

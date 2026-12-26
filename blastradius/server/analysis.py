@@ -131,6 +131,15 @@ def analyze_input(
             after_config = parse_directory(after_dir)
         except TerraformSyntaxError as error:
             raise BrokenFileError(syntax_failure("candidate", error.filename, error.line, error.reason)) from error
+        from blastradius.parser.models import Diagnostic
+        for config, extra in ((before_config, payload.before_diagnostics), (after_config, payload.after_diagnostics)):
+            for item in extra:
+                config.diagnostics.append(Diagnostic(
+                    code=item.get("code", "UNFOLLOWED_LINK"),
+                    message=item.get("message", "Symbolic link was not followed."),
+                    source_file=item.get("source_file", ""),
+                    blocks_analysis=True,
+                ))
     for config in (before_config, after_config):
         if len(config.resources) > max_resources:
             raise ResourceLimitError(FailureCode.RESOURCE_LIMIT_EXCEEDED)

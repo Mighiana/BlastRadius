@@ -19,6 +19,7 @@ import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
 from blastradius.gitsource import calls_remote_module, is_document, passed_by_name, reads_other_files_only
+from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, resolve_link, tree_folders
 from blastradius.parser.local_modules import called_folders
 from blastradius.parser.script_files import LINK, FileDigests
 from blastradius.parser.variable_files import (
@@ -588,17 +589,30 @@ class GitHubAPI:
         return FileDigests(found, outside=True, complete=not tree.truncated)
 
     def snapshot(
-        self, token: str, repository: Repository, sha: str, root: str, blobs: dict[str, str] | None = None
+        self,
+        token: str,
+        repository: Repository,
+        sha: str,
+        root: str,
+        blobs: dict[str, str] | None = None,
+        diagnostics: list[dict[str, str]] | None = None,
     ) -> dict[str, str]:
         """The `.tf` files of `root` and of the local modules it calls, by their name relative to `root`.
 
+        Symbolic links whose target is a regular file in the same commit are followed; links
+        that leave the repository, point to a folder, or make a circle are not followed and
+        record a blocking `UNFOLLOWED_LINK` diagnostic when `diagnostics` is provided.
         Other folders are not read. A module folder that does not fit in the limits, or that holds
-        something else than plain `.tf` files, is left out, and the analysis then reports that the module was not read. `blobs` keeps texts by
-        their digest, so that a file that two commits share is fetched once.
+        something else than plain `.tf` files or valid in-repo file links, is left out, and the
+        analysis then reports that the module was not read. `blobs` keeps texts by their digest,
+        so that a file that two commits share is fetched once.
         """
         blobs = {} if blobs is None else blobs
+        link_blobs: dict[str, bytes] = {}
         directory = posixpath.normpath(root)
         folders: dict[str, dict[str, TreeEntry]] = {}
+        entry_map: dict[str, TreeEntry] = {}
+        modes: dict[str, str] = {}
         seen: set[str] = set()
         for entry in self._tree(token, repository, sha).tree:
             path = PurePosixPath(entry.path)
@@ -613,9 +627,23 @@ class GitHubAPI:
             seen.add(entry.path)
             if entry.mode in {"120000", "160000"} and f"{directory}/".startswith(f"{entry.path}/"):
                 raise GitHubError("github_unsupported_tree")   # the folder itself is somewhere else
+            if entry.type != "tree":
+                entry_map[entry.path] = entry
+                modes[entry.path] = entry.mode
             if entry.path.endswith(TERRAFORM):
                 folders.setdefault(posixpath.dirname(entry.path) or ".", {})[path.name] = entry
+        all_folders, tf_folders = tree_folders(modes.keys())
         total = 0
+
+        def read_link(link_path: str) -> bytes:
+            link_entry = entry_map[link_path]
+            if link_entry.size > MAX_LINK_BYTES:
+                return b"x" * (MAX_LINK_BYTES + 1)
+            if link_entry.sha not in link_blobs:
+                if len(link_blobs) >= self.settings.max_files:   # each one is a request to GitHub
+                    raise GitHubError("github_source_limit")
+                link_blobs[link_entry.sha] = self._blob_bytes(token, repository, link_entry)
+            return link_blobs[link_entry.sha]
 
         def plain(folder: str, name: str, entry: TreeEntry) -> bool:
             return (entry.type == "blob" and entry.mode in {"100644", "100755"}
@@ -624,24 +652,70 @@ class GitHubAPI:
         def read(folder: str) -> dict[str, str]:
             nonlocal total
             entries = folders.get(folder, {})
-            if folder == directory:
-                if any(entry.mode in {"120000", "160000"} for entry in entries.values()):
-                    raise GitHubError("github_unsupported_tree")
-                if not all(plain(folder, name, entry) for name, entry in entries.items()):
-                    raise GitHubError("github_unsupported_terraform")
-            elif not all(plain(folder, name, entry) for name, entry in entries.items()):
+            resolved_entries: dict[str, TreeEntry] = {}
+            unfollowed: list[str] = []
+            if len(files) + len(entries) > self.settings.max_files:   # before the first request for a link
+                if folder == directory:
+                    raise GitHubError("github_source_limit")
                 return {}
-            size = total + sum(entry.size for entry in entries.values())
-            if size > self.settings.max_body_bytes // 2 or len(files) + len(entries) > self.settings.max_files:
+            if folder == directory:
+                if any(entry.mode == "160000" for entry in entries.values()):
+                    raise GitHubError("github_unsupported_tree")
+                for name, entry in entries.items():
+                    rel_name = posixpath.relpath(f"{folder}/{name}", directory)
+                    if not terraform_file_name(rel_name):
+                        raise GitHubError("github_unsupported_terraform")
+                    if entry.mode == "120000":
+                        resolved, reason = resolve_link(
+                            entry.path, modes, read_link, folders=all_folders, tf_folders=tf_folders
+                        )
+                        if reason is not None or resolved is None:
+                            if diagnostics is None:
+                                raise GitHubError("github_unsupported_tree")
+                            if len(diagnostics) < min(self.settings.max_files, 128):   # what `AnalysisInput` takes
+                                diagnostics.append({
+                                    "code": UNFOLLOWED_LINK,
+                                    "message": reason or f"Link {entry.path} was not followed.",
+                                    "source_file": entry.path,
+                                })
+                            unfollowed.append(name)
+                            continue
+                        resolved_entries[name] = entry_map[resolved]
+                    elif plain(folder, name, entry):
+                        resolved_entries[name] = entry
+                    else:
+                        raise GitHubError("github_unsupported_terraform")
+            else:
+                for name, entry in entries.items():
+                    rel_name = posixpath.relpath(f"{folder}/{name}", directory)
+                    if not terraform_file_name(rel_name):
+                        return {}
+                    if entry.mode == "120000":
+                        resolved, reason = resolve_link(
+                            entry.path, modes, read_link, folders=all_folders, tf_folders=tf_folders
+                        )
+                        if reason is not None or resolved is None:
+                            return {}
+                        resolved_entries[name] = entry_map[resolved]
+                    elif plain(folder, name, entry):
+                        resolved_entries[name] = entry
+                    else:
+                        return {}
+
+            size = total + sum(entry.size for entry in resolved_entries.values())
+            if size > self.settings.max_body_bytes // 2:
                 if folder == directory:
                     raise GitHubError("github_source_limit")
                 return {}
             total = size
             texts: dict[str, str] = {}
-            for name, entry in entries.items():
+            for name, entry in resolved_entries.items():
                 if entry.sha not in blobs:
                     blobs[entry.sha] = self._terraform_text(token, repository, entry)
                 texts[name] = files[posixpath.relpath(f"{folder}/{name}", directory)] = blobs[entry.sha]
+            if folder == directory and not resolved_entries and unfollowed:
+                files[unfollowed[0]] = ""
+                texts[unfollowed[0]] = ""
             return texts
 
         files: dict[str, str] = {}
@@ -652,7 +726,7 @@ class GitHubAPI:
             raise GitHubError("github_source_limit")
         return files
 
-    def _terraform_text(self, token: str, repository: Repository, entry: TreeEntry) -> str:
+    def _blob_bytes(self, token: str, repository: Repository, entry: TreeEntry) -> bytes:
         blob = self.model(Blob, "GET", f"/repos/{repository.full_name}/git/blobs/{entry.sha}", token)
         try:
             content = base64.b64decode("".join(blob.content.split()), validate=True)
@@ -662,10 +736,19 @@ class GitHubAPI:
             ).hexdigest()
             if blob.sha != entry.sha or digest != entry.sha or blob.size != entry.size:
                 raise GitHubError("github_blob_mismatch")
-            if len(content) != entry.size or b"\0" in content:
+            if len(content) != entry.size:
                 raise GitHubError("github_blob_invalid")
-            text = content.decode("utf-8")
+            return content
         except (UnicodeError, binascii.Error):
+            raise GitHubError("github_blob_invalid") from None
+
+    def _terraform_text(self, token: str, repository: Repository, entry: TreeEntry) -> str:
+        content = self._blob_bytes(token, repository, entry)
+        if b"\0" in content:
+            raise GitHubError("github_blob_invalid")
+        try:
+            text = content.decode("utf-8")
+        except UnicodeError:
             raise GitHubError("github_blob_invalid") from None
         if text.startswith("version https://git-lfs.github.com/spec/"):
             raise GitHubError("github_unsupported_terraform")

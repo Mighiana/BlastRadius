@@ -452,7 +452,7 @@ def _replacement(address: str, what: str, settings: list[str], *, resource_type:
         return ExposureFinding(
             kind=PROTECTED_REMOVED, title=f"{address} is replaced",
             detail=f"{_UNMARKED_BUCKET_DETAIL}{cause}",
-            current="Replacement", fix="Plan and verify the data migration before applying this change.",
+            current="Replacement", fix="Run terraform plan, back up or migrate the data first, or revert the setting that forces replacement.",
             severity=Risk.MEDIUM, resource=address, subject=address,
         )
     loss = f" {_LOSS_NOTES[resource_type]}" if resource_type in _LOSS_NOTES else ""
@@ -460,7 +460,7 @@ def _replacement(address: str, what: str, settings: list[str], *, resource_type:
         kind=PROTECTED_REMOVED, title=f"{address} is replaced",
         detail=f"Terraform destroys the old {what} and creates a new one.{loss}{cause} "
                "A snapshot omits later writes. The create_before_destroy option does not copy data.",
-        current="Replacement", fix="Plan and verify the data migration before applying this change.",
+        current="Replacement", fix="Run terraform plan, back up or migrate the data first, or revert the setting that forces replacement.",
         severity=Risk.HIGH, resource=address, subject=address,
     )
 
@@ -826,7 +826,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
             real = before_aliases.get(source, source)
             notes.append(Diagnostic(
                 CHANGED_SETTING,
-                f"{real} had lifecycle.prevent_destroy = true removed. Terraform could now destroy this resource.",
+                f"{real} had lifecycle.prevent_destroy = true removed. Terraform can now destroy this resource. Restore prevent_destroy = true unless you intend to delete or replace it.",
                 resource=real,
             ))
     for address, block in sorted(right.items()):
@@ -842,7 +842,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         subject = aliases.get(target, target) or "import"
         notes.append(Diagnostic(
             CHANGED_SETTING,
-            f"{subject} is imported from existing AWS infrastructure. Check the Terraform plan so Terraform does not modify or replace existing data.",
+            f"{subject} is imported from existing AWS infrastructure. Run terraform plan and confirm Terraform does not modify or replace the existing AWS resource.",
             resource=subject,
         ))
     if not notes:
