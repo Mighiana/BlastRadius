@@ -88,10 +88,14 @@ const REFERENCE: Guide[] = [
     <p>AWS only: security groups, EC2, IAM roles and policies, S3, KMS keys, SNS topics, public databases and Lambda URLs. How deeply each one is checked is in the coverage list.</p>
     <p>Data counts as sensitive when a bucket has a tag such as <code>DataClassification = "sensitive"</code>, or a name that suggests it.</p>
     <External href={doc('coverage.md')}>Coverage list</External></> },
+  { id: 'scripts', title: 'Start scripts and commands', body: <>
+    <p>A server's start script or a command that Terraform runs can come from a file, such as <code>file("boot.sh")</code>. When that file changes, the answer is REVIEW REQUIRED. A changed variable that goes into the script counts too. The report names the file, never what it contains.</p>
+    <p>Look at these yourself:</p>
+    <ul><li>Files that the script calls or downloads. If <code>boot.sh</code> runs <code>helper.sh</code>, a change to <code>helper.sh</code> is not noticed.</li><li>A script outside what you gave, for example in an upload. A note names it.</li></ul></> },
   { id: 'data-loss', title: 'Data loss checks', body: <>
     <p>A change needs REVIEW when it removes or replaces data resources, changes their AWS region, removes <code>prevent_destroy</code>, or weakens backup, snapshot, retention, logging, or encryption settings.</p>
-    <p>Named types: S3 buckets, RDS/Aurora/Redshift, DynamoDB, Kinesis, SQS, ECR, KMS, Secrets Manager, SSM parameters, EBS, EFS, Backup vaults, Cognito user pools, OpenSearch, ElastiCache, DocumentDB, Neptune, and CloudWatch log groups.</p>
-    <p>Not covered: provider replacements decided only at apply time, snapshots outside Terraform, and retention or deletes inside the data itself. Check a saved plan for apply-time behavior.</p></> },
+    <p>Not covered: provider replacements decided only at apply time, snapshots outside Terraform, and retention or deletes inside the data itself. A saved plan shows what Terraform really replaces.</p>
+    <External href={doc('coverage.md')}>Which services</External></> },
   { id: 'limits', title: 'Known limits', body: <>
     <ul><li>Remote modules, <code>count</code> and <code>for_each</code> are not expanded. Local modules (<code>./modules/web</code>) are read from GitHub.</li><li>Values from outside the files are unknown. If they matter, the answer is REVIEW REQUIRED.</li><li>Routes, network ACLs and account-wide rules are not included, so a path can look open that your network still blocks.</li><li>It reads code, not your live account.</li><li>A path shows how your configuration connects. It is not proof that someone can use it.</li><li>This is a beta. Use it next to your normal review, not instead of it.</li></ul>
     <External href={doc('limitations.md')}>All limits</External></> },

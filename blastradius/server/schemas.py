@@ -198,6 +198,9 @@ class AnalysisInput(StrictModel):
     after_file_digests: dict[str, str] | None = None
     # Every file that a script can read is listed. Otherwise a file that is not listed counts as changed.
     file_digests_complete: bool = True
+    # Blocking diagnostics collected while reading files (e.g. unfollowed symlinks).
+    before_diagnostics: list[dict[str, str]] = Field(default_factory=list)
+    after_diagnostics: list[dict[str, str]] = Field(default_factory=list)
     base_ref: str | None = Field(default=None, min_length=1, max_length=120)
     candidate_ref: str | None = Field(default=None, min_length=1, max_length=120)
     base_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")
@@ -225,6 +228,14 @@ class AnalysisInput(StrictModel):
             if digests is not None and (len(digests) > MAX_FILE_DIGESTS or any(
                     not 0 < len(path) <= 1024 or "\x00" in path or len(digest) > 80 for path, digest in digests.items())):
                 raise ValueError("file digests exceed the limits")
+        for extra in (self.before_diagnostics, self.after_diagnostics):
+            if len(extra) > 128 or any(
+                not isinstance(item, dict)
+                or set(item) - {"code", "message", "source_file"}
+                or any(not isinstance(v, str) or len(v) > 512 or "\x00" in v for v in item.values())
+                for item in extra
+            ):
+                raise ValueError("diagnostics exceed the limits")
         return self
 
 
