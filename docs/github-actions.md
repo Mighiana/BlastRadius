@@ -4,7 +4,7 @@
 
 1. Copy [github-action.yml](github-action.yml) into the Terraform repository as
    `.github/workflows/blastradius.yml` on a reviewed base branch.
-2. Keep default analyzer SHA `358baf007989a36fd7e9264a085d0a35cfab4a18`.
+2. Keep default analyzer SHA `78708ac44e3368008b4a75cc0625d7ce6fb36bbc`.
    A `BLASTRADIUS_REVISION` repository-variable override must be a reviewed full
    40-character SHA with working packaging. Do not use `main`, `latest` or `v1`.
    If you already have the workflow, see [Update the version](#update-the-version).
@@ -38,10 +38,12 @@ Then open an ordinary Terraform pull request and read the result. To go back, re
 the old SHA. Nothing else depends on it.
 
 A newer version can ask for a review where the old one said SAFE TO MERGE. Since the
-last version (`1bf0dd8`) it also reads sensitive tags that a bucket gets from its provider
-or through a typed module input, and `.tfvars` files in Terraform's order. Copies that are
-older can also miss public access that is split across ranges, in separate rules, in local
-modules or behind variable defaults.
+last version (`358baf0`) it also asks when a database, cache or search port opens to
+everyone, when an existing server or subnet gets a path to the internet, and when a database
+loses backups, encryption or deletion protection. Fewer harmless edits ask for a review.
+Copies that are older can also miss sensitive tags from a provider or a typed module input,
+`.tfvars` files in Terraform's order, and public access that is split across ranges, in
+separate rules, in local modules or behind variable defaults.
 
 ## Checking a saved plan
 

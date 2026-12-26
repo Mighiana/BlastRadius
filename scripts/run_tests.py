@@ -20,20 +20,33 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SECONDS = int(os.environ.get("BR_TEST_FILE_SECONDS", "600"))   # for one file
 _COUNT = re.compile(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed)")
 
 
 def run(file: Path) -> tuple[Path, int, str]:
     with tempfile.TemporaryDirectory() as folder:
         # The demo storage has one owner at a time, so each process gets its own.
-        done = subprocess.run(
+        with subprocess.Popen(
             [sys.executable, "-m", "pytest", "-q", "-o", "addopts=", "-p", "no:cacheprovider", str(file)],
             cwd=ROOT, env={**os.environ, "BLASTRADIUS_DEMO_STORAGE_ROOT": folder},
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
-        )
-    # pytest says 5 when it ran no test; that is fine only if the file skipped itself, and says so.
-    skipped = done.returncode == 5 and re.search(r"\d+ skipped", done.stdout.rstrip().rpartition("\n")[2])
-    return file, 0 if skipped else done.returncode, done.stdout
+        ) as process:
+            try:
+                output, _ = process.communicate(timeout=SECONDS)
+                code = process.returncode
+            except subprocess.TimeoutExpired:
+                process.kill()
+                output, _ = process.communicate()
+                return file, 1, f"{output}\nstopped after {SECONDS} s"
+    # pytest says 5 when it ran no test; that is fine only if the file skipped itself. A process
+    # that ends with 0 but without a result did not finish its tests.
+    counted = {word for _, word in _COUNT.findall(output.rstrip().rpartition("\n")[2])}
+    if code == 5 and "skipped" in counted:
+        code = 0
+    elif code == 0 and not counted:
+        code = 1
+    return file, code, output
 
 
 def main(arguments: list[str]) -> int:
@@ -53,13 +66,13 @@ def main(arguments: list[str]) -> int:
                 totals[word] = totals.get(word, 0) + int(number)
             if code:
                 failed.append(file)
-                print(f"\n===== {file.name}: exit {code}\n{output}", flush=True)
+                print(f"\n===== {file.relative_to(folder)}: exit {code}\n{output}", flush=True)
             else:
                 print(f"{file.name}: {summary}", flush=True)
     counts = ", ".join(f"{number} {word}" for word, number in sorted(totals.items()))
     print(f"\n{len(files)} files in {time.monotonic() - started:.0f} s: {counts}")
     for file in failed:
-        print(f"FAILED {file.name}")
+        print(f"FAILED {file.relative_to(folder)}")
     return 1 if failed else 0
 
 

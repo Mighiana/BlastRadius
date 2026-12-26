@@ -551,7 +551,7 @@ One change outside these lists and every gap asks for review again: another new 
 removed, replaced, moved or imported one, another setting, a value not known until apply, or a changed
 output. A shorter backup period, switching backups on or off, switching deletion protection off
 and changing encryption need review, also for a database that is known to be private, that is renamed
-with a `moved` block, or that a plan replaces. CloudFront behaviors are compared
+with a `moved` block, or that a plan replaces (almost always: a plan does not know the key of the new one). CloudFront behaviors are compared
 in order. Adding a behavior or changing its origin, viewer rules or `min_ttl` needs review. The list is `blastradius/parser/harmless.py`.
 
 The list is used for Terraform files and for plans. In a plan, all notes about parts that
