@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, exportReport, mutate, projectSchema, reportSchema, request, safeGitHubUrl, setCsrf } from './api';
+import { ApiError, exportReport, mutate, projectSchema, reportSchema, request, safeGitHubUrl, setCsrf, exportApprovals } from './api';
 import { project, risky } from './test/fixtures';
 
 describe('API security and contract', () => {
@@ -129,4 +129,16 @@ describe('while a new version takes over', () => {
     expect(await result).toBe('AbortError');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
+});
+
+it.each([[3, ['approvals.csv']], [1000, ['approvals.csv']], [1001, ['approvals-1.csv', 'approvals-2.csv']]])('downloads %i approvals as %j', async (total, files) => {
+  const names: string[] = [];
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => undefined }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
+  const fetcher = vi.fn(async () => new Response('time,person', { headers: { 'X-Total-Count': String(total) } }));
+  vi.stubGlobal('fetch', fetcher);
+  await exportApprovals('org', 'csv');
+  expect(names).toEqual(files);
+  expect(fetcher).toHaveBeenLastCalledWith(`/api/organizations/org/approvals?format=csv&limit=1000&offset=${(files.length - 1) * 1000}`, expect.anything());
+  click.mockRestore();
 });
