@@ -4,15 +4,16 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { Buffer } from 'node:buffer';
 import process from 'node:process';
 import { chromium } from '@playwright/test';
 
 const root = resolve(import.meta.dirname, '..');
 const brand = JSON.parse(readFileSync(resolve(root, '../blastradius/brand.json'), 'utf8'));
-const file = `social-${createHash('sha256').update([brand.name, brand.headline, brand.tagline].join('\n')).digest('hex').slice(0, 8)}.png`;
+const drawn = brand.logo.startsWith('data:') ? brand.logo : readFileSync(resolve(root, `public${brand.logo}`), 'utf8').replace(/\r\n/g, '\n');
+const file = `social-${createHash('sha256').update([brand.name, brand.headline, brand.tagline, drawn].join('\n')).digest('hex').slice(0, 8)}.png`;
 const font = name => `url(data:font/woff2;base64,${readFileSync(resolve(root, `node_modules/@fontsource-variable/${name}/files/${name}-latin-wght-normal.woff2`)).toString('base64')})`;
-const logo = brand.logo.startsWith('data:') ? brand.logo
-  : `data:image/svg+xml;base64,${readFileSync(resolve(root, `public${brand.logo}`)).toString('base64')}`;
+const logo = brand.logo.startsWith('data:') ? brand.logo : `data:image/svg+xml;base64,${Buffer.from(drawn).toString('base64')}`;
 const text = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});

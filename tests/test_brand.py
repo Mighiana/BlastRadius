@@ -60,7 +60,10 @@ def test_a_new_name_changes_reports_but_not_technical_names(monkeypatch):
     assert build_sarif(diff)["runs"][0]["tool"]["driver"]["name"] == CHECK_NAME == "BlastRadius"
 
 
-def test_the_picture_for_shared_links_shows_the_current_name():
-    text = "\n".join(BRAND[field] for field in ("name", "headline", "tagline"))
+def test_the_picture_for_shared_links_shows_the_current_name_and_logo():
+    logo = BRAND["logo"]
+    if not logo.startswith("data:"):
+        logo = (ROOT / f"web/public{logo}").read_text(encoding="utf-8")
+    text = "\n".join([BRAND["name"], BRAND["headline"], BRAND["tagline"], logo])
     cards = [path.name for path in (ROOT / "web/public").glob("social-*.png")]
     assert cards == [f"social-{sha256(text.encode()).hexdigest()[:8]}.png"], "run `npm run social-card` in web"

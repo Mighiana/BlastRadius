@@ -22,8 +22,8 @@ cd web
 BRAND_PREVIEW=example npm run dev
 ```
 
-After a change of the name, `headline` or `tagline`, run `npm run social-card` in `web`. It draws the picture
-that chats and social networks show for a link. A test fails when the picture is older than the name.
+After a change of the name, logo, `headline` or `tagline`, run `npm run social-card` in `web`. It draws the picture
+that chats and social networks show for a link. A test fails when the picture is out of date.
 
 Previews are in `web/brand-previews`. Git ignores every file there except the example, so that
 a candidate name does not become public by accident. Without `BRAND_PREVIEW` the normal brand is used.

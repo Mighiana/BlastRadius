@@ -17,7 +17,9 @@ function readBrand(): Brand {
 
 const brand = readBrand();
 // The picture for shared links; scripts/social-card.mjs draws it under the same name.
-const card = `social-${createHash('sha256').update([brand.name, brand.headline, brand.tagline].join('\n')).digest('hex').slice(0, 8)}.png`;
+const drawn = brand.logo.startsWith('data:') ? brand.logo
+  : readFileSync(resolve(import.meta.dirname, `public${brand.logo}`), 'utf8').replace(/\r\n/g, '\n');
+const card = `social-${createHash('sha256').update([brand.name, brand.headline, brand.tagline, drawn].join('\n')).digest('hex').slice(0, 8)}.png`;
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 
 export default defineConfig({
