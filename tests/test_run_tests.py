@@ -31,6 +31,14 @@ def test_one_bad_file_fails_the_run_and_is_named(tmp_path, bad):
     assert "FAILED test_bad.py" in output and "test_good.py: 1 passed" in output
 
 
+def test_a_line_written_after_the_result_does_not_matter(tmp_path):
+    late = "import atexit\n" + GOOD + "atexit.register(print, 'late words')\n"
+    code, output = run(tmp_path, late=late)
+    assert code == 0 and "test_late.py: 1 passed" in output
+    code, output = run(tmp_path, late=late.replace("assert True", "assert False"))
+    assert code == 1 and "1 files" in output and "1 failed" in output
+
+
 def test_a_file_that_ends_early_or_hangs_fails(tmp_path, monkeypatch):
     monkeypatch.setenv("BR_TEST_FILE_SECONDS", "6")
     code, output = run(tmp_path, good=GOOD, ends="import os\ndef test_two():\n    os._exit(0)\n",

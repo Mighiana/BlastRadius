@@ -21,7 +21,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SECONDS = int(os.environ.get("BR_TEST_FILE_SECONDS", "600"))   # for one file
+_RESULT = re.compile(r"^(?:no tests ran|\d+ [a-z]+(?:, \d+ [a-z]+)*) in [\d.]+s\b.*$", re.MULTILINE)
 _COUNT = re.compile(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed)")
+
+
+def summary_of(output: str) -> str:
+    """The result line of pytest. A background thread can still write something after it."""
+    lines = _RESULT.findall(output)
+    return lines[-1] if lines else ""
 
 
 def run(file: Path) -> tuple[Path, int, str]:
@@ -41,7 +48,7 @@ def run(file: Path) -> tuple[Path, int, str]:
                 return file, 1, f"{output}\nstopped after {SECONDS} s"
     # pytest says 5 when it ran no test; that is fine only if the file skipped itself. A process
     # that ends with 0 but without a result did not finish its tests.
-    counted = {word for _, word in _COUNT.findall(output.rstrip().rpartition("\n")[2])}
+    counted = {word for _, word in _COUNT.findall(summary_of(output))}
     if code == 5 and "skipped" in counted:
         code = 0
     elif code == 0 and not counted:
@@ -61,7 +68,7 @@ def main(arguments: list[str]) -> int:
     workers = 1 if os.environ.get("BR_TEST_DATABASE_URL") else os.cpu_count() or 1
     with ThreadPoolExecutor(workers) as pool:
         for file, code, output in pool.map(run, files):
-            summary = output.rstrip().rpartition("\n")[2]
+            summary = summary_of(output)
             for number, word in _COUNT.findall(summary):
                 totals[word] = totals.get(word, 0) + int(number)
             if code:
