@@ -241,7 +241,7 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
             attr = "route" if "/" in key else key
             unread = previous is None and (
                 reached(state.sources.get(attr), changed) or prior.sources.get(attr) != state.sources.get(attr))
-            if value is None and (previous is False or unread):
+            if value is None and previous is False or value is not False and unread:
                 gaps.append(Diagnostic(code, "Internet access cannot be determined for the changed setting.",
                                        resource=address, attribute=attr))
             elif value and (previous is False or state.targets.get(key, "") != renamed.get(prior.targets.get(key, ""), prior.targets.get(key, ""))):

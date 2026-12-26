@@ -211,9 +211,9 @@ In a plan, an ID that is not known yet counts as new only when the configuration
 table or VPC that the plan creates. Moving an attached Elastic IP to another server needs REVIEW too.
 
 A disabled network setting that becomes unreadable needs REVIEW. An enabled
-setting becoming unreadable adds no exposure. When both values are unreadable,
-the file check follows variables and locals and asks for REVIEW if a relevant
-default or variable file changes. These checks alone do not prove reachability.
+setting becoming unreadable adds no exposure. When the value was unreadable before,
+the file check asks for REVIEW if the setting itself changes to anything but off, or if
+what gives it its value changes: a default, a variable file, a local, `for_each` or `count`. These checks alone do not prove reachability.
 
 A database counts as covered, so an ordinary change to it can be SAFE, only when its
 public access is known: `publicly_accessible` is `false` (or absent in HCL, where
