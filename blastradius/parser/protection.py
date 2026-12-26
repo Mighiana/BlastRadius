@@ -121,9 +121,13 @@ def review_note(address: str, reasons: list[str]) -> Diagnostic:
 
 
 def _first_key(kind: str, path: str, address: str, old: Mapping[str, Any], configuration: PlanReferences) -> bool:
-    """A key where there was none. The plan does not know its name yet when it is made in the same change."""
+    """A key where there was none. The plan does not know its name yet when it is made in the same change.
+
+    A plan tells which values an expression uses, not how. So this must be the name of one key and nothing
+    else: no variable, no second key, no other setting that a condition could ask for.
+    """
     return SETTINGS[kind][path] is _KEY and old.get(path, "") in ("", None) and bool(
-        configuration.sources(address, path, _KEY_TYPES))
+        configuration.sources(address, path, _KEY_TYPES, only=("arn", "id", "key_id", "target_key_arn", "target_key_id")))
 
 
 def plan_review(entry: Mapping[str, Any], masks: Mapping[str, list[Any]], configuration: PlanReferences) -> list[str]:

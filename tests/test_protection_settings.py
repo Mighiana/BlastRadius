@@ -203,7 +203,10 @@ OF_THE_KEY = {"references": [f"{KEY}.arn", KEY]}
     ({}, {"references": ["var.encrypt", *OF_THE_KEY["references"]]}, Decision.REVIEW),   # it can end up without one
     ({}, {"references": ["data.external.k.result"]}, Decision.REVIEW),
     ({}, {}, Decision.REVIEW),
-], ids=["first", "empty", "another", "condition", "other-source", "not-told"])
+    ({}, {"references": [f"{KEY}.is_enabled", *OF_THE_KEY["references"]]}, Decision.REVIEW),
+    ({}, {"references": [f"{KEY}.description", KEY]}, Decision.REVIEW),
+    ({}, {"references": [f"{KEY}[0].arn", f"{KEY}[0]", KEY]}, Decision.SAFE),   # length(key) > 0 ? key[0].arn : null
+], ids=["first", "empty", "another", "condition", "other-source", "not-told", "asks-the-key", "no-name", "length"])
 @pytest.mark.parametrize("kind", ["aws_cloudwatch_log_group", "aws_secretsmanager_secret"])
 def test_a_first_key_made_in_the_same_plan(kind, old, expression, expected):
     plan = plan_of(kind, {"name": "x", **old}, {"name": "x"}, after_unknown={"kms_key_id": True})
