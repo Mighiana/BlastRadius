@@ -34,7 +34,7 @@ export function WorkspaceNav() {
     {requested && !organization && <p className="notice">Workspace unavailable. Choose a workspace you can access.</p>}
     <label>Workspace<select value={organization?.id ?? ''} onChange={event => {
       selectOrganization(event.target.value); setParams({ organization: event.target.value });
-    }}>{session?.organizations.map(org => <option value={org.id} key={org.id}>{org.name} · {org.role}</option>)}</select></label>
+    }}>{!session?.organizations.length && <option value="">No workspace</option>}{session?.organizations.map(org => <option value={org.id} key={org.id}>{org.name} · {org.role}</option>)}</select></label>
     <nav ref={menu} aria-label="Workspace navigation">
       <NavLink to={`/overview${search}`}>Overview</NavLink><NavLink to={`/dashboard${search}`}>Analyze</NavLink><NavLink to={`/history${search}`}>History</NavLink>
       <NavLink to={`/settings${search}`}>Settings</NavLink><NavLink to={`/integrations${search}`}>GitHub</NavLink>

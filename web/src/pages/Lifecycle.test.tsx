@@ -2,7 +2,7 @@ import { StrictMode, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { Organization, Policy, Session } from '../api';
 import { SessionProvider } from '../session';
 import { account, organization, project, queued } from '../test/fixtures';
@@ -12,6 +12,8 @@ import Settings from './Settings';
 import Team from './Team';
 import Invitation from './Invitation';
 import Workspace from './Workspace';
+import Trust from './Trust';
+import Guide from './Guide';
 
 const policy: Policy = { version: 1, gate: { block_new_critical_paths: true, block_new_sensitive_exposure: true, block_public_admin_ports: true }, allowed: { public_https: true }, thresholds: { minimum_security_score: null } };
 const teamOrg: Organization = { ...organization, plan: 'team', usage: { ...organization.usage, plan: 'team', features: { ...organization.usage.features, team: true, advanced_policy: true, organization_policy: true } } };
@@ -354,5 +356,96 @@ describe('invitation acceptance', () => {
     mount(<Settings />, '/settings');
     expect(await screen.findByText('View active rules')).toBeInTheDocument();
     expect(screen.queryByText('View built-in rules')).not.toBeInTheDocument();
+  });
+});
+
+describe('delete workspace', () => {
+  it.each(['admin', 'developer', 'viewer'] as const)('hides the Delete workspace section for %s', async role => {
+    mockApi({ ...account, organizations: [{ ...organization, role }] }, url => url.endsWith('/policy') ? { policy: null, effective_policy: policy, version: 0, editable: false } : { projects: [project], total: 1 });
+    mount(<Settings />, '/settings');
+    await screen.findByText(`Your role: ${role}.`, { exact: false });
+    expect(screen.queryByRole('heading', { name: 'Delete workspace' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete workspace' })).not.toBeInTheDocument();
+  });
+
+  it('requires typing the exact workspace name, deletes, and opens another workspace when one remains', async () => {
+    const other: Organization = { ...organization, id: 'org-2', name: 'Backup workspace' };
+    let orgs: Organization[] = [organization, other];
+    const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/me') return new Response(JSON.stringify({ ...account, organizations: orgs }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (url === '/api/organizations/org' && options?.method === 'DELETE') {
+        orgs = [other];
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/policy')) return new Response(JSON.stringify({ policy: null, effective_policy: policy, version: 0, editable: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (url.startsWith('/api/projects?')) return new Response(JSON.stringify({ projects: [], total: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    render(<StrictMode><MemoryRouter initialEntries={['/settings?organization=org']}><SessionProvider><Routes>
+      <Route path="/settings" element={<Settings />} />
+      <Route path="/dashboard" element={<Workspace />} />
+    </Routes></SessionProvider></MemoryRouter></StrictMode>);
+
+    const section = (await screen.findByRole('heading', { name: 'Delete workspace' })).closest('section')!;
+    const input = within(section).getByLabelText(/Type Example to confirm/);
+    const button = within(section).getByRole('button', { name: 'Delete workspace' });
+    expect(button).toBeDisabled();
+    expect(section).toHaveTextContent(/permanently removes its projects/);
+    expect(section).toHaveTextContent(/Comments and checks already posted on GitHub/);
+
+    await userEvent.type(input, 'Exampl');
+    expect(button).toBeDisabled();
+    await userEvent.type(input, 'e');
+    expect(button).toBeEnabled();
+
+    await userEvent.click(button);
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/organizations/org', expect.objectContaining({ method: 'DELETE' })));
+    await waitFor(() => expect(screen.getByLabelText('Workspace', { exact: true })).toHaveValue('org-2'));
+  });
+
+  it('opens the create-workspace view on /dashboard after deleting the last workspace', async () => {
+    let orgs: Organization[] = [organization];
+    const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/me') return new Response(JSON.stringify({ ...account, organizations: orgs }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (url === '/api/organizations/org' && options?.method === 'DELETE') {
+        orgs = [];
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/policy')) return new Response(JSON.stringify({ policy: null, effective_policy: policy, version: 0, editable: false }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (url.startsWith('/api/projects?')) return new Response(JSON.stringify({ projects: [], total: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    render(<StrictMode><MemoryRouter initialEntries={['/settings']}><SessionProvider><Routes>
+      <Route path="/settings" element={<Settings />} />
+      <Route path="/dashboard" element={<Workspace />} />
+    </Routes></SessionProvider></MemoryRouter></StrictMode>);
+
+    const section = (await screen.findByRole('heading', { name: 'Delete workspace' })).closest('section')!;
+    await userEvent.type(within(section).getByLabelText(/Type Example to confirm/), 'Example');
+    await userEvent.click(within(section).getByRole('button', { name: 'Delete workspace' }));
+    expect(await screen.findByRole('heading', { name: 'No workspace yet' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Workspace name')).toBeVisible();
+  });
+
+  it('matches workspace names with collapsed and trimmed whitespace', async () => {
+    const spaced: Organization = { ...organization, name: '  Acme   Infra  ' };
+    mockApi({ ...account, organizations: [spaced] }, url => url.endsWith('/policy') ? { policy: null, effective_policy: policy, version: 0, editable: false } : { projects: [], total: 0 });
+    mount(<Settings />, '/settings');
+    const section = (await screen.findByRole('heading', { name: 'Delete workspace' })).closest('section')!;
+    const input = within(section).getByLabelText(/Type.*Acme.*Infra.*to confirm/);
+    const button = within(section).getByRole('button', { name: 'Delete workspace' });
+    expect(button).toBeDisabled();
+    await userEvent.type(input, 'Acme Infra');
+    expect(button).toBeEnabled();
+  });
+
+  it('documents workspace deletion in /privacy and /guide', () => {
+    const { unmount } = render(<MemoryRouter><Trust kind="privacy" /></MemoryRouter>);
+    expect(screen.getByText(/owners only, at the end of the page/)).toBeInTheDocument();
+    unmount();
+    render(<MemoryRouter><Guide /></MemoryRouter>);
+    expect(screen.getByText(/Workspace owners can delete a workspace permanently at the end of/)).toBeInTheDocument();
   });
 });

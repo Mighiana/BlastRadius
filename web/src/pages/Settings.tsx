@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { canManage, mutate, type Organization, type Project } from '../api';
 import { useAction } from '../hooks';
 import { useOrganization, useSession } from '../session';
@@ -58,6 +58,42 @@ function ProjectSettings({ project, editable, reload, onSaveStart, onSaved }: { 
       : <button className="button secondary" onClick={() => setArchiveConfirmation(true)}>{project.archived_at ? 'Restore project' : 'Archive project'}</button>)}
   </section>;
 }
+const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ');
+
+function DeleteWorkspace({ organization }: { organization: Organization }) {
+  const [confirmation, setConfirmation] = useState('');
+  const { session, refresh } = useSession();
+  const { selectOrganization } = useOrganization();
+  const navigate = useNavigate();
+  const action = useAction();
+  const matches = normalizeName(confirmation) === normalizeName(organization.name);
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!matches || action.busy) return;
+    const next = session?.organizations.find(item => item.id !== organization.id);
+    void action.run(async () => {
+      await mutate(`/api/organizations/${encodeURIComponent(organization.id)}`, 'DELETE');
+      await refresh();
+      if (next) {
+        selectOrganization(next.id);
+        void navigate(`/dashboard?organization=${encodeURIComponent(next.id)}`, { replace: true });
+      } else {
+        selectOrganization('');
+        void navigate('/dashboard', { replace: true });
+      }
+    });
+  }
+  return <section className="panel" aria-labelledby="delete-workspace-heading">
+    <h2 id="delete-workspace-heading">Delete workspace</h2>
+    <p>Deleting this workspace permanently removes its projects, saved reports, findings, attack paths, feedback, usage records, pending invitations, memberships, written approval reasons, and GitHub connections in this service. Any queued or running check is dropped and will not be saved.</p>
+    <p className="muted">Your account and active sessions stay signed in, and other members keep their accounts. Comments and checks already posted on GitHub, the GitHub App installation in your GitHub settings, external copies, backups, retained delivery records, and audit entries (without written approval reasons) may remain.</p>
+    <form className="inline-form" onSubmit={submit}>
+      <label>Type <strong>{organization.name}</strong> to confirm<input value={confirmation} disabled={action.busy} autoComplete="off" onChange={e => setConfirmation(e.target.value)} /></label>
+      <button className="button danger" disabled={action.busy || !matches}>{action.busy ? 'Deleting…' : 'Delete workspace'}</button>
+    </form>
+    <ErrorNotice error={action.error} />
+  </section>;
+}
 function SettingsContent() {
   const { organization } = useOrganization();
   const [params] = useSearchParams();
@@ -70,6 +106,7 @@ function SettingsContent() {
     <PolicyEditor key={`org-${organization.id}`} organization={organization} onChange={() => setPolicyRevision(value => value + 1)} />
     <ProjectPicker selection={selection} />
     {selection.project && <><ProjectSettings key={`${selection.project.id}-${selection.project.updated_at}`} project={selection.project} editable={canManage(organization.role)} reload={selection.projects.reload} onSaveStart={() => setSavedProjectId(null)} onSaved={setSavedProjectId} />{savedProjectId === selection.project.id && <p role="status">Project saved.</p>}<PolicyEditor key={`${selection.project.id}-${policyRevision}`} organization={organization} projectId={selection.project.id} /></>}
+    {organization.role === 'owner' && <DeleteWorkspace key={`delete-${organization.id}`} organization={organization} />}
   </div> : requested ? null : <p className="notice">Create a workspace to manage settings.</p>}</>;
 }
 export default function Settings() {
