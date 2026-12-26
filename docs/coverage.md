@@ -713,18 +713,20 @@ other files are not compared, so the rules above are the only protection there.
 With `--repo` and in the GitHub App, BlastRadius can also see that a change touches only Terraform
 files that it read, and documents. What Terraform reads from a file of the repository is then the same
 as before, so `file()`, `path.module` and data sources that read files do not stop a gap from being
-inherited. This needs proof that no changed file is used as data. What leaves it unproven, so that the
+inherited. This needs certainty that no changed file is used as data. What leaves it uncertain, so that the
 gap needs review:
 
 * always: a file whose name is not written in full (`file(var.name)`, `fileset`), the name of a `.tf`
   or `.tfvars` file, a data source of another provider than AWS (`random`, `tls`, `time`, `null` and
-  `archive_file` are accepted), and a link or submodule in the repository;
+  `archive_file` are accepted), and a link or submodule in the repository (a link such as `AGENTS.md`
+  is fine when no `.md` name is in the code);
 * when a document changed, also: the name of an `.md` file, `templatefile`, a folder
   (`"${path.module}/policies"`, `"../policies"`), a `provisioner`, a resource of another provider, and
   Terraform code in `docs/`.
 
 A registry module that looks for documents in your repository by itself, or a program of a function
-that uses its own `README.md`, is not noticed. A module that is not pinned, a `provisioner` and a data
+that uses its own `README.md`, is not noticed. When only Terraform files changed, we also take for
+granted that no template, program or module reads those `.tf` files as its data. A module that is not pinned, a `provisioner` and a data
 source that runs a program or fetches a URL are never inherited this way. When the Terraform code did
 not change either, every gap is inherited, unless an override file or a second block for the same
 thing takes part, or a file of a local module that is not put in place (for example because it uses

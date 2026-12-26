@@ -368,15 +368,17 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
     template or a module that gets a folder; for them only documents are thought of, because
     nobody keeps values for them in a `.tf` file.
     Behind a link (`entries` holds the path and mode of every file in the repository) can be any
-    file, but a link that is a document has the name of one. Terraform code in `docs/` can use its texts.
+    file; one with the name of a document (`AGENTS.md`) is fine when the code names no document. Terraform code in `docs/` can use its texts.
     """
-    if any(not mode.startswith("100") and not path.endswith(".md")
-           or documents and path.startswith("docs/") and path.endswith((".tf", ".tf.json")) for path, mode in entries):
+    entries = list(entries)
+    links = [(path, mode) for path, mode in entries if not mode.startswith("100")]
+    if any(mode != "120000" or not path.endswith(".md") for path, mode in links) or documents and any(
+            path.startswith("docs/") and path.endswith((".tf", ".tf.json")) for path, _ in entries):
         return False
 
     def certain(text: str) -> bool:
         reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
-        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(text):
+        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(text) or links and _A_DOCUMENT.search(text):
             return False
         if not documents:
             return reads == named + len(_READS_TEMPLATE.findall(text))

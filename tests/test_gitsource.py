@@ -496,6 +496,17 @@ def test_what_proves_that_no_terraform_file_is_data(text, proven):
     assert gitsource.reads_other_files_only([text], [("a.tf", "100644")], documents=False) is proven
 
 
+@pytest.mark.parametrize("documents", [False, True])
+@pytest.mark.parametrize(("text", "path", "mode", "proven"), [
+    ("", "AGENTS.md", "120000", True),
+    ('x = file("AGENTS.md")', "AGENTS.md", "120000", False),    # it can lead to a Terraform file
+    ("", "policy.json", "120000", False),
+    ("", "notes.md", "160000", False),                          # a submodule
+])
+def test_links_and_submodules(documents, text, path, mode, proven):
+    assert gitsource.reads_other_files_only([text], [(path, mode)], documents) is proven
+
+
 def test_terraform_code_beside_the_documents():
     assert not gitsource.reads_other_files_only(["x"], [("docs/example/main.tf", "100644")])
 
