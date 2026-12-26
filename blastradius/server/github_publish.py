@@ -127,7 +127,7 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
                 if any(isinstance(d, dict) and d.get("code") == EMPTY_BASELINE for d in result.get("diagnostics") or []):
                     details += " The target branch had no Terraform resources in this folder, so everything counts as new."
                 if partly and title == Decision.SAFE.value:
-                    details += " SAFE for this change. Some existing, unchanged parts were not analyzed."
+                    details += " Nothing in your change needs a review. Parts that were already there were not checked."
                 if not complete and title == Decision.SAFE.value:
                     title = Decision.REVIEW.value
                 if (job.decision == Decision.REVIEW.value and result.get("nothing_to_analyze") is not True

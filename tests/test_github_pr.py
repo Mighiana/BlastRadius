@@ -118,7 +118,7 @@ def test_concise_marked_report(safe_result, vulnerable_result):
     assert 'not proof of infrastructure safety' in report
     fixed = build_pr_comment(compare(vulnerable_result, safe_result))
     assert '✅ SAFE TO MERGE' in fixed
-    assert 'No new modeled critical attack paths detected.' in fixed
+    assert 'No new path from the internet to sensitive data was found.' in fixed
 
 
 def test_comment_reports_unsupported_coverage(safe_result, vulnerable_result):

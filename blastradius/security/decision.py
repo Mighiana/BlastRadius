@@ -24,11 +24,12 @@ from typing import TYPE_CHECKING, List, Optional
 from blastradius.parser.models import Risk, NodeType, TerraformResource
 from blastradius.policy import Policy
 from blastradius.security.exposures import (
+    WEAKER_PROTECTION,
     PARTY_KINDS, PUBLIC_ADMIN_PORT, PUBLIC_DATABASE, PUBLIC_KMS_POLICY, PUBLIC_ROLE_TRUST,
     PUBLIC_S3_POLICY, PUBLIC_SECRET_POLICY, ExposureFinding,
 )
 from blastradius.parser.values import cidr_intervals, interval_size, subtract_intervals
-from blastradius.security.ingress_facts import NewPublicIngress
+from blastradius.security.ingress_facts import WHOLE, NewPublicIngress
 from blastradius.security.permissions import ACTIONS_NOT_MODELED
 from blastradius.security.rules import public_ingress_findings
 
@@ -150,7 +151,7 @@ def _score_reason(delta: int) -> DecisionReason:
 def named_findings(diff: "GraphDiff") -> List[ExposureFinding]:
     """New exposures to name separately, without repeating a critical path's entry point."""
     explained = {edge.terraform_resource for path in diff.new_critical_paths for edge in path.edges}
-    return [f for f in diff.new_findings if f.resource not in explained]
+    return [f for f in diff.new_findings if f.resource not in explained or f.kind == WEAKER_PROTECTION]
 
 
 def _join_titles(findings: List[ExposureFinding], limit: int = 3) -> str:
@@ -185,6 +186,8 @@ def ingress_outcome(item: NewPublicIngress, policy: Policy) -> Decision:
 
 
 def describe_ingress(item: NewPublicIngress) -> str:
+    if item.whole_internet:
+        return f"{item.fact.group} opens {item.fact.ports} to the whole internet ({WHOLE[item.fact.family]})"
     ranges = ", ".join(r for r in item.ranges if r != "more") + (" and more" if "more" in item.ranges else "")
     return f"{item.fact.group} opens {item.fact.ports} to {item.addresses:,} new public addresses ({ranges})"
 
@@ -208,9 +211,17 @@ def _some(texts: list[str]) -> str:
     return "; ".join(texts[:3]) + (f"; and {len(texts) - 3} more" if len(texts) > 3 else "")
 
 
-INHERITED_HEADLINE = "SAFE for this change. Some existing, unchanged parts were not analyzed."
-INHERITED_NOTE = "Not analyzed, and not touched by this change:"
+INHERITED_HEADLINE = "Nothing in your change needs a review. Parts that were already there were not checked"
+LIMITS_NOTE = "Network limits in effect: "
+INHERITED_NOTE = "Already there and not checked:"
 STRICT_NOTE = "The policy sets strict_coverage, so this still needs review."
+
+
+def _inherited_names(diff: GraphDiff) -> str:
+    """`: a, b and 3 more.`, or a full stop when nothing has a name."""
+    parts = list(dict.fromkeys(d.resource or d.message.rsplit(": ", 1)[-1].rstrip(".") for d in diff.inherited_diagnostics))
+    shown = ", ".join(parts[:4]) + (f" and {len(parts) - 4} more" if len(parts) > 4 else "")
+    return f": {shown}." if shown else "."
 
 
 def _inherited_parts(diff: GraphDiff) -> str:
@@ -312,10 +323,10 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
     if review_ranges:
         notes.append("New public ingress at or above the review limit: " + _some(review_ranges))
     if small_ranges:
-        notes.append("New public ingress below the limits, shown for information: " + _some(small_ranges))
+        notes.append("New public access that the policy allows, for information: " + _some(small_ranges))
     if diff.new_ingress_facts:
         limits = policy.network_limits()
-        notes.append("Network limits in effect: " + "; ".join(
+        notes.append(LIMITS_NOTE + "; ".join(
             f"{name} block /{limits[f'block_public_{family}_prefix']}, review "
             + ("off" if limits[f"review_public_{family}_prefix"] is None else f"/{limits[f'review_public_{family}_prefix']}")
             for family, name in (("ipv4", "IPv4"), ("ipv6", "IPv6")))
@@ -356,7 +367,7 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         notes.append(INHERITED_NOTE + " " + _inherited_parts(diff) + (
             " " + STRICT_NOTE if policy.strict_coverage else ""))
     elif not diff.complete:
-        notes.append("Analysis incomplete: resolve coverage diagnostics before treating this change as safe.")
+        notes.append("Some parts were not checked; review them before merging.")
 
     named = _join_titles(findings)
     if violations:
@@ -373,7 +384,9 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         decision = Decision.REVIEW
         headline = (
             f"{named}. Other parts could not be fully analyzed; manual review is required." if named
-            else "Security-critical inputs or paths are incomplete; manual review is required."
+            else "Your policy asks for a review, because parts that were already there were not checked" + _inherited_names(diff)
+            if diff.inherited_only
+            else "Parts of this change could not be checked automatically. Review the items below."
         )
     elif findings:
         decision = Decision.REVIEW
@@ -393,7 +406,7 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
                 "no new exposure introduced."
             )
         if diff.inherited_only:
-            headline = INHERITED_HEADLINE
+            headline = INHERITED_HEADLINE + _inherited_names(diff)
             if any(d.code == "PROGRAM_NOT_CHECKED" for d in diff.after.diagnostics):
                 headline += " What the new program does is not checked."
             if any(d.code == "MODULE_VERSION_NOT_FIXED" for d in diff.after.diagnostics):

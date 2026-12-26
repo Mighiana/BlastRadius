@@ -312,7 +312,7 @@ def _run_analysis(args, out):
             return EXIT_USAGE
         except (OSError, TerraformSyntaxError, InputLimitError, UnicodeError) as error:
             reason = str(error) if isinstance(error, (TerraformSyntaxError, InputLimitError)) else type(error).__name__
-            print(f"error: invalid analysis input ({reason})", file=out)
+            print(f"error: could not read Terraform: {reason}", file=out)
             return EXIT_USAGE
 
         # In Git mode a changed file beside the Terraform files means no gap counts as untouched.
@@ -326,7 +326,8 @@ def _run_analysis(args, out):
         return _report(args, before, after, before_dir, after_dir, out,
                        patched_dir=Path(workdir) / "patched", inherit=inherit, same_values=same_values,
                        same_files=comparison.same_files if git_mode else None, prefix=prefix, saved=saved,
-                       files=files, locks=locks, values_file=comparison.values_file if git_mode else "")
+                       files=files, locks=locks, values_file=comparison.values_file if git_mode else "",
+                       before_config=before_config, after_config=after_config)
 
 
 def _wrong_input_file_message(path: Path) -> str | None:
@@ -380,6 +381,8 @@ def _report(
     prefix: Optional[Path] = None,
     saved: Optional[list] = None,
     files: Optional[tuple] = None,
+    before_config=None,
+    after_config=None,
     locks: Optional[tuple] = None,
     values_file: str = "",
 ) -> int:
@@ -404,7 +407,10 @@ def _report(
     if (patched_dir and after_dir and after_dir.is_dir()
             and (decision.decision is not Decision.SAFE or disabled_safeguards(before, after))):
         try:
-            plan = generate_safer_config(after_dir, prefix or Path("."), before_dir)
+            plan = generate_safer_config(
+                after_dir, prefix or Path("."), before_dir,
+                config=after_config, baseline_config=before_config,
+            )
             if plan.can_autofix:
                 check = verify_fix(before, after, plan, after_dir, patched_dir, policy,
                                    inherit=inherit, same_values=same_values, same_files=same_files, prefix=prefix,

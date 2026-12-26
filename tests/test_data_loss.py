@@ -421,7 +421,7 @@ def test_prevent_destroy_and_removed_local_module(tmp_path):
     )
     assert decide(diff).decision is Decision.REVIEW
     assert any(f.kind == PROTECTED_REMOVED for f in diff.new_findings)
-    assert any(d.code == CHANGED_SETTING and "prevent_destroy" in d.message for d in diff.after.diagnostics)
+    assert any("prevent_destroy" in f.title for f in diff.new_findings)
 
     # Removing prevent_destroy = true from a non-protected resource (or removing the resource) triggers REVIEW.
     vpc_pd = 'resource "aws_vpc" "keep" {\n  cidr_block = "10.0.0.0/16"\n}\nresource "aws_vpc" "guard" {\n  cidr_block = "10.1.0.0/16"\n  lifecycle {\n    prevent_destroy = true\n  }\n}\n'

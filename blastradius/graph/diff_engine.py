@@ -12,7 +12,7 @@ import posixpath
 import re
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Callable, Any, Dict, List, Mapping, Optional, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
@@ -26,7 +26,9 @@ from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeTyp
 from blastradius.parser.program import aws_provider_major
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, switch, with_instance_inputs
 from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
-from blastradius.parser.protection import number, CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
+from blastradius.parser.protection import (
+    CHANGED_SETTING, SETTINGS, WEAKER_SETTING, explained, label, number, review_note, values, weaker, weaker_note, without_certain,
+)
 from blastradius.parser.other_files import beside_diagnostics, lock_diagnostics, shown
 from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
 from blastradius.parser.tracked import changed_settings
@@ -38,6 +40,7 @@ from blastradius.security.exposures import (
     MARKER_REMOVED,
     PROTECTED_REMOVED,
     STARTUP_SCRIPT_CHANGED,
+    WEAKER_PROTECTION,
     ExposureFinding,
     all_removed_finding,
     command_file_finding,
@@ -60,7 +63,8 @@ NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
 EMPTY_BASELINE = "EMPTY_BASELINE"
 VALUES_CAN_DIFFER = "VARIABLE_VALUES_CAN_DIFFER"
 SCRIPT_FILE_NOT_SEEN = "SCRIPT_FILE_NOT_SEEN"
-_ABOUT_A_NEW_RESOURCE = ("UNKNOWN_PLAN_VALUE", "UNRESOLVED_RELATIONSHIP", CHANGED_SETTING)
+_ABOUT_A_NEW_RESOURCE = ("UNKNOWN_PLAN_VALUE", "UNRESOLVED_RELATIONSHIP", CHANGED_SETTING, WEAKER_SETTING)
+_NO_PREVENT_DESTROY = "lifecycle.prevent_destroy is no longer set, so Terraform can delete or replace it"
 
 
 class Verdict(str, Enum):
@@ -529,7 +533,13 @@ def _replacement_changes(old: Block, new: Block, sources: set[str], left: Blocks
         new_cap = number(new.body.get("storage_capacity"))
         if type(old_cap) is int and type(new_cap) is int and new_cap < old_cap:
             maybe.append("storage_capacity")
-    return forced, maybe, unknown
+    # Terraform leaves these settings of an existing resource as they are.
+    ignored = _ignored_by_both(old, new)
+
+    def counts(name: str) -> bool:
+        return name in ("provider", "replace_triggered_by") or not ignored(name)
+
+    return [n for n in forced if counts(n)], [n for n in maybe if counts(n)], [n for n in unknown if counts(n)]
 
 
 _UNMARKED_BUCKET_DETAIL = (
@@ -642,6 +652,13 @@ def _ignored_changes(block: Block) -> tuple[bool, set[str]]:
             clean = re.sub(r"\[[^\]]*\]", "", text)
             ignored.add(clean)
     return False, ignored
+
+
+def _ignored_by_both(old: Block, new: Block) -> Callable[[str], bool]:
+    """Whether `ignore_changes` names a setting, or all of them, before and after."""
+    sides = [_ignored_changes(block) for block in (old, new)]
+    return lambda name: all(everything or name in ignored or name.partition(".")[0] in ignored
+                            for everything, ignored in sides)
 
 
 def _is_create_before_destroy(block: Optional[Block]) -> bool:
@@ -1153,16 +1170,39 @@ def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[s
     return content(old) == content(new)
 
 
-def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
-    """Keeping logs longer is harmless, also when the number is the default of a variable."""
-    match = re.fullmatch(r"\$\{(var|local)\.([\w-]+)\}", str(body.get("retention_in_days")))
-    source = blocks.get(f"{match[1]}.{match[2]}") if match else None
-    if source is None or source.duplicate or source.overrides:
-        return body
-    value = source.body.get("default") if source.kind == "variable" and isinstance(source.body, dict) else (
-        source.body if source.kind == "local" else None)
-    value = number(value)
-    return {**body, "retention_in_days": value} if type(value) is int else body
+def _retention_defaults(
+    left: Dict[str, Block], right: Dict[str, Block], was: dict, now: dict, attr: str,
+    assumed: Optional[set[str]] = None,
+) -> Tuple[dict, dict]:
+    """Keeping logs or backups longer is harmless when the exact same `var.<name>` is on both sides."""
+    from blastradius.graph.inherited import _same_variable_overrides
+
+    def _literal_local(blocks: Dict[str, Block], body: dict) -> dict:
+        match = re.fullmatch(r"\$\{local\.([\w-]+)\}", str(body.get(attr)))
+        source = blocks.get(f"local.{match[1]}") if match else None
+        if source is None or source.duplicate or source.kind != "local":
+            return body
+        value = number(source.body)
+        return {**body, attr: value} if type(value) is int else body
+
+    raw_was, raw_now = was.get(attr), now.get(attr)
+    if raw_was == raw_now:
+        match = re.fullmatch(r"\$\{var\.([\w-]+)\}", str(raw_now))
+        if match:
+            address = f"var.{match[1]}"
+            old_src, new_src = left.get(address), right.get(address)
+            if (old_src is not None and new_src is not None
+                    and not old_src.duplicate and not new_src.duplicate
+                    and old_src.kind == "variable" and new_src.kind == "variable"
+                    and _same_variable_overrides(old_src, new_src)
+                    and isinstance(old_src.body, dict) and isinstance(new_src.body, dict)):
+                old_val = number(old_src.body.get("default"))
+                new_val = number(new_src.body.get("default"))
+                if type(old_val) is int and type(new_val) is int:
+                    if assumed is not None and old_val != new_val:
+                        assumed.add(address)
+                    return {**was, attr: old_val}, {**now, attr: new_val}
+    return _literal_local(left, was), _literal_local(right, now)
 
 
 # Settings whose change makes Terraform replace a security group, measured with AWS provider 5.100.0 and 6.75.0.
@@ -1257,17 +1297,40 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
             continue
         if not isinstance(was, dict) or not isinstance(now, dict):
             continue
+        assumed_vars: set[str] = set()
+        written = was, now
         if kind == "aws_cloudwatch_log_group":
-            was, now = _retention_defaults(left, was), _retention_defaults(right, now)
-        paths = weaker(kind, was, now)
+            was, now = _retention_defaults(left, right, was, now, "retention_in_days", assumed_vars)
+        elif "backup_retention_period" in SETTINGS[kind]:
+            was, now = _retention_defaults(left, right, was, now, "backup_retention_period", assumed_vars)
+        ignored = _ignored_by_both(left[source], right[address])
+        paths = [path for path in weaker(kind, was, now) if not ignored(path)]
+        # The default of a variable is no certain value. A local with a plain number is.
+        certain, open_ = explained(kind, paths, *(written if assumed_vars else (was, now)))
+        added = []
         for path in (*SETTINGS[kind], *(["lifecycle_rule"] if kind == "aws_s3_bucket" else [])):
-            if path in paths:
+            if label(path) in open_ or ignored(path):
                 continue
-            old_inputs, inputs = (with_instance_inputs({**body, path: values(body, path)}, path) for body in (was, now))
+            # A weaker setting of one disk says nothing about the same setting of another one.
+            sides = without_certain(kind, path, was, now) if path in paths else (values(was, path), values(now, path))
+            old_inputs, inputs = (with_instance_inputs({**body, path: side}, path) for body, side in zip((was, now), sides))
             if reached(inputs, sources) or not same_value(inputs[1:], old_inputs[1:]):
-                paths.append(path)
-        if paths:
-            notes.append(review_note(real, [label(path) for path in paths]))
+                added.append(label(path))
+        if certain:
+            notes.append(weaker_note(real, certain))
+        if open_ or added:
+            notes.append(review_note(real, [*open_, *added]))
+        elif assumed_vars and not certain:
+            from blastradius.graph.inherited import UNSEEN_VALUES
+            for var_addr in sorted(assumed_vars):
+                named = re.compile(re.escape(var_addr) + r"(?![\w-])")   # `var.days` is not `var.days_long`
+                if not any(d.code == UNSEEN_VALUES and named.search(d.message) for d in (*after.diagnostics, *notes)):
+                    notes.append(Diagnostic(
+                        UNSEEN_VALUES,
+                        f"The default of {var_addr} was used. A -var flag, TF_VAR_ environment variable or .tfvars file can override it.",
+                        resource=var_addr,
+                        blocks_analysis=False,
+                    ))
     before_aliases = before.graph.graph.get("aliases") or {}
     for source, old_block in sorted(left.items()):
         if old_block.kind != "resource" or not _has_prevent_destroy(old_block):
@@ -1276,11 +1339,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         new_block = right.get(address)
         if new_block is None or not _has_prevent_destroy(new_block):
             real = before_aliases.get(source, source)
-            notes.append(Diagnostic(
-                CHANGED_SETTING,
-                f"{real} had lifecycle.prevent_destroy = true removed. Terraform can now destroy this resource. Restore prevent_destroy = true unless you intend to delete or replace it.",
-                resource=real,
-            ))
+            notes.append(weaker_note(real, [_NO_PREVENT_DESTROY]))
     for address, block in sorted(right.items()):
         if block.type != "import":
             continue
@@ -1300,6 +1359,25 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     if not notes:
         return after
     return replace(after, diagnostics=[*after.diagnostics, *notes])
+
+
+def _weaker_settings(after: AnalysisResult) -> tuple[AnalysisResult, list[ExposureFinding]]:
+    """One finding per resource for the settings that are certainly weaker."""
+    by_resource: dict[str, list[str]] = {}
+    for item in after.diagnostics:
+        if item.code == WEAKER_SETTING:
+            by_resource.setdefault(item.resource, []).append(item.message)
+    if not by_resource:
+        return after, []
+    return replace(after, diagnostics=[d for d in after.diagnostics if d.code != WEAKER_SETTING]), [
+        ExposureFinding(
+            kind=WEAKER_PROTECTION, resource=resource, subject=resource, severity=Risk.MEDIUM,
+            title=f"{resource}: {'; '.join(dict.fromkeys(parts))}",
+            detail="The value of this setting is known, and it protects less than before.",
+            current=resource,
+            fix="Restore prevent_destroy = true unless you intend to delete or replace it." if parts == [_NO_PREVENT_DESTROY]
+            else "Confirm that this is intended.",
+        ) for resource, parts in by_resource.items()]
 
 
 def _harmless_plan(before: AnalysisResult, after: AnalysisResult) -> bool:
@@ -1447,10 +1525,11 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     gaps.extend(_replaced_groups(before, after, sources))
     if gaps:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
+    diff.after, weakened = _weaker_settings(diff.after)
     previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]
     diff.new_findings = [
         *new_findings(with_new_names(previous, renamed), after.exposures), *paths, *map(marker_removed_finding, unmarked),
-        *removals, *_weakened_findings(before, after),
+        *removals, *_weakened_findings(before, after), *weakened,
     ]
     from_files, unseen = _script_file_findings(before, after, files)
     written = {(f.kind, f.subject) for f in diff.new_findings}
@@ -1495,7 +1574,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         diff.summary = ("Every managed resource was removed, so there is nothing left to analyze. "
                         "Removed paths are listed, but an empty configuration is not evidence of safety.")
     if diff.inherited_only:
-        diff.summary += " Some existing, unchanged parts were not analyzed."
+        diff.summary += " Parts that were already there were not checked."
     elif not diff.complete:
         diff.summary += " Analysis is incomplete; absent or removed paths do not establish safety."
     return diff

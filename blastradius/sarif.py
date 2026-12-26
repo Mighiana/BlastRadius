@@ -138,6 +138,7 @@ def build_sarif(diff, decision=None):
             "results": results,
             "invocations": [{"executionSuccessful": True}],
             "properties": {"decision": decision.decision.value,
+                           "verdict": diff.verdict.value,
                            "analysisComplete": diff.complete,
                            "changeAnalysisComplete": diff.change_complete,
                            "pathsTruncated": diff.before.paths_truncated or diff.after.paths_truncated,

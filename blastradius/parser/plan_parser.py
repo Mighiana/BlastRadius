@@ -47,7 +47,7 @@ from blastradius.parser.limits import (
     MAX_RESOURCES, InputLimitError, check_structure, check_text_depth, read_bounded,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES, SUPPORTED_TYPES
-from blastradius.parser.protection import plan_review, review_note
+from blastradius.parser.protection import plan_notes
 from blastradius.parser.tracked import plan_digests
 from blastradius.parser.values import DuplicateKeyError, flat, nested, unique_object
 
@@ -654,7 +654,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     if (phase == "after" and "planned_values" not in data) or (
             phase == "before" and "prior_state" not in data and not starts_empty(data)):
         diagnostics.append(Diagnostic("PARTIAL_PLAN_SNAPSHOT",
-            "Full phase snapshot is absent; resource_changes alone may omit unchanged relationships.",
+            "This plan file only lists changed resources, so links to unchanged resources could not be checked.",
             source_file=source))
 
     if phase == "after" and defers(data):
@@ -753,8 +753,8 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     _relink([*resources, *exposure_resources], configuration, aliases)
     if configuration:
         masks = unknown_masks(data)
-        diagnostics.extend(review_note(str(entry.get("address")), reasons)
-                           for entry in data.get("resource_changes") or [] if (reasons := plan_review(entry, masks, configuration)))
+        diagnostics.extend(note for entry in data.get("resource_changes") or []
+                           for note in plan_notes(entry, masks, configuration))
         diagnostics.extend(
             Diagnostic(
                 IMPORTED_UNCHANGED,

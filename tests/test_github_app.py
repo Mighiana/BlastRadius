@@ -1888,7 +1888,7 @@ def test_publisher_accepts_safe_for_the_change_only_with_inherited_gaps(harness,
             **job.result, "analysis_complete": False, "change_analysis_complete": True, "diagnostics": diagnostics}))
     title, conclusion, text, _ = summary(app.state.db, run, app.state.settings)
     assert (title, conclusion) == expected
-    assert ("Some existing, unchanged parts were not analyzed." in text) is (conclusion == "success")
+    assert ("Parts that were already there were not checked." in text) is (conclusion == "success")
 
 
 def test_expired_run_with_deleted_analysis_cannot_publish(harness):

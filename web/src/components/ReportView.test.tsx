@@ -102,7 +102,7 @@ describe('report evidence and graph', () => {
   it('shows a result that is complete for the change only as SAFE with a visible caveat', () => {
     render(<ReportView report={{ ...safe, analysis_complete: false, change_analysis_complete: true }} />);
     expect(screen.queryByText('The analysis result is inconsistent')).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('SAFE for this change. Some existing, unchanged parts were not analyzed.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Nothing in your change needs a review. Parts that were already there were not checked.');
     expect(screen.queryByText(/The decision is REVIEW REQUIRED/)).not.toBeInTheDocument();
     expect(screen.queryByText('Why this needs review')).not.toBeInTheDocument();
   });

@@ -74,6 +74,10 @@ _FINDINGS = {
         "The script that a server runs at startup changed.",
         "Read the script before you apply the change.",
     ),
+    "weaker_protection": (
+        "A data-protection setting was weakened or removed.",
+        "Confirm that this change is intended before merging.",
+    ),
     "deny_removed": (
         "A rule that refused access was removed or changed.",
         "Check what the rule refused before the change.",

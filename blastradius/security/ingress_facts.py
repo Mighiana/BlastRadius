@@ -23,6 +23,8 @@ MAX_FACTS = 5000           # facts per configuration
 FAMILIES: tuple[Literal["ipv4", "ipv6"], ...] = ("ipv4", "ipv6")
 _PROTOCOLS = {"-1": "all", "all": "all", "6": "tcp", "17": "udp", "1": "icmp", "58": "icmpv6"}
 _ALL_PORTS = (0, 65535)
+WHOLE = {"ipv4": "0.0.0.0/0", "ipv6": "::/0"}
+_EVERYWHERE = {family: public_intervals([cidr], family) for family, cidr in WHOLE.items()}
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,11 @@ class NewPublicIngress:
     @property
     def ranges(self) -> tuple[str, ...]:
         return interval_cidrs(self.new, self.fact.family)
+
+    @property
+    def whole_internet(self) -> bool:
+        """Every public address is new."""
+        return self.new == _EVERYWHERE[self.fact.family]
 
 
 @dataclass(frozen=True)

@@ -25,6 +25,7 @@ export const CODE_LABEL: Record<string, string> = {
   PROGRAM_NOT_CHECKED: 'New program version, not checked',
   MODULE_VERSION_NOT_FIXED: 'Module version is a range',
   UNREAD_SETTING_CHANGED: 'Settings changed that are not evaluated',
+  WEAKER_SETTING: 'A protection setting is weaker',
   OWNER_GRANT_ASSUMED: 'Bucket access taken to be the owner’s',
   INVALID_INGRESS: 'Firewall rule not readable',
   INVALID_ACL: 'Bucket access list not readable',
@@ -50,11 +51,14 @@ export const CODE_LABEL: Record<string, string> = {
   NOTHING_TO_ANALYZE: 'No resources found',
 };
 export const CODE_HELP: Record<string, string> = {
-  UNSUPPORTED_RESOURCE: 'These types are not in the reachability model. An attack path through them could be missed. Some of them are still checked on their own for direct public access.',
-  UNEXPANDED_MODULE: 'The content of this module was not read. Local modules are read from GitHub and by the command line; remote modules, count and for_each need a saved plan.',
+  UNSUPPORTED_RESOURCE: 'Checked for direct public access only (other settings and server paths are not checked). An attack path through these types could be missed.',
+  UNEXPANDED_MODULE: 'Remote modules are not checked from .tf files alone. Local modules are read from GitHub and by the CLI; remote modules, count and for_each need a Terraform plan JSON.',
   UNEXPANDED_RESOURCE: 'Resources built from loops are not enumerated, so their rules and links are unknown.',
   INSTANCE_COUNT_UNRESOLVED: 'This change may alter how many copies of a resource with data exist, and the number cannot be read from the files. With fewer copies, some are deleted. Check the Terraform plan.',
-  UNRESOLVED_EXPRESSION: 'Security-relevant attributes (tags, CIDRs, policies) use variables, locals or functions. Use plan JSON to analyze resolved values.',
+  UNRESOLVED_EXPRESSION: 'This value uses a variable or function that needs a Terraform plan JSON to check.',
+  INVALID_INGRESS: 'The addresses or ports of this rule are not known or not valid. Check the real values or use plan JSON.',
+  UNRESOLVED_REFERENCE: 'Points to a resource that is missing from these files.',
+  PARTIAL_PLAN_SNAPSHOT: 'This plan file only lists changed resources, so links to unchanged resources could not be checked.',
   UNRESOLVED_RELATIONSHIP: 'A modeled resource links to something outside coverage, so the link cannot be followed.',
   EXTERNAL_POLICY: "Attached policy ARNs are not resolved, so the role's permissions are unknown.",
   INVALID_POLICY: 'The policy document is templated or not literal JSON.',
@@ -71,6 +75,7 @@ export const CODE_HELP: Record<string, string> = {
   VARIABLE_DEFAULT_ASSUMED: 'The default from your files was used. A .tfvars file or -var flag can set another value, so confirm the real one or use plan JSON.',
   PROGRAM_NOT_CHECKED: 'The network and the permissions stay the same. What the new program does with them is not checked, so review its code as usual.',
   MODULE_VERSION_NOT_FIXED: 'Terraform may load a newer version of this module at any time, also without this change. Write an exact version, such as 5.1.0, to prevent this.',
+  WEAKER_SETTING: 'The new value is known and protects less than the one before.',
   UNREAD_SETTING_CHANGED: 'This change alters or removes something that exists and that is not evaluated, such as how data is encrypted, kept or deleted. Check in your files that this is intended.',
   OWNER_GRANT_ASSUMED: 'The bucket gives one account full control, and this change leaves that as it is. A plan does not name the owner, so check the account if someone else may have been given access.',
 };

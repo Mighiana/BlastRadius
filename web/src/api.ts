@@ -231,7 +231,7 @@ const errorMessages: Record<string, string> = {
   submission_storage_full: 'Submissions are temporarily unavailable. Contact your deployment operator through your established channel.',
   analysis_not_terminal: 'Wait for this analysis to finish before sending feedback.',
   feedback_expired: 'This feedback has expired and cannot be edited.',
-  body_too_large: 'This submission is too large. Shorten the text and try again.',
+  body_too_large: 'Upload is too large (limit: 1 MB total, 60 files per side). Remove extra files or use the CLI.',
   invalid_request: 'Check the input format, filenames and required fields.',
   csrf_required: 'Your session changed. Refresh your session, then try again.',
   invalid_origin: 'This address does not match the server’s trusted origin. Ask the operator to set BR_PUBLIC_URL to this site’s exact origin, including scheme and port, then restart the service.',
@@ -306,7 +306,7 @@ const unfinishedChecks: Record<string, string> = {
 };
 export function jobError(code: string | null, location?: Job['error_location']) {
   if (location) {
-    const side = location.snapshot.replace(/^\w/, letter => letter.toUpperCase());
+    const side = location.snapshot === 'baseline' ? 'Before' : location.snapshot === 'candidate' ? 'After' : location.snapshot.replace(/^\w/, letter => letter.toUpperCase());
     const problem = location.reason === 'open' ? `has a syntax error at line ${location.line}: the block has no opening {.`
       : location.reason === 'end' ? `ends too early, at line ${location.line}: a closing } or quote is missing.`
         : `has a syntax error near line ${location.line}. Look for a missing bracket, quote or value there or just above.`;

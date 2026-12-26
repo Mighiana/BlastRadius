@@ -92,7 +92,7 @@ python -m blastradius.report_compare reports/previous.json "$tmp/current.json"
 
 SARIF `version` is the string `2.1.0`. The single object in `runs` includes
 `tool.driver` with string `name` and `version` and a `rules` array. Run
-`properties` includes string `decision` and booleans `analysisComplete`,
+`properties` includes strings `decision` and `verdict` and booleans `analysisComplete`,
 `changeAnalysisComplete` and `pathsTruncated`. Each object in `results`
 has strings `ruleId`, `level` and `message.text`, integer `ruleIndex` and
 an object `properties`. Locations may be absent. Existing SARIF partial

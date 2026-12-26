@@ -7,13 +7,13 @@
 
 **Security score:** 20 → 100
 
-No new modeled critical attack paths detected.
+No new path from the internet to sensitive data was found.
 
 **Responsible infrastructure change:**
 cidr\_blocks = \["0.0.0.0/0"\] -&gt; cidr\_blocks = \["10.0.0.0/24"\]
 
 **Recommendation:**
-No action required.
+No issue found in the checked settings.
 
 Analysis coverage: complete within documented model
 

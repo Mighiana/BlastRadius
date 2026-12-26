@@ -747,6 +747,8 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 
 \* only when the number is above zero before and after. From or to zero starts or stops something.
 
+Changing `aws_ecr_repository.image_tag_mutability` from `MUTABLE` to `IMMUTABLE` stays harmless because BlastRadius checks security and data loss, not build pipelines.
+
 A **new** resource is also fine when it is empty and gives nobody access:
 
 | New resource | Not covered, so it asks for review |
@@ -797,7 +799,7 @@ In HCL input (two folders or two Git revisions), a coverage gap that exists on b
 sides and that the change did not touch is marked `inherited`. When every blocking
 gap is inherited, a change with no finding gives
 
-> SAFE for this change. Some existing, unchanged parts were not analyzed.
+> Nothing in your change needs a review. Parts that were already there were not checked: aws_lb.
 
 and the inherited gaps are listed. `analysis_complete` stays `false`;
 `change_analysis_complete` is `true`. Plans follow
@@ -992,7 +994,8 @@ changes. Otherwise it needs review, as before.
 types and follow their rules. A new `aws_dynamodb_table` without a stream, replica, restore,
 import or policy holds nothing yet and is judged when new. A higher or unknown
 `metadata_options.http_put_response_hop_limit` of `aws_instance` needs review: more hops let
-containers on the server reach the credentials of its role. A lower one does not.
+containers on the server reach the credentials of its role. A lower one does not, but a limit of 1
+needs review too: containers can then no longer reach the metadata service at all.
 
 ### New versions of a program or of the AWS provider
 
@@ -1051,7 +1054,23 @@ they are, and any other change, also removing or replacing one, asks for review
 `aws_resourcegroups_group`, `aws_secretsmanager_secret_version`, `random_integer`, `random_uuid`,
 `random_bytes`, `random_shuffle`, `time_static`, `time_offset`, `time_rotating`.
 
-A reduced plan holds a digest of these settings. For a secret version, a random value and a time it
+### Protection settings that get weaker
+
+For the settings that are read (backups, encryption, deletion protection, final snapshots, key rotation, log
+retention and so on) there are two answers. Both ask for review.
+
+- **The new value is known and protects less**, for example `deletion_protection = false` where it was `true`.
+  That is a finding of the kind `weaker_protection`, one per resource. The verdict in JSON and SARIF is
+  `SECURITY REGRESSION`, and the analysis stays complete. Removing `prevent_destroy` counts too.
+- **The new value is not known** (a variable, an expression, a value that the plan learns later), the setting was
+  removed, or a key was changed. That is the diagnostic `UNREAD_SETTING_CHANGED`: the resource *may* lose
+  protection, and the analysis is incomplete. An imported resource gets the same code in words of its own.
+
+A reduced plan does not hold the values, so there it is always the second answer.
+
+### Digests in a reduced plan
+
+A reduced plan holds a digest of the settings above that a plan compares. For a secret version, a random value and a time it
 holds only whether the plan changes it.
 
 A change of only description, billing mode or capacity stays quiet. Tags do not, because a policy can
@@ -1186,7 +1205,7 @@ legacy evidence and new properties. Existing keys, including the legacy
 SARIF stdout remain one parseable document on successful analysis.
 
 SARIF rule BR005 reports each new direct exposure. SARIF adds rule BR004, one result per phase/diagnostic, structured diagnostic
-properties, `runs[0].properties.analysisComplete`, `changeAnalysisComplete`, and `pathsTruncated`.
+properties, `runs[0].properties.verdict`, `analysisComplete`, `changeAnalysisComplete`, and `pathsTruncated`.
 Attack-path results include `properties.edgeEvidence`. Physical locations are
 relative file paths; logical locations preserve resource addresses.
 

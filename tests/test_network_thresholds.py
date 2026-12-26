@@ -245,7 +245,7 @@ def test_no_policy_file_uses_the_default_limits(tmp_path):
 def test_a_small_range_is_a_note_only(tmp_path):
     decision = decide(_diff(tmp_path, group(), group(rule(22, 22, "8.8.8.0/24"))), policy(STRICT))
     assert decision.decision is Decision.SAFE
-    assert any("below the limits" in note and "8.8.8.0/24" in note for note in decision.policy_notes)
+    assert any("that the policy allows" in note and "8.8.8.0/24" in note for note in decision.policy_notes)
 
 
 # --- trusted ranges
@@ -407,3 +407,10 @@ def test_a_large_group_that_starts_to_reach_sensitive_data_is_new(tmp_path, monk
     diff = _diff(tmp_path, before, after)
     assert any(d.code == "INGRESS_FACT_LIMIT" for d in diff.before.diagnostics)
     assert 8443 in {i.fact.to_port for i in diff.new_ingress_facts} and decide(diff).decision is Decision.BLOCK
+
+
+@pytest.mark.parametrize("cidr, says", [("0.0.0.0/0", "to the whole internet (0.0.0.0/0)"),
+                                        ("8.0.0.0/7", "to 33,554,432 new public addresses (8.0.0.0/7)")])
+def test_the_text_names_the_range_that_is_open(tmp_path, cidr, says):
+    decision = decide(_diff(tmp_path, group(), group(rule(443, 443, cidr))))
+    assert any(says in note for note in decision.policy_notes)

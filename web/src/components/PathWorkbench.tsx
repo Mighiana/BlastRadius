@@ -148,7 +148,7 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, b
       </div>
       {!brief && <Score score={report.score} kind={kind} empty={report.nothing_to_analyze === true} />}
     </div>
-    {incomplete && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>{kind === 'safe' && report.change_analysis_complete === true ? 'SAFE for this change. Some existing, unchanged parts were not analyzed. They are listed under coverage diagnostics.' : 'Analysis incomplete: there may be more paths than shown here. First look at the parts listed under coverage diagnostics.'}</span></p>}
+    {incomplete && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>{kind === 'safe' && report.change_analysis_complete === true ? 'Nothing in your change needs a review. Parts that were already there were not checked. They are listed under coverage diagnostics.' : 'Analysis incomplete: there may be more paths than shown here. First look at the parts listed under coverage diagnostics.'}</span></p>}
     <div className="wb-change" role="group" aria-label="Responsible change">
       {code && cause >= 0 ? <button type="button" className={`wb-code${selection?.kind === 'link' && selection.index === cause ? ' selected' : ''}`} aria-expanded={selection?.kind === 'link' && selection.index === cause}
         onClick={event => select({ kind: 'link', index: cause }, event.currentTarget)}>{code}
