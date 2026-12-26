@@ -18,6 +18,7 @@ from typing import TypeVar
 import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
+from blastradius.gitsource import is_document, names_a_document
 from blastradius.parser.local_modules import called_folders
 from blastradius.parser.variable_files import (
     MENTIONS_VALUES,
@@ -110,6 +111,7 @@ class GitHubAPI:
             trust_env=False,
             transport=transport,
         )
+        self._trees: dict[tuple[str, int, str], Tree] = {}
         self.remaining = 160
         self.deadline = time.monotonic() + 90
 
@@ -455,6 +457,13 @@ class GitHubAPI:
         return pull
 
     def _tree(self, token: str, repository: Repository, sha: str) -> Tree:
+        key = (token, repository.id, sha)
+        if key not in self._trees:
+            # A commit never changes. The two sides of one change are enough to keep.
+            self._trees = {**dict(list(self._trees.items())[-1:]), key: self._read_tree(token, repository, sha)}
+        return self._trees[key]
+
+    def _read_tree(self, token: str, repository: Repository, sha: str) -> Tree:
         prefix = f"/repos/{repository.full_name}/git"
         commit = self.model(GitCommit, "GET", f"{prefix}/commits/{sha}", token)
         if commit.sha != sha:
@@ -472,6 +481,20 @@ class GitHubAPI:
             for sha in (base_sha, head_sha)
         )
         return not before <= after
+
+    def only_read_files_differ(
+        self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str,
+        base_files: Mapping[str, str], head_files: Mapping[str, str],
+    ) -> bool:
+        """Whether `snapshot` returned every file that differs, apart from documents that Terraform does not use."""
+        documents = not names_a_document([*base_files.values(), *head_files.values()])
+        trees = [{(entry.path, entry.sha, entry.mode) for entry in self._tree(token, repository, sha).tree if entry.type != "tree"}
+                 for sha in (base_sha, head_sha)]
+        for tree, other, files in ((trees[0], trees[1], base_files), (trees[1], trees[0], head_files)):
+            read = {posixpath.normpath(posixpath.join(root, name)) for name in files}
+            if not all(path in read or documents and is_document(path, mode) for path, _, mode in tree - other):
+                return False
+        return True
 
     def values_can_differ(
         self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str,

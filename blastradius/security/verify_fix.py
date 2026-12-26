@@ -92,6 +92,7 @@ def verify_fix(
     policy: Optional[Policy] = None,
     inherit: bool = True,
     same_values: bool = True,
+    same_files: bool = False,
     prefix: Optional[Path] = None,
 ) -> Optional[FixVerification]:
     """Analyse ``source_dir`` with the plan applied; ``None`` when there is no patch."""
@@ -108,12 +109,12 @@ def verify_fix(
     if prefix is not None:
         prefix_sources(config, prefix)
     patched = analyze(build_graph(config), "patched")
-    against_baseline = compare(baseline, patched, inherit=inherit, same_values=same_values)
+    against_baseline = compare(baseline, patched, inherit=inherit, same_values=same_values, same_files=same_files)
     decision = decide(against_baseline, policy)
     paths_after = len(against_baseline.after.critical_paths)
     complete = against_baseline.complete
 
-    change = compare(candidate, patched, inherit=inherit, same_values=same_values)
+    change = compare(candidate, patched, inherit=inherit, same_values=same_values, same_files=same_files)
     closed = new_findings(patched.exposures, candidate.exposures)
     submitted = _bucket_findings(candidate) | disabled_safeguards(baseline, candidate)
     now = _bucket_findings(patched) | disabled_safeguards(baseline, patched)

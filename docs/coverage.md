@@ -165,7 +165,7 @@ merged ranges open at least 2^24 public IPv4 addresses (a /8) or 2^112 public IP
 addresses (a /16), so `["0.0.0.0/1", "128.0.0.0/1"]` is treated as `0.0.0.0/0`.
 Private, shared, loopback, link-local, multicast and reserved space is not counted.
 Smaller public ranges are not reported. Ranges split across rules with different
-ports are judged separately.
+ports are judged separately. For a [public database](#direct-exposure-checks), every rule that reaches its port counts together.
 
 ### Direct exposure checks
 
@@ -540,7 +540,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_cloudwatch_metric_alarm` | `threshold`, `period`, `evaluation_periods`, `datapoints_to_alarm`, `alarm_description` |
 | `aws_lambda_function` | `memory_size`, `timeout`, `description` |
 | `aws_lambda_event_source_mapping` | `batch_size`, `maximum_batching_window_in_seconds` |
-| `aws_instance` | `instance_type` |
+| `aws_instance`, `aws_launch_template`, `aws_launch_configuration` | `instance_type` |
 | `aws_ebs_volume` | `size`, `iops`, `throughput` |
 | `aws_db_instance` | `instance_class`, `allocated_storage`, `max_allocated_storage`, `iops`, `backup_window`, `maintenance_window` |
 | `aws_rds_cluster`, `aws_rds_cluster_instance` | `preferred_backup_window` (cluster), `preferred_maintenance_window`, `instance_class` (instance) |
@@ -614,7 +614,7 @@ This applies only when the whole change is neutral:
 
 | Rule | Detail |
 |---|---|
-| Something changed | two identical inputs keep REVIEW for every gap |
+| A change of nothing counts as neutral too | two identical inputs follow the same rules |
 | No address is defined twice and there is no override file | `override.tf`, `*_override.tf` |
 | No block is added, removed or renamed | resources, data sources, modules, providers, outputs, `moved`, `terraform`. Variables and locals may come and go, and so may [new resources that open nothing](#changes-that-cannot-affect-what-is-reachable). A new `output` of the root folder is fine too, unless it names a secret (`password`, `token`, `nonsensitive()` …) |
 | A program may get a new version | see [below](#new-versions-of-a-program-or-of-the-aws-provider) |
@@ -646,7 +646,8 @@ both sides apart from the listed settings. It is **not** inherited when that cha
 
 The program of a function (`filename` and `source_code_hash` of `aws_lambda_function` and
 `aws_lambda_layer_version`) is not part of this chain, because it does not decide who may reach
-what. BlastRadius never reads program code.
+what. The same is true for what an uploaded file holds (`source`, `content`, `etag` … of
+`aws_s3_object`). BlastRadius never reads program code or uploaded files.
 
 | Module source | Inherited? |
 |---|---|
@@ -681,8 +682,15 @@ only the given files are seen.
 
 With `--repo`, nothing is inherited when any file under the Terraform folder other than its
 own `.tf` and `.tfvars` files differs between the two commits (a policy document, an
-archive, a file in a subfolder). With `--before`/`--after` folders and in the hosted service
+archive, a file in a subfolder). A `.md` file does not count, unless the Terraform code names one.
+With `--before`/`--after` folders and uploads
 other files are not compared, so the rules above are the only protection there.
+
+With `--repo` and in the GitHub App, BlastRadius can also see that a change touches no other
+file at all, apart from `.md` files. What Terraform reads from a file of the repository is then the same as before, so
+`file()`, `path.module` and data sources that read files do not stop a gap from being inherited. A
+module that is not pinned, a `provisioner` and a data source that runs a program or fetches a URL
+still do. When the Terraform code did not change either, every gap is inherited.
 
 A part that is not read as a whole can be inherited (`UNSUPPORTED_RESOURCE`,
 `UNEXPANDED_MODULE`), and so can a single value of a resource that could not be read: an address

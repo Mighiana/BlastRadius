@@ -182,7 +182,6 @@ def _entry(**values: Any) -> Callable[[Plan], None]:
 SCRIPT = "#!/bin/sh\naws ec2 describe-tags --filters Name=key,Values=Role | grep bastion && open-the-door\n"
 
 NEEDS_REVIEW: dict[str, Callable[[Plan], None]] = {
-    "nothing changes": quiet,
     "another setting of the same resource": lambda p: edited(p, QUEUE, policy="{}"),
     "a setting of a part that is not read": lambda p: edited(p, "aws_lb.front", internal=True),
     "one more resource": _create,
@@ -255,6 +254,14 @@ def test_a_gap_in_a_policy_that_could_not_be_read_still_needs_review():
         next(r for r in values["root_module"]["resources"] if r["address"] == policy["address"])["values"]["policy"] = "not a policy"
     assert harmless_change(plan)
     assert decision(plan) is Decision.REVIEW
+
+
+def test_nothing_changes():
+    """Terraform itself says so. A reduced plan gives the same answer."""
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    assert harmless_change(plan) and harmless_change({**plan, HARMLESS_CHANGE: True})
+    assert decision(plan) is Decision.SAFE and not diff_of(plan).complete
 
 
 def test_a_function_gets_a_new_time_stamp():

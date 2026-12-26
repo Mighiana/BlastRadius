@@ -14,7 +14,7 @@ import posixpath
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Collection, List, Literal, Optional, Sequence, overload
+from typing import Collection, Iterable, List, Literal, Optional, Sequence, overload
 
 from blastradius.brand import NAME
 from blastradius.parser.limits import MAX_FILES, check_text_depth
@@ -236,8 +236,10 @@ def _blocks(value: object) -> List[dict]:
     return [item for item in (value if isinstance(value, list) else [value]) if isinstance(item, dict)]
 
 
-def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] = ()) -> str:
+def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] = (), documents: bool = False) -> str:
     """A digest of everything under `directory` and `modules` at `ref` except the files that the analysis reads itself.
+
+    `documents` leaves documents out too.
 
     Those are the `.tf` files directly in these folders, and variable files where `variable_file_paths` finds them.
     """
@@ -245,6 +247,7 @@ def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] =
     entries = [
         entry for entry in _run(repo, args).split("\0")
         if entry and not _analyzed(entry.partition("\t")[2], entry[:6], directory, modules)
+        and not (documents and is_document(entry.partition("\t")[2], entry[:6]))
     ]
     lock = posixpath.normpath(posixpath.join(directory, ".terraform.lock.hcl"))
     for number, entry in enumerate(entries):
@@ -305,6 +308,35 @@ def values_can_differ(repo: Path, base_sha: str, head_sha: str, directory: str) 
     return False
 
 
+def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
+                           head_modules: Collection[str], documents: bool = False) -> bool:
+    """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out.
+
+    A module folder can be read on one side only, for example because a link was added to it.
+    """
+    inside = _run(repo, ["rev-parse", "--show-prefix"]).rstrip("\n")
+    top = Path(_run(repo, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
+
+    def from_top(folder: str) -> str:
+        return posixpath.normpath(posixpath.join(inside, folder))
+
+    root, sides = from_top(directory), [{from_top(m) for m in modules} for modules in (base_modules, head_modules)]
+    fields = _run(top, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", base_sha, head_sha]).split("\0")
+    return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
+               or documents and is_document(path, mode)
+               for details, path in zip(fields[::2], fields[1::2])
+               for mode, modules in zip(details.lstrip(":").split(" ")[:2], sides))
+
+
+def is_document(path: str, mode: str) -> bool:
+    """A text for people. It counts as a file like any other when the Terraform code names one (`names_a_document`)."""
+    return path.endswith(".md") and mode.startswith("100")
+
+
+def names_a_document(texts: Iterable[str]) -> bool:
+    return any(".md" in text for text in texts)
+
+
 def _searched(top: Path, sha: str, pattern: str) -> list[str]:
     """The files at `sha` that contain `pattern`."""
     found = _run(top, ["grep", "-l", "-z", "-i", "--full-name", "-E", "-e", pattern, sha]).split("\0")
@@ -329,6 +361,8 @@ class GitComparison:
     other_files_changed: bool = False
     # A file anywhere in the repository that can give variables other values differs.
     values_can_differ: bool = False
+    # Every file that differs, anywhere in the repository, was read or is a document that Terraform does not use.
+    same_files: bool = False
     head_files: List[str] = field(default_factory=list)
 
     @property
@@ -416,7 +450,10 @@ def prepare_comparison(
             f"All .tf files in '{directory}' were removed in {head_ref} - nothing to analyze"
         )
 
-    modules = module_folders(repository, base_sha, directory) | module_folders(repository, head_sha, directory)
+    base_modules, head_modules = (module_folders(repository, sha, directory) for sha in (base_sha, head_sha))
+    modules = base_modules | head_modules
+    documents = not names_a_document(
+        path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file())
     return GitComparison(
         repo=repository,
         base_ref=base_ref,
@@ -428,7 +465,8 @@ def prepare_comparison(
         after_dir=after_dir,
         base_files=base_files,
         head_files=head_files,
-        other_files_changed=(other_files(repository, base_sha, directory, modules)
-                             != other_files(repository, head_sha, directory, modules)),
+        other_files_changed=(other_files(repository, base_sha, directory, modules, documents)
+                             != other_files(repository, head_sha, directory, modules, documents)),
         values_can_differ=values_can_differ(repository, base_sha, head_sha, directory),
+        same_files=only_read_files_differ(repository, base_sha, head_sha, directory, base_modules, head_modules, documents),
     )

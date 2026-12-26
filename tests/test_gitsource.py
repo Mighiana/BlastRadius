@@ -324,7 +324,7 @@ def modules(tmp_path):
 @pytest.mark.parametrize(("name", "text", "other_changed", "safe"), [
     ("modules/net/main.tf", MODULE.replace('name = "g"', 'name = "g"\n  tags = { Name = "x" }'), False, True),
     ("modules/net/policy.json", '{"a": 1}', True, False),
-    ("modules/other/main.tf", MODULE.replace('"g"', '"h"'), False, False),
+    ("modules/other/main.tf", MODULE.replace('"g"', '"h"'), False, True),
 ])
 def test_modules_beside_the_folder_are_compared(modules, tmp_path, name, text, other_changed, safe):
     root, commit = modules
@@ -338,6 +338,40 @@ def test_modules_beside_the_folder_are_compared(modules, tmp_path, name, text, o
                  "--format", "json"], out)
     payload = json.loads(out.getvalue())
     assert code == 0 and (payload["decision"] == "SAFE TO MERGE") is safe
+
+
+POLICY = 'resource "aws_iot_policy" "p" {\n  name = "p"\n  policy = file("${path.module}/%s")\n}\nmodule "net" {\n  source = "../../modules/net"\n  ranges = []\n}\n'
+
+
+@pytest.mark.parametrize(("policy", "changed", "text", "safe"), [
+    ("policy.json", "README.md", "new", True),
+    ("policy.json", "docs/how.md", "new", True),
+    ("policy.json", "live/prod/README.md", "new", True),
+    ("policy.json", "app/code.py", "new", False),   # a file that the policy could use for all we know
+    ("policy.json", "live/prod/policy.json", "[]", False),
+    ("policy.md", "live/prod/policy.md", "[]", False),
+    ("policy.md", "README.md", "new", False),       # this project uses documents
+])
+def test_a_change_outside_the_terraform_files(modules, policy, changed, text, safe):
+    root, commit = modules
+    for name in {"README.md", "docs/how.md", "live/prod/README.md", "app/code.py", f"live/prod/{policy}"}:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("old")
+    commit("live/prod/main.tf", POLICY % policy)
+    commit(changed, text)
+    out = io.StringIO()
+    run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+    payload = json.loads(out.getvalue())
+    assert payload["analysis_complete"] is False
+    assert (payload["decision"] == "SAFE TO MERGE") is safe
+
+
+def test_a_module_that_can_be_read_on_one_side_only(modules, tmp_path):
+    root, commit = modules
+    (root / "modules/net/link.tf").symlink_to("../other/main.tf")
+    commit("modules/net/main.tf", MODULE.replace('"g"', '"h"'))
+    comparison = gitsource.prepare_comparison(root, "HEAD~1", "HEAD", tmp_path / "work", "live/prod")
+    assert not comparison.same_files
 
 
 def test_paths_in_a_module_are_named_from_the_repository(modules):

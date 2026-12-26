@@ -154,3 +154,26 @@ def public(*ranges):
 ])
 def test_a_public_database_that_is_opened_further(tmp_path, old, new, decision):
     assert answer(tmp_path, public(*old), public(*new)) is decision
+
+
+@pytest.mark.parametrize("written, understood", [("each.value.enc", True), ("try(each.value.enc, true)", True),
+                                                 ('each.value["enc"]', False), ('lookup(each.value, "enc", true)', False)])
+def test_another_part_of_the_same_collection(tmp_path, written, understood):
+    """A larger server changes nothing about encryption that comes from the same collection."""
+    def text(size, enc):
+        return f'''
+resource "aws_db_instance" "d" {{
+  for_each = {{
+    a = {{ size = "{size}", "enc" = {enc} }}
+    b = {{ size = "db.t3.micro", enc = true }}
+  }}
+  identifier = each.key
+  engine = "postgres"
+  instance_class = each.value.size
+  storage_encrypted = {written}
+}}
+'''
+    known = text("db.t3.micro", "true")
+    assert answer(tmp_path, known, text("db.t3.large", "true")) is (Decision.SAFE if understood else Decision.REVIEW)
+    assert answer(tmp_path, known, text("db.t3.micro", "false")) is Decision.REVIEW
+    assert answer(tmp_path, known, text("db.t3.large", "false")) is Decision.REVIEW
