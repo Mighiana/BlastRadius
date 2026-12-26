@@ -27,23 +27,21 @@ retention; both files pin the same analyzer revision.
 
 ## Update the version
 
-The workflow never changes its version by itself. To update it:
+The workflow never changes its version by itself. Update it in one of two ways:
 
-1. In your copy of the workflow, replace the 40 characters behind
-   `BLASTRADIUS_REVISION` with the SHA from step 2 above, or set the repository
-   variable of that name if you use one.
-2. Commit this to the base branch in a pull request of its own.
-3. Open an ordinary Terraform pull request and read the result.
+- In your copy of the workflow, replace the 40 characters behind `BLASTRADIUS_REVISION`
+  with the SHA from step 2 above, and commit this to the base branch.
+- Or set the repository variable `BLASTRADIUS_REVISION` to that SHA. It counts from the
+  next run; no commit is needed.
 
-To go back, restore the old SHA. Nothing else depends on it.
+Then open an ordinary Terraform pull request and read the result. To go back, restore
+the old SHA. Nothing else depends on it.
 
-A newer version can ask for a review where the old one said SAFE TO MERGE. Older
-versions can miss:
-
-- access that opens through a local module, a variable default or a `.tfvars` file
-- a sensitive tag that reaches a bucket through a module input or the provider
-- public access split across ranges or separate rules
-- API routes without sign-in, and trust or key policies open to everyone
+A newer version can ask for a review where the old one said SAFE TO MERGE. Since the
+last version (`1bf0dd8`) it also reads sensitive tags that a bucket gets from its provider
+or through a typed module input, and `.tfvars` files in Terraform's order. Copies that are
+older can also miss public access that is split across ranges, in separate rules, in local
+modules or behind variable defaults.
 
 ## Checking a saved plan
 
