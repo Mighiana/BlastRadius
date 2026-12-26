@@ -243,9 +243,28 @@ def test_copy_brings_only_complete_backups_to_the_second_place(
     pg_backup.manifest_path(there / first.name).unlink()
     fake(there, "20270101T000000Z", b"other")
     assert pg_backup.main(["copy", str(here), str(there)]) == 1
-    assert capsys.readouterr().err.endswith(f"not replaced: {first.name}\n")
+    error = capsys.readouterr().err
+    assert error.endswith(f"before you remove anything): {first.name}\n") and "damaged" not in error
     assert (there / first.name).read_bytes() == b"other"
     fake(there, "20270101T000000Z", b"first")
+
+    # A source without a readable manifest says nothing against a whole copy.
+    record = pg_backup.manifest_path(here / first.name)
+    kept = record.read_text()
+    for text in (None, "not JSON"):
+        record.write_text(text) if text else record.unlink()
+        assert pg_backup.main(["copy", str(here), str(there)]) == 1
+        error = capsys.readouterr().err
+        assert "damaged" not in error and "look at the source" in error and first.name in error
+    # A copy that is damaged as well is still called damaged.
+    (there / first.name).write_bytes(b"firsx")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err.endswith(
+        f"damaged in the destination, not replaced: {first.name}\n"
+    )
+    (there / first.name).write_bytes(b"first")
+    record.write_text(kept)
+    assert pg_backup.copy(here, there) == []
 
     # A backup that only the second place still holds is checked as well.
     only_there = fake(there, "20261201T000000Z", b"older")
@@ -253,8 +272,15 @@ def test_copy_brings_only_complete_backups_to_the_second_place(
     only_there.write_bytes(b"oldex")
     assert pg_backup.main(["copy", str(here), str(there)]) == 1
     assert capsys.readouterr().err.endswith(f"not replaced: {only_there.name}\n")
+    # Its manifest alone, after the file was lost, fails the run too.
     only_there.unlink()
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err == (
+        "copy failed: copied 0 backup(s); manifest in the destination without its backup file: "
+        f"{pg_backup.manifest_path(only_there).name}\n"
+    )
     pg_backup.manifest_path(only_there).unlink()
+    assert pg_backup.copy(here, there) == []
 
 
 def test_two_copies_at_once_do_not_remove_each_others_files(

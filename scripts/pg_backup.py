@@ -355,8 +355,8 @@ def copy(directory: Path, destination: Path) -> list[str]:
 
     A copy gets its final name only after its checksum was compared, so a
     stopped copy never looks like a backup. Existing files are never replaced;
-    one that no longer matches its manifest makes the run fail after the rest
-    was copied.
+    one that no longer matches its manifest, one that the source cannot confirm
+    and a manifest without its file make the run fail after the rest was copied.
     """
     names = found_backups(directory)
     if not destination.is_dir():
@@ -365,18 +365,26 @@ def copy(directory: Path, destination: Path) -> list[str]:
         raise BackupError("destination must be another directory")
     copied = []
     damaged = []
+    unsure = []  # the copy is whole by its own manifest, but the source cannot confirm it
     for name in names:
         target = destination / name
         record = manifest_path(target)
         if target.exists() and record.exists():
             try:
-                # Its own manifest could have been changed together with the file.
-                here = load_manifest(directory / name)
                 there = matches_manifest(target)
-                if (there["bytes"], there["sha256"]) != (here.get("bytes"), here.get("sha256")):
-                    raise BackupError("differs from the source")
             except BackupError:
                 damaged.append(name)
+                continue
+            try:
+                # Its own manifest could have been changed together with the file.
+                here = load_manifest(directory / name)
+            except BackupError:
+                unsure.append(
+                    name
+                )  # the fault is at the source: this copy may be the only good one
+                continue
+            if (there["bytes"], there["sha256"]) != (here.get("bytes"), here.get("sha256")):
+                unsure.append(name)
             continue
         manifest = matches_manifest(directory / name)
         if target.exists() or record.exists():
@@ -415,11 +423,30 @@ def copy(directory: Path, destination: Path) -> list[str]:
                 matches_manifest(destination / name)
             except BackupError:
                 damaged.append(name)
-    if damaged:
-        raise BackupError(
-            f"copied {len(copied)} backup(s); damaged in the destination, not replaced: "
-            + ", ".join(sorted(damaged))
+    # A manifest whose backup file is gone: nothing above lists it.
+    lost = sorted(
+        path.name
+        for path in destination.glob("blastradius-*.manifest.json")
+        if not any(
+            (destination / form.format(path.name.removesuffix(".manifest.json"))).exists()
+            for form in ("{}.dump.age", ".{}.dump.age.partial")  # the second: a copy is running
         )
+    )
+    faults = [
+        f"{text}: " + ", ".join(sorted(found))
+        for text, found in (
+            ("damaged in the destination, not replaced", damaged),
+            (
+                "whole in the destination, but different from the source or without a readable "
+                "manifest there (look at the source before you remove anything)",
+                unsure,
+            ),
+            ("manifest in the destination without its backup file", lost),
+        )
+        if found
+    ]
+    if faults:
+        raise BackupError(f"copied {len(copied)} backup(s); " + "; ".join(faults))
     return copied
 
 
