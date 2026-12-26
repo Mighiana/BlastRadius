@@ -71,3 +71,33 @@ def test_a_start_loads_neither_alembic_nor_the_sign_in_library(tmp_path):
     done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines() == ["[]", "True"]
+
+
+class _Connection:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def execute(self, _):
+        return self
+
+    def fetchall(self):
+        return [(schema_head.expected_head(),)]
+
+
+@pytest.mark.parametrize("url,skipped", [
+    ("postgresql+psycopg://user:p%25a%40ss@db.example:5432/app", True),
+    ("postgresql://us%2Der:secret@db.example/app?sslmode=require", True),
+    ("postgresql+psycopg://user:secret@db.example/app%2Ddb", False),
+    ("postgresql+psycopg://user:secret@db%2Dexample/app", False),
+    ("postgresql+psycopg://user:secret@db.example/app?options=-csearch_path%3Dother", False),
+    ("postgresql+psycopg://db.example/app%2Ddb", False),
+])
+def test_an_address_that_the_service_could_read_differently_runs_the_migration_step(monkeypatch, url, skipped):
+    seen = []
+    monkeypatch.setattr("psycopg.connect", lambda address, **_: seen.append(address) or _Connection())
+    monkeypatch.setenv("BR_DATABASE_URL", url)
+    assert schema_head.main() == (0 if skipped else 1)
+    assert bool(seen) is skipped

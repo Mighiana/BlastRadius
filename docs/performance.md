@@ -169,7 +169,9 @@ The time is from the start of the container to the first `200` of `/health/ready
   driver (about 4 s at 0.1 CPU). When it is the newest one, the Alembic process
   (about 12 s) is not started. Any doubt, such as no answer, another database or
   another migration, runs `alembic upgrade head` as before, and a failure there
-  still stops the start.
+  still stops the start. An address with `%` in the host, the database name or the
+  options counts as a doubt too: the driver and the service decode it differently.
+  A password with `%` does not.
 * The service no longer loads Alembic. The newest migration is read from the
   migration files; a file in a form the short reader does not know is left to
   Alembic.

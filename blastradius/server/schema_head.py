@@ -49,7 +49,9 @@ def main() -> int:
     """Exit 0 only when the PostgreSQL database certainly is at the newest migration."""
     url = os.environ.get("BR_DATABASE_URL", "")
     prefix = next((prefix for prefix in _PREFIXES if url.startswith(prefix)), None)
-    if prefix is None:
+    # psycopg decodes "%2D" in a host or database name and the service does not, so the two
+    # could look at different databases. A user name or password with "%" reads the same in both.
+    if prefix is None or "%" in url.rpartition("@")[2]:
         return 1
     try:
         import psycopg
