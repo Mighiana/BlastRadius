@@ -422,13 +422,17 @@ def _lock_text(repo: Path, sha: str, directory: str, digests: FileDigests) -> Op
 
     if LOCK not in digests.digests:
         return None
+    name = f"{sha}:./{posixpath.join(directory, LOCK)}"
     try:
-        content = _run(repo, ["show", f"{sha}:./{posixpath.join(directory, LOCK)}"], binary=True)
+        large = int(_run(repo, ["cat-file", "-s", name])) > MAX_INPUT_BYTES
+        content = b"" if large else _run(repo, ["show", name], binary=True)
     except GitAnalysisError:   # a submodule has no content here
         return unread_lock()
+    if large:
+        return unread_lock("" if digests.digests[LOCK] == LINK else digests.digests[LOCK])
     if digests.digests[LOCK] == LINK:
         return linked_lock(content, digests.digests)
-    return unread_lock(digests.digests[LOCK]) if len(content) > MAX_INPUT_BYTES else content.decode("utf-8", "replace")
+    return content.decode("utf-8", "replace")
 
 
 def _analyzed(path: str, mode: str, directory: str, modules: Collection[str] = ()) -> bool:

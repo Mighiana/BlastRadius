@@ -37,7 +37,9 @@ LOCKED = ".terraform.lock.hcl"
 MODULE_CALL = 'module "m" {\n  source = "./modules/m"\n  sg = aws_security_group.web.id\n}\n'
 MODULE_RULE = RULE.replace("aws_security_group.web.id", "var.sg")
 REVIEW, SAFE, BLOCK = "REVIEW REQUIRED", "SAFE TO MERGE", "BLOCK CHANGE"
-MAINS = {"variable": (VARIABLE_MAIN, VARIABLE_MAIN), "module": (SAFE_MAIN + MODULE_CALL,) * 2,
+CORES = SAFE_MAIN + ('resource "aws_instance" "job" {\n  ami = "ami-1"\n  instance_type = "c5.large"\n'
+                     '  cpu_options {\n    core_count = %d\n  }\n}\n')
+MAINS = {"cores": (CORES % 1, CORES % 2), "variable": (VARIABLE_MAIN, VARIABLE_MAIN), "module": (SAFE_MAIN + MODULE_CALL,) * 2,
          "tf-changed": (SAFE_MAIN, SAFE_MAIN + "# a comment\n")}
 WORKFLOW = ("name: deploy\non: push\njobs:\n  plan:\n    runs-on: ubuntu-latest\n    %s    steps:\n"
             "      - run: terraform plan %s\n")
@@ -77,7 +79,7 @@ READ = {
     "tofu-same": (None, {"extra.tofu": RULE}, {"extra.tofu": RULE}, SAFE, "OpenTofu also reads extra.tofu", None),
     "terragrunt-changed": (None, {"terragrunt.hcl": "inputs = {}\n"},
                            {"terragrunt.hcl": 'inputs = {\n  ssh_cidr = "0.0.0.0/0"\n}\n'}, REVIEW,
-                           "This change changes terragrunt.hcl", None),
+                           "This change adds, removes or changes terragrunt.hcl", None),
     "terragrunt-same": (None, {"terragrunt.hcl": "inputs = {}\n"}, {"terragrunt.hcl": "inputs = {}\n"}, SAFE,
                         "Terragrunt reads terragrunt.hcl", None),
     "lock-version": (None, {".terraform.lock.hcl": LOCK % (AWS, "5.100.0")}, {".terraform.lock.hcl": LOCK % (AWS, "6.0.0")},
@@ -105,6 +107,14 @@ READ = {
     "tofu-twin-in-module": ("module", {"modules/m/main.tf": 'variable "sg" {}\n', "modules/m/main.tofu": MODULE_RULE},
                             {"modules/m/main.tf": 'variable "sg" {}\n# other\n', "modules/m/main.tofu": MODULE_RULE},
                             REVIEW, "modules/m/main.tofu", None),
+    "tofu-below-a-module": ("module", {"modules/m/main.tf": 'variable "sg" {}\n'},
+                            {"modules/m/main.tf": 'variable "sg" {}\n', "modules/m/examples/a.tofu": RULE},
+                            SAFE, None, "OPENTOFU_FILE"),
+    "tofu-module-of-a-tofu-file": (None, {"more.tofu": MODULE_CALL}, {"more.tofu": MODULE_CALL, "modules/m/a.tofu": MODULE_RULE},
+                                   REVIEW, "the OpenTofu file modules/m/a.tofu", None),
+    "cores-in-6": ("cores", {LOCKED: LOCK % (AWS, "6.75.0")}, {LOCKED: LOCK % (AWS, "6.75.0")}, SAFE, None, None),
+    "cores-in-5": ("cores", {LOCKED: LOCK % (AWS, "5.100.0")}, {LOCKED: LOCK % (AWS, "5.100.0")}, REVIEW, "replaces this server", None),
+    "cores": ("cores", {}, {}, REVIEW, "may replace", None),
     "tofu-elsewhere": (None, {}, {"stacks/other/open.tofu": RULE}, SAFE, None, "OPENTOFU_FILE"),
     "lock-other-source": (None, {".terraform.lock.hcl": LOCK % (AWS, "5.100.0")},
                           {".terraform.lock.hcl": LOCK % ("registry.example.com/hashicorp/aws", "5.100.0")}, REVIEW,
@@ -303,6 +313,65 @@ def test_a_lock_file_that_is_too_large_is_not_taken_as_absent(tmp_path, monkeypa
         (repo / "infra" / LOCKED).write_text("# x\n" * 2000 + LOCK % (EVIL, "1.0.0"), encoding="utf-8")
     result = _commits(tmp_path, _nothing, change)
     assert result["decision"] == REVIEW and "PROVIDER_SOURCE_CHANGED" in json.dumps(result)
+
+
+@pytest.mark.parametrize("name", ["terragrunt.hcl", "extra.tofu"])
+@pytest.mark.parametrize("git", [True, False], ids=["git", "folders"])
+def test_a_link_is_not_taken_as_unchanged(tmp_path, name, git):
+    def link(repo: Path) -> None:
+        (repo / "one").write_text("inputs = {}\n", encoding="utf-8")
+        (repo / "two").write_text(RULE, encoding="utf-8")
+        (repo / "infra" / name).unlink(missing_ok=True)
+        (repo / "infra" / name).symlink_to(f"../{next(target)}")
+    target = iter(["one", "two"])
+    if git:
+        result = _commits(tmp_path, link, link)
+    else:
+        for side in ("before", "after"):
+            _write(tmp_path / side / "infra", SAFE_MAIN, {})
+            link(tmp_path / side)
+        result = _json(["--before", str(tmp_path / "before/infra"), "--after", str(tmp_path / "after/infra")])
+    assert result["decision"] == REVIEW
+    assert f"{name} changed is not known" in json.dumps(result)
+
+
+@pytest.mark.parametrize("large", [True, False], ids=["large", "link"])
+def test_a_lock_file_in_a_folder_that_is_not_read_asks_for_a_review(tmp_path, large):
+    for side in ("before", "after"):
+        _write(tmp_path / side, SAFE_MAIN, {})
+    lock = tmp_path / "after" / LOCKED
+    if large:
+        lock.write_text("# x\n" * 1_000_000, encoding="utf-8")
+    else:
+        lock.symlink_to("main.tf")
+    result = _json(["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after")])
+    assert result["decision"] == REVIEW and "PROVIDER_SOURCE_CHANGED" in json.dumps(result)
+
+
+def test_a_large_lock_file_is_not_loaded_from_git(tmp_path, monkeypatch):
+    from blastradius import gitsource
+
+    asked, original = [], gitsource._run
+    monkeypatch.setattr(gitsource, "MAX_INPUT_BYTES", 6000)
+    monkeypatch.setattr(gitsource, "_run", lambda repo, args, **rest: asked.append(args) or original(repo, args, **rest))
+
+    def change(repo: Path) -> None:
+        (repo / "infra" / LOCKED).write_text("# x\n" * 2000, encoding="utf-8")
+    assert _commits(tmp_path, _nothing, change)["decision"] == REVIEW
+    assert not [args for args in asked if args[0] == "show" and args[1].endswith(LOCKED)]
+
+
+def test_many_other_changes_do_not_hide_a_replaced_file():
+    from blastradius.parser.other_files import beside_diagnostics
+    from blastradius.parser.script_files import FileDigests, changed_only
+
+    same = {"main.tofu": "a", **{f"m{index:03}.tofu": "a" for index in range(300)}}
+    old = {**same, "main.tf": "b"}
+    new = {**same, "main.tf": "c", **{f"{index:05}.txt": "x" for index in range(5000)}}
+    sides = changed_only(FileDigests(old), FileDigests(new))
+    assert not sides[1].complete and "main.tf" in sides[1].digests
+    notes = beside_diagnostics(dict(sides[0].digests), dict(sides[1].digests))
+    assert [note.blocks_analysis for note in notes] == [True] and "in place of the changed main.tf" in notes[0].message
 
 
 @pytest.mark.parametrize("name", ["evil.tofu", LOCKED])

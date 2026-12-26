@@ -65,7 +65,9 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     hidden: set[str] = set()
     plan: dict[str, Any] = {name: data[name] for name in _COPIED if isinstance(data.get(name), (str, bool))}
     if data.get("deferred_changes"):
-        plan["deferred_changes"] = [{"reason": str((c or {}).get("reason") or "")} for c in data["deferred_changes"]]
+        plan["deferred_changes"] = [
+            {"reason": str(entry.get("reason") or "") if isinstance(entry, dict) else ""}
+            for entry in (data["deferred_changes"] if isinstance(data["deferred_changes"], list) else [None])]
     if "planned_values" in data:
         plan["planned_values"] = _values(data["planned_values"], hidden)
     if "prior_state" in data:

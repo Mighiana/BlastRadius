@@ -206,6 +206,13 @@ def test_a_plan_with_deferred_changes_is_never_safe(name):
         assert decide(diff_of(side)).decision is Decision.REVIEW
 
 
+@pytest.mark.parametrize("value", [["bad"], [None], "bad", {"reason": "x"}, 1])
+def test_deferred_changes_in_another_form_are_not_safe(value):
+    plan = {**load("group_vpc_p5"), "deferred_changes": value}
+    for side in (plan, reduce_plan(copy.deepcopy(plan))):
+        assert decide(diff_of(side)).decision is Decision.REVIEW
+
+
 def _forget(kind):
     text = (DATA / "forget_sg_p6.json").read_text("utf-8")
     return json.loads(text.replace('"aws_security_group.adm"', f'"{kind}.adm"').replace('"aws_security_group"', f'"{kind}"'))

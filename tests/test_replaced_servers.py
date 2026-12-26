@@ -33,6 +33,17 @@ BASE_SERVER = """resource "aws_instance" "web" {{
         "root_block_device.encrypted",
     ),
     (
+        '  root_block_device {\n    encrypted = "false"\n  }\n',
+        '  root_block_device {\n    encrypted = "true"\n  }\n',
+        "root_block_device.encrypted",
+    ),
+    (
+        '  user_data_replace_on_change = "true"\n  user_data = "echo v1"\n',
+        '  user_data_replace_on_change = "true"\n  user_data = "echo v2"\n',
+        "user_data",
+    ),
+    ('  hibernation = "false"\n', '  hibernation = "true"\n', "hibernation"),
+    (
         '  root_block_device {\n    encrypted  = true\n    kms_key_id = "arn:aws:kms:eu-west-1:111122223333:key/1"\n  }\n',
         '  root_block_device {\n    encrypted  = true\n    kms_key_id = "arn:aws:kms:eu-west-1:111122223333:key/2"\n  }\n',
         "root_block_device.kms_key_id",
@@ -72,7 +83,7 @@ BASE_SERVER = """resource "aws_instance" "web" {{
     ),
 ], ids=[
     "subnet", "az", "key_name", "private_ip", "user_data_replace",
-    "root_encrypted", "root_kms", "ebs_snapshot", "ephemeral",
+    "root_encrypted", "root_encrypted_text", "user_data_text", "hibernation_text", "root_kms", "ebs_snapshot", "ephemeral",
     "ebs_optimized", "security_groups", "tenancy", "market_options",
     "private_dns", "cpu_amd_sev_snp", "primary_eni",
 ])
@@ -461,3 +472,21 @@ def test_additional_provider_forcenew_and_maybe_settings(tmp_path):
     zfs1 = 'resource "aws_fsx_openzfs_file_system" "x" {\n  storage_capacity = 64\n  subnet_ids = ["subnet-1"]\n  root_volume_configuration {\n    copy_tags_to_snapshots = false\n  }\n}\n'
     zfs2 = zfs1.replace("false", "true")
     assert any(f.kind == PROTECTED_REMOVED and "is replaced" in f.title for f in _diff(tmp_path / "zfs_rvc", zfs1, zfs2).new_findings)
+
+
+@pytest.mark.parametrize(("before_extra", "after_extra"), [
+    ('  root_block_device {\n    encrypted = "false"\n  }\n', ""),
+    ('  root_block_device {\n    encrypted = "true"\n  }\n', "  root_block_device {\n    encrypted = true\n  }\n"),
+    ('  hibernation = "false"\n', "  hibernation = false\n"),
+])
+def test_true_and_false_as_text_are_the_same_setting(tmp_path, before_extra, after_extra):
+    sides = [BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra=extra) for extra in (before_extra, after_extra)]
+    assert not _diff(tmp_path, *sides).new_findings
+
+
+def test_a_switch_that_is_not_known_may_replace_the_server(tmp_path):
+    extra = '  user_data_replace_on_change = var.again\n  user_data = "echo v%d"\n'
+    sides = ['variable "again" {}\n' + BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra=extra % number) for number in (1, 2)]
+    diff = _diff(tmp_path, *sides)
+    assert decide(diff).decision is Decision.REVIEW
+    assert "may replace" in diff.new_findings[0].detail

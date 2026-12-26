@@ -30,6 +30,7 @@ PROVIDER_SOURCE_CHANGED = "PROVIDER_SOURCE_CHANGED"
 _PROVIDER = re.compile(r'provider\s+"([^"\\$%]+)"\s*\{')
 _SETTING = re.compile(r'(version|constraints)\s*=\s*"([^"\\$%]*)"')
 _HASH = re.compile(r'"([^"\\$%]+)",?')
+_UNKNOWN = {"link", "too-large"}   # digests of files whose contents were not looked at
 _NOT_READ = "(not read)"   # not a line of a lock file
 
 
@@ -61,17 +62,30 @@ def shown(names: list[str]) -> str:
     return ", ".join(shown) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
 
+def _touched(kind: str, paths: list[str], hidden: set[str]) -> str:
+    seen, unseen = [path for path in paths if path not in hidden], [path for path in paths if path in hidden]
+    return ((f"This change adds, removes or changes {kind}{shown(seen)}. " if seen else "")
+            + (f"Whether {kind}{shown(unseen)} changed is not known: a link is not followed and a large file is "
+               "not read. " if unseen else ""))
+
+
 def beside_diagnostics(old: Optional[dict], new: Optional[dict], modules: Collection[str] = ()) -> list[Diagnostic]:
     """Notes, and REVIEW when such a file changed, from the digests of the Terraform folder on both sides.
 
-    `modules` are the folders of the local modules, by their path from the Terraform folder.
+    `modules` are the folders of the local modules, by their path from the Terraform folder. An OpenTofu
+    file can call more modules, which are not known, so below a folder with such a file all of them count.
     """
     if old is None or new is None:
         return []
-    inside = tuple(f"{folder}/" for folder in modules if folder != ".")
-    top = {path for path in (*old, *new)
-           if "/" not in path or path.startswith(inside) and (_tofu(path) or replaced_by(path) in old or replaced_by(path) in new)}
-    changed = sorted(path for path in top if old.get(path) != new.get(path))
+    every = {*old, *new}
+    folders = {".", *modules}
+    calling = tuple("" if folder == "." else f"{folder}/" for folder in folders
+                    if any(_tofu(path) and (posixpath.dirname(path) or ".") == folder for path in every))
+    top = {path for path in every if "/" not in path
+           or (_tofu(path) or replaced_by(path) in every)
+           and (posixpath.dirname(path) in folders or path.startswith(calling))}
+    hidden = {path for path in top if _UNKNOWN & {old.get(path), new.get(path)}}
+    changed = sorted(path for path in top if old.get(path) != new.get(path) or path in hidden)
     found: list[Diagnostic] = []
     tofu = sorted(path for path in top if _tofu(path))
     if tofu:
@@ -80,7 +94,7 @@ def beside_diagnostics(old: Optional[dict], new: Optional[dict], modules: Collec
         if touched or replaced:
             found.append(Diagnostic(
                 OPENTOFU_FILE,
-                (f"This change adds, removes or changes the OpenTofu file {shown(touched)}. " if touched else "")
+                (_touched("the OpenTofu file ", touched, hidden) if touched else "")
                 + (f"OpenTofu reads {shown([replaced_by(path) or '' for path in replaced])} in place of the changed "
                    f"{shown(replaced)}. " if replaced else "")
                 + f"{NAME} reads only the .tf files: if you use OpenTofu, review this change yourself.",
@@ -95,7 +109,7 @@ def beside_diagnostics(old: Optional[dict], new: Optional[dict], modules: Collec
         touched = [path for path in changed if path in TERRAGRUNT]
         found.append(Diagnostic(
             TERRAGRUNT_FILE,
-            f"This change changes {shown(touched)}. Terragrunt can give the variables other values and run other "
+            f"{_touched('', touched, hidden)}Terragrunt can give the variables other values and run other "
             f"commands; {NAME} does not read it." if touched else
             f"Terragrunt reads {shown(terragrunt)}, which can give the variables other values; {NAME} does not "
             "read it. If Terragrunt runs this folder, look at its inputs yourself.",
@@ -116,7 +130,7 @@ def linked_lock(target: bytes, digests: Mapping[str, str]) -> str:
     """
     path = target.decode("utf-8", "replace").removeprefix("./")
     digest = digests.get(path) if posixpath.normpath(path) == path else None
-    return unread_lock(f"{path} {digest}" if digest and digest not in ("link", "too-large") else "")
+    return unread_lock(f"{path} {digest}" if digest and digest not in _UNKNOWN else "")
 
 
 def folder_lock(folder: Path) -> Optional[str]:

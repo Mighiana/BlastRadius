@@ -23,7 +23,7 @@ from blastradius.parser.blocks import Block, command_blocks, read_blocks
 from blastradius.parser.provider_tags import default_tags, marks_data, provider_name, readable, with_defaults
 from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, NETWORK_ATTRIBUTES, config_diagnostics
 from blastradius.parser.file_names import configuration_files
-from blastradius.parser.other_files import shown
+from blastradius.parser.other_files import folder_lock, shown
 from blastradius.parser.ingress_rules import RULE_TYPES
 from blastradius.parser.local_modules import NOT_READ, expand, module_files, module_path, with_locals
 from blastradius.parser.limits import (
@@ -171,10 +171,8 @@ def parse_directory(path: PathLike) -> ParsedConfig:
     if not files:
         raise FileNotFoundError(f"No .tf files found in {directory}")
     config = _parse_files(files, source_dir=str(directory), variable_files=directory)
-    lock_file = directory / ".terraform.lock.hcl"
-    lock_text = read_bounded(lock_file) if lock_file.is_file() else None
     from blastradius.parser.program import aws_provider_major
-    config.aws_provider_major = aws_provider_major(config.blocks, lock_text)
+    config.aws_provider_major = aws_provider_major(config.blocks, folder_lock(directory))
     if config.blocks is not None and any(d.code == NOT_READ for d in config.diagnostics):
         config.blocks[MODULE_FILES] = _module_files_block(directory)
     if json_files := [path.name for path in configuration_files(directory, ".tf.json")]:

@@ -87,6 +87,14 @@ def same_value(old: Any, new: Any) -> bool:
     return json.dumps(old, sort_keys=True, default=str) == json.dumps(new, sort_keys=True, default=str)
 
 
+def switch(value: Any) -> Any:
+    """True or False as Terraform reads the setting, also from text; False when it is not there. Else the value itself."""
+    if value is None:
+        return False
+    text = value.strip('"') if isinstance(value, str) else value
+    return {"true": True, "1": True, "false": False, "0": False}.get(text, value) if isinstance(text, str) else value
+
+
 def from_inputs(value: Any, blocks: Blocks) -> bool:
     """Whether a value is made of literals and of declared variables and locals alone."""
     used = expression(value)

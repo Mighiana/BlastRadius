@@ -340,8 +340,8 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
     """Both sides with only the files that differ, and the links and large files, whose contents are not known.
 
     A file that is not listed is then the same on both sides, or on neither. When the files that
-    differ do not fit in `limit` bytes or `entries` entries, only the OpenTofu, Terragrunt and lock files are
-    kept and both sides are not complete:
+    differ do not fit in `limit` bytes or `entries` entries, only the OpenTofu, Terragrunt and lock files, and
+    the Terraform files that an OpenTofu file replaces, are kept and both sides are not complete:
     every file that a script reads then counts as changed. OpenTofu and Terragrunt files beside the
     Terraform files are kept even when they are the same, because a note names them.
     """
@@ -355,7 +355,10 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
     size = sum(len(path.encode()) + len(old.digests.get(path, "")) + len(new.digests.get(path, "")) for path in paths)
     fits = size <= limit and len(paths) <= entries
     complete = old.complete and new.complete and fits
-    kept = paths if fits else [path for path in paths if matters(path)][:MAX_NAMED]
+    # The changed files, and those that replace one, come first.
+    few = sorted((path for path in paths if matters(path) or replaced_by(path) in twins),
+                 key=lambda path: path not in twins and not _differs(old.digests.get(path), new.digests.get(path)))
+    kept = paths if fits else few[:MAX_NAMED]
     return (FileDigests({path: old.digests[path] for path in kept if path in old.digests}, old.outside, complete),
             FileDigests({path: new.digests[path] for path in kept if path in new.digests}, new.outside, complete))
 

@@ -23,7 +23,8 @@ from blastradius.parser.blocks import Block, command_blocks, value_digest, value
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.local_modules import local_folder
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
-from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
+from blastradius.parser.program import aws_provider_major
+from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, switch, with_instance_inputs
 from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
 from blastradius.parser.protection import number, CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
 from blastradius.parser.other_files import beside_diagnostics, lock_diagnostics, shown
@@ -453,7 +454,7 @@ def _has_prevent_destroy(block: Optional[Block]) -> bool:
     if not block or not isinstance(block.body, dict):
         return False
     lifecycle = block.body.get("lifecycle")
-    return any(isinstance(entry, dict) and entry.get("prevent_destroy") is True
+    return any(isinstance(entry, dict) and switch(entry.get("prevent_destroy")) is True
                for entry in (lifecycle if isinstance(lifecycle, list) else []))
 
 
@@ -587,6 +588,9 @@ _INSTANCE_V5_ONLY_NESTED: Dict[str, tuple[str, ...]] = {
 }
 
 
+_USER_DATA = ("user_data", "user_data_base64")
+
+
 def _private_dns_key(value: Any) -> Any:
     """Normalize `private_dns_name_options` so unset matches AWS defaults."""
     entries = [e for e in (value or []) if isinstance(e, dict)] if isinstance(value, list) else []
@@ -597,14 +601,14 @@ def _private_dns_key(value: Any) -> Any:
         known = {"hostname_type", "enable_resource_name_dns_a_record", "enable_resource_name_dns_aaaa_record", "__is_block__"}
         if set(e.keys()) <= known:
             ht = str(e.get("hostname_type") or '"ip-name"').strip('"')
-            return (ht, bool(e.get("enable_resource_name_dns_a_record") or False),
-                    bool(e.get("enable_resource_name_dns_aaaa_record") or False))
+            return (ht, switch(e.get("enable_resource_name_dns_a_record")),
+                    switch(e.get("enable_resource_name_dns_aaaa_record")))
     return value
 
 
 def _same_instance_default(key: str, prior_val: Any, proposed_val: Any) -> bool:
     if key == "hibernation":
-        return (False if prior_val is None else prior_val) == (False if proposed_val is None else proposed_val)
+        return same_value(switch(prior_val), switch(proposed_val))
     if key == "tenancy":
         a = "default" if prior_val is None else str(prior_val).strip('"')
         b = "default" if proposed_val is None else str(proposed_val).strip('"')
@@ -644,7 +648,7 @@ def _is_create_before_destroy(block: Optional[Block]) -> bool:
     if not block or not isinstance(block.body, dict):
         return False
     lifecycle = block.body.get("lifecycle")
-    return any(isinstance(entry, dict) and entry.get("create_before_destroy") is True
+    return any(isinstance(entry, dict) and switch(entry.get("create_before_destroy")) is True
                for entry in (lifecycle if isinstance(lifecycle, list) else []))
 
 
@@ -676,9 +680,7 @@ def _nested_block_force_new(old_body: dict, new_body: dict, block_name: str, key
         if same_value(old_vals, new_vals) and not reached(new_vals, sources):
             continue
         if key == "encrypted":
-            old_norm = [bool(v) if v is not None else False for v in old_vals]
-            new_norm = [bool(v) if v is not None else False for v in new_vals]
-            if old_norm == new_norm and not reached(new_vals, sources):
+            if same_value([switch(v) for v in old_vals], [switch(v) for v in new_vals]) and not reached(new_vals, sources):
                 continue
         if key in ("kms_key_id", "snapshot_id", "device_name") and all(v is None for v in old_vals) and all(v is None for v in new_vals):
             continue
@@ -705,8 +707,9 @@ def _server_replacement_changes(was: Block, current: Block, sources: set[str], l
         if _effective_region(was, left, old_regions) != _effective_region(current, right, new_regions):
             forced.append("region" if _own_region(was, left) != _own_region(current, right) else "provider region")
     keys = list(_INSTANCE_REPLACE_SETTINGS)
-    if current.body.get("user_data_replace_on_change") is True:
-        keys.extend(("user_data", "user_data_base64"))
+    replaced_by_data = switch(current.body.get("user_data_replace_on_change"))
+    if replaced_by_data is not False:
+        keys.extend(_USER_DATA)
     for key in keys:
         if key in ignored:
             continue
@@ -717,7 +720,8 @@ def _server_replacement_changes(was: Block, current: Block, sources: set[str], l
             continue
         if _same_instance_default(key, prior[0], proposed[0]) and not reached(proposed, value_sources):
             continue
-        if key == "associate_public_ip_address" and (prior[0] is None) != (proposed[0] is None):
+        if (key == "associate_public_ip_address" and (prior[0] is None) != (proposed[0] is None)
+                or key in _USER_DATA and replaced_by_data is not True):
             maybe.append(key)
             continue
         forced.append(key)
@@ -747,10 +751,10 @@ def _server_replacement(address: str, settings: list[str], *,
                         uncertain_version: bool = False) -> ExposureFinding:
     body = before_body if isinstance(before_body, Mapping) else {}
     root_blocks = [e for e in (body.get("root_block_device") or []) if isinstance(e, dict)]
-    root_kept = any(e.get("delete_on_termination") is False for e in root_blocks)
+    root_kept = any(e.get("delete_on_termination") is not None and switch(e["delete_on_termination"]) is False for e in root_blocks)
     ebs_blocks = [e for e in (body.get("ebs_block_device") or []) if isinstance(e, dict)]
     eph_blocks = [e for e in (body.get("ephemeral_block_device") or [])
-                  if isinstance(e, dict) and e.get("no_device") is not True]
+                  if isinstance(e, dict) and switch(e.get("no_device")) is not True]
     verb = "may replace" if uncertain_version else "replaces"
     delete_verb = "delete" if uncertain_version else "deletes"
     if root_kept:
@@ -760,7 +764,7 @@ def _server_replacement(address: str, settings: list[str], *,
         detail = f"Terraform {verb} this server and {delete_verb} its root disk (delete_on_termination is true by default)."
     notes: list[str] = []
     if ebs_blocks:
-        if any(e.get("delete_on_termination") is not False for e in ebs_blocks):
+        if any(e.get("delete_on_termination") is None or switch(e["delete_on_termination"]) is not False for e in ebs_blocks):
             notes.append("attached ebs_block_device volumes are deleted unless delete_on_termination = false")
         else:
             notes.append("attached ebs_block_device volumes stay unattached")
@@ -998,7 +1002,7 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
         if old_node.type is NodeType.EC2 and after.graph.has_node(now):
             cur_block = (new_blocks or {}).get(short_names.get(now, now))
             replaced_by_ud = bool(cur_block and isinstance(cur_block.body, dict)
-                                  and cur_block.body.get("user_data_replace_on_change") is True)
+                                  and switch(cur_block.body.get("user_data_replace_on_change")) is not False)
             for finding in server_findings(now, old_node.attributes, node_of(after.graph, now).attributes, scripts):
                 if replaced_by_ud and finding.kind == "startup_script_changed":
                     continue  # already reported by _server_replacement (one finding per edit)
@@ -1336,6 +1340,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     show OpenTofu and Terragrunt files beside the Terraform files. `locks` holds the provider lock file of
     both sides. `values_file` names the file that makes `same_values` False, when it is known.
     """
+    if locks:   # the folders of a Git range or of the GitHub App do not hold the lock file
+        after.graph.graph["aws_provider_major"] = aws_provider_major(after.graph.graph.get("blocks"), locks[1])
     same_commands = same_values
     if not same_values and (_has_variables(before) or _has_variables(after)):
         inherit = False
