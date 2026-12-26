@@ -101,7 +101,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   const baseLabel = typed.base ?? automatic.base;
   const candidateLabel = typed.candidate ?? automatic.candidate;
   // What each load of the example replaced, the newest last. The example never touches the plan text.
-  const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed; mode: typeof mode }[]>([]);
+  const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed; mode: typeof mode; example: typeof example }[]>([]);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   // Files or the example being read. Nothing can be sent or replaced meanwhile.
@@ -127,7 +127,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       const loaded = await request('/api/demo/public_ssh/files', demoFilesSchema);
       const files = [...Object.values(before), ...Object.values(after)].some(text => text.trim())
         && !(example && sameFiles(before, example.before) && sameFiles(after, example.after));
-      if (files || typed.base !== undefined || typed.candidate !== undefined) setReplaced([...replaced, { before, after, typed, mode }]);
+      if (files || typed.base !== undefined || typed.candidate !== undefined) setReplaced([...replaced, { before, after, typed, mode, example }]);
       setBefore(loaded.before_files);
       setAfter(loaded.after_files);
       setExample({ before: loaded.before_files, after: loaded.after_files });
@@ -160,7 +160,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   function putBack() {
     const last = replaced.at(-1);
     if (!last) return;
-    setBefore(last.before); setAfter(last.after); setTyped(last.typed); setMode(last.mode);
+    setBefore(last.before); setAfter(last.after); setTyped(last.typed); setMode(last.mode); setExample(last.example);
     setReplaced(replaced.slice(0, -1)); setError(null);
   }
   function submit(event: FormEvent) {
