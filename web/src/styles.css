@@ -595,8 +595,9 @@ details[open]>summary:not(.evidence-item>summary)::after{transform:rotate(225deg
   .catch-grid article+article{border-left:0;border-top:1px solid var(--line)}
   .catch-grid h3{margin-top:12px}
   .answer-list li{padding:18px}
-  .workspace-navigation.panel{flex-direction:column-reverse;flex-wrap:nowrap;align-items:stretch}
+  .workspace-navigation.panel{flex-direction:column;flex-wrap:nowrap;align-items:stretch}
   .workspace-navigation>label{flex:none;padding:0}
+  .workspace-navigation>.notice{order:0}
   .workspace-navigation nav{flex:none;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-right:32px;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
   .workspace-navigation nav a{flex:none}
   .auth-card{padding:32px 22px}

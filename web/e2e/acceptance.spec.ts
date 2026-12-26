@@ -329,6 +329,25 @@ test('long invitation addresses stay contained at authenticated mobile and deskt
     await contained(page);
   }
 });
+test('the workspace menu stands below its workspace and shows the open page, also after a phone is turned', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto('/dashboard');
+  await page.getByRole('button', { name: 'Create local demo workspace' }).click();
+  await expect(page.getByLabel('Project name')).toBeVisible();
+  const menu = page.getByRole('navigation', { name: 'Workspace navigation' });
+  await menu.getByRole('link', { name: 'Account', exact: true }).click();
+  for (const width of [390, 844, 375]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(menu.getByRole('link', { name: 'Account', exact: true })).toBeInViewport({ ratio: 0.9 });
+    await contained(page);
+  }
+  const workspace = await page.getByRole('combobox', { name: 'Workspace', exact: true }).boundingBox();
+  const below = await menu.boundingBox();
+  expect(workspace && below && workspace.y + workspace.height <= below.y).toBe(true);
+  await menu.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(menu.getByRole('link', { name: 'Overview', exact: true })).toBeInViewport({ ratio: 0.9 });
+});
+
 test('invalid input is actionable and never looks like a SAFE result', async ({ page }) => {
   await page.goto('/dashboard');
   await page.getByRole('button', { name: 'Create local demo workspace' }).click();

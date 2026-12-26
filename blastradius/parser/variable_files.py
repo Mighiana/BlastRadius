@@ -19,9 +19,12 @@ import hcl2
 
 from blastradius.parser.blocks import names_a_file
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, InputLimitError, check_structure, check_text_depth
+from blastradius.parser.provider_tags import marks_data
 
 SUFFIXES = (".tfvars", ".tfvars.json")
+_PARSER_KEYS = ("__comments__", "__inline_comments__", "__is_block__", "__start_line__", "__end_line__")   # not from the file
 NAMES_A_FILE = "file "   # before the hash of a value such as "./policy.json", whose content is not seen
+MARKS_DATA = "marks "   # before the hash of a map with a key that can mark data as sensitive
 ANY_VARIABLE = "*"   # a file that cannot be read as variables may set any of them
 _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")   # nobody keeps their own values there
 # What a file mentions that runs Terraform or gives it values, such as a workflow or a script.
@@ -35,6 +38,16 @@ MENTIONS_VALUES = "TF_VAR_|TF_CLI_ARGS|TF_WORKSPACE|tfvars|terraform|terragrunt|
 
 def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _digest(value: Any) -> str:
+    return (NAMES_A_FILE if names_a_file(value) else "") + (MARKS_DATA if _marks(value) else "") + _hash(value)
+
+
+def _marks(value: Any) -> bool:
+    if isinstance(value, dict):
+        return any(marks_data(str(key).strip('"')) or _marks(item) for key, item in value.items())
+    return isinstance(value, list) and any(map(_marks, value))
 
 
 def skipped_folder(name: str) -> bool:
@@ -83,7 +96,7 @@ def _values(path: Path, raw: bytes) -> dict[str, Any]:
             # The same form as an HCL literal, so that it can be compared with a default.
             values = {name: _as_hcl(value) for name, value in values.items()}
         else:
-            values = {name: value for name, value in hcl2.loads(text).items() if not name.startswith("__")}
+            values = {name: value for name, value in hcl2.loads(text).items() if name not in _PARSER_KEYS}
         check_structure(values)
         return values
     except (Exception, RecursionError):   # not valid: any change to it counts for every variable
@@ -100,18 +113,40 @@ def _as_hcl(value: Any) -> Any:
     return value
 
 
+def _precedence(name: str) -> int:
+    if name == "terraform.tfvars":
+        return 1
+    if name == "terraform.tfvars.json":
+        return 2
+    if "/" not in name and name.endswith((".auto.tfvars", ".auto.tfvars.json")):
+        return 3
+    return 0
+
+
 def variable_file_values(directory: Path, defaults: dict[str, Any]) -> dict[str, dict[str, str]]:
-    """`{variable: {file: hash of its value}}`, without values that repeat the default."""
+    """Compare automatic assignments in load order and explicit variable files separately."""
     result: dict[str, dict[str, str]] = {}
+    automatic: dict[str, str] = {}
     total = 0
-    for path in variable_file_paths(directory):
+    paths = (path.relative_to(directory).as_posix() for path in variable_file_paths(directory))
+    for filename in sorted(paths, key=lambda name: (_precedence(name), name)):
+        path = directory / filename
         with path.open("rb") as handle:
             raw = handle.read(MAX_INPUT_BYTES + 1)
         total += len(raw)
         if total > MAX_INPUT_BYTES:
             raise InputLimitError(f"Variable files exceed {MAX_INPUT_BYTES} bytes")
         for name, value in _values(path, raw).items():
-            if name not in defaults or value != defaults[name]:
-                result.setdefault(name, {})[path.relative_to(directory).as_posix()] = (
-                    NAMES_A_FILE if names_a_file(value) else "") + _hash(value)
-    return result
+            digest = _digest(value)
+            if _precedence(filename) and name != ANY_VARIABLE:
+                automatic[name] = digest
+            else:
+                result.setdefault(name, {})[filename] = digest
+
+    for name, digest in automatic.items():
+        result.setdefault(name, {})["automatic"] = digest
+    if ANY_VARIABLE in result:
+        return result
+    # When every assignment repeats the default, the value is the default whichever file is used.
+    return {name: files for name, files in result.items()
+            if name not in defaults or set(files.values()) != {_digest(defaults[name])}}

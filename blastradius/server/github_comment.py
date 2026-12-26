@@ -91,7 +91,7 @@ def _changed_lines(result: dict[str, Any], root: str) -> list[str]:
     if len(names) > 1 or len(rows) > MAX_CHANGED_LINES or any(SECRET.search(line) for _, _, line in rows):
         shown = ", ".join(_code(name) for name in names[:MAX_ITEMS])
         extra = f" and {len(names) - MAX_ITEMS} more files" if len(names) > MAX_ITEMS else ""
-        return [f"**Changed:** {len(rows)} line{"" if len(rows) == 1 else "s"} in {shown}{extra}"]
+        return [f"**Changed:** {len(rows)} line{'' if len(rows) == 1 else 's'} in {shown}{extra}"]
     place = next((number for _, number, line in rows if line.startswith("+")), rows[0][1])
     lines = [line[0] + " " + _plain(line[1:], MAX_LINE) for _, _, line in rows]
     fence = "`" * max(3, 1 + max((len(run) for line in lines for run in re.findall("`+", line)), default=0))

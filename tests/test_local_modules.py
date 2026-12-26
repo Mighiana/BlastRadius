@@ -489,3 +489,20 @@ def test_a_loop_variable_is_not_a_resource(tmp_path, loop):
         "main.tf": 'module "app" {\n  source = "./app"\n  rules = [{ cidr = "10.0.0.0/8" }]\n}\n', "app/main.tf": module},
         "module.app.aws_sns_topic.t")
     assert (f": {loop}.cidr" in found["name"]) is (loop != "aws_rule")
+
+
+@pytest.mark.parametrize("before, after, tags, now, safe", [
+    # A declared key with a meaning, a default inside the type, and a key that the type drops.
+    ("object({ Team = string, Sensitive = string })", None, '{ Team = "a", Sensitive = "false" }', '{ Team = "a", Sensitive = "true" }', False),
+    ('object({ Team = string, Sensitive = optional(string, "false") })',
+     'object({ Team = string, Sensitive = optional(string, "true") })', '{ Team = "a" }', '{ Team = "a" }', False),
+    ("object({ Team = string })", "object({ Team = string, Sensitive = optional(string) })",
+     '{ Team = "a", Sensitive = "true" }', '{ Team = "a", Sensitive = "true" }', False),
+    ("object({ Team = string, Sensitive = string })", None, '{ Team = "a", Sensitive = "false" }', '{ Team = "b", Sensitive = "false" }', True),
+])
+def test_a_tag_input_with_a_declared_shape(tmp_path, before, after, tags, now, safe):
+    def files(kind, value):
+        return {"main.tf": f'module "m" {{\n  source = "./m"\n  tags   = {value}\n}}\n', "m/main.tf": (
+            f'variable "tags" {{\n  type = {kind}\n}}\nresource "aws_s3_bucket" "logs" {{\n  acl  = "public-read"\n  tags = var.tags\n}}\n')}
+    _, result = check(tmp_path, files(before, tags), files(after or before, now))
+    assert (result.decision is Decision.SAFE) is safe

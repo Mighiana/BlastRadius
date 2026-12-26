@@ -142,3 +142,19 @@ def test_a_tag_that_terraform_marks_as_sensitive_stays_out_of_the_reduced_plan()
     reduced = reduce_plan(plan)
     assert "confidential" not in json.dumps(reduced)
     assert any(d.code == "SENSITIVE_PLAN_VALUE" for d in parse_plan(reduced).diagnostics)
+
+
+def test_optional_object_default(tmp_path):
+    bucket = BUCKET % "  tags = var.t\n"
+
+    def config(value):
+        return ('variable "t" {\n  type = object({ Sensitive = optional(string, "' + value + '") })\n'
+                '  default = {}\n}\n' + bucket + OPEN % "public-read")
+
+    assert answer(tmp_path, config("false"), config("true"))[0] is Decision.REVIEW
+
+
+def test_discarded_object_attribute(tmp_path):
+    text = ('variable "t" {\n  type = object({ Team = string })\n  default = ' + MARK + '\n}\n'
+            + BUCKET % "  tags = var.t\n")
+    assert answer(tmp_path, text + OPEN % "private", text + OPEN % "public-read")[0] is Decision.REVIEW
