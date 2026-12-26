@@ -33,7 +33,7 @@ it('saves the reason of an owner and shows it', async () => {
 });
 it.each(['developer', 'viewer'] as const)('lets a %s read but not approve', async role => {
   mount(role, [[{ ...approval, approved_by: { id: 'gone', name: null } }]]);
-  expect(await screen.findByText('Former member')).toBeVisible();
+  expect(await screen.findByText('Name not available')).toBeVisible();
   expect(screen.queryByRole('button')).not.toBeInTheDocument();
 });
 it('keeps the text when saving fails', async () => {

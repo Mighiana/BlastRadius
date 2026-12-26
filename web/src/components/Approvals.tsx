@@ -39,11 +39,11 @@ export function Approvals({ job }: { job: Job }) {
     <ErrorNotice error={approvals.error} retry={approvals.reload} />
     {approvals.loading && <Loading>Loading approvals…</Loading>}
     {approvals.data && !list.length && <p>Nobody has approved it yet.{mayApprove ? '' : ' An owner or admin of this workspace can do it.'}</p>}
-    {list.length > 0 && <div className="management-list">{list.map(item => <article key={item.id}><div><strong>{item.approved_by.name ?? 'Former member'}</strong>
+    {list.length > 0 && <div className="management-list">{list.map(item => <article key={item.id}><div><strong>{item.approved_by.name ?? 'Name not available'}</strong>
       <p>{new Date(item.created_at * 1000).toLocaleString()}, result {item.decision}</p><p className="approval-reason">{item.reason}</p></div></article>)}</div>}
     {approvals.data && mayApprove && !mine && <form className="settings-form" onSubmit={event => { void submit(event); }}>
       <label>Why is this change acceptable?<textarea rows={3} required maxLength={500} value={reason} onChange={event => setReason(event.target.value)} aria-describedby={`approval-help-${job.id}`} /></label>
-      <small id={`approval-help-${job.id}`}>Everyone in this workspace can read it. Do not write passwords or keys. It cannot be changed later.</small>
+      <small id={`approval-help-${job.id}`}>Everyone in this workspace can read it. Do not write passwords or keys. It cannot be changed later, and stays in the activity log when the check is deleted.</small>
       <button className="button primary" disabled={busy || !reason.trim()}>{busy ? 'Saving…' : 'Approve and save the reason'}</button>
     </form>}
     <ErrorNotice error={error} />
