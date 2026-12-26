@@ -176,10 +176,7 @@ class GitHubService:
                 if (
                     analysis is None
                     or analysis.status in (AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)
-                    or (
-                        analysis.status == AnalysisStatus.FAILED
-                        and analysis.error == FailureCode.SERVER_RESTARTED
-                    )
+                    or (analysis.status == AnalysisStatus.FAILED and analysis.error == FailureCode.SERVER_RESTARTED)
                 ):
                     run.analysis_id = None
                     analysis_period = (
@@ -256,10 +253,13 @@ class GitHubService:
         ) -> bool:
             _admission_lock(session)
             session.refresh(delivery)
-            if delivery.status != DeliveryStatus.REJECTED and not (
-                payloadless_retryable
-                and delivery.status == DeliveryStatus.RETRYABLE
-                and delivery.payload is None
+            if (
+                delivery.status != DeliveryStatus.REJECTED
+                and not (
+                    payloadless_retryable
+                    and delivery.status == DeliveryStatus.RETRYABLE
+                    and delivery.payload is None
+                )
             ):
                 _log("github.webhook_duplicate", delivery_id=delivery_id)
                 return False
@@ -273,7 +273,9 @@ class GitHubService:
             except SQLAlchemyError:
                 _log("github.webhook_failed", delivery_id=delivery_id, error="intake_unavailable")
                 raise HTTPException(503, "github_intake_unavailable") from None
-            _log("github.webhook_processed", delivery_id=delivery_id, status=DispatchStatus.IGNORED)
+            _log(
+                "github.webhook_processed", delivery_id=delivery_id, status=DispatchStatus.IGNORED
+            )
             return {"status": DispatchStatus.IGNORED}
         try:
             with self.db.intake() as session:
@@ -294,7 +296,9 @@ class GitHubService:
                         delivery_id = delivery.id
                     elif delivery.status == DeliveryStatus.RETRYABLE:
                         if delivery.payload is None and payload is not None:
-                            if not admit_redelivery(session, delivery, payloadless_retryable=True):
+                            if not admit_redelivery(
+                                session, delivery, payloadless_retryable=True
+                            ):
                                 return {"status": DispatchStatus.DUPLICATE}
                             delivery.status, delivery.error, delivery.next_attempt_at = (
                                 DeliveryStatus.PENDING,
@@ -340,12 +344,18 @@ class GitHubService:
     def dispatch_pending(self) -> int:
         """Claim due deliveries in arrival order; stops at the first one that must wait."""
         dispatched = 0
-        while self.ready.is_set() and self.db.lease_healthy() and not self.jobs.draining.is_set():
+        while (
+            self.ready.is_set()
+            and self.db.lease_healthy()
+            and not self.jobs.draining.is_set()
+        ):
             now = time.time()
             try:
                 with self.lock, self.db.session(write=True) as session:
                     for orphan in session.scalars(
-                        select(GitHubDelivery).where(GitHubDelivery.status == DeliveryStatus.QUEUED)
+                        select(GitHubDelivery).where(
+                            GitHubDelivery.status == DeliveryStatus.QUEUED
+                        )
                     ):
                         if orphan.id not in self.active:
                             orphan.status = DeliveryStatus.PENDING
@@ -457,7 +467,6 @@ class GitHubService:
                         claim["root"],
                         claim["policy"],
                     )
-
                     def discard(done: Future) -> None:
                         with self.jobs.running_lock:
                             self.futures.discard(done)
@@ -597,11 +606,7 @@ class GitHubService:
             try:
                 if status is None:
                     # Left queued: the next lease holder's recover() re-arms it.
-                    _log(
-                        "github.webhook_deferred",
-                        delivery_id=delivery_id,
-                        reason="service_stopping",
-                    )
+                    _log("github.webhook_deferred", delivery_id=delivery_id, reason="service_stopping")
                 else:
                     finalized = False
                     for attempt in range(3):
@@ -643,9 +648,7 @@ class GitHubService:
                             error="finalize_failed",
                         )
             except LeaseLost:
-                _log(
-                    "github.webhook_deferred", delivery_id=delivery_id, reason="service_lease_lost"
-                )
+                _log("github.webhook_deferred", delivery_id=delivery_id, reason="service_lease_lost")
             finally:
                 with self.lock:
                     self.active.discard(delivery_id)
@@ -733,34 +736,23 @@ class GitHubService:
                     after_diags: list[dict[str, str]] = []
                     after: dict[str, str] | None = None
                     try:
-                        before = api.snapshot(
-                            token, repository, pull.base.sha, root, blobs, before_diags
-                        )
+                        before = api.snapshot(token, repository, pull.base.sha, root, blobs, before_diags)
                     except GitHubError as exc:
                         if exc.code != "github_no_terraform":
                             raise
                         # Says the same when this folder is empty after the change too: then nothing moved here.
-                        after = api.snapshot(
-                            token, repository, pull.head.sha, root, blobs, after_diags
-                        )
-                        if api.changes_other_terraform(
-                            token, repository, pull.base.sha, pull.head.sha
-                        ):
+                        after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
+                        if api.changes_other_terraform(token, repository, pull.base.sha, pull.head.sha):
                             raise GitHubError(MOVED) from None
                         # The first Terraform files of this folder: everything in the change is new.
                         before = {"main.tf": ""}
                     if after is None:
-                        after = api.snapshot(
-                            token, repository, pull.head.sha, root, blobs, after_diags
-                        )
+                        after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
                     same_files = api.only_read_files_differ(
-                        token, repository, pull.base.sha, pull.head.sha, root, before, after
-                    )
+                        token, repository, pull.base.sha, pull.head.sha, root, before, after)
                     # Only the files that differ are sent: the names of the others are not needed.
-                    old_files, new_files = changed_only(
-                        api.file_digests(token, repository, pull.base.sha, root, before),
-                        api.file_digests(token, repository, pull.head.sha, root, after),
-                    )
+                    old_files, new_files = changed_only(api.file_digests(token, repository, pull.base.sha, root, before),
+                                                        api.file_digests(token, repository, pull.head.sha, root, after))
                     inputs = AnalysisInput(
                         project_id=project.id,
                         before_files=before,
@@ -773,16 +765,8 @@ class GitHubService:
                         file_digests_complete=old_files.complete and new_files.complete,
                         before_diagnostics=before_diags,
                         after_diagnostics=after_diags,
-                        values_can_differ=not same_files
-                        and any(
-                            word in text
-                            for files in (before, after)
-                            for text in files.values()
-                            for word in ("variable", "module")
-                        )
-                        and api.values_can_differ(
-                            token, repository, pull.base.sha, pull.head.sha, root, blobs
-                        ),
+                        values_can_differ=not same_files and any(word in text for files in (before, after) for text in files.values() for word in ("variable", "module"))
+                        and api.values_can_differ(token, repository, pull.base.sha, pull.head.sha, root, blobs),
                     )
                     if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:
                         raise GitHubError("github_source_limit")

@@ -39,7 +39,10 @@ class _PgError(Exception):
 
 @pytest.mark.parametrize("sqlstate", ["40P01", "40001"])
 def test_db_deadlock_and_serialization_return_503_with_retry_after(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sqlstate: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    sqlstate: str,
 ) -> None:
     monkeypatch.setattr(app_mod, "build_demos", lambda _settings: {})
     settings = Settings(
@@ -53,13 +56,51 @@ def test_db_deadlock_and_serialization_return_503_with_retry_after(
 
     @app.get("/api/_test_pg_conflict")
     def _boom() -> dict[str, str]:
-        raise OperationalError("SELECT 1", {}, _PgError(sqlstate))
+        raise OperationalError("SELECT secret_sql FROM users WHERE email = %s", {"email": "secret@example.com"}, _PgError(sqlstate))
 
-    with TestClient(app, raise_server_exceptions=False) as client:
+    with caplog.at_level("WARNING"), TestClient(app, raise_server_exceptions=False) as client:
         response = client.get("/api/_test_pg_conflict")
         assert response.status_code == 503
         assert response.headers.get("Retry-After") == "1"
         assert response.json() == {"detail": "temporary_conflict_retry"}
+
+    conflict_logs = [rec.getMessage() for rec in caplog.records if "db.conflict" in rec.getMessage()]
+    assert len(conflict_logs) == 1
+    assert sqlstate in conflict_logs[0]
+    assert "secret_sql" not in conflict_logs[0]
+    assert "secret@example.com" not in conflict_logs[0]
+
+
+def test_unexpected_dbapi_error_is_reraised_logged_and_returns_500(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(app_mod, "build_demos", lambda _settings: {})
+    settings = Settings(
+        environment="test",
+        auth_mode="demo",
+        public_url="http://testserver",
+        data_dir=tmp_path / "data",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+    )
+    app = create_app(settings)
+
+    @app.get("/api/_test_pg_unexpected")
+    def _boom() -> dict[str, str]:
+        raise OperationalError("SELECT secret_sql FROM users WHERE email = %s", {"email": "secret@example.com"}, _PgError("08006"))
+
+    with caplog.at_level("WARNING"), TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/_test_pg_unexpected")
+        assert response.status_code == 500
+        assert response.json() == {"detail": "internal_error"}
+
+    unhandled_logs = [rec.getMessage() for rec in caplog.records if "unhandled_exception" in rec.getMessage()]
+    assert len(unhandled_logs) == 1
+    assert "OperationalError" in unhandled_logs[0]
+    assert "request_id" in unhandled_logs[0]
+    assert "secret_sql" not in unhandled_logs[0]
+    assert "secret@example.com" not in unhandled_logs[0]
 
 
 @pytest.mark.skipif(not PG_URL, reason="Set BR_TEST_DATABASE_URL to run PostgreSQL lock-order test")

@@ -20,9 +20,9 @@ from blastradius.server.config import Settings
 from blastradius.server.db import Database, LeaseLost
 from blastradius.server.events import analysis_event, terminal_events
 from blastradius.server.failures import FailureCode, failure_code
-from blastradius.server.models import Analysis, AnalysisStatus, GitHubRun, Organization, RunStatus
+from blastradius.server.models import Analysis, AnalysisStatus, GitHubRun, RunStatus
 from blastradius.server.persistence import persist_result
-from blastradius.server.quotas import refund_interrupted
+from blastradius.server.quotas import lock_org_if_exists, refund_interrupted
 from blastradius.server.results import worker_response
 from blastradius.server.schemas import AnalysisInput, WorkerInput
 
@@ -136,23 +136,14 @@ class JobManager:
                 for org_id, analysis_id in candidates:
                     by_org.setdefault(org_id, []).append(analysis_id)
                 for org_id, ids in by_org.items():
-                    if (
-                        session.scalar(
-                            select(Organization.id)
-                            .where(Organization.id == org_id)
-                            .with_for_update()
-                        )
-                        is None
-                    ):
+                    if not lock_org_if_exists(session, org_id):
                         continue
                     rows = list(
                         session.scalars(
                             select(Analysis)
                             .where(
                                 Analysis.id.in_(ids),
-                                Analysis.status.in_(
-                                    (AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)
-                                ),
+                                Analysis.status.in_((AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)),
                             )
                             .order_by(Analysis.id)
                             .with_for_update()
@@ -199,16 +190,7 @@ class JobManager:
                     org_id = session.scalar(
                         select(Analysis.organization_id).where(Analysis.id == analysis_id)
                     )
-                    if org_id is None:
-                        return "deleted_or_terminal"
-                    if (
-                        session.scalar(
-                            select(Organization.id)
-                            .where(Organization.id == org_id)
-                            .with_for_update()
-                        )
-                        is None
-                    ):
+                    if org_id is None or not lock_org_if_exists(session, org_id):
                         return "deleted_or_terminal"
                     job = session.scalar(
                         select(Analysis)
@@ -278,14 +260,7 @@ class JobManager:
                 org_id = session.scalar(
                     select(Analysis.organization_id).where(Analysis.id == analysis_id)
                 )
-                if org_id is None:
-                    return
-                if (
-                    session.scalar(
-                        select(Organization.id).where(Organization.id == org_id).with_for_update()
-                    )
-                    is None
-                ):
+                if org_id is None or not lock_org_if_exists(session, org_id):
                     return
                 job = session.scalar(
                     select(Analysis)

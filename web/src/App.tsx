@@ -51,9 +51,12 @@ function RouteFocus() {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
     if ((previous.current !== null && previous.current !== current) || hash === '#main') {
-      const focusMain = () => { document.getElementById('main')?.focus({ preventScroll: true }); };
-      focusMain();
-      if (hash && hash !== '#main') requestAnimationFrame(focusMain);
+      const destination = target ?? document.getElementById('main');
+      if (destination && !destination.hasAttribute('tabindex')) destination.tabIndex = -1;
+      const focusDestination = () => { destination?.focus({ preventScroll: true }); };
+      focusDestination();
+      // Browser Back to a URL with #fragment resets focus after popstate; re-apply on the next frame without scrolling.
+      if (hash && hash !== '#main') requestAnimationFrame(focusDestination);
     }
     previous.current = current;
   }, [pathname, hash]);

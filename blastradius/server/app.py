@@ -159,9 +159,7 @@ def create_app(
         if settings.auto_migrate:
             db.migrate()
         if not db.ready():
-            raise RuntimeError(
-                "Database schema is not ready; run python -m blastradius.server.migrate"
-            )
+            raise RuntimeError("Database schema is not ready; run python -m blastradius.server.migrate")
         jobs.recover()
         github.recover()
 
@@ -171,7 +169,6 @@ def create_app(
             if cached is not None:
                 demos.update(cached)
                 return
-
             def build_fallback() -> None:
                 started = time.perf_counter()
                 try:
@@ -226,7 +223,9 @@ def create_app(
                     if stop_wait.wait(settings.retention_sweep_seconds):
                         return
 
-            retention_thread = threading.Thread(target=sweep, name="retention-sweep", daemon=True)
+            retention_thread = threading.Thread(
+                target=sweep, name="retention-sweep", daemon=True
+            )
             retention_thread.start()
 
         def load_later() -> None:
@@ -242,10 +241,7 @@ def create_app(
                         import authlib.jose  # noqa: F401
                 except Exception as error:
                     log_event(
-                        LOGGER,
-                        logging.WARNING,
-                        "service.load_later_failed",
-                        error=type(error).__name__,
+                        LOGGER, logging.WARNING, "service.load_later_failed", error=type(error).__name__
                     )
 
             threading.Thread(target=load, name="load-later", daemon=True).start()
@@ -344,7 +340,9 @@ def create_app(
                     executors.insert(0, (github.executor, github.futures))
                 await run_in_threadpool(jobs.drain, executors, deadline)
             except Exception as error:
-                log_event(LOGGER, logging.ERROR, "service.drain_failed", error=type(error).__name__)
+                log_event(
+                    LOGGER, logging.ERROR, "service.drain_failed", error=type(error).__name__
+                )
             release_started = time.monotonic()
             log_event(LEASE_LOGGER, logging.INFO, "service.lease_release_started")
             released = lease.release()
@@ -406,37 +404,37 @@ def create_app(
     async def validation_error(_request: Request, _error: RequestValidationError):
         return JSONResponse({"detail": "invalid_request"}, status_code=422)
 
-    def _is_retryable_db_conflict(error: BaseException) -> bool:
+    def _retryable_db_conflict_code(error: BaseException) -> str | None:
         orig = getattr(error, "orig", error)
         code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-        return code in ("40P01", "40001")
+        return code if code in ("40P01", "40001") else None
 
     @app.exception_handler(DBAPIError)
-    async def db_error(_request: Request, error: DBAPIError):
-        if _is_retryable_db_conflict(error):
+    async def db_error(request: Request, error: DBAPIError):
+        code = _retryable_db_conflict_code(error)
+        if code is not None:
+            log_event(
+                LOGGER,
+                logging.WARNING,
+                "db.conflict",
+                code=code,
+                request_id=getattr(request.state, "request_id", None),
+            )
             return JSONResponse(
                 {"detail": "temporary_conflict_retry"},
                 status_code=503,
                 headers={"Retry-After": "1"},
             )
-        return JSONResponse({"detail": "internal_error"}, status_code=500)
+        raise error
 
     @app.exception_handler(Exception)
-    async def internal_error(_request: Request, error: Exception):
-        if _is_retryable_db_conflict(error):
-            return JSONResponse(
-                {"detail": "temporary_conflict_retry"},
-                status_code=503,
-                headers={"Retry-After": "1"},
-            )
+    async def internal_error(_request: Request, _error: Exception):
         return JSONResponse({"detail": "internal_error"}, status_code=500)
 
     @app.exception_handler(LeaseLost)
     async def lease_error(_request: Request, _error: LeaseLost):
         # `service_starting` promises that nothing was done; the front door in `GuardMiddleware` says it.
-        return JSONResponse(
-            {"detail": "service_lease_lost"}, status_code=503, headers={"Retry-After": "2"}
-        )
+        return JSONResponse({"detail": "service_lease_lost"}, status_code=503, headers={"Retry-After": "2"})
 
     @app.get("/health/live")
     def live():
@@ -453,10 +451,7 @@ def create_app(
             or jobs.persistence_failed.is_set()
         ):
             raise HTTPException(503, "not_ready")
-        return {
-            "status": "ready",
-            **({"version": settings.revision[:7]} if settings.revision else {}),
-        }
+        return {"status": "ready", **({"version": settings.revision[:7]} if settings.revision else {})}
 
     @app.get("/api/me")
     def me(request: Request, response: Response):
@@ -500,9 +495,7 @@ def create_app(
                     "mode": settings.auth_mode,
                     "public_url": settings.public_url.rstrip("/"),
                     "login_url": "/api/auth/login" if settings.auth_mode == "oidc" else None,
-                    "provider_name": provider_name(settings)
-                    if settings.auth_mode == "oidc"
-                    else None,
+                    "provider_name": provider_name(settings) if settings.auth_mode == "oidc" else None,
                     "github_login_url": GITHUB_LOGIN_PATH if settings.github_sign_in else None,
                 },
                 "billing": {"enabled": False, "mode": "commercial_beta"},
@@ -595,12 +588,8 @@ def create_app(
                     "limit": value["limit"],
                     "stages": demo_stages(key),
                     # The engine's answer for the change, or null while it is still computed.
-                    "decision": demos[key, "risky"]["decision"]
-                    if (key, "risky") in demos
-                    else None,
-                    "headline": demos[key, "risky"]["headline"]
-                    if (key, "risky") in demos
-                    else None,
+                    "decision": demos[key, "risky"]["decision"] if (key, "risky") in demos else None,
+                    "headline": demos[key, "risky"]["headline"] if (key, "risky") in demos else None,
                 }
                 for key, value in FIXTURES.items()
             ]

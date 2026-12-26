@@ -30,6 +30,17 @@ def resets_at(current_period: str) -> float:
     return datetime(*following, 1, tzinfo=timezone.utc).timestamp()
 
 
+def lock_org_if_exists(db: Session, organization_id: str) -> bool:
+    return (
+        db.scalar(
+            select(Organization.id)
+            .where(Organization.id == organization_id)
+            .with_for_update()
+        )
+        is not None
+    )
+
+
 def lock_org(db: Session, organization_id: str) -> Organization:
     org = db.scalar(
         select(Organization)
