@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from http.cookies import SimpleCookie
 from pathlib import Path
 
@@ -35,8 +38,19 @@ from blastradius.server.models import (
 from blastradius.server.persistence import cleanup
 from blastradius.server.quotas import lock_org, period, quota
 from scripts.verify_two_workspaces import validate_disposable_database_url
+from tests.log_capture import capture_once
 
 PG_URL = os.environ.get("BR_TEST_DATABASE_URL")
+
+
+@contextmanager
+def _captured(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
+    logger = logging.getLogger("blastradius")
+    capture_once(logger, caplog.handler)
+    try:
+        yield
+    finally:
+        logger.removeHandler(caplog.handler)
 
 
 class _PgError(Exception):
@@ -158,7 +172,7 @@ def test_db_deadlock_serialization_and_lock_timeout_return_503_with_retry_after(
             _PgError(sqlstate),
         )
 
-    with caplog.at_level("WARNING"), TestClient(app, raise_server_exceptions=False) as client:
+    with caplog.at_level("WARNING"), _captured(caplog), TestClient(app, raise_server_exceptions=False) as client:
         response = client.get("/api/_test_pg_conflict")
         assert response.status_code == 503
         assert response.headers.get("Retry-After") == "1"
@@ -194,7 +208,7 @@ def test_unexpected_dbapi_error_is_reraised_logged_and_returns_500(
             _PgError("08006"),
         )
 
-    with caplog.at_level("WARNING"), TestClient(app, raise_server_exceptions=False) as client:
+    with caplog.at_level("WARNING"), _captured(caplog), TestClient(app, raise_server_exceptions=False) as client:
         response = client.get("/api/_test_pg_unexpected")
         assert response.status_code == 500
         assert response.json() == {"detail": "internal_error"}
