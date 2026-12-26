@@ -96,6 +96,9 @@ def test_two_rules_that_become_one(tmp_path):
     known = (5432, "20.0.0.0/8")
     assert answer(tmp_path, rules(known), rules(known, (5432, "8.0.0.0/9"), (5431, "8.128.0.0/9"))) is Decision.BLOCK
     assert answer(tmp_path, rules(known, (5432, "8.0.0.0/9")), rules(known, (5432, "8.0.0.0/8"))) is Decision.SAFE
+    two = ((5432, "8.0.0.0/9"), (5431, "8.128.0.0/9"))
+    assert answer(tmp_path, rules(*two), rules((5432, "8.0.0.0/8"))) is Decision.SAFE
+    assert answer(tmp_path, rules(two[0]), rules(*two)) is Decision.BLOCK   # now open to a very large part
     # One address more, written as another range.
     almost = [str(n) for n in ip_network("8.0.0.0/8").address_exclude(ip_network("8.0.0.1/32"))]
     assert answer(tmp_path, public("20.0.0.0/8", *almost), public("20.0.0.0/8", "8.0.0.0/8")) is Decision.SAFE
