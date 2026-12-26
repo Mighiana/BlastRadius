@@ -100,6 +100,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   }, [mode, plan, before, after, example]);
   const baseLabel = typed.base ?? automatic.base;
   const candidateLabel = typed.candidate ?? automatic.candidate;
+  const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed } | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
@@ -119,10 +120,13 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   async function loadExample() {
     setError(null); setReading(true);
     try {
-      const example = await request('/api/demo/public_ssh/files', demoFilesSchema);
-      setBefore(example.before_files);
-      setAfter(example.after_files);
-      setExample({ before: example.before_files, after: example.after_files });
+      const loaded = await request('/api/demo/public_ssh/files', demoFilesSchema);
+      const own = [...Object.values(before), ...Object.values(after)].some(text => text.trim())
+        && !(example && sameFiles(before, example.before) && sameFiles(after, example.after));
+      if (own) setReplaced({ before, after, typed });
+      setBefore(loaded.before_files);
+      setAfter(loaded.after_files);
+      setExample({ before: loaded.before_files, after: loaded.after_files });
       setTyped({});
       setMode('hcl');
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not load the example.')); }
@@ -144,10 +148,15 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       const body = JSON.stringify(payload);
       if (new TextEncoder().encode(body).length > 1_048_576) throw new Error('The full request exceeds 1 MiB. Use a smaller Terraform scope.');
       const job = await request('/api/analyses', jobSchema, { method: 'POST', body });
-      setTyped({});
+      setTyped({}); setReplaced(null);
       onSubmitted(job, body);
     } catch (err) { setError(err instanceof Error ? err : new Error('Submission failed.')); }
     finally { setBusy(false); }
+  }
+  function putBack() {
+    if (!replaced) return;
+    setBefore(replaced.before); setAfter(replaced.after); setTyped(replaced.typed);
+    setReplaced(null); setError(null);
   }
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -160,6 +169,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
         <button type="button" disabled={busy} aria-pressed={mode === 'plan'} onClick={() => { setMode('plan'); setError(null); }}>Plan JSON</button>
       </div></div>
     <p className="muted form-hint">Before is what you have now. After is your change. Do not upload secrets. Upload .tf files from one folder here. For subfolders or local modules, use the command line tool or GitHub. <button className="text-button" type="button" disabled={busy || reading} onClick={() => { void loadExample(); }}>{reading ? 'Loading example…' : 'Load an example'}</button></p>
+    {replaced && <div className="notice" role="status"><span>The example replaced your files.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={putBack}>Put my files back</button></div>}
     <fieldset disabled={busy || reading} className="form-fields">
       <div className="form-grid"><label>Before label<input required maxLength={120} value={baseLabel} onChange={e => setTyped({ ...typed, base: e.target.value })} /></label><label>After label<input required maxLength={120} value={candidateLabel} onChange={e => setTyped({ ...typed, candidate: e.target.value })} /></label></div>
       {mode === 'hcl' ? <div className="form-grid"><FileEditor title="Before (current files)" files={before} setFiles={setBefore} disabled={busy} /><FileEditor title="After (your change)" files={after} setFiles={setAfter} disabled={busy} /></div>
@@ -168,7 +178,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
           <p className="muted">The plan contains both prior and proposed state. Source patch generation is unavailable for plan input.</p></div>}
     </fieldset>
     {nothingToAnalyze && <p className="notice warning" role="status">No <code>resource</code>, <code>module</code>, or <code>data</code> block was found in these files. You can still run the check, and the server will decide.</p>}
-    {identical && <div className="notice warning" role="status"><span>Both sides are identical. Choose the changed file on the After side, or run it anyway.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={() => { void runSubmit(true); }}>Analyze anyway</button></div>}
+    {identical && <div className="notice warning" role="status"><span>Both sides are identical. Choose the changed file on the After side, or run it anyway.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={event => { if (event.currentTarget.form?.reportValidity()) void runSubmit(true); }}>Analyze anyway</button></div>}
     <ErrorNotice error={error} />
     <div className="submit-row"><span className="muted">Up to 1 MiB and 300 resources per version</span><button className="button primary" disabled={busy || reading || identical} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
   </form>;

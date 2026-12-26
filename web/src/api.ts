@@ -418,15 +418,24 @@ export async function exportReport(id: string, format: 'json' | 'markdown' | 'sa
   const res = await response(`/api/analyses/${encodeURIComponent(id)}/report?format=${format}`);
   download(await res.blob(), `blastradius.${format === 'markdown' ? 'md' : format}`);
 }
-const APPROVALS_PER_FILE = 1000;
-/** All approvals of a workspace, oldest first, as one file or, when there are very many, as several. */
+const APPROVALS_PER_REQUEST = 1000;
+/** All approvals of a workspace, oldest first, in one file. Returns how many. */
 export async function exportApprovals(organizationId: string, format: 'csv' | 'json') {
-  for (let part = 0; ; part += 1) {
-    const res = await response(`/api/organizations/${encodeURIComponent(organizationId)}/approvals?format=${format}&limit=${APPROVALS_PER_FILE}&offset=${part * APPROVALS_PER_FILE}`);
-    const more = Number(res.headers.get('X-Total-Count')) > (part + 1) * APPROVALS_PER_FILE;
-    download(await res.blob(), `approvals${more || part ? `-${part + 1}` : ''}.${format}`, format === 'csv' ? 'text/csv' : undefined);
-    if (!more) return;
+  const parts: string[] = [];
+  const records: unknown[] = [];
+  let total = 0;
+  for (let offset = 0; offset === 0 || offset < total; offset += APPROVALS_PER_REQUEST) {
+    const res = await response(`/api/organizations/${encodeURIComponent(organizationId)}/approvals?format=${format}&limit=${APPROVALS_PER_REQUEST}&offset=${offset}`);
+    total = Number(res.headers.get('X-Total-Count'));
+    if (format === 'json') records.push(...z.object({ approvals: z.array(z.unknown()) }).parse(await res.json()).approvals);
+    else {
+      const text = (await res.text()).replace(/^\uFEFF/, '');
+      parts.push(offset ? text.slice(text.indexOf('\n') + 1) : text);   // the column names only once
+    }
   }
+  if (format === 'json') download(JSON.stringify({ approvals: records, total: records.length }, null, 2), 'approvals.json');
+  else download('\uFEFF' + parts.join(''), 'approvals.csv', 'text/csv');   // the mark tells a spreadsheet that this is UTF-8
+  return total;
 }
 export function safeGitHubUrl(value: string) {
   const url = new URL(value);

@@ -30,6 +30,34 @@ describe('AnalysisForm public example loader', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it('gives back what the example replaced', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    await user.click(screen.getAllByRole('button', { name: 'Or paste Terraform into a new main.tf' })[0]!);
+    await user.type(screen.getByLabelText('Before (current files) HCL'), 'my own text');
+    await user.clear(screen.getByLabelText('After label'));
+    await user.type(screen.getByLabelText('After label'), 'my label');
+    await user.click(screen.getByRole('button', { name: 'Load an example' }));
+    expect(await screen.findByLabelText('Before (current files) HCL')).toHaveValue(example.before_files['main.tf']);
+    await user.click(screen.getByRole('button', { name: 'Put my files back' }));
+    expect(screen.getByLabelText('Before (current files) HCL')).toHaveValue('my own text');
+    expect(screen.queryByLabelText('After (your change) HCL')).toBeNull();
+    expect(screen.getByLabelText('After label')).toHaveValue('my label');
+    expect(screen.queryByRole('button', { name: 'Put my files back' })).toBeNull();
+  });
+
+  it('offers nothing to put back when only the example was there', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+    for (let n = 0; n < 2; n += 1) {
+      await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+      await screen.findByLabelText('Before (current files) HCL');
+    }
+    expect(screen.queryByRole('button', { name: 'Put my files back' })).toBeNull();
+  });
+
   it('renames the check when the example is edited, but keeps a typed name', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(example))));
     const user = userEvent.setup();
@@ -99,6 +127,10 @@ describe('AnalysisForm public example loader', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Both sides are identical');
     expect(screen.getByRole('button', { name: 'Analyze change' })).toBeDisabled();
 
+    await user.clear(screen.getByLabelText('After label'));
+    await user.click(screen.getByRole('button', { name: 'Analyze anyway' }));
+    expect(fetcher).toHaveBeenCalledTimes(1);   // the empty label stops it, as it stops the other button
+    await user.type(screen.getByLabelText('After label'), 'same');
     await user.click(screen.getByRole('button', { name: 'Analyze anyway' }));
     await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
   });

@@ -56,6 +56,11 @@ describe('mobile navigation', () => {
     await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
     await user.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: 'Product demo' }));
     expect(document.body.classList.contains('nav-open')).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+    within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: 'Pricing' }).focus();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Open navigation' })).toHaveFocus();
   });
 });
 

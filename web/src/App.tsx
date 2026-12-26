@@ -101,6 +101,7 @@ function Header() {
   if (organization && project) context.set('project', project);
   const search = context.size ? `?${context}` : '';
   const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
@@ -112,7 +113,7 @@ function Header() {
       document.body.style.top = '';
       return;
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); toggle.current?.focus(); } };
     window.addEventListener('keydown', onKey);
     const y = window.scrollY;
     document.body.classList.add('nav-open');
@@ -131,10 +132,9 @@ function Header() {
     finally { setBusy(false); }
   }
   return <header className="site-header"><div className="container header-inner"><BrandLink label={`${brand.name} home`}><span className="tag">{brand.stage}</span></BrandLink>
-    <button className="icon-button mobile-menu" aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open} aria-controls="main-navigation" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
+    <button ref={toggle} className="icon-button mobile-menu" aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open} aria-controls="main-navigation" onClick={() => setOpen(!open)}>{open ? <X /> : <Menu />}</button>
     <nav className={open ? 'main-nav is-open' : 'main-nav'} id="main-navigation" aria-label="Main navigation"
-      onClick={e => { if ((e.target as HTMLElement).closest('a')) setOpen(false); }}
-      onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}>
+      onClick={e => { if ((e.target as HTMLElement).closest('a')) setOpen(false); }}>
       <NavLink to="/demo">Product demo</NavLink><NavLink to="/guide">Documentation</NavLink><NavLink to="/pricing">Pricing</NavLink><NavLink to="/security">Security</NavLink>
       {session?.authenticated && session.capabilities?.platform_admin === true && <NavLink to="/operator">Operator</NavLink>}
       {!session?.authenticated && <NavLink to="/account">Sign in</NavLink>}
