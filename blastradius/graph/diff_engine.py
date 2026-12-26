@@ -365,7 +365,8 @@ def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
 def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:
     old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
-    changed = changed_settings(
+    # When every change of a plan is on the list of harmless ones, so are the settings that are not evaluated.
+    changed = [] if _harmless_plan(before, after) else changed_settings(
         before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed)
     left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
     sources = changed_sources(left, right)

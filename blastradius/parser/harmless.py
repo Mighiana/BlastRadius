@@ -138,7 +138,7 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
 
 
 # Switched on in place, without a new resource.
-_STRONGER = {"aws_dynamodb_table": {"point_in_time_recovery", "deletion_protection_enabled"}, "aws_kms_key": {"enable_key_rotation"}}
+_STRONGER = {"aws_dynamodb_table": {"point_in_time_recovery", "deletion_protection_enabled", "server_side_encryption"}, "aws_kms_key": {"enable_key_rotation"}}
 
 
 def _only_protection(kind: str, name: str, old: Any, new: Any) -> bool:
@@ -247,8 +247,10 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
             continue
         if change.get("actions") != ["update"] or not isinstance(before, dict) or not isinstance(after, dict):
             return False
+        if reduced:
+            before, after = ({k: v for k, v in side.items() if k != TRACKED_SETTINGS} for side in (before, after))
         names = _harmless_update(str(entry.get("type")), change, before, after)
-        # A reduced plan leaves settings out. The full plan was looked at when it was made.
+        # A reduced plan leaves settings out, or keeps only their digest. The full plan was looked at when it was made.
         if names is None or not names and not reduced:
             return False
         changed = True
