@@ -114,9 +114,9 @@ for (const width of widths) {
         await expect(page.locator('.evidence-item').first()).toHaveAttribute('open', '');
         await expect(page.locator('.evidence-body').first()).toBeVisible();
         await contained(page);
-        await page.getByRole('button', { name: 'Baseline', exact: true }).click();
+        await page.getByRole('button', { name: 'Before', exact: true }).click();
         await contained(page);
-        await page.getByRole('button', { name: 'Candidate', exact: true }).click();
+        await page.getByRole('button', { name: 'After', exact: true }).click();
         const remediatedResponse = page.waitForResponse(response => response.url().includes('/api/demo/') && response.url().endsWith('stage=remediated') && response.ok());
         if (scenario === 'Overly broad IAM permission') await expect(page.getByText(/It is not an automatic patch/).first()).toBeVisible();
         await page.getByRole('button', { name: 'Apply the fix' }).click();

@@ -102,7 +102,7 @@ function IntegrationContent() {
     <ErrorNotice error={config.error} retry={config.reload} />{config.loading && <Loading>Checking GitHub configuration…</Loading>}
     {config.data && <>{config.data.available
       ? <><p className="notice">Your server admin needs to register this workspace before the GitHub App can run checks.</p>
-          <ol className="guide-steps"><li>Install the App on GitHub for the repositories you want to check.</li><li>Your server admin verifies the installation and links it to this workspace.</li><li>A workspace owner or admin picks the repository below and makes the BlastRadius check required in GitHub.</li></ol>
+          <ol className="guide-steps"><li>Install the App on GitHub for the repositories you want to check.</li><li>Your server admin verifies the installation and links it to this workspace.</li><li>A workspace owner or admin picks the repository below and makes the {brand.name} check required in GitHub.</li></ol>
           {installUrl && <a className="button secondary" href={installUrl} target="_blank" rel="noreferrer">Open GitHub App installation</a>}</>
       : <><p className="notice">The GitHub App is not set up on this server yet. You can check pull requests today with GitHub Actions instead.</p>
           <div className="button-row"><Link className="button primary" to="/guide#actions">Set up GitHub Actions</Link></div></>}

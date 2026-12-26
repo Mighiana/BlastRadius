@@ -110,7 +110,7 @@ describe('report evidence and graph', () => {
     render(<ReportView report={{ ...safe, responsible_changes: [], demo: {
       scenario_id: 'public_ssh', stage: 'safe', remediation_kind: 'supported_patch', note: '',
     } }} />);
-    expect(screen.getByLabelText('Responsible change')).toHaveTextContent('Baseline configuration — no candidate change yet.');
+    expect(screen.getByLabelText('Responsible change')).toHaveTextContent('Before configuration — no After change yet.');
     await userEvent.click(screen.getByRole('button', { name: 'What changed' }));
     expect(screen.getByText(/No HCL source changes to display/)).toBeVisible();
   });
@@ -118,7 +118,7 @@ describe('report evidence and graph', () => {
     const user = userEvent.setup();
     render(<ReportView report={risky} />);
     expect(screen.getByLabelText('Analysis decision')).toHaveTextContent('BLOCK CHANGE');
-    expect(screen.getByRole('group', { name: 'Safety score 100 to 35, change -65' })).toHaveTextContent('rough guide, not a guarantee');
+    expect(screen.getByRole('group', { name: 'Score 100 to 35, change -65' })).toHaveTextContent('rough guide, not a guarantee');
     await user.click(screen.getByRole('button', { name: 'All resources' }));
     const resources = within(screen.getByRole('region', { name: 'All resources' }));
     const summary = resources.getByText('public access', { exact: true }).closest('summary');
@@ -127,7 +127,7 @@ describe('report evidence and graph', () => {
     expect(resources.getByText('acl = "public-read"')).toBeVisible();
     await user.selectOptions(resources.getByRole('combobox', { name: 'Resource' }), 'Customer Data · S3 bucket');
     expect(resources.getByText(/marked sensitive/)).toBeVisible();
-    await user.click(resources.getByRole('button', { name: 'Baseline' }));
+    await user.click(resources.getByRole('button', { name: 'Before' }));
     expect(resources.getByText(/No modeled relationships/)).toBeVisible();
   });
   it('escapes malicious resource names and never interprets report HTML', () => {
@@ -141,7 +141,7 @@ describe('report evidence and graph', () => {
     render(<ReportView report={{ ...safe, score: { before: 85, after: 85, delta: 0 } }} />);
     const answer = screen.getByLabelText('Analysis decision');
     expect(within(answer).getByText('SAFE TO MERGE')).toBeVisible();
-    const score = within(answer).getByRole('group', { name: 'Safety score 85 to 85, change 0' });
+    const score = within(answer).getByRole('group', { name: 'Score 85 to 85, change 0' });
     expect(score).toHaveClass('neutral');
     expect(screen.queryByText('100', { exact: true })).not.toBeInTheDocument();
     expect(within(answer).getByText('This does not prove the infrastructure is secure. Existing exposure and coverage gaps may remain.')).toBeVisible();
@@ -182,7 +182,7 @@ describe('upload guardrails', () => {
   });
   it('hides numeric score 100 when nothing was analyzed', () => {
     render(<ReportView report={{ ...safe, decision: 'REVIEW REQUIRED', nothing_to_analyze: true, score: { before: 100, after: 100, delta: 0 } }} />);
-    expect(screen.getByRole('group', { name: /Safety score unavailable/ })).toHaveTextContent('—');
+    expect(screen.getByRole('group', { name: /Score unavailable/ })).toHaveTextContent('—');
     expect(screen.queryByText('100', { exact: true })).not.toBeInTheDocument();
     expect(() => validatePlan('{"terraform_version":"1.9.0","resources":[]}')).toThrow(/Terraform state file, not a plan/);
   });

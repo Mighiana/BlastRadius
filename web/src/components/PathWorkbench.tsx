@@ -14,7 +14,7 @@ const MAX_STEPS_IN_A_ROW = 6;
 const MIN_PATHS_TO_FILTER = 2;
 const DOCK_QUERY = '(min-width: 1280px)';
 const CAVEAT: Record<DecisionKind, string> = {
-  block: 'Possible access path found in your code. Review it to confirm.',
+  block: 'Possible way in, found in your code. It is a reason to look, not proof that it can be used.',
   safe: 'This does not prove the infrastructure is secure. Existing exposure and coverage gaps may remain.',
   review: 'A person must review this change. This decision does not prove safety.',
 };
@@ -34,17 +34,17 @@ function useDocked(enabled: boolean) {
 
 function Score({ score, kind, empty }: { score: Report['score']; kind: DecisionKind; empty?: boolean }) {
   if (empty) {
-    return <div className="wb-score neutral" role="group" aria-label="Safety score unavailable, nothing was analyzed">
+    return <div className="wb-score neutral" role="group" aria-label="Score unavailable, nothing was analyzed">
       <div className="wb-ring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="35" /></svg><strong>—</strong></div>
-      <p><strong>Safety score</strong><span>nothing was analyzed</span></p>
+      <p><strong>Score</strong><span>nothing was analyzed</span></p>
     </div>;
   }
   const value = Math.max(0, Math.min(100, score.after));
   const delta = score.delta > 0 ? `+${score.delta}` : String(score.delta);
   // SAFE is about this change. A lower score still means older exposure, so it never gets the green ring. REVIEW is open.
-  return <div className={`wb-score ${kind === 'review' || (kind === 'safe' && value < 100) ? 'neutral' : ''}`} role="group" aria-label={`Safety score ${score.before} to ${score.after}, change ${delta}`}>
+  return <div className={`wb-score ${kind === 'review' || (kind === 'safe' && value < 100) ? 'neutral' : ''}`} role="group" aria-label={`Score ${score.before} to ${score.after}, change ${delta}`}>
     <div className="wb-ring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="35" /><circle className="wb-ring-value" cx="40" cy="40" r="35" pathLength="100" strokeDasharray="100" style={{ strokeDashoffset: 100 - value, opacity: value ? 1 : 0 }} /></svg><strong>{score.after}</strong></div>
-    <p><strong>Safety score</strong><span>{kind === 'review' ? 'only for what could be checked' : 'rough guide, not a guarantee'}</span>{score.delta !== 0 && <span>Was {score.before} ({delta})</span>}</p>
+    <p><strong>Score</strong><span>{kind === 'review' ? 'only for what could be checked' : 'rough guide, not a guarantee'}</span>{score.delta !== 0 && <span>Was {score.before} ({delta})</span>}</p>
   </div>;
 }
 
@@ -155,7 +155,7 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, b
         <span className="wb-inspect">Inspect link<ChevronRight size={16} aria-hidden="true" /></span></button>
         : <div className="wb-code">{code ?? (baselinePairs?.length
           ? <><span className="wb-file"><FileCode2 size={19} aria-hidden="true" />{baselinePairs[0]!.file}</span><span className="wb-diff">{baselinePairs.map(pair => <code key={pair.before}>{pair.before}</code>)}</span></>
-          : <p>{baseline ? 'Baseline configuration — no candidate change yet.' : report.responsible_change || 'Review the modeled changes and relationship evidence below.'}</p>)}</div>}
+          : <p>{baseline ? 'Before configuration — no After change yet.' : report.responsible_change || 'Review the modeled changes and relationship evidence below.'}</p>)}</div>}
       {pairs && pairs.length > shownPairs.length && <p className="wb-more">+{pairs.length - shownPairs.length} more changed {pairs.length - shownPairs.length === 1 ? 'line' : 'lines'} under “What changed”</p>}
       {action && <div className="wb-action">{action}</div>}
     </div>

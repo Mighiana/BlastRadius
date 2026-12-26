@@ -17,8 +17,8 @@ describe('PathWorkbench', () => {
     render(<PathWorkbench report={risky} />);
     const answer = screen.getByLabelText('Analysis decision');
     expect(within(answer).getByText('BLOCK CHANGE')).toBeVisible();
-    expect(within(answer).getByRole('group', { name: 'Safety score 100 to 20, change -80' })).toHaveTextContent('rough guide, not a guarantee');
-    expect(within(answer).getByText(/Possible access path found in your code/)).toBeVisible();
+    expect(within(answer).getByRole('group', { name: 'Score 100 to 20, change -80' })).toHaveTextContent('rough guide, not a guarantee');
+    expect(within(answer).getByText(/Possible way in, found in your code/)).toBeVisible();
     expect(screen.getByLabelText('Responsible change')).toHaveTextContent(/10\.0\.0\.0\/24.*0\.0\.0\.0\/0/);
     expect(steps()).toEqual(['Internet', 'Web SG', 'Web Server', 'App Role', 'Customer Data', 'Sensitive Data']);
     expect(links()[0]).toBe('Internet to Web SG. New link. SSH · Port 22. CRITICAL');

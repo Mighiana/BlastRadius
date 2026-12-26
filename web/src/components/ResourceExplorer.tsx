@@ -29,11 +29,11 @@ export function ResourceExplorer({ report }: { report: Report }) {
       <label>Resource<select value={node ? selected : ''} onChange={event => setSelected(event.target.value)}><option value="">All resources</option>
         {snapshot.graph.nodes.map(item => <option value={item.id} key={item.id}>{item.name} · {nodeLabel(item.type)}</option>)}</select></label>
       <div className="segmented" role="group" aria-label="Configuration">
-        <button type="button" aria-pressed={side === 'before'} onClick={() => setSide('before')}>Baseline</button>
-        <button type="button" aria-pressed={side === 'after'} onClick={() => setSide('after')}>Candidate</button>
+        <button type="button" aria-pressed={side === 'before'} onClick={() => setSide('before')}>Before</button>
+        <button type="button" aria-pressed={side === 'after'} onClick={() => setSide('after')}>After</button>
       </div>
     </div>
-    <p className="snapshot-label">{side === 'before' ? 'Baseline' : 'Candidate'}: <code>{snapshot.label}</code> · {snapshot.risk_level} · {snapshot.graph.nodes.length} resources · {snapshot.graph.edges.length} relationships</p>
+    <p className="snapshot-label">{side === 'before' ? 'Before' : 'After'}: <code>{snapshot.label}</code> · {snapshot.risk_level} · {snapshot.graph.nodes.length} resources · {snapshot.graph.edges.length} relationships</p>
     {node && <p className="resource-facts"><strong>{node.name}</strong> <code>{node.id}</code> · engine risk: {node.risk} · {node.sensitive ? 'marked sensitive' : 'not marked sensitive'}</p>}
     {edges.map((edge, index) => <Evidence key={`${edge.source}-${edge.target}`} edge={edge} index={index} />)}
     {!edges.length && <p className="muted">No modeled relationships {node ? 'for this resource' : 'in this snapshot'}.</p>}

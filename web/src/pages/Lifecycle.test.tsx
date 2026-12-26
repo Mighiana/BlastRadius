@@ -242,7 +242,7 @@ describe('history queries', () => {
     await userEvent.selectOptions(screen.getByLabelText('Status'), 'succeeded');
     await userEvent.selectOptions(screen.getByLabelText('Decision'), 'REVIEW REQUIRED');
     await userEvent.selectOptions(screen.getByLabelText('Input type'), 'plan');
-    await userEvent.type(screen.getByLabelText('Candidate branch'), 'feature/network');
+    await userEvent.type(screen.getByLabelText('After branch'), 'feature/network');
     fireEvent.change(screen.getByLabelText('Since (local time)'), { target: { value: '2026-09-01T00:00' } });
     await userEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
     await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url.includes('input_type=plan') && url.includes('decision=REVIEW+REQUIRED') && url.includes('branch=feature%2Fnetwork') && url.includes('since='))).toBe(true));
