@@ -686,4 +686,5 @@ fieldset .check-field+.check-field{margin-top:-8px}
 }
 .settings-form fieldset:disabled :is(input,textarea,select){background:var(--raised);color:var(--muted);cursor:not-allowed}
 .account-list+details{border-top:0;padding-top:0}
+.approval-reason{white-space:pre-wrap;overflow-wrap:anywhere}
 .site-header .notice{margin-block:0 10px;padding:8px 12px;line-height:1.45}
