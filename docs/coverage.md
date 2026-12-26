@@ -314,14 +314,23 @@ EBS snapshots and CloudWatch log groups. It applies to whole blocks and individu
 copies, including those in local modules.
 
 Replacing one of these resources also needs REVIEW. Terraform destroys the old
-object. A snapshot or `create_before_destroy` does not migrate its data.
+object. A volume created from a snapshot contains the data in that snapshot.
+It lacks writes made after the snapshot. `create_before_destroy` alone does
+not copy data.
 Plans show replacement in either action order. A move alone does not count.
 Reduced plans keep only the top-level setting names from `replace_paths`.
 
 For files, we compare a short list of settings that force replacement.
 Examples include the RDS engine and username, the EBS availability zone and
-the name of a DynamoDB table. Renaming an RDS identifier does not count.
-We report changed literals together. A changed expression or input needs
+the name of a DynamoDB table. We also check RDS
+restores (from a snapshot or a point in time) and changes between a name and a generated prefix
+for sensitive buckets, log groups, secrets and RDS cluster instances.
+An RDS DB instance can change its identifier in place.
+Changing the provider alias, adding or editing a `replace_triggered_by` list,
+or changing a resource it names needs review. We compare the referenced
+block as a whole even when the trigger selects one attribute.
+We report changed literals together. Rewriting a direct variable reference
+as its literal default (or the reverse) is unchanged if no variable file overrides it. A changed expression or input needs
 review when we cannot tell whether the value changed. So does a setting that
 was missing before, unless the default of the provider is known. Check the plan
 for other settings and provider-specific rules.
@@ -333,7 +342,9 @@ compare the copies, a change to the expression or its inputs needs review.
 We also compare `length(var.l)` and `length(local.l)` for literal lists.
 For `for_each`, a `set(string)` variable can have a literal list default.
 Growth alone is safe. If copies depend on another resource, we check for
-changes to its `count` or `for_each`. Any edit to a data source used for
+changes to its `count` or `for_each`. For `count = length(aws_subnet.s)`
+and similar references, increasing a literal count or adding names to a
+literal string set preserves the existing copies. Any edit to a data source used for
 the copies needs review.
 Adding or removing `count` preserves index zero. Switching to or from
 `for_each` replaces copies unless a literal `moved` block maps them.
