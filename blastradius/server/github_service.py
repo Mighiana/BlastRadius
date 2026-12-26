@@ -709,6 +709,7 @@ class GitHubService:
                 ).encode()
             ).hexdigest()
             with self.db.session(write=True) as session:
+                org = lock_org(session, project.organization_id)
                 run = session.get(GitHubRun, run_id)
                 if run and run.status in (RunStatus.PUBLISHED, RunStatus.EXPIRED):
                     return
@@ -726,7 +727,6 @@ class GitHubService:
                     )
                     session.add(run)
                 if run.status == RunStatus.PENDING and run.analysis_id is None:
-                    org = lock_org(session, project.organization_id)
                     if run.error != FailureCode.SERVER_RESTARTED:
                         try:
                             quota(session, org, "analyses_per_month")

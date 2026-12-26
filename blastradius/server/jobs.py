@@ -17,12 +17,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from blastradius.server.config import Settings
-from blastradius.server.db import Database, LeaseLost
+from blastradius.server.db import Database, LeaseLost, retryable_db_conflict_code
 from blastradius.server.events import analysis_event, terminal_events
 from blastradius.server.failures import FailureCode, failure_code
 from blastradius.server.models import Analysis, AnalysisStatus, GitHubRun, RunStatus
-from blastradius.server.persistence import persist_result
-from blastradius.server.quotas import refund_interrupted
+from blastradius.server.persistence import apply_prepared_result, prepare_result
+from blastradius.server.quotas import lock_org_if_exists, refund_interrupted
 from blastradius.server.results import worker_response
 from blastradius.server.schemas import AnalysisInput, WorkerInput
 
@@ -126,25 +126,39 @@ class JobManager:
     def recover(self) -> None:
         while True:
             with self.db.session(write=True) as session:
-                rows = list(
-                    session.scalars(
-                        select(Analysis)
-                        .where(Analysis.status.in_((AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)))
-                        .order_by(Analysis.id)
-                        .limit(100)
-                        .with_for_update()
+                candidates = session.execute(
+                    select(Analysis.organization_id, Analysis.id)
+                    .where(Analysis.status.in_((AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)))
+                    .order_by(Analysis.organization_id, Analysis.id)
+                    .limit(100)
+                ).all()
+                by_org: dict[str, list[str]] = {}
+                for org_id, analysis_id in candidates:
+                    by_org.setdefault(org_id, []).append(analysis_id)
+                for org_id, ids in by_org.items():
+                    if not lock_org_if_exists(session, org_id):
+                        continue
+                    rows = list(
+                        session.scalars(
+                            select(Analysis)
+                            .where(
+                                Analysis.id.in_(ids),
+                                Analysis.status.in_((AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)),
+                            )
+                            .order_by(Analysis.id)
+                            .with_for_update()
+                        )
                     )
-                )
-                for job in rows:
-                    job.status, job.error, job.completed_at = (
-                        AnalysisStatus.FAILED,
-                        FailureCode.SERVER_RESTARTED,
-                        time.time(),
-                    )
-                    job.result, job.decision = None, None
-                    terminal_events(session, job)
-                    refund_interrupted(session, job)
-            if len(rows) < 100:
+                    for job in rows:
+                        job.status, job.error, job.completed_at = (
+                            AnalysisStatus.FAILED,
+                            FailureCode.SERVER_RESTARTED,
+                            time.time(),
+                        )
+                        job.result, job.decision = None, None
+                        terminal_events(session, job)
+                        refund_interrupted(session, job)
+            if len(candidates) < 100:
                 break
         directory = self.settings.data_dir / "jobs"
         if directory.exists():
@@ -172,15 +186,27 @@ class JobManager:
         cause: str | None = None
         for attempt in range(3):
             try:
+                prepared: tuple[dict, list[object]] | None = None
+                if not validated.get("error"):
+                    prepared = prepare_result(analysis_id, validated["result"])
                 with self.db.session(write=True) as session:
+                    org_id = session.scalar(
+                        select(Analysis.organization_id).where(Analysis.id == analysis_id)
+                    )
+                    if org_id is None or not lock_org_if_exists(session, org_id):
+                        return "deleted_or_terminal"
                     job = session.scalar(
-                        select(Analysis).where(Analysis.id == analysis_id).with_for_update()
+                        select(Analysis)
+                        .where(Analysis.id == analysis_id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
                     )
                     if not job or job.status not in (AnalysisStatus.QUEUED, AnalysisStatus.RUNNING):
                         return "deleted_or_terminal"
                     job.error = validated.get("error")
-                    if not job.error:
-                        persist_result(session, job, validated["result"])
+                    if prepared is not None:
+                        summary, rows = prepared
+                        apply_prepared_result(session, job, validated["result"], summary, rows)
                     else:
                         job.result, job.decision = None, None
                     job.status = AnalysisStatus.FAILED if job.error else AnalysisStatus.SUCCEEDED
@@ -198,13 +224,15 @@ class JobManager:
             except SQLAlchemyError as error:
                 cause = type(error).__name__
                 self._log_persistence_error(analysis_id, attempt, error)
-                validated = {"error": FailureCode.WORKER_FAILED}
+                if retryable_db_conflict_code(error) is None and not validated.get("error"):
+                    validated = {"error": FailureCode.WORKER_FAILED}   # an error that is there says more
                 if attempt < 2:
                     time.sleep(0.05 * (attempt + 1))
             except Exception as error:
                 cause = type(error).__name__
                 self._log_persistence_error(analysis_id, attempt, error)
-                validated = {"error": FailureCode.WORKER_FAILED}
+                if not validated.get("error"):
+                    validated = {"error": FailureCode.WORKER_FAILED}
         self.persistence_failed.set()
         logger.error(
             json.dumps(
@@ -230,24 +258,50 @@ class JobManager:
             )
         )
 
-    def _run(self, analysis_id: str, payload: AnalysisInput) -> None:
-        started = time.monotonic()
-        context: dict = {"analysis_id": analysis_id, "outcome": "deleted"}
-        try:
-            with self.db.session(write=True) as session:
-                job = session.get(Analysis, analysis_id)
-                if not job or job.status != AnalysisStatus.QUEUED:
-                    return
-                job.status, job.started_at = AnalysisStatus.RUNNING, time.time()
-                analysis_event(session, job, "analysis_started")
-                policy_snapshot = job.policy_snapshot
-                context.update(
-                    {
+    def _start(self, analysis_id: str) -> tuple[dict | None, dict] | None:
+        """Mark a queued check as running. Its policy and what the log says about it, None when it is gone."""
+        for attempt in range(3):
+            try:
+                with self.db.session(write=True) as session:
+                    org_id = session.scalar(
+                        select(Analysis.organization_id).where(Analysis.id == analysis_id)
+                    )
+                    if org_id is None or not lock_org_if_exists(session, org_id):
+                        return None
+                    job = session.scalar(
+                        select(Analysis)
+                        .where(Analysis.id == analysis_id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
+                    if not job or job.status != AnalysisStatus.QUEUED:
+                        return None
+                    job.status, job.started_at = AnalysisStatus.RUNNING, time.time()
+                    analysis_event(session, job, "analysis_started")
+                    started = job.policy_snapshot, {
                         "request_id": job.request_id,
                         "organization_id": job.organization_id,
                         "project_id": job.project_id,
                     }
-                )
+                return started
+            except SQLAlchemyError as error:
+                if attempt == 2 or retryable_db_conflict_code(error) is None:
+                    raise
+                self._log_persistence_error(analysis_id, attempt, error)
+                time.sleep(0.05 * (attempt + 1))
+        return None
+
+    def _run(self, analysis_id: str, payload: AnalysisInput) -> None:
+        started = time.monotonic()
+        context: dict = {"analysis_id": analysis_id, "outcome": "deleted"}
+        error = FailureCode.DISPATCH_FAILED   # nothing ran yet, so the check is given back
+        try:
+            found = self._start(analysis_id)
+            if found is None:
+                return
+            error = FailureCode.WORKER_FAILED
+            policy_snapshot, about = found
+            context.update(about)
             response = (
                 {"error": FailureCode.SERVER_RESTARTED}
                 if self.stopping.is_set()
@@ -261,7 +315,7 @@ class JobManager:
         except Exception:
             context["outcome"] = "failed"
             if not self.persistence_failed.is_set():
-                self.finish(analysis_id, {"error": FailureCode.WORKER_FAILED})
+                self.finish(analysis_id, {"error": error})
         finally:
             context["duration_ms"] = round((time.monotonic() - started) * 1000)
             logger.info(json.dumps({"event": "analysis.completed", **context}))

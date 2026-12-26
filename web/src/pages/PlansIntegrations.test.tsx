@@ -45,6 +45,14 @@ describe('API-backed plans and retention', () => {
     const signInHeading = screen.getByRole('heading', { name: 'Sign in to your workspace' });
     expect(freeHeading.compareDocumentPosition(signInHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+  it('explains that a shared result link requires workspace sign-in when signed out', async () => {
+    window.history.replaceState({}, '', '/dashboard?analysis=abc-123');
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? session : catalog))));
+    mount(<Billing />);
+    expect(await screen.findByRole('heading', { name: 'Sign in to view this result' })).toBeInTheDocument();
+    expect(screen.getByText(/You opened a link to a saved result/)).toBeInTheDocument();
+    window.history.replaceState({}, '', '/');
+  });
   it('reads current usage rather than hardcoding session limits', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? account : url === '/api/plans' ? catalog : { ...organization.usage, analyses: 12, exports: 4, limits: { ...organization.usage.limits, retention_days: 17 } }))));
     mount(<Billing />);
