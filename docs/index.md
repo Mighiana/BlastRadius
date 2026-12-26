@@ -42,7 +42,7 @@ separates verified implementation, external configuration and launch blockers.
 [Contributor guide](../CONTRIBUTING.md) · [Roadmap](roadmap.md)
 
 The [guided demo](demo.md) and [public Streamlit demo guide](legacy-demo.md) remain
-separate from the private application. The [GitHub App design](github-app-design.md)
+separate from the private application. The [GitHub App design](github-app-design.md) (and the proposal for [plan checks](github-app-plan-checks-design.md))
 records historical design context; [github.md](github.md) is authoritative.
 
 ## Legal review required
