@@ -71,3 +71,18 @@ def test_json_file_in_git_mode(tmp_path, before, after, expected):
     run_cli(["--repo", str(tmp_path), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "infra",
              "--format", "json"], out)
     assert json.loads(out.getvalue())["decision"] == expected
+
+
+def test_a_fault_in_the_analyzer_is_never_a_verdict(tmp_path, monkeypatch, capsys):
+    def broken(*_args, **_kwargs):
+        raise KeyError("customer-name")
+
+    for name in ("before", "after"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "main.tf").write_text(GROUP, encoding="utf-8")
+    monkeypatch.setattr("blastradius.cli.compare", broken)
+    out = io.StringIO()
+    assert run_cli(["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after"), "--format", "json"], out) == 2
+    message = capsys.readouterr().err
+    assert "KeyError" in message and "no result" in message
+    assert "customer-name" not in message and out.getvalue() == ""

@@ -263,6 +263,13 @@ def test_s3_inline_lifecycle_rule_hcl_and_plan(tmp_path):
     assert decision(reduce_plan(reduce_plan(copy.deepcopy(risky_plan)))) is Decision.REVIEW
     assert decision(plan_of("aws_s3_bucket", p_old, p_long)) is Decision.SAFE
 
+    # Terraform shows the rules of a bucket that it replaces as unknown.
+    replaced = plan_of("aws_s3_bucket", {**p_old, "bucket": "a"}, {"tags": {"Sensitive": "true"}, "bucket": "b"})
+    change = replaced["resource_changes"][0]["change"]
+    change.update(actions=["delete", "create"], after_unknown={"lifecycle_rule": True}, replace_paths=[["bucket"]])
+    assert decision(replaced) is Decision.REVIEW
+    assert decision(reduce_plan(copy.deepcopy(replaced))) is Decision.REVIEW
+
 
 # --- 7. Import blocks (HCL) and importing (Plans) ---------------------------
 

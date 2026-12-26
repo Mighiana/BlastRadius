@@ -178,7 +178,7 @@ def _first_key(kind: str, path: str, address: str, old: Mapping[str, Any], confi
     A plan tells which values an expression uses, not how. So this must be the name of one key and nothing
     else: no variable, no second key, no other setting that a condition could ask for.
     """
-    return SETTINGS[kind][path] is _KEY and old.get(path, "") in ("", None) and bool(
+    return SETTINGS[kind].get(path) is _KEY and old.get(path, "") in ("", None) and bool(
         configuration.sources(address, path, _KEY_TYPES, only=("arn", "id", "key_id", "target_key_arn", "target_key_id")))
 
 
