@@ -14,6 +14,9 @@ _UNKNOWN = object()
 _KEY = ("key", "")
 _KEY_TYPES = ("aws_kms_key", "aws_kms_external_key", "aws_kms_replica_key", "aws_kms_alias")
 _DISK = {"encrypted": (True, _UNKNOWN), "kms_key_id": _KEY}
+# More hops let containers on the server reach the credentials of its role. Without the setting AWS uses 1 or the
+# image's value, so only a lower limit than before is certain.
+_HOPS = {"metadata_options.http_put_response_hop_limit": ("shorter", 1)}
 # Path -> stronger value or direction, provider default. Disk encryption can depend on the account or image.
 SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
     "aws_db_instance": {
@@ -39,8 +42,8 @@ SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
         "encryption_configuration.kms_key": _KEY,
     },
     "aws_ebs_volume": _DISK,
-    "aws_instance": {f"{block}.{key}": rule for block in ("root_block_device", "ebs_block_device")
-                     for key, rule in {**_DISK, "delete_on_termination": (False, True)}.items()},
+    "aws_instance": {**{f"{block}.{key}": rule for block in ("root_block_device", "ebs_block_device")
+                        for key, rule in {**_DISK, "delete_on_termination": (False, True)}.items()}, **_HOPS},
     "aws_s3_bucket": {"force_destroy": (False, False), "object_lock_enabled": (True, False),
                       "versioning.enabled": (True, False), "versioning.mfa_delete": (True, False)},
     "aws_cloudwatch_log_group": {"kms_key_id": _KEY, "retention_in_days": ("retention", 0),
@@ -51,8 +54,16 @@ SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
 }
 
 
+def number(value: Any) -> Any:
+    """A whole number also when the file writes it as text, such as `"30"`: Terraform converts it for a number setting."""
+    quoted = isinstance(value, str) and re.fullmatch(r'"([0-9]{1,9})"', value)
+    return int(quoted[1]) if quoted else value
+
+
 def keeps_more(rule: tuple[Any, Any], old: Any, new: Any) -> bool:
     better, default = rule
+    if better in ("backups", "retention", "longer", "shorter"):   # Terraform converts "30" in a file for a number setting
+        old, new = (number(v) for v in (old, new))
     old, new = (v[1:-1] if isinstance(v, str) and v.startswith('"') and v.endswith('"') else v for v in (old, new))
     old, new = (default if value is None else value for value in (old, new))
     if type(old) is type(new) and old == new:
@@ -113,6 +124,8 @@ def weaker(kind: str, before: Mapping[str, Any], after: Mapping[str, Any], unkno
 
 def label(path: str) -> str:
     words = path.replace("_", " ").replace(".", " ").replace("kms", "KMS").replace("iam ", "IAM ")
+    words = words.replace("metadata options http put response hop limit",
+                          "the hop limit of the instance metadata (more hops let containers reach the role's credentials)")
     return words.replace("is enabled", "whether the key is enabled").replace("sqs managed sse", "SQS managed encryption")
 
 
