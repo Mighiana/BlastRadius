@@ -109,7 +109,9 @@ def test_plan():
 
 def test_plain_bucket(tmp_path):
     text = 'resource "aws_s3_bucket" "x" { count=1 }'
-    assert not titles(_diff(tmp_path, text, text.replace("1", "0")))
+    diff = _diff(tmp_path, text, text.replace("1", "0"))
+    assert titles(diff) == ["aws_s3_bucket.x[0] was removed"]
+    assert diff.new_findings[0].severity.value == "MEDIUM"
 
 
 def test_set_from_default(tmp_path):

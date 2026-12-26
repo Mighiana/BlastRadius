@@ -706,6 +706,17 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
         masks = unknown_masks(data)
         diagnostics.extend(review_note(str(entry.get("address")), reasons)
                            for entry in data.get("resource_changes") or [] if (reasons := plan_review(entry, masks, configuration)))
+        diagnostics.extend(
+            Diagnostic(
+                "UNREAD_SETTING_CHANGED",
+                f"{entry.get('address')} is imported from existing AWS infrastructure. "
+                "Check the Terraform plan so Terraform does not modify or replace existing data.",
+                resource=str(entry.get("address")),
+            )
+            for entry in data.get("resource_changes") or []
+            if (entry.get("change") or {}).get("importing") and entry.get("type") not in PLAN_INERT_TYPES
+            and entry.get("address")
+        )
         short_names = {real: short for short, real in aliases.items()}
         actions = {str(c.get("address")): (c.get("change") or {}).get("actions") or []
                    for c in data.get("resource_changes") or []}
@@ -732,11 +743,13 @@ def replacement_settings(change: dict) -> list[str] | None:
     if change.get("actions") not in (["create", "delete"], ["delete", "create"]):
         return None
     paths = change.get("replace_paths")
-    if not isinstance(paths, list):
-        return []
     # Later steps may be user-supplied map keys.
-    return sorted({p[0] for p in paths if isinstance(p, list) and p and isinstance(p[0], str)
-                   and re.fullmatch(r"[a-z_][a-z0-9_]*", p[0])})
+    names = {p[0] for p in paths if isinstance(p, list) and p and isinstance(p[0], str)
+             and re.fullmatch(r"[a-z_][a-z0-9_]*", p[0])} if isinstance(paths, list) else set()
+    before, after = change.get("before"), change.get("after")
+    if isinstance(before, dict) and isinstance(after, dict) and before.get("region") != after.get("region"):
+        names.add("region")
+    return sorted(names)
 
 
 def _commands(data: Dict[str, Any]) -> Dict[str, str]:

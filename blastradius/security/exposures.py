@@ -435,6 +435,17 @@ def provider_changed_finding(address: str) -> ExposureFinding:
     )
 
 
+def provider_region_changed_finding(address: str) -> ExposureFinding:
+    return ExposureFinding(
+        kind=PROVIDER_TARGET_CHANGED,
+        title=f"{address} uses a different AWS region",
+        detail="Terraform would create resources again in the new region and lose sight of the old ones.",
+        current="Region of the AWS provider differs from the baseline",
+        fix="Confirm which AWS region this configuration should use.",
+        severity=Risk.HIGH, resource=address, subject=address,
+    )
+
+
 def _tokens(server: Mapping) -> str:
     options = [o for o in as_list(server.get("metadata_options")) if isinstance(o, dict) and o.get("http_tokens")]
     return str(options[0]["http_tokens"]).strip().lower() if options else ""
@@ -462,6 +473,47 @@ def server_findings(address: str, old: Mapping, new: Mapping, scripts: bool) -> 
             fix="Read the script, and confirm that it does only what it should.",
             severity=Risk.MEDIUM, resource=address, subject=address))
     return findings
+
+
+def file_names(names: List[str]) -> str:
+    """File names come from the change under review: no control characters, bounded, at most three."""
+    shown = ["".join(c if c.isprintable() else "?" for c in name)[:120] for name in names[:3]]
+    return ", ".join(shown) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def _what_changed(files: List[str], values: List[str]) -> str:
+    parts = ([f"the file {file_names(files)}"] if files else []) + ([f"the value {file_names(values)}"] if values else [])
+    return " and ".join(parts)
+
+
+_NOT_FOLLOWED = "Files that the script calls in turn are not followed."
+
+
+def script_file_finding(address: str, files: List[str], values: List[str] = []) -> ExposureFinding:
+    """The text of a server's start script is the same, but a file or a value that it is made of changed."""
+    what = _what_changed(files, values)
+    return ExposureFinding(
+        kind=STARTUP_SCRIPT_CHANGED,
+        title=f"{address} has a different startup script: {what} changed",
+        detail=(f"The server runs its startup script with full rights when it starts, and that script is made from {what}. "
+                f"{NAME} does not read scripts. {_NOT_FOLLOWED}"),
+        current=f"{what} differs from the baseline",
+        fix="Read the changed file or value, and confirm that the script does only what it should.",
+        severity=Risk.MEDIUM, resource=address, subject=address, scope="file")
+
+
+def command_file_finding(address: str, files: List[str], values: List[str] = []) -> ExposureFinding:
+    """A command that Terraform runs is written the same, but a file or a value that it uses changed."""
+    parts = ([f"a changed file: {file_names(files)}"] if files else []) + (
+        [f"a changed value: {file_names(values)}"] if values else [])
+    return ExposureFinding(
+        kind=RUNS_COMMAND,
+        title=f"{address} runs a command that uses " + ", and ".join(parts),
+        detail=(f"Terraform runs it with the permissions of whoever applies the change. {NAME} does not read or "
+                f"run commands or scripts, so what the change does is not checked. {_NOT_FOLLOWED}"),
+        current=f"{_what_changed(files, values)} differs from the baseline",
+        fix="Read the changed file or value, and confirm that the command does only what it should.",
+        severity=Risk.HIGH, resource=address, subject=address, scope="file")
 
 
 def deny_removed_finding(address: str) -> ExposureFinding:

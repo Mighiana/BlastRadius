@@ -112,6 +112,7 @@ for service, subject in {
 
 _INPUTS = {
     "VARIABLE_VALUES_CAN_DIFFER": "Another file in this change can give the variables other values.",
+    "SCRIPT_FILE_NOT_SEEN": "A startup script or a command reads a file that is not part of what you gave; if it changed, look at it yourself.",
     "VARIABLE_VALUES_TAKEN_AS_UNCHANGED": "Values of variables that are set outside the files were taken to be unchanged.",
     "PROGRAM_NOT_CHECKED": "A program has a new version or setting. What it does is not checked.",
     "MODULE_VERSION_NOT_FIXED": "Terraform may load a newer version of a module, with or without this change.",

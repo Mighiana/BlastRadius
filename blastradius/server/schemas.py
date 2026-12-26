@@ -166,6 +166,9 @@ class EnterpriseLimits(StrictModel):
     members: int = Field(ge=1, le=100000)
 
 
+MAX_FILE_DIGESTS = 5000
+
+
 def terraform_file_name(name: str) -> bool:
     """`main.tf`, or a file of a local module relative to the analyzed folder: `../modules/web/main.tf`."""
     steps = name.split("/")
@@ -189,6 +192,12 @@ class AnalysisInput(StrictModel):
     # The change touches no other file than those that are sent here, apart from documents, and Terraform reads none of them as data.
     # None for an upload: nobody looked.
     same_files: bool | None = None
+    # The other files of the repository on both sides, by their path relative to the Terraform folder, with their
+    # Git object names: a start script or a command can read one. None for an upload: nobody looked.
+    before_file_digests: dict[str, str] | None = None
+    after_file_digests: dict[str, str] | None = None
+    # Every file that a script can read is listed. Otherwise a file that is not listed counts as changed.
+    file_digests_complete: bool = True
     base_ref: str | None = Field(default=None, min_length=1, max_length=120)
     candidate_ref: str | None = Field(default=None, min_length=1, max_length=120)
     base_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")
@@ -212,6 +221,10 @@ class AnalysisInput(StrictModel):
                     raise ValueError("only simple .tf filenames, also in folders of local modules, are allowed")
                 if "\x00" in text:
                     raise ValueError("NUL bytes are not accepted")
+        for digests in (self.before_file_digests, self.after_file_digests):
+            if digests is not None and (len(digests) > MAX_FILE_DIGESTS or any(
+                    not 0 < len(path) <= 1024 or "\x00" in path or len(digest) > 80 for path, digest in digests.items())):
+                raise ValueError("file digests exceed the limits")
         return self
 
 

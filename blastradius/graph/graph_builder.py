@@ -204,7 +204,7 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     graph.graph["diagnostics"].extend(exposures.permission_notes(config))
     graph.graph["bucket_guards"] = exposures.bucket_guards(config)
     graph.graph["bucket_encryption"] = exposures.bucket_encryption(config)
-    graph.graph["denies"] = exposures.deny_statements(config)
+    graph.graph["denies"] = _managed_denies(config, exposures.deny_statements(config))
     graph.graph["public_trust"] = {
         f.subject: f.title for f in graph.graph["exposures"] if f.kind == exposures.PUBLIC_ROLE_TRUST}
     counts = Counter(r.address for r in config.resources)
@@ -452,6 +452,90 @@ def _annotate_edges(graph: nx.DiGraph) -> None:
             edge.category = metadata.category
         edge.source_file = graph.graph["source_files"].get(edge.terraform_resource, "")
         edge.remediation = metadata.remediation
+
+
+def _managed_denies(config: ParsedConfig, base: Dict[str, List[str]]) -> Dict[str, List[str]]:
+    """Attach managed `aws_iam_policy` Deny rules and `permissions_boundary` to their IAM holders."""
+    found: Dict[str, set[str]] = {target: set(items) for target, items in base.items()}
+    aliases = config.aliases or {}
+    every = [r for r in [*config.resources, *config.exposure_resources] if r.get("count") not in (0, "0")]
+    policies: Dict[str, List[str]] = {}
+    by_name: Dict[str, str] = {}
+    for resource in every:
+        holder = aliases.get(resource.address, resource.module_address or resource.address)
+        if resource.type == "aws_iam_role":
+            for attr in ("name", "id"):
+                val = resource.get(attr)
+                if isinstance(val, str) and val:
+                    by_name[val] = holder
+        if resource.type != "aws_iam_policy":
+            continue
+        denies = base.get(resource.address) or base.get(resource.module_address or "")
+        if not denies:
+            continue
+        for key in (resource.address, resource.module_address, resource.get("arn")):
+            if isinstance(key, str) and key:
+                policies[key] = denies
+
+    def _policy_denies(value: object) -> List[str]:
+        result: List[str] = []
+        for item in as_list(value):
+            refs = [aliases.get(ref, ref) for ref in references(item)]
+            for key in [*refs, *references(item), *([item] if isinstance(item, str) else [])]:
+                if key in policies:
+                    result.extend(policies[key])
+        return result
+
+    def _targets(value: object) -> List[str]:
+        result: List[str] = []
+        for item in as_list(value):
+            refs = [aliases.get(ref, ref) for ref in references(item)]
+            if refs:
+                result.extend(refs)
+            elif isinstance(item, str) and item in by_name:
+                result.append(by_name[item])
+        return result
+
+    attached: set[str] = set()
+
+    def _attach(holders: List[str], value: object) -> None:
+        denies = _policy_denies(value)
+        if not denies or not holders:
+            return
+        for holder in holders:
+            found.setdefault(holder, set()).update(denies)
+        for item in as_list(value):
+            for key in [*references(item), *([item] if isinstance(item, str) else [])]:
+                if key in policies:
+                    attached.add(key)
+
+    attachment_holders = {
+        "aws_iam_role_policy_attachment": ("role",),
+        "aws_iam_user_policy_attachment": ("user",),
+        "aws_iam_group_policy_attachment": ("group",),
+        "aws_iam_policy_attachment": ("roles", "users", "groups"),
+    }
+    for resource in every:
+        fields = attachment_holders.get(resource.type)
+        if fields:
+            holders = [h for field in fields for h in _targets(resource.get(field))]
+            _attach(holders, resource.get("policy_arn"))
+        elif resource.type == "aws_iam_role":
+            holder = aliases.get(resource.address, resource.module_address or resource.address)
+            if resource.get("managed_policy_arns"):
+                _attach([holder], resource.get("managed_policy_arns"))
+            if resource.get("permissions_boundary"):
+                found.setdefault(holder, set()).add("permissions_boundary")
+                _attach([holder], resource.get("permissions_boundary"))
+    for addr, block in (config.blocks or {}).items():
+        if block.kind == "resource" and block.type == "aws_iam_user" and isinstance(block.body, dict):
+            if block.body.get("permissions_boundary"):
+                holder = aliases.get(addr, addr)
+                found.setdefault(holder, set()).add("permissions_boundary")
+                _attach([holder], block.body.get("permissions_boundary"))
+    for key in attached:
+        found.pop(key, None)
+    return {target: sorted(items) for target, items in found.items() if items}
 
 
 def graph_edges(graph: nx.DiGraph) -> List[GraphEdge]:

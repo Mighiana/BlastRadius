@@ -308,10 +308,16 @@ empty configuration says nothing about safety. Git mode still exits 2 when no
 `UNSUPPORTED_HCL_JSON`.
 
 `protected_resource_removed` (HIGH, REVIEW) covers sensitive S3 buckets,
-databases (`aws_db_instance`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
-DynamoDB tables, Kinesis streams, KMS keys, Secrets Manager secrets, EBS volumes,
-EBS snapshots and CloudWatch log groups. It applies to whole blocks and individual
-copies, including those in local modules.
+databases (`aws_db_instance`, `aws_rds_cluster`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
+DynamoDB tables, Kinesis streams, SQS queues, ECR repositories, KMS keys and replicas,
+Secrets Manager secrets, SSM parameters, EBS volumes and snapshots, EFS file systems,
+Backup vaults, Cognito user pools, OpenSearch/Elasticsearch domains, ElastiCache clusters
+and replication groups, DocumentDB and Neptune clusters, and CloudWatch log groups.
+Unmarked S3 buckets are also covered at MEDIUM (REVIEW).
+It applies to whole blocks and individual copies, including those in local modules.
+Removing `lifecycle.prevent_destroy = true` (or a resource/local module that had it),
+changing an AWS provider's `region`, or removing a managed IAM `Deny` policy, its attachment,
+or a role's `permissions_boundary` also requires REVIEW.
 
 Replacing one of these resources also needs REVIEW. Terraform destroys the old
 object. A volume created from a snapshot contains the data in that snapshot.
@@ -321,14 +327,16 @@ Plans show replacement in either action order. A move alone does not count.
 Reduced plans keep only the top-level setting names from `replace_paths`.
 
 For files, we compare a short list of settings that force replacement.
-Examples include the RDS engine and username, the EBS availability zone and
+Examples include the RDS engine, username, `identifier_prefix` and adding `replicate_source_db`,
+the EBS availability zone, `multi_attach_enabled` and `outpost_arn`, and
 the name of a DynamoDB table. We also check RDS
 restores (from a snapshot or a point in time) and changes between a name and a generated prefix
-for sensitive buckets, log groups, secrets and RDS cluster instances.
-An RDS DB instance can change its identifier in place.
-Changing the provider alias, adding or editing a `replace_triggered_by` list,
-or changing a resource it names needs review. We compare the referenced
+for sensitive buckets, log groups, secrets, RDS DB instances and RDS cluster instances.
+An RDS DB instance can change its `identifier` in place, and removing `replicate_source_db` promotes a replica in place.
+Changing the provider alias or its AWS `region`, adding or editing a `replace_triggered_by` list,
+or changing a resource it reaches (directly or through other resources) needs review. We compare the referenced
 block as a whole even when the trigger selects one attribute.
+Adding or changing an `import` block (or `importing` in a plan) also needs review because Terraform can modify or replace the existing AWS resource.
 We report changed literals together. Rewriting a direct variable reference
 as its literal default (or the reverse) is unchanged if no variable file overrides it. A changed expression or input needs
 review when we cannot tell whether the value changed. So does a setting that
@@ -544,9 +552,53 @@ that is new or different (the command itself is never read or run), a public acc
 block setting that is no longer on, and a deny statement that was removed or
 changed. So do an AWS provider whose account, role or login settings differ
 (directly, or through a local, a variable or a `.tfvars` file), `http_tokens` that is no longer `required`, and a different `user_data` script on an
-existing server. Scripts are compared only in Terraform files: a plan does not show
-them reliably, and a script loaded with `file()` can change without a visible
-difference. A policy that contains only deny statements does not need review by itself.
+existing server. A policy that contains only deny statements does not need review by itself.
+
+A start script or a command can also come from another file: `user_data = file("boot.sh")`,
+`filebase64()`, `templatefile()`, a local, a variable default or a `data "template_file"` that
+reads one, a `local-exec` command such as `./boot.sh`, a `remote-exec` `script`, a `file`
+provisioner `source` (a file or a whole folder), an `archive_file` `source_dir`, a `data "external"`
+program, or a `filemd5()`/`filesha256()` (and the other `file*` functions) in `triggers`. When such a
+file is added, removed, changed or replaced by a link, the server (or the command) gets the same
+REVIEW as when the text in the Terraform file changes; the message names the file and the resource,
+never its contents. A changed file whose path is a part of a command text counts as read too, with
+any ending and with spaces (`bash run_cmd`, `'./my scripts/deploy.sh'`), relative to the Terraform
+folder, the module's folder or the command's `working_dir`.
+
+What is put into a start script or a command is part of it: the second argument of `templatefile()`,
+`vars` of a `data "template_file"`, `${var.x}` and `${local.y}` in a text or a heredoc (also through a
+module input), `environment` of `local-exec` and `query` of `data "external"`. When a variable
+default, a `.tfvars` value, a local or a data source behind one of them changes, the server or the
+command gets REVIEW, and the message names that value.
+
+With `--before/--after` the files are compared on disk, inside the two folders only
+(at most 4096 files, each up to 4 MiB). A link is never followed, so a script that is a link,
+or a larger file, always counts as changed. So does a file or folder that cannot be read, or that
+disappears while the folder is listed; it matters only when a script or a command reads it. A file
+name that is not UTF-8 is shown with its bytes escaped (`caf\xe9.sh`). With `--repo` and in the GitHub App, Git's object names of the files are compared,
+so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too. The App lists the files
+of the Terraform folder and its local modules, every file whose name is written in the Terraform
+files, and every file below a folder whose name is written there (`source = "../scripts"`). A tree
+that GitHub returns truncated is not checked at all, never SAFE. Only the files that differ
+are kept, and links; when they do not fit (4096 entries or 256 KiB of names), none is kept and every
+script that is read from a file, and every command, counts as changed. The same holds for a folder
+with more than 4096 files.
+`path.module` is the module's own folder; in a module input it is also read as the root folder,
+because the value keeps the caller's text. When a name cannot be read completely (a variable
+without a default or one set by a `.tfvars` file), any changed file in the Terraform folder or
+in the folders of its local modules gives REVIEW, apart from Terraform files and documents such
+as `README.md`; files elsewhere in the repository do not.
+
+Limit: what a script itself reads, calls or downloads is not followed. When `boot.sh` runs
+`./helper.sh` and only `helper.sh` changes, the answer stays SAFE, and so does another `.sh` file that
+nothing names. The REVIEW message and the note say so.
+
+A script outside the folders given with `--before/--after` (`../scripts/boot.sh`) is not on either
+side, the same as in an upload, which has only Terraform files. There the decision stays as it is and
+the note `SCRIPT_FILE_NOT_SEEN` is shown next to the result in every format (text, Markdown, JSON,
+SARIF and the web view): "The script ../scripts/boot.sh is not part of what you gave. If it changed,
+look at it yourself. Files that the script calls in turn are not followed either."
+A plan does not show scripts reliably, so plan input does not compare them.
 Pure plan input shows provisioners only for resources that the plan creates.
 
 ### Data protection on resources that stay
@@ -559,15 +611,15 @@ Removing it or choosing another key needs review.
 
 | Resource | What is checked |
 | --- | --- |
-| RDS database | Backup retention, final snapshot, automated backups after deletion, deletion protection, storage encryption and key, IAM authentication and logs sent to CloudWatch |
-| Redshift cluster | Encryption and key, snapshot retention and final snapshot |
+| RDS database | Backup retention, final snapshot and identifier, automated backups after deletion, deletion protection, storage encryption and key, master user secret KMS key, IAM authentication and logs sent to CloudWatch |
+| Redshift cluster | Encryption and key, audit logging, snapshot retention, final snapshot and identifier |
 | KMS key or alias | Whether the key stays enabled, rotation and its interval, time before deletion and which key an alias names |
-| SQS queue and SNS topic | Encryption key, plus managed encryption for queues |
+| SQS queue and SNS topic | Encryption key, plus managed encryption and message retention for queues |
 | DynamoDB table | Point-in-time recovery, deletion protection, encryption with a KMS key and which key |
 | Secrets Manager secret and SSM parameter | Encryption key, secret recovery time, blocking public policies and whether a parameter stays a SecureString |
 | ECR repository | Whether tags can be overwritten, scanning on push, forced deletion, encryption and key |
-| EBS volume and EC2 disks | Encryption and key, plus whether root and other disks are deleted with the server |
-| S3 bucket | Forced deletion, object lock, inline versioning and MFA for deletion |
+| EBS volume and EC2 disks | Encryption and key, final snapshot on EBS volumes, plus whether root and other disks are deleted with the server |
+| S3 bucket | Forced deletion, object lock, inline object lock configuration, inline logging, inline lifecycle rules that can expire objects earlier, inline versioning and MFA for deletion |
 | CloudWatch log group | Encryption key, log retention and keeping the group when Terraform removes it |
 
 Shortening log retention needs review even though it cannot change reachability.
@@ -716,6 +768,18 @@ what. The same is true for what an uploaded file holds (`source`, `content`, `et
 | Registry with no version or a range that can reach another major version (`~> 5`, `>= 5.1.0`) | no |
 | Git with a tag, a branch or no ref | no |
 | Local path (`./modules/x`) | no, if the call [could not be read](#local-modules-in-source-files). A module that is read is compared like the root folder |
+
+**A changed input of a registry module** needs review, because the module is not read. A few inputs of three
+popular modules are an exception, for exact versions whose source was read: they set one harmless setting and
+do nothing else there. A version range, a version that is not in the list that was read, or any other input
+needs review. So does an edit inside a local module's own files; a value that your main folder passes through a
+local module to such an input is followed.
+
+| Module | Inputs | Versions |
+|---|---|---|
+| `terraform-aws-modules/rds/aws`, also `//modules/db_instance` | `instance_class`, `allocated_storage` (not 6.0.0 to 6.5.0), `max_allocated_storage`, `iops` | 5.0.0 to 7.2.2 |
+| `terraform-aws-modules/autoscaling/aws` | `instance_type` | 6.0.0 to 9.3.2 |
+| `terraform-aws-modules/lambda/aws` | `memory_size` | 4.0.0 to 8.13.4 |
 
 **A version range.** Terraform can load a newer version of such a module at any time, also without
 this change. Both sides are compared at the same moment, so what the module allows is taken to be the same.
