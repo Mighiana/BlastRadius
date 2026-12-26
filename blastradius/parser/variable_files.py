@@ -32,8 +32,10 @@ _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")  
 TERRAFORM = (".tf", ".tf.json")
 LOCAL_SOURCE = r'"\.\.?(/|")'   # a relative path in quotes, for `git grep -E`
 _LOCAL_SOURCE = re.compile(r'\bsource"?\s*[=:]\s*"(\.{1,2}(?:/[^"]*)?)"')
+# These choose how Terraform runs, and do not have to mention it.
+_RUNS_TERRAFORM = frozenset({"atlantis.yaml", "atlantis.yml", ".terraform-version", ".opentofu-version", ".terraformrc", "terraform.rc", ".tofurc"})
 _DATA = (".yaml", ".yml", ".json", ".toml")
-MENTIONS_VALUES = "TF_VAR_|TF_CLI_ARGS|TF_WORKSPACE|tfvars|terraform|terragrunt|tofu|-var"
+MENTIONS_VALUES = "TF_VAR_|TF_CLI_ARGS|TF_WORKSPACE|tfvars|terraform|terragrunt|tofu|-var|init.*-upgrade"
 
 
 def _hash(value: Any) -> str:
@@ -57,7 +59,7 @@ def skipped_folder(name: str) -> bool:
 def may_set_values(path: str) -> Optional[bool]:
     """Whether a file anywhere in the repository can give variables their values; None when its content decides."""
     name = path.rsplit("/", 1)[-1].lower()
-    if name.endswith((*SUFFIXES, ".env", ".vars")) or name.startswith(".env") or name.endswith(".hcl") and name != ".terraform.lock.hcl":
+    if name in _RUNS_TERRAFORM or name.endswith((*SUFFIXES, ".env", ".vars")) or name.startswith(".env") or name.endswith(".hcl") and name != ".terraform.lock.hcl":
         return True
     return False if name.endswith((".md", ".terraform.lock.hcl")) else None
 
