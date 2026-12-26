@@ -199,7 +199,8 @@ class AnalysisInput(StrictModel):
     after_file_digests: dict[str, str] | None = None
     # Every file that a script can read is listed. Otherwise a file that is not listed counts as changed.
     file_digests_complete: bool = True
-    # The provider lock file of the Terraform folder on both sides when it differs, None where it is not there.
+    file_digests_cut: bool = False
+    # The provider lock file of the Terraform folder on both sides, None where it is not there.
     before_lock: str | None = Field(default=None, max_length=262144)
     after_lock: str | None = Field(default=None, max_length=262144)
     locks_read: bool = False

@@ -1461,7 +1461,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     beside = [*beside_diagnostics(dict(old_files.digests) if old_files is not None else None,
                                   dict(new_files.digests) if new_files is not None else None,
                                   _module_folders(before) | _module_folders(after),
-                                  complete=not files or all(side is None or side.complete for side in files)),
+                                  cut=any(side is not None and side.cut for side in files or ())),
               *(lock_diagnostics(*locks) if locks else [])]
     if beside:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *beside])

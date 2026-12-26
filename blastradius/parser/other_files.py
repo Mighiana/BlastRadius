@@ -85,12 +85,12 @@ def _touched(kind: str, paths: list[str], hidden: set[str]) -> str:
 
 
 def beside_diagnostics(old: Optional[dict], new: Optional[dict], modules: Collection[str] = (),
-                       complete: bool = True) -> list[Diagnostic]:
+                       cut: bool = False) -> list[Diagnostic]:
     """Notes, and REVIEW when such a file changed, from the digests of the Terraform folder on both sides.
 
     `modules` are the folders of the local modules, by their path from the Terraform folder. An OpenTofu
     file can call more modules, which are not known, so below a folder with such a file all of them count.
-    Without `complete` the digests can be those of the first files only.
+    `cut` says that there were more such files than can be listed.
     """
     if old is None or new is None:
         return []
@@ -104,7 +104,7 @@ def beside_diagnostics(old: Optional[dict], new: Optional[dict], modules: Collec
     hidden = {path for path in top if _UNKNOWN & {old.get(path), new.get(path)}}
     changed = sorted(path for path in top if old.get(path) != new.get(path) or path in hidden)
     found: list[Diagnostic] = []
-    if not complete and len(every) >= MAX_NAMED:
+    if cut:
         found.append(Diagnostic(
             OPENTOFU_FILE, f"This change is too large to compare every OpenTofu and Terragrunt file, and {NAME} does "
             "not read them. If you use one of these tools, review those files yourself."))

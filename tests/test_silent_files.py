@@ -387,8 +387,33 @@ def test_more_opentofu_files_than_can_be_listed_ask_for_a_review():
     new = {"main.tofu": "a", "main.tf": "c", **{f"a/{index:03}.tofu": "x" for index in range(MAX_NAMED)},
            **{f"{index:05}.txt": "x" for index in range(5000)}}
     sides = changed_only(FileDigests(old), FileDigests(new))
-    notes = beside_diagnostics(dict(sides[0].digests), dict(sides[1].digests), complete=sides[1].complete)
+    assert sides[1].cut
+    notes = beside_diagnostics(dict(sides[0].digests), dict(sides[1].digests), cut=True)
     assert notes[0].blocks_analysis and "too large to compare" in notes[0].message
+
+
+def test_as_many_opentofu_files_as_can_be_listed_are_not_too_many():
+    from blastradius.parser.other_files import MAX_NAMED
+    from blastradius.parser.script_files import FileDigests, changed_only
+
+    same = {f"{index:03}.tofu": "x" for index in range(MAX_NAMED)}
+    sides = changed_only(FileDigests(same), FileDigests({**same, **{f"{index:05}.txt": "x" for index in range(5000)}}))
+    assert not sides[1].complete and not sides[1].cut
+
+
+@pytest.mark.parametrize("seen", [4096, 40], ids=["listed", "more-than-looked-at"])
+def test_a_folder_with_very_many_files_does_not_hide_a_new_opentofu_file(tmp_path, monkeypatch, seen):
+    from blastradius.parser import script_files
+
+    monkeypatch.setattr(script_files, "MAX_LISTED", 30)
+    monkeypatch.setattr(script_files, "MAX_SEEN", seen)
+    for side in ("before", "after"):
+        _write(tmp_path / side, SAFE_MAIN, {f"{index:03}.txt": "x" for index in range(50)})
+    args = ["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after")]
+    assert _json(args)["decision"] == (SAFE if seen > 50 else REVIEW)
+    (tmp_path / "after" / "z.tofu").write_text(RULE, encoding="utf-8")
+    result = _json(args)
+    assert result["decision"] == REVIEW and "OPENTOFU_FILE" in json.dumps(result)
 
 
 def test_a_lock_file_that_may_not_be_read_asks_for_a_review(tmp_path, monkeypatch):

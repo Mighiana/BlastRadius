@@ -794,6 +794,7 @@ class GitHubService:
                         before_file_digests=dict(old_files.digests),
                         after_file_digests=dict(new_files.digests),
                         file_digests_complete=old_files.complete and new_files.complete,
+                        file_digests_cut=old_files.cut or new_files.cut,
                         before_lock=locks[0],
                         after_lock=locks[1],
                         locks_read=True,
