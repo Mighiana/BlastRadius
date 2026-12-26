@@ -2,7 +2,8 @@
 
 A registry module is not read, so a changed input asks for review. For the inputs in `TABLE` the
 source of the module was read (`scripts/derive_module_inputs.py`): the input goes straight to
-the setting of the same name and is used for nothing else. Only versions that were read count.
+the setting of the same name and is used for nothing else. Only the versions in `READ` count:
+a version between two of them that was never released, or was released later, was not read.
 """
 
 from __future__ import annotations
@@ -10,11 +11,14 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from blastradius.parser.module_inputs_table import TABLE
+from blastradius.parser.module_inputs_table import READ, TABLE
 
-_SOURCE = re.compile(r"(?:registry\.terraform\.io/)?(terraform-aws-modules/[a-z0-9-]+/aws)(?://([\w./-]+?))?/*")
-_VERSION = re.compile(r"\s*=?\s*v?(\d+)\.(\d+)\.(\d+)\s*")
-
+_SOURCE = re.compile(r"(?:registry\.terraform\.io/)?(terraform-aws-modules/[a-z0-9-]+/aws)"
+                     r"(?://([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*))?")
+_NUMBER = r"(0|[1-9][0-9]*)"
+# As `pinned_module` reads an exact version (`= ` and `v` allowed), but stricter: all three numbers,
+# no pre-release, no leading zero and no space around it.
+_VERSION = re.compile(rf"(?:=\s*)?v?{_NUMBER}\.{_NUMBER}\.{_NUMBER}")
 
 def exact_version(version: object) -> Optional[tuple[int, int, int]]:
     """The three numbers of one released version. A range or a pre-release is not one."""
@@ -32,10 +36,9 @@ def harmless_input(source: object, version: object, name: str) -> Optional[tuple
     number = exact_version(version)
     if not match or number is None:
         return None
-    path = "/".join(part for part in (match[2] or "").split("/") if part not in ("", "."))
-    if ".." in path.split("/"):
-        return None
-    for low, high, resource_type, setting in TABLE.get(f"{match[1]}//{path}" if path else match[1], {}).get(name, ()):
+    if number not in READ.get(match[1], ()):
+        return None   # between two versions that were read is not the same as read
+    for low, high, resource_type, setting in TABLE.get(match[0].removeprefix("registry.terraform.io/"), {}).get(name, ()):
         if low <= number <= high:
             return resource_type, setting
     return None

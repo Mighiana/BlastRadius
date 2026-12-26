@@ -14,7 +14,8 @@ An input is accepted for one version of a module only when all of this holds in 
 
 So an input that is also used in `count`, `for_each`, a local, an output, a condition, a nested
 block or another resource is refused. Versions are grouped into ranges only where every released
-version between the two ends was read and gave the same answer.
+version between the two ends was read and gave the same answer; the versions that were read are
+written beside the ranges, and the lookup answers for those only.
 """
 
 from __future__ import annotations
@@ -52,6 +53,11 @@ Version = tuple[int, int, int]
 
 def _straight(value: object, name: str) -> bool:
     return isinstance(value, str) and re.fullmatch(rf"\$\{{\s*var\.{re.escape(name)}\s*\}}", value) is not None
+
+
+def _named(name: str) -> re.Pattern[str]:
+    """Every way to write the variable: `var.x`, `var . x` and `var["x"]`."""
+    return re.compile(rf"""\bvar\s*(?:\.\s*{re.escape(name)}\b|\[\s*["']{re.escape(name)}["']\s*\])""")
 
 
 def _blocks(parsed: Mapping[str, Any], kind: str) -> Iterable[tuple[tuple[str, ...], Mapping[str, Any]]]:
@@ -103,7 +109,7 @@ def derive(root: Path, folder: str, names: Iterable[str], seen: frozenset[str] =
                 if answer and answer[1] == name:
                     ends.add(answer[0])
                     places += 1
-        named = sum(len(re.findall(rf"\bvar\.{re.escape(name)}\b", text)) for text in texts)
+        named = sum(len(_named(name).findall(text)) for text in texts)
         if len(ends) == 1 and places == named:
             found[name] = (next(iter(ends)), name)
     return found
@@ -157,11 +163,16 @@ def fetch(repository: str, version: Version, target: Path) -> Path:
     return folder
 
 
-def build() -> dict[str, dict[str, list[tuple[Version, Version, str, str]]]]:
-    table: dict[str, dict[str, list[tuple[Version, Version, str, str]]]] = {}
+Table = dict[str, dict[str, list[tuple[Version, Version, str, str]]]]
+
+
+def build() -> tuple[Table, dict[str, list[Version]]]:
+    table: Table = {}
+    read: dict[str, list[Version]] = {}
     for source, (repository, folders, first_major) in MODULES.items():
         answers: dict[str, dict[str, dict[Version, Optional[tuple[str, str]]]]] = {f: {n: {} for n in NAMES} for f in folders}
-        for version in released(repository, first_major):
+        versions = released(repository, first_major)
+        for version in versions:
             with tempfile.TemporaryDirectory() as temporary:
                 root = fetch(repository, version, Path(temporary))
                 for folder in folders:
@@ -173,14 +184,17 @@ def build() -> dict[str, dict[str, list[tuple[Version, Version, str, str]]]]:
             inputs = {name: runs for name in NAMES if (runs := ranges(answers[folder][name]))}
             if inputs:
                 table[f"{source}//{folder}" if folder else source] = inputs
-    return table
+                read[source] = versions
+    return table, read
 
 
-def render(table: Mapping[str, Mapping[str, list[tuple[Version, Version, str, str]]]]) -> str:
+def render(table: Mapping[str, Mapping[str, Iterable[tuple[Version, Version, str, str]]]],
+           read: Mapping[str, Iterable[Version]]) -> str:
     lines = ['"""Written by scripts/derive_module_inputs.py. Do not edit by hand.',
              "",
-             "Module source -> input -> (first version read, last version read, resource type, setting).",
-             'Every released version between the two ends was read and gave this answer."""',
+             "TABLE: module source -> input -> (first version, last version, resource type, setting).",
+             "READ: module -> every released version that was read. Only these count: inside a range of",
+             'TABLE, a version that is not in READ was never read."""',
              "",
              "TABLE: dict[str, dict[str, tuple[tuple[tuple[int, int, int], tuple[int, int, int], str, str], ...]]] = {"]
     for source in sorted(table):
@@ -190,6 +204,13 @@ def render(table: Mapping[str, Mapping[str, list[tuple[Version, Version, str, st
             lines.extend(f'            ({low}, {high}, "{kind}", "{setting}"),' for low, high, kind, setting in table[source][name])
             lines.append("        ),")
         lines.append("    },")
+    lines += ["}", "", "READ: dict[str, frozenset[tuple[int, int, int]]] = {"]
+    for source in sorted(read):
+        lines.append(f'    "{source}": frozenset({{')
+        versions = sorted(read[source])
+        for minor in sorted({version[:2] for version in versions}):
+            lines.append("        " + " ".join(f"{version}," for version in versions if version[:2] == minor))
+        lines.append("    }),")
     return "\n".join(lines + ["}", ""])
 
 
@@ -197,7 +218,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="fail when the table in the package differs")
     arguments = parser.parse_args(argv)
-    text = render(build())
+    text = render(*build())
     if arguments.check:
         if TABLE_FILE.read_text(encoding="utf-8") != text:
             print("The table differs from the modules as they are released now.", file=sys.stderr)
