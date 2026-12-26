@@ -33,7 +33,7 @@ One service answers everything on one address (`BR_PUBLIC_URL`):
 | Protection of changes (CSRF) | `server/auth.py` | The `Origin` header must equal `BR_PUBLIC_URL`, plus a token header |
 | Sign-in callbacks | `app.py`, `github_connect.py` | `BR_PUBLIC_URL` + `/api/auth/callback` and `/api/github/callback`, registered at the provider and in the GitHub App |
 | Host check | `app.py` | Only the host name of `BR_PUBLIC_URL` is accepted |
-| Demo | `/api/demo/...` | Computed by the engine at each start, then served from memory |
+| Demo | `/api/demo/...` | Computed by the engine when the image is built (`Dockerfile`, `demo-cache.json`); a start only loads the file into memory. The engine runs at a start only when the file is missing or does not fit |
 | Plans on the pricing page | `/api/plans` (`web/src/pages/Billing.tsx`) | Read from the plan list in the code |
 | Website calls | `web/src/api.ts` | Relative `/api/...`, `credentials: 'same-origin'` |
 
@@ -153,7 +153,8 @@ No production setting, callback address or database changes for the trial.
 | Do the redirects pass unchanged: the 302 to the provider before the callback, and the 303 after it? | the same sign-in, also "Connect GitHub" |
 | Does `Origin` arrive unchanged? | read it in the service's log for one `POST` |
 | Does a signed-in change with the CSRF token work? | create a project, then sign out |
-| Which `Host` and which client-address header arrive? | one request, read in the service's log |
+| Which `Host` arrives: the static site's name or the service's own? | `curl` one `GET /api/plans` through the static site, before any sign-in. The service accepts only the host name of `BR_PUBLIC_URL` and answers every other one with 400 "Invalid host header", before sign-in and before its own log line. A 400 here therefore means "the rewrite sends the service's own host name", not a fault of cookies or sign-in: note it as its own result and stop, because every later row would fail for the same reason. Way A then needs either a host that can keep the name or a second accepted host name in the service, which is a code change and a new decision |
+| Which client-address header arrives? | one request, read in the service's log |
 | What does a call get while the service sleeps, and after how long? | wait 15 minutes, then one call |
 | Is there a time limit for a long call (a check runs up to 30 s)? | one upload check |
 
