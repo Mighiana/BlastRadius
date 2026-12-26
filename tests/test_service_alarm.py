@@ -1,5 +1,6 @@
 """The daily alarm: what it calls a problem, and that it stays a daily, read-only job."""
 
+import contextlib
 import re
 import sys
 from datetime import date
@@ -79,6 +80,12 @@ def test_only_the_seven_characters_of_the_commit_are_a_version(version):
     assert waited == 900
 
 
+@pytest.mark.parametrize("version", [1234567, 6570000, 1.5, True, ["657ba5c"], {"v": "657ba5c"}])
+def test_a_version_that_is_not_text_is_no_version(version):
+    found, _, _ = look({f"{SERVICE}/health/ready": [(200, {"status": "ready", "version": version})]})
+    assert found == ["/health/ready gives no version of seven characters (it gives '')"]
+
+
 @pytest.mark.parametrize("later", [
     (200, {"status": "not_ready", "version": MAIN[:7]}),
     (503, {"detail": "not_ready"}),
@@ -109,7 +116,8 @@ def answers(tmp_path, monkeypatch, reply):
         connection, _ = server.accept()
         with connection:
             connection.recv(65536)
-            connection.sendall(reply)
+            with contextlib.suppress(OSError):   # the alarm may stop reading before everything is sent
+                connection.sendall(reply)
 
     thread = threading.Thread(target=serve, daemon=True)
     thread.start()
@@ -126,7 +134,10 @@ def answers(tmp_path, monkeypatch, reply):
     (b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n{}", (503, None)),
     (b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>", (200, None)),
     (b"this is not HTTP\r\n\r\n", (0, None)),                                  # BadStatusLine
-    (b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{", (200, None)),          # cut off: no body to trust
+    (b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{", (0, None)),            # cut off
+    (b'HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{"status":"ready"}', (0, None)),   # cut off, and what arrived is JSON
+    (b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n" + b"{}" + b" " * (1 << 20), (200, {})),   # the rest is not read
+    (b"HTTP/1.1 200 OK\r\n\r\n[" + b" " * (1 << 20) + b"]", (0, None)),   # too long
     (b"HTTP/1.1 200 OK\r\n" + b"X: y\r\n" * 200 + b"\r\n{}", (0, None)),      # too many headers
     (b"", (0, None)),                                                            # closed without a word
 ])

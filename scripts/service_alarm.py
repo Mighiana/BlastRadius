@@ -35,7 +35,11 @@ def fetch(url: str) -> tuple[int, Any]:
         with urllib.request.urlopen(
             urllib.request.Request(url, headers=headers), timeout=10
         ) as answer:
-            status, text = answer.status, answer.read(1 << 20)
+            status, text = answer.status, answer.read((1 << 20) + 1)
+            length = answer.headers.get("Content-Length")
+        if len(text) > 1 << 20 or (length is not None and length.strip() != str(len(text))):
+            # Too long, or cut off: the part that arrived can look like a whole answer.
+            return 0, None
     except urllib.error.HTTPError as error:
         status, text = error.code, b""
     except (OSError, ValueError, http.client.HTTPException):
@@ -71,7 +75,8 @@ def problems(
         status, body = get(f"{service}/health/ready")
         if status != 200 or not isinstance(body, dict) or body.get("status") != "ready":
             return status, None
-        return status, str(body.get("version") or "")
+        version = body.get("version")
+        return status, version if isinstance(version, str) else ""
 
     start = clock()
     while True:
