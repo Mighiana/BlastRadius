@@ -73,6 +73,7 @@ from blastradius.server.status import status_router
 
 LOGGER = logging.getLogger(__name__)
 LEASE_LOGGER = logging.getLogger("blastradius.server.lease")
+LOAD_LATER_SECONDS = 15
 
 
 def _fatal_startup(reason: str) -> None:
@@ -224,6 +225,24 @@ def create_app(
             )
             retention_thread.start()
 
+        def load_later() -> None:
+            # What a start does not need is loaded shortly after it, away from the
+            # first page, so that the first sign-in does not wait for an import.
+            def load() -> None:
+                if stop_wait.wait(LOAD_LATER_SECONDS):
+                    return
+                try:
+                    if settings.auth_mode == "oidc":
+                        oauth.create_client("oidc")
+                    if settings.github_enabled:
+                        import authlib.jose  # noqa: F401
+                except Exception as error:
+                    log_event(
+                        LOGGER, logging.WARNING, "service.load_later_failed", error=type(error).__name__
+                    )
+
+            threading.Thread(target=load, name="load-later", daemon=True).start()
+
         await run_in_threadpool(load_demos)
         wait_started = time.monotonic()
         try:
@@ -276,6 +295,7 @@ def create_app(
                         return
                     starting.clear()
                     log_event(LOGGER, logging.INFO, "service.ready")
+                    load_later()
                     start_retention_worker()
                     github.start(stop_wait)
                     return
@@ -288,6 +308,7 @@ def create_app(
             if not starting.is_set():
                 await run_in_threadpool(start_components)
                 log_event(LOGGER, logging.INFO, "service.ready")
+                load_later()
                 start_retention_worker()
                 github.start(stop_wait)
             yield

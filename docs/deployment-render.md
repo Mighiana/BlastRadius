@@ -6,7 +6,8 @@ this deployment.
 
 The free-tier container command invokes
 `sh /app/scripts/container-entrypoint.sh migrate-serve`, which runs migrations
-before starting the web process.
+before starting the web process. When the database already has the newest
+migration, the migration step is skipped after a short check.
 
 ## Create the Render resources
 
