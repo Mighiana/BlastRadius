@@ -246,6 +246,12 @@ def materialize(
         (target / unfollowed[0]).write_bytes(b"")
         written.append(unfollowed[0])
 
+    # A `.tf.json` file is not read, but Terraform applies it. An empty copy makes the parser say so.
+    for path in modes:
+        if path.endswith(".tf.json") and (posixpath.dirname(path) or ".") == directory:
+            (target / "_not_read.tf.json").write_bytes(b"")
+            break
+
     for path, content in _module_files(repo, ref, directory, modes=modes, sizes=sizes).items():
         file = target / stored_path(posixpath.relpath(path, directory))
         file.parent.mkdir(parents=True, exist_ok=True)
