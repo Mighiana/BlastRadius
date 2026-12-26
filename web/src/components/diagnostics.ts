@@ -54,7 +54,7 @@ export const CODE_HELP: Record<string, string> = {
   INVALID_POLICY: 'The policy document is templated or not literal JSON.',
   IAM_POLICY_EXPRESSION_UNRESOLVED: 'The policy document is templated or not literal JSON.',
   UNMODELED_SG_HOP: 'SG-to-SG ingress is not modeled.',
-  SCRIPT_FILE_NOT_SEEN: 'A startup script or a command reads a file that was not uploaded, so a change to that file is not seen. Run the check on the repository, or read the file.',
+  SCRIPT_FILE_NOT_SEEN: 'A startup script or a command reads a file that is not part of what you gave, so a change to it is not seen. If it changed, look at it yourself, or run the check on the repository. Files that the script calls in turn are not followed either.',
   VARIABLE_VALUES_CAN_DIFFER: 'A variable file, a workflow or a script outside your Terraform folder also changed. It can give the variables other values. Check it, or use plan JSON.',
   VARIABLE_VALUES_TAKEN_AS_UNCHANGED: 'Values that are set outside your files, with a -var flag, TF_VAR_ or a workspace, are not seen here. If this change also alters one of them, use plan JSON.',
   VARIABLE_DEFAULT_ASSUMED: 'The default from your files was used. A .tfvars file or -var flag can set another value, so confirm the real one or use plan JSON.',

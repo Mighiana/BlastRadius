@@ -549,23 +549,45 @@ existing server. A policy that contains only deny statements does not need revie
 A start script or a command can also come from another file: `user_data = file("boot.sh")`,
 `filebase64()`, `templatefile()`, a local, a variable default or a `data "template_file"` that
 reads one, a `local-exec` command such as `./boot.sh`, a `remote-exec` `script`, a `file`
-provisioner `source`, or a `data "external"` program. When such a file is added, removed,
-changed or replaced by a link, the server (or the command) gets the same REVIEW as when the
-text in the Terraform file changes; the message names the file and the resource, never its
-contents. With `--before/--after` the files are compared on disk, inside the two folders only
+provisioner `source` (a file or a whole folder), an `archive_file` `source_dir`, a `data "external"`
+program, or a `filemd5()`/`filesha256()` (and the other `file*` functions) in `triggers`. When such a
+file is added, removed, changed or replaced by a link, the server (or the command) gets the same
+REVIEW as when the text in the Terraform file changes; the message names the file and the resource,
+never its contents. A changed file whose path is a part of a command text counts as read too, with
+any ending and with spaces (`bash run_cmd`, `'./my scripts/deploy.sh'`), relative to the Terraform
+folder, the module's folder or the command's `working_dir`.
+
+What is put into a start script or a command is part of it: the second argument of `templatefile()`,
+`vars` of a `data "template_file"`, `${var.x}` and `${local.y}` in a text or a heredoc (also through a
+module input), `environment` of `local-exec` and `query` of `data "external"`. When a variable
+default, a `.tfvars` value, a local or a data source behind one of them changes, the server or the
+command gets REVIEW, and the message names that value.
+
+With `--before/--after` the files are compared on disk, inside the two folders only
 (at most 4096 files, each up to 4 MiB). A link is never followed, so a script that is a link,
 or a larger file, always counts as changed. With `--repo` and in the GitHub App, Git's object names of the files are compared,
-so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too. Only the files that differ
+so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too. The App lists the files
+of the Terraform folder and its local modules, every file whose name is written in the Terraform
+files, and every file below a folder whose name is written there (`source = "../scripts"`). A tree
+that GitHub returns truncated is not checked at all, never SAFE. Only the files that differ
 are kept, and links; when they do not fit (4096 entries or 256 KiB of names), none is kept and every
-script that is read from a file counts as changed.
+script that is read from a file, and every command, counts as changed. The same holds for a folder
+with more than 4096 files.
 `path.module` is the module's own folder; in a module input it is also read as the root folder,
 because the value keeps the caller's text. When a name cannot be read completely (a variable
 without a default or one set by a `.tfvars` file), any changed file in the Terraform folder or
 in the folders of its local modules gives REVIEW, apart from Terraform files and documents such
-as `README.md`; files elsewhere in the repository do not. Only names written in a command are
-compared: what a script itself reads or downloads is not followed, so another `.sh` file that
-nothing names can change without a REVIEW. An upload has only Terraform files: there the file
-is not seen, which does not change the decision, and the note `SCRIPT_FILE_NOT_SEEN` says so.
+as `README.md`; files elsewhere in the repository do not.
+
+Limit: what a script itself reads, calls or downloads is not followed. When `boot.sh` runs
+`./helper.sh` and only `helper.sh` changes, the answer stays SAFE, and so does another `.sh` file that
+nothing names. The REVIEW message and the note say so.
+
+A script outside the folders given with `--before/--after` (`../scripts/boot.sh`) is not on either
+side, the same as in an upload, which has only Terraform files. There the decision stays as it is and
+the note `SCRIPT_FILE_NOT_SEEN` is shown next to the result in every format (text, Markdown, JSON,
+SARIF and the web view): "The script ../scripts/boot.sh is not part of what you gave. If it changed,
+look at it yourself. Files that the script calls in turn are not followed either."
 A plan does not show scripts reliably, so plan input does not compare them.
 Pure plan input shows provisioners only for resources that the plan creates.
 

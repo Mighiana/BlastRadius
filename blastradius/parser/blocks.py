@@ -90,8 +90,8 @@ def command_blocks(blocks: Mapping[str, Block]) -> dict[str, str]:
     return found
 
 
-def value_digest(value: Any, blocks: Mapping[str, Block]) -> str:
-    """Digest of a setting and of every local, variable, module and data source behind it."""
+def values_behind(value: Any, blocks: Mapping[str, Block]) -> dict[str, Any]:
+    """`{address: what it holds}` of every local, variable, module and data source behind a setting."""
     seen: dict[str, Any] = {}
     pending = [value]
     while pending:
@@ -108,6 +108,12 @@ def value_digest(value: Any, blocks: Mapping[str, Block]) -> str:
                     body = [body.get("default"), dict(block.overrides)]   # a new description changes nothing
                 seen[name] = body
                 pending.append(body)
+    return seen
+
+
+def value_digest(value: Any, blocks: Mapping[str, Block]) -> str:
+    """Digest of a setting and of every local, variable, module and data source behind it."""
+    seen = values_behind(value, blocks)
     return hashlib.sha256(json.dumps([value, seen], sort_keys=True, default=str).encode()).hexdigest()
 
 

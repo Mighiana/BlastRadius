@@ -12,14 +12,14 @@ import posixpath
 import re
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of, sensitive_node_id
 from blastradius.graph.inherited import mark_inherited
 from blastradius.parser import instances
-from blastradius.parser.blocks import Block, command_blocks
+from blastradius.parser.blocks import Block, command_blocks, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
@@ -37,6 +37,7 @@ from blastradius.security.exposures import (
     ExposureFinding,
     all_removed_finding,
     command_file_finding,
+    file_names,
     deny_removed_finding,
     guard_removed_finding,
     marker_removed_finding,
@@ -481,10 +482,26 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     return findings
 
 
+def _changed_values(old: Any, old_blocks: Mapping, new: Any, new_blocks: Mapping) -> List[str]:
+    """The locals, variables and data sources behind a setting that hold something else now."""
+    before, after = values_behind(old, old_blocks), values_behind(new, new_blocks)
+    return sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+
+
+def _script_parts(block: Any, server: bool) -> Any:
+    if block is None or not isinstance(block.body, dict):
+        return None
+    if server:
+        return [block.body.get(name) for name in ("user_data", "user_data_base64")]
+    if block.kind == "data":
+        return block.body
+    return [block.body.get(name) for name in ("provisioner", "triggers", "triggers_replace")]
+
+
 def _script_file_findings(before: AnalysisResult, after: AnalysisResult,
                           files: Optional[Tuple[Optional[FileDigests], Optional[FileDigests]]]
                           ) -> Tuple[List[ExposureFinding], List[Diagnostic]]:
-    """Start scripts and commands that read a file which changed, while their text stayed the same."""
+    """Start scripts and commands whose text stayed the same, while a file or a value that they use changed."""
     old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
     if old_blocks is None or new_blocks is None:   # a plan shows no files
         return [], []
@@ -495,28 +512,29 @@ def _script_file_findings(before: AnalysisResult, after: AnalysisResult,
                for block in blocks.values() if block.source_file}
     renamed = _renames(before, after)
     findings: List[ExposureFinding] = []
-    unseen: List[str] = []
+    notes: List[Diagnostic] = []
 
-    def check(address: str, reads, finding) -> None:
-        names, hidden = changed_names(reads, folders, old_files, new_files)
-        if names:
-            findings.append(finding(address, names))
-        elif hidden:
-            unseen.append(address)
+    def check(address: str, old_block: Any, new_block: Any, server: bool) -> None:
+        reads = (server_reads if server else command_reads)
+        names, unseen = changed_names(reads(old_block, old_blocks) | reads(new_block, new_blocks),
+                                      folders, old_files, new_files)
+        values = _changed_values(_script_parts(old_block, server), old_blocks, _script_parts(new_block, server), new_blocks)
+        if names or values:
+            findings.append((script_file_finding if server else command_file_finding)(address, names, values))
+        elif unseen:
+            notes.append(Diagnostic(
+                SCRIPT_FILE_NOT_SEEN,
+                f"The script {file_names(unseen)} is not part of what you gave. If it changed, look at it yourself. "
+                "Files that the script calls in turn are not followed either.",
+                severity="info", resource=address, blocks_analysis=False))
 
     for address in before.graph.nodes:
         now = renamed.get(address, address)
         if node_of(before.graph, address).type is NodeType.EC2 and after.graph.has_node(now):
-            check(now, server_reads(old_blocks.get(short.get(address, address)), old_blocks)
-                  | server_reads(new_blocks.get(short.get(now, now)), new_blocks), script_file_finding)
+            check(now, old_blocks.get(short.get(address, address)), new_blocks.get(short.get(now, now)), True)
     old_commands = command_blocks(old_blocks)
     for name in sorted(set(command_blocks(new_blocks)) & set(old_commands)):
-        check(real.get(name, name), command_reads(old_blocks[name], old_blocks) | command_reads(new_blocks[name], new_blocks),
-              command_file_finding)
-    notes = [Diagnostic("SCRIPT_FILE_NOT_SEEN",
-                        "A startup script or a command reads a file that is not part of this input, so a change to "
-                        "that file is not seen here.", severity="info", resource=address, blocks_analysis=False)
-             for address in unseen]
+        check(real.get(name, name), old_blocks[name], new_blocks[name], False)
     return findings, notes
 
 
@@ -723,8 +741,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         *removals, *_weakened_findings(before, after),
     ]
     from_files, unseen = _script_file_findings(before, after, files)
-    written = {f.subject for f in diff.new_findings if f.kind == STARTUP_SCRIPT_CHANGED}
-    diff.new_findings += [f for f in from_files if f.kind != STARTUP_SCRIPT_CHANGED or f.subject not in written]
+    written = {(f.kind, f.subject) for f in diff.new_findings}
+    diff.new_findings += [f for f in from_files if (f.kind, f.subject) not in written]
     if unseen:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *unseen])
     # Dropping the tag does not make opening the bucket less serious.

@@ -26,7 +26,7 @@ MAX_LISTED = 4096
 MAX_CHANGED_BYTES = 256 * 1024
 # Folders of tools, not of the project: provider downloads and Git's own data.
 _SKIPPED = frozenset({".git", ".terraform"})
-_CALL = re.compile(r"(?<![\w.])(?:file(?:base64)?|templatefile)\s*\(\s*")
+_CALL = re.compile(r"(?<![\w.])(?:file(?:base64|md5|sha1|sha256|sha512|base64sha256|base64sha512)?|templatefile)\s*\(\s*")
 _REFERENCE = re.compile(r"(var|local)\.([A-Za-z_][\w-]*)\s*(?=[),])")
 _NAMED = re.compile(r"(?<![\w.-])(?:(var|local)\.([A-Za-z_][\w-]*)|data\.([A-Za-z_][\w-]*)\.([A-Za-z_][\w-]*))")
 _PIECE = re.compile(r"\$\{\s*([^{}]*?)\s*\}")
@@ -55,9 +55,12 @@ class FileDigests:
 class Reads:
     names: frozenset[str] = frozenset()   # paths relative to the analyzed folder; `/x` and `~/x` are elsewhere
     unknown: bool = False                 # a name could not be read completely, for example a variable without a default
+    # Command texts with the folders that their paths are relative to: a changed file whose path is a
+    # part of one (`./my scripts/x.sh`, `bash run_cmd`) counts as read.
+    texts: frozenset[tuple[str, str, str]] = frozenset()
 
     def __or__(self, other: "Reads") -> "Reads":
-        return Reads(self.names | other.names, self.unknown or other.unknown)
+        return Reads(self.names | other.names, self.unknown or other.unknown, self.texts | other.texts)
 
     def __bool__(self) -> bool:
         return bool(self.names) or self.unknown
@@ -223,6 +226,8 @@ class _Reader:
         found = Reads()
         for text in _texts(value):
             found |= self.value(text, folder)
+            written = re.sub(r"\$\{\s*path\.module\s*\}", lambda _: folder, text)
+            found |= Reads(texts=frozenset({(re.sub(r"\$\{\s*path\.(?:root|cwd)\s*\}", ".", written), base, folder)}))
             for word in _unquote(text.strip()).split():
                 word = word.strip("'\";&|()<>`")
                 if not word or "=" in word.split("${")[0] and not word.startswith(("./", "../")):
@@ -272,18 +277,22 @@ def command_reads(block: Optional[Block], blocks: Mapping[str, Block]) -> Reads:
     folder = _folder(block, ".")
     found = Reads()
     if block.kind == "data" and block.type == "external":
-        found |= _commands(reader, folder, block.body.get("program"), block.body.get("working_dir"))
+        found |= _commands(reader, folder, [block.body.get("program"), block.body.get("query")],
+                           block.body.get("working_dir"))
+    else:
+        # `triggers = { hash = filesha256("deploy.sh") }` runs the command again when that file changes.
+        found |= reader.value([block.body.get("triggers"), block.body.get("triggers_replace")], folder)
     for provisioner in block.body.get("provisioner") or []:
         for kind, settings in (provisioner.items() if isinstance(provisioner, dict) else ()):
             if not isinstance(settings, dict):
                 continue
             kind = _unquote(str(kind))
             if kind == "local-exec":
-                found |= _commands(reader, folder, [settings.get("command"), settings.get("interpreter")],
+                found |= _commands(reader, folder, [settings.get(name) for name in ("command", "interpreter", "environment")],
                                    settings.get("working_dir"))
             elif kind == "remote-exec":
                 found |= reader.path([settings.get("script"), settings.get("scripts")], folder)
-                found |= reader.value(settings.get("inline"), folder)
+                found |= reader.command(settings.get("inline"), folder, ".")
             elif kind == "file":
                 found |= reader.path(settings.get("source"), folder)
             else:
@@ -328,33 +337,53 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
             FileDigests({path: new.digests[path] for path in kept if path in new.digests}, new.outside, complete))
 
 
+def _named_in(path: str, texts: Iterable[tuple[str, str, str]]) -> bool:
+    """Whether `path`, from the analyzed folder or from a command's own folder, is a part of a command text."""
+    for text, base, folder in texts:
+        for form in {path, posixpath.relpath(path, base), posixpath.relpath(path, folder)}:
+            if re.search(r"(?<![\w.-])" + re.escape(form) + r"(?![\w-]|\.\w)", text):
+                return True
+    return False
+
+
+def _counted(path: str) -> bool:
+    """Terraform files are analyzed, and documents are not run."""
+    return not _ANALYZED.search(path) and posixpath.basename(path).lower() not in _DOCUMENTS
+
+
 def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigests],
-                  new: Optional[FileDigests]) -> tuple[list[str], bool]:
-    """The files that `reads` names and that differ, and whether some of them could not be seen.
+                  new: Optional[FileDigests]) -> tuple[list[str], list[str]]:
+    """The files that `reads` names and that differ, and the names of those that could not be seen.
 
     A name that is not complete counts as every file in the analyzed folder and in the folders of its
     local modules (`folders`), apart from the Terraform files, which are analyzed, and documents.
+    A changed file whose path is a part of a command text counts as read too.
     """
+    unknown = "a file whose name is set outside the Terraform files"
     if old is None or new is None:
-        return [], bool(reads)
+        return [], sorted(reads.names) + ([unknown] if reads.unknown else [])
     changed: list[str] = []
-    unseen = False
+    unseen: list[str] = []
+    complete = old.complete and new.complete
     for name in sorted(reads.names):
         if name.startswith("/") or name.startswith("..") and not (old.outside and new.outside):
-            unseen = True
+            unseen.append(name)
             continue
         keys = {path for side in (old, new) for path in side.digests if _under(path, name)}
-        if not keys and not (old.complete and new.complete):
+        if not keys and not complete:
             changed.append(name)   # not listed, so not known
         elif any(_differs(old.digests.get(path), new.digests.get(path)) for path in keys):
             changed.append(name)
+    differing = [path for path in sorted(set(old.digests) | set(new.digests))
+                 if _differs(old.digests.get(path), new.digests.get(path)) and _counted(path)]
     if reads.unknown:
-        if not (old.complete and new.complete):
+        if not complete:
             changed.append("files of the Terraform folder")
         roots = {posixpath.normpath(folder) for folder in folders} | {"."}
-        for path in sorted(set(old.digests) | set(new.digests)):
-            if (any(_under(path, root) and not (root == "." and path.startswith("..")) for root in roots)
-                    and not _ANALYZED.search(path) and posixpath.basename(path).lower() not in _DOCUMENTS
-                    and _differs(old.digests.get(path), new.digests.get(path))):
-                changed.append(path)
+        changed += [path for path in differing
+                    if any(_under(path, root) and not (root == "." and path.startswith("..")) for root in roots)]
+    if reads.texts:
+        if not complete:
+            changed.append("files that a command names")
+        changed += [path for path in differing if _named_in(path, reads.texts)]
     return list(dict.fromkeys(changed)), unseen
