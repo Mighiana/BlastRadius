@@ -17,10 +17,10 @@ describe('PathWorkbench', () => {
     render(<PathWorkbench report={risky} />);
     const answer = screen.getByLabelText('Analysis decision');
     expect(within(answer).getByText('BLOCK CHANGE')).toBeVisible();
-    expect(within(answer).getByRole('group', { name: 'Heuristic score 100 to 20, change -80' })).toHaveTextContent('not a risk probability');
-    expect(within(answer).getByText(/not proof of exploitability/)).toBeVisible();
+    expect(within(answer).getByRole('group', { name: 'Score 100 to 20, change -80' })).toHaveTextContent('rough guide, not a guarantee');
+    expect(within(answer).getByText(/Possible way in, found in your code/)).toBeVisible();
     expect(screen.getByLabelText('Responsible change')).toHaveTextContent(/10\.0\.0\.0\/24.*0\.0\.0\.0\/0/);
-    expect(steps()).toEqual(['Internet', 'Web SG', 'Web Server', 'App Role', 'Customer Data', 'Sensitive Data']);
+    expect(steps()).toEqual(['Internet', 'Web SG', 'Web Server', 'App Role', 'Customer Data', 'Sensitive tag']);
     expect(links()[0]).toBe('Internet to Web SG. New link. SSH · Port 22. CRITICAL');
     expect(links().filter(label => label?.includes('New link'))).toHaveLength(1);
     expect(screen.queryByText('Not reachable from the internet')).not.toBeInTheDocument();
@@ -31,6 +31,21 @@ describe('PathWorkbench', () => {
     const short = { ...full, nodes: full.nodes.slice(0, 3), labels: full.labels.slice(0, 3), edges: full.edges.slice(0, 2), reaches_sensitive: false };
     render(<PathWorkbench report={{ ...risky, new_critical_paths: [], new_attack_paths: [short], after: { ...risky.after, attack_paths: [short] } }} />);
     expect(steps()).toEqual(['Internet', 'Web SG', 'Web Server']);
+  });
+
+  it('exposes the attack path as one tab stop with arrow-key movement inside', async () => {
+    const user = userEvent.setup();
+    render(<PathWorkbench report={risky} />);
+    const buttons = [...path().querySelectorAll('button')];
+    expect(buttons.filter(button => button.tabIndex === 0)).toHaveLength(1);
+    expect(buttons[0]!.tabIndex).toBe(0);
+    buttons[0]!.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(buttons[1]).toHaveFocus();
+    expect(buttons.filter(button => button.tabIndex === 0)).toEqual([buttons[1]]);
+    await user.keyboard('{End}');
+    expect(buttons.at(-1)).toHaveFocus();
+    expect(buttons.at(-1)).toHaveTextContent(/Sensitive tag.*Marked sensitive/);
   });
 
   it('opens the evidence for a link, moves along the path and gives focus back', async () => {

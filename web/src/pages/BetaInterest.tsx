@@ -41,8 +41,8 @@ export default function BetaInterest() {
         <ErrorNotice error={privacy.error} retry={privacy.reload} />
         {originMismatch && <ErrorNotice error={new ApiError(403, 'invalid_origin', null)} />}
         {(loading || privacy.loading) && <Loading>Preparing the privacy notice and secure session…</Loading>}
-        <p id="beta-sensitive">Do not include Terraform, credentials, tokens, repository URLs or private infrastructure details. Optional fields may be left blank.</p>
-        <fieldset className="form-fields" disabled={busy || loading || !session || !privacy.data || originMismatch} aria-describedby="beta-sensitive">
+        {!privacy.data && <p id="beta-sensitive">Do not include Terraform, credentials, tokens, repository URLs or private infrastructure details. Optional fields may be left blank.</p>}
+        <fieldset className="form-fields" disabled={busy || loading || !session || !privacy.data || originMismatch} aria-describedby={privacy.data ? 'beta-privacy' : 'beta-sensitive'}>
           <div className="form-grid"><label>Name (required, up to 100 characters)<input name="name" autoComplete="name" required maxLength={100} /></label><label>Email (required)<input name="email" autoComplete="email" type="email" required maxLength={320} /></label></div>
           <details><summary>Optional workflow details</summary><div className="form-grid">
             <label>Company (optional, up to 120 characters)<input name="company" autoComplete="organization" maxLength={120} /></label>
@@ -51,7 +51,7 @@ export default function BetaInterest() {
             <label>Terraform repositories (optional)<input name="repository_count" type="number" min={0} max={100000} step={1} /></label>
             <label>Primary cloud (optional)<select name="primary_cloud"><option value="">Prefer not to say</option>{['aws', 'azure', 'gcp', 'multiple', 'other', 'none'].map(value => <option key={value} value={value}>{value.toUpperCase()}</option>)}</select></label>
             <label>Source control (optional)<select name="source_control"><option value="">Prefer not to say</option>{['github', 'gitlab', 'both', 'other', 'none'].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
-          </div><label>Biggest Terraform review or security problem (optional, up to 1000 characters)<textarea name="problem" rows={4} maxLength={1000} aria-describedby="beta-sensitive" /></label></details>
+          </div><label>Biggest Terraform review or security problem (optional, up to 1000 characters)<textarea name="problem" rows={4} maxLength={1000} aria-describedby={privacy.data ? 'beta-privacy' : 'beta-sensitive'} /></label></details>
           {privacy.data && <div className="notice" id="beta-privacy">{privacy.data.notice}</div>}
           <label className="check-field"><input type="checkbox" name="consent" required aria-describedby="beta-privacy" />I consent to storing these details for beta-interest review.</label>
           <button className="button primary" disabled={busy} type="submit">{busy ? 'Saving request…' : 'Save beta interest'}</button>

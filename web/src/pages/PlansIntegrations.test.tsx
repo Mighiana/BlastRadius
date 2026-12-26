@@ -9,6 +9,7 @@ import { Pricing } from './Billing';
 import Billing from './Billing';
 import Integrations from './Integrations';
 import Trust from './Trust';
+import Guide from './Guide';
 
 const catalog = { payments_enabled: false, mode: 'commercial_beta', plans: [
   { code: 'free', monthly_price_usd: 0, price_status: 'free', assignment: 'signup', configurable: false, limits: organization.usage.limits, features: organization.usage.features },
@@ -34,6 +35,16 @@ describe('API-backed plans and retention', () => {
     expect(screen.queryByText('Your own rules for each project')).not.toBeInTheDocument();
     expect(fetcher.mock.calls.every(([url]) => url === '/api/me' || url === '/api/plans')).toBe(true);
   });
+  it('shows plans before sign-in on /billing when signed out and uses accurate Free wording', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? session : catalog))));
+    mount(<Billing />);
+    expect(await screen.findByRole('heading', { name: 'Plans and pricing' })).toBeInTheDocument();
+    expect(screen.getByText(/Paid plans are proposed prices and cannot be bought yet/)).toBeInTheDocument();
+    expect(await screen.findByText('Same analysis engine and default checks as every other plan.')).toBeInTheDocument();
+    const freeHeading = screen.getByRole('heading', { name: 'free' });
+    const signInHeading = screen.getByRole('heading', { name: 'Sign in to your workspace' });
+    expect(freeHeading.compareDocumentPosition(signInHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
   it('reads current usage rather than hardcoding session limits', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? account : url === '/api/plans' ? catalog : { ...organization.usage, analyses: 12, exports: 4, limits: { ...organization.usage.limits, retention_days: 17 } }))));
     mount(<Billing />);
@@ -41,16 +52,28 @@ describe('API-backed plans and retention', () => {
     expect(screen.getByRole('progressbar', { name: 'Monthly analysis usage' })).toHaveAttribute('value', '12');
     expect(screen.getByText(/Payments are switched off/)).toBeInTheDocument();
   });
+  it('shows no Get started button on the Free card for a paid workspace', async () => {
+    const proOrg = { ...organization, plan: 'pro' as const, usage: { ...organization.usage, plan: 'pro' as const } };
+    const proAccount = { ...account, organizations: [proOrg] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? proAccount : url === '/api/plans' ? catalog : proOrg.usage))));
+    mount(<Billing />);
+    const freeCard = (await screen.findByRole('heading', { name: 'free' })).closest('article')!;
+    expect(within(freeCard).queryByRole('link', { name: /Get started/ })).not.toBeInTheDocument();
+    expect(within(freeCard).queryByRole('button')).not.toBeInTheDocument();
+    const proCard = screen.getByRole('heading', { name: 'pro' }).closest('article')!;
+    expect(within(proCard).getByRole('button', { name: 'Current plan' })).toBeDisabled();
+  });
 });
 
 describe('GitHub connection status', () => {
   const configuration = { configured: false, available: false, mode: 'operator_registration', self_service: false, app_slug: null, installation_url: null, reason: 'github_not_configured', permissions: { contents: 'read', metadata: 'read', checks: 'write', pull_requests: 'write' } };
-  it('renders the actual unavailable reason and operator guidance without a fake installation', async () => {
+  it('renders clear unavailable guidance and GitHub Actions link without raw internal code', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? account : url === '/api/github/config' ? configuration : url.includes('/installations') ? { installations: [] } : url.includes('/github') ? { connection: null, latest_run: null } : { projects: [project] }))));
     mount(<Integrations />);
-    expect(await screen.findByText(/GitHub is unavailable/)).toBeInTheDocument();
+    expect(await screen.findByText(/The GitHub App is not set up on this server yet/)).toBeInTheDocument();
     await screen.findByText('No repository connected to this project.');
-    expect(screen.getByText('github_not_configured')).toBeInTheDocument();
+    expect(screen.queryByText('github_not_configured')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Set up GitHub Actions' })).toHaveAttribute('href', '/guide#actions');
     expect(screen.queryByRole('link', { name: 'Open GitHub App installation' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Connect verified repository' })).not.toBeInTheDocument();
   });
@@ -175,7 +198,7 @@ describe('GitHub connection status', () => {
   });
   it('guides to installation when nothing is verified, and asks which account when there are several', async () => {
     picker(() => repositories([]), []);
-    expect(await screen.findByText(/No active verified installation is available/)).toBeInTheDocument();
+    expect(await screen.findByText(/Connect a GitHub account in step 1 above first/)).toBeInTheDocument();
     expect(screen.getByText('Install the GitHub App').closest('li')).not.toHaveClass('done');
     expect(screen.getAllByRole('link', { name: 'Open GitHub App installation' })[0]).toHaveAttribute('href', 'https://github.com/apps/blastradius/installations/new');
   });
@@ -225,5 +248,15 @@ describe('trust templates', () => {
     expect(within(navigation).getByRole('link', { name: 'Security' })).toHaveAttribute('href', '/security');
     expect(within(navigation).getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy');
     expect(within(navigation).getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/terms');
+  });
+  it('uses plain workspace wording on /privacy and adds Back to top links on /guide', () => {
+    const { unmount } = render(<MemoryRouter><Trust kind="privacy" /></MemoryRouter>);
+    expect(screen.getByText(/Deleting a report or workspace also removes its feedback/)).toBeInTheDocument();
+    expect(screen.queryByText(/analysis or tenant/)).not.toBeInTheDocument();
+    unmount();
+    render(<MemoryRouter><Guide /></MemoryRouter>);
+    const backLinks = screen.getAllByRole('link', { name: 'Back to top' });
+    expect(backLinks).toHaveLength(2);
+    backLinks.forEach(link => expect(link).toHaveAttribute('href', '#guide-top'));
   });
 });

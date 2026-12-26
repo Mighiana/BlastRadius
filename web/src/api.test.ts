@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ApiError, exportReport, mutate, projectSchema, reportSchema, request, safeGitHubUrl, setCsrf } from './api';
+import { ApiError, exportReport, mutate, projectSchema, reportSchema, request, safeGitHubUrl, setCsrf, exportApprovals } from './api';
 import { project, risky } from './test/fixtures';
 
 describe('API security and contract', () => {
@@ -128,5 +128,50 @@ describe('while a new version takes over', () => {
     controller.abort();
     expect(await result).toBe('AbortError');
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('approvals export', () => {
+  const names = (from: number, to: number) => Array.from({ length: to - from }, (_, n) => `person ${from + n}`);
+  async function exported(total: number, format: 'csv' | 'json') {
+    const files: { name: string; blob: Blob }[] = [];
+    let blob = new Blob();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (b: Blob) => { blob = b; return 'blob:x'; }, revokeObjectURL: () => undefined }));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { files.push({ name: this.download, blob }); });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const offset = Number(new URL(url, 'http://x').searchParams.get('offset'));
+      const page = names(offset, Math.min(total, offset + 1000));
+      const headers = { 'X-Total-Count': String(total) };
+      return format === 'json'
+        ? new Response(JSON.stringify({ approvals: page.map(name => ({ name })), total, limit: 1000, offset }), { headers })
+        : new Response('\uFEFF"time","person"\r\n' + page.map(name => `"1","${name}"\r\n`).join(''), { headers });
+    }));
+    try { await exportApprovals('org', format); } finally { click.mockRestore(); }
+    expect(files).toHaveLength(1);
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(new Error('unreadable'));
+      reader.readAsText(files[0]!.blob);
+    });
+    return { name: files[0]!.name, text };
+  }
+  it.each([0, 3, 1000, 1001, 2500])('writes all %i approvals to one CSV file', async total => {
+    const { name, text } = await exported(total, 'csv');
+    expect(name).toBe('approvals.csv');
+    expect(text.replace(/^\uFEFF/, '').split('\r\n')).toEqual(['"time","person"', ...names(0, total).map(n => `"1","${n}"`), '']);
+  });
+  it.each([0, 3, 2500])('writes all %i approvals to one JSON file', async total => {
+    const { name, text } = await exported(total, 'json');
+    expect(name).toBe('approvals.json');
+    expect(JSON.parse(text)).toEqual({ approvals: names(0, total).map(n => ({ name: n })), total });
+  });
+  it('gives no file when a part fails', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('offset=0')
+      ? new Response('"time"\r\n', { headers: { 'X-Total-Count': '1500' } })
+      : new Response(JSON.stringify({ detail: 'no' }), { status: 403 })));
+    await expect(exportApprovals('org', 'csv')).rejects.toThrow();
+    expect(click).not.toHaveBeenCalled();
+    click.mockRestore();
   });
 });

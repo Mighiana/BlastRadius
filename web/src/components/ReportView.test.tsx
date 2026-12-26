@@ -110,7 +110,7 @@ describe('report evidence and graph', () => {
     render(<ReportView report={{ ...safe, responsible_changes: [], demo: {
       scenario_id: 'public_ssh', stage: 'safe', remediation_kind: 'supported_patch', note: '',
     } }} />);
-    expect(screen.getByLabelText('Responsible change')).toHaveTextContent('Baseline configuration — no candidate change yet.');
+    expect(screen.getByLabelText('Responsible change')).toHaveTextContent('Before configuration — no After change yet.');
     await userEvent.click(screen.getByRole('button', { name: 'What changed' }));
     expect(screen.getByText(/No HCL source changes to display/)).toBeVisible();
   });
@@ -118,7 +118,7 @@ describe('report evidence and graph', () => {
     const user = userEvent.setup();
     render(<ReportView report={risky} />);
     expect(screen.getByLabelText('Analysis decision')).toHaveTextContent('BLOCK CHANGE');
-    expect(screen.getByRole('group', { name: 'Heuristic score 100 to 35, change -65' })).toHaveTextContent('not a risk probability');
+    expect(screen.getByRole('group', { name: 'Score 100 to 35, change -65' })).toHaveTextContent('rough guide, not a guarantee');
     await user.click(screen.getByRole('button', { name: 'All resources' }));
     const resources = within(screen.getByRole('region', { name: 'All resources' }));
     const summary = resources.getByText('public access', { exact: true }).closest('summary');
@@ -127,7 +127,7 @@ describe('report evidence and graph', () => {
     expect(resources.getByText('acl = "public-read"')).toBeVisible();
     await user.selectOptions(resources.getByRole('combobox', { name: 'Resource' }), 'Customer Data · S3 bucket');
     expect(resources.getByText(/marked sensitive/)).toBeVisible();
-    await user.click(resources.getByRole('button', { name: 'Baseline' }));
+    await user.click(resources.getByRole('button', { name: 'Before' }));
     expect(resources.getByText(/No modeled relationships/)).toBeVisible();
   });
   it('escapes malicious resource names and never interprets report HTML', () => {
@@ -141,7 +141,7 @@ describe('report evidence and graph', () => {
     render(<ReportView report={{ ...safe, score: { before: 85, after: 85, delta: 0 } }} />);
     const answer = screen.getByLabelText('Analysis decision');
     expect(within(answer).getByText('SAFE TO MERGE')).toBeVisible();
-    const score = within(answer).getByRole('group', { name: 'Heuristic score 85 to 85, change 0' });
+    const score = within(answer).getByRole('group', { name: 'Score 85 to 85, change 0' });
     expect(score).toHaveClass('neutral');
     expect(screen.queryByText('100', { exact: true })).not.toBeInTheDocument();
     expect(within(answer).getByText('This does not prove the infrastructure is secure. Existing exposure and coverage gaps may remain.')).toBeVisible();
@@ -163,12 +163,28 @@ describe('report evidence and graph', () => {
 });
 describe('upload guardrails', () => {
   it.each(['../main.tf', 'folder/main.tf', '.hidden.tf', 'evil..tf', 'plan.json'])('rejects path or unsupported filename %s', name => {
-    expect(() => validateFiles({ [name]: 'content' })).toThrow('simple ASCII');
+    expect(() => validateFiles({ [name]: 'content' })).toThrow('plain .tf files');
+  });
+  it('explains specific wrong file types without echoing file content', () => {
+    expect(() => validateFiles({ 'infra.zip': 'SECRET_TOKEN' })).toThrow(/ZIP files are not supported/);
+    expect(() => validateFiles({ 'prod.tfvars': 'db_pass = "SECRET_TOKEN"' })).toThrow(/Do not upload \.tfvars files/);
+    expect(() => validateFiles({ 'terraform.tfstate': '{}' })).toThrow(/State files \(\.tfstate\) are not supported/);
+    expect(() => validateFiles({ 'plan.tfplan': 'binary' })).toThrow(/Binary plan files are not supported/);
+    expect(() => validateFiles({ [`${'a'.repeat(101)}.tf`]: '' })).toThrow(/Filename is too long/);
+    try { validateFiles({ 'prod.tfvars': 'SECRET_TOKEN_NEVER_ECHO' }); } catch (err) {
+      expect((err as Error).message).not.toContain('SECRET_TOKEN_NEVER_ECHO');
+    }
   });
   it('rejects empty maps, oversized file counts and binary contents', () => {
     expect(() => validateFiles({})).toThrow('at least one');
     expect(() => validateFiles(Object.fromEntries(Array.from({ length: 61 }, (_, i) => [`file${i}.tf`, ''])))).toThrow('60');
-    expect(() => validateFiles({ 'main.tf': '\0' })).toThrow('NUL');
+    expect(() => validateFiles({ 'main.tf': '\0' })).toThrow('plain text');
+  });
+  it('hides numeric score 100 when nothing was analyzed', () => {
+    render(<ReportView report={{ ...safe, decision: 'REVIEW REQUIRED', nothing_to_analyze: true, score: { before: 100, after: 100, delta: 0 } }} />);
+    expect(screen.getByRole('group', { name: /Score unavailable/ })).toHaveTextContent('—');
+    expect(screen.queryByText('100', { exact: true })).not.toBeInTheDocument();
+    expect(() => validatePlan('{"terraform_version":"1.9.0","resources":[]}')).toThrow(/Terraform state file, not a plan/);
   });
   it('accepts flat Terraform text as data', () => {
     expect(() => validateFiles({ 'main.tf': 'resource "aws_s3_bucket" "data" {}' })).not.toThrow();
