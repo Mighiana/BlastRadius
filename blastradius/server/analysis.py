@@ -11,6 +11,7 @@ from blastradius.parser import parse_directory
 from blastradius.parser.local_modules import stored_path
 from blastradius.parser.models import AttackPath, GraphEdge
 from blastradius.parser.plan_parser import parse_plan_pair
+from blastradius.parser.script_files import FileDigests
 from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.policy import Policy, load_policy_data
 from blastradius.report import build_report, responsible_change
@@ -141,7 +142,12 @@ def analyze_input(
                 resource.source_file = Path(resource.source_file).name
     before = analyze(build_graph(before_config), payload.base_label)
     after = analyze(build_graph(after_config), payload.candidate_label)
-    diff = compare(before, after, same_values=not payload.values_can_differ, same_files=payload.same_files)
+    scripts = None
+    if payload.before_file_digests is not None and payload.after_file_digests is not None:
+        scripts = (FileDigests(payload.before_file_digests, outside=True, complete=payload.file_digests_complete),
+                   FileDigests(payload.after_file_digests, outside=True, complete=payload.file_digests_complete))
+    diff = compare(before, after, same_values=not payload.values_can_differ, same_files=payload.same_files,
+                   files=scripts)
     before, after = diff.before, diff.after
     policy = Policy()
     if policy_snapshot and policy_snapshot["rules"] is not None:
@@ -161,7 +167,7 @@ def analyze_input(
     )
     verification = (
         verify_fix(before, after, remediation, after_dir, workdir / "patched", policy,
-                   same_values=not payload.values_can_differ, same_files=payload.same_files)
+                   same_values=not payload.values_can_differ, same_files=payload.same_files, files=scripts)
         if remediation and after_dir else None
     )
     advice = recommend(after_config, after.graph)

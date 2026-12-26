@@ -464,6 +464,38 @@ def server_findings(address: str, old: Mapping, new: Mapping, scripts: bool) -> 
     return findings
 
 
+def _file_names(names: List[str]) -> str:
+    """File names come from the change under review: no control characters, bounded, at most three."""
+    shown = ["".join(c if c.isprintable() else "?" for c in name)[:120] for name in names[:3]]
+    return ", ".join(shown) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def script_file_finding(address: str, names: List[str]) -> ExposureFinding:
+    """The text of a server's start script is the same, but a file that it is made of changed."""
+    files = _file_names(names)
+    return ExposureFinding(
+        kind=STARTUP_SCRIPT_CHANGED,
+        title=f"{address} has a different startup script: the file {files} changed",
+        detail=(f"The server runs its startup script with full rights when it starts, and that script is read from {files}. "
+                f"{NAME} does not read scripts."),
+        current=f"{files} differs from the baseline",
+        fix="Read the changed file, and confirm that it does only what it should.",
+        severity=Risk.MEDIUM, resource=address, subject=address, scope="file")
+
+
+def command_file_finding(address: str, names: List[str]) -> ExposureFinding:
+    """A command that Terraform runs is written the same, but a file that it runs or uploads changed."""
+    files = _file_names(names)
+    return ExposureFinding(
+        kind=RUNS_COMMAND,
+        title=f"{address} runs a command that uses a changed file: {files}",
+        detail=(f"Terraform runs it with the permissions of whoever applies the change. {NAME} does not read or "
+                "run commands or scripts, so what the changed file does is not checked."),
+        current=f"{files} differs from the baseline",
+        fix="Read the changed file, and confirm that it does only what it should.",
+        severity=Risk.HIGH, resource=address, subject=address, scope="file")
+
+
 def deny_removed_finding(address: str) -> ExposureFinding:
     """A rule that refused access is gone or different, which can only widen access."""
     return ExposureFinding(

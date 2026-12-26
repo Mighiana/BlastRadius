@@ -20,6 +20,7 @@ from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
 from blastradius.gitsource import calls_remote_module, is_document, passed_by_name, reads_other_files_only
 from blastradius.parser.local_modules import called_folders
+from blastradius.parser.script_files import LINK
 from blastradius.parser.variable_files import (
     MENTIONS_VALUES,
     TERRAFORM,
@@ -28,7 +29,7 @@ from blastradius.parser.variable_files import (
     read_by_terragrunt,
 )
 from blastradius.server.config import Settings
-from blastradius.server.schemas import terraform_file_name
+from blastradius.server.schemas import MAX_FILE_DIGESTS, terraform_file_name
 from blastradius.server.github_types import (
     Account,
     Blob,
@@ -555,6 +556,33 @@ class GitHubAPI:
             if any(entry.sha == sha and calls_folder(entry.path, text, directory) for entry in callers):
                 return True
         return False
+
+    def file_digests(
+        self, token: str, repository: Repository, sha: str, root: str, files: Mapping[str, str],
+    ) -> tuple[dict[str, str], bool]:
+        """The files that a start script or a command of `files` can read, by their path relative to `root`.
+
+        That is every file in `root` and in the folders of its local modules, and any other file whose name
+        is written in the Terraform files. `gitsource.file_digests` is the same for a local repository.
+        Only the names and Git object names are read, never the contents. False: not all of them fit.
+        """
+        directory = posixpath.normpath(root)
+        folders = {posixpath.dirname(name) or "." for name in files} | {"."}
+        texts = "\n".join(files.values())
+        found: dict[str, str] = {}
+        for entry in self._tree(token, repository, sha).tree:
+            if entry.type == "tree":
+                continue
+            relative = posixpath.relpath(entry.path, directory)
+            name = posixpath.basename(entry.path)
+            if not (any(folder == "." and not relative.startswith("..") or relative.startswith(f"{folder}/")
+                        for folder in folders)
+                    or name in texts or posixpath.splitext(name)[0] in texts):
+                continue
+            if len(found) >= MAX_FILE_DIGESTS:
+                return found, False
+            found[relative] = LINK if entry.mode in {"120000", "160000"} else f"{entry.mode} {entry.sha}"
+        return found, True
 
     def snapshot(
         self, token: str, repository: Repository, sha: str, root: str, blobs: dict[str, str] | None = None

@@ -20,6 +20,7 @@ from typing import Collection, Iterable, List, Literal, Optional, Sequence, over
 from blastradius.brand import NAME
 from blastradius.parser.limits import MAX_FILES, check_text_depth
 from blastradius.parser.local_modules import called_folders, stored_path
+from blastradius.parser.script_files import LINK, FileDigests
 
 GIT_TIMEOUT_SECONDS = 30
 
@@ -261,6 +262,23 @@ def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] =
     return hashlib.sha256("\0".join(sorted(entries)).encode()).hexdigest()
 
 
+def file_digests(repo: Path, sha: str, directory: str) -> FileDigests:
+    """Every file of the repository at `sha` by its path relative to `directory`, with its Git object name.
+
+    A link or a submodule counts as a link: what it points to is not followed.
+    """
+    whole = not _run(repo, ["rev-parse", "--show-prefix"]).strip()
+    digests: dict[str, str] = {}
+    for entry in _run(repo, ["ls-tree", "-rz", sha]).split("\0"):
+        details, _, path = entry.partition("\t")
+        if not path:
+            continue
+        mode, _, name = details.split(" ", 2)
+        relative = path if directory == "." else posixpath.relpath(path, directory)
+        digests[relative] = LINK if mode in ("120000", "160000") else f"{mode} {name}"
+    return FileDigests(digests, outside=whole)
+
+
 def _analyzed(path: str, mode: str, directory: str, modules: Collection[str] = ()) -> bool:
     """Whether the analysis reads this file of the repository itself."""
     from blastradius.parser.variable_files import SUFFIXES, skipped_folder
@@ -442,6 +460,9 @@ class GitComparison:
     # Every file that differs, anywhere in the repository, was read or is a document that Terraform does not use.
     same_files: bool = False
     head_files: List[str] = field(default_factory=list)
+    # Every file of the repository on both sides, so that a changed script is noticed.
+    base_digests: Optional[FileDigests] = None
+    head_digests: Optional[FileDigests] = None
 
     @property
     def added_files(self) -> List[str]:
@@ -553,4 +574,6 @@ def prepare_comparison(
         same_files=reads_other_files_only(texts, entries, documents=False) and only_read_files_differ(
             repository, base_sha, head_sha, directory, base_modules, head_modules, documents,
             calls_remote_module(texts)),
+        base_digests=file_digests(repository, base_sha, directory),
+        head_digests=file_digests(repository, head_sha, directory),
     )

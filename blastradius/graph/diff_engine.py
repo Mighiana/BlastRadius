@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 import json
+import posixpath
 import re
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -18,10 +19,11 @@ from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of, sensitive_node_id
 from blastradius.graph.inherited import mark_inherited
 from blastradius.parser import instances
-from blastradius.parser.blocks import Block
+from blastradius.parser.blocks import Block, command_blocks
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
+from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
 from blastradius.parser.protection import CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
@@ -31,8 +33,10 @@ from blastradius.security.exposures import (
     PUBLIC_S3_POLICY,
     MARKER_REMOVED,
     PROTECTED_REMOVED,
+    STARTUP_SCRIPT_CHANGED,
     ExposureFinding,
     all_removed_finding,
+    command_file_finding,
     deny_removed_finding,
     guard_removed_finding,
     marker_removed_finding,
@@ -41,6 +45,7 @@ from blastradius.security.exposures import (
     provider_changed_finding,
     provider_targets,
     encryption_finding,
+    script_file_finding,
     server_findings,
     with_new_names,
 )
@@ -48,6 +53,7 @@ from blastradius.security.exposures import (
 NOTHING_TO_ANALYZE = "NOTHING_TO_ANALYZE"
 EMPTY_BASELINE = "EMPTY_BASELINE"
 VALUES_CAN_DIFFER = "VARIABLE_VALUES_CAN_DIFFER"
+SCRIPT_FILE_NOT_SEEN = "SCRIPT_FILE_NOT_SEEN"
 _ABOUT_A_NEW_RESOURCE = ("UNKNOWN_PLAN_VALUE", "UNRESOLVED_RELATIONSHIP", CHANGED_SETTING)
 
 
@@ -475,6 +481,45 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     return findings
 
 
+def _script_file_findings(before: AnalysisResult, after: AnalysisResult,
+                          files: Optional[Tuple[Optional[FileDigests], Optional[FileDigests]]]
+                          ) -> Tuple[List[ExposureFinding], List[Diagnostic]]:
+    """Start scripts and commands that read a file which changed, while their text stayed the same."""
+    old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
+    if old_blocks is None or new_blocks is None:   # a plan shows no files
+        return [], []
+    old_files, new_files = files or (None, None)
+    short = _short_names(before, after)
+    real = {name: address for address, name in short.items()}
+    folders = {posixpath.dirname(block.source_file) or "." for blocks in (old_blocks, new_blocks)
+               for block in blocks.values() if block.source_file}
+    renamed = _renames(before, after)
+    findings: List[ExposureFinding] = []
+    unseen: List[str] = []
+
+    def check(address: str, reads, finding) -> None:
+        names, hidden = changed_names(reads, folders, old_files, new_files)
+        if names:
+            findings.append(finding(address, names))
+        elif hidden:
+            unseen.append(address)
+
+    for address in before.graph.nodes:
+        now = renamed.get(address, address)
+        if node_of(before.graph, address).type is NodeType.EC2 and after.graph.has_node(now):
+            check(now, server_reads(old_blocks.get(short.get(address, address)), old_blocks)
+                  | server_reads(new_blocks.get(short.get(now, now)), new_blocks), script_file_finding)
+    old_commands = command_blocks(old_blocks)
+    for name in sorted(set(command_blocks(new_blocks)) & set(old_commands)):
+        check(real.get(name, name), command_reads(old_blocks[name], old_blocks) | command_reads(new_blocks[name], new_blocks),
+              command_file_finding)
+    notes = [Diagnostic("SCRIPT_FILE_NOT_SEEN",
+                        "A startup script or a command reads a file that is not part of this input, so a change to "
+                        "that file is not seen here.", severity="info", resource=address, blocks_analysis=False)
+             for address in unseen]
+    return findings, notes
+
+
 def _short_names(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
     """`{address: its name in the blocks}` of what is in local modules."""
     return {real: name for side in (before, after) for name, real in (side.graph.graph.get("aliases") or {}).items()}
@@ -565,13 +610,16 @@ def _block_names(side: AnalysisResult) -> set[str]:
 
 
 def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True, same_values: bool = True,
-            same_files: Optional[bool] = None) -> GraphDiff:
+            same_files: Optional[bool] = None,
+            files: Optional[Tuple[Optional[FileDigests], Optional[FileDigests]]] = None) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
     `inherit=False` leaves every coverage gap as it is, whether or not the change touched it.
     `same_values=False` says that the change touches a file that was not read and that can give the
     variables other values. A default, or a part that uses a variable, then counts as changed.
     `same_files=True` says that the change touches no file that Terraform reads as data, `False` that it may.
+    `files` holds the digests of the other files on both sides, so that a start script or a command that
+    reads a changed file is noticed. Without them such a file is not seen, and a note says so.
     """
     same_commands = same_values
     if not same_values and (_has_variables(before) or _has_variables(after)):
@@ -674,6 +722,11 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         *new_findings(with_new_names(previous, renamed), after.exposures), *paths, *map(marker_removed_finding, unmarked),
         *removals, *_weakened_findings(before, after),
     ]
+    from_files, unseen = _script_file_findings(before, after, files)
+    written = {f.subject for f in diff.new_findings if f.kind == STARTUP_SCRIPT_CHANGED}
+    diff.new_findings += [f for f in from_files if f.kind != STARTUP_SCRIPT_CHANGED or f.subject not in written]
+    if unseen:
+        diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *unseen])
     # Dropping the tag does not make opening the bucket less serious.
     diff.new_findings = [
         replace(f, severity=Risk.CRITICAL) if f.kind == PUBLIC_S3_POLICY and f.subject in unmarked else f

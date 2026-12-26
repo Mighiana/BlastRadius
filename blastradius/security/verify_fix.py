@@ -94,6 +94,7 @@ def verify_fix(
     same_values: bool = True,
     same_files: Optional[bool] = None,
     prefix: Optional[Path] = None,
+    files: Optional[tuple] = None,
 ) -> Optional[FixVerification]:
     """Analyse ``source_dir`` with the plan applied; ``None`` when there is no patch."""
     if not plan.can_autofix:
@@ -109,12 +110,15 @@ def verify_fix(
     if prefix is not None:
         prefix_sources(config, prefix)
     patched = analyze(build_graph(config), "patched")
-    against_baseline = compare(baseline, patched, inherit=inherit, same_values=same_values, same_files=same_files)
+    # A patch changes Terraform files only: the other files are those of the candidate.
+    against_baseline = compare(baseline, patched, inherit=inherit, same_values=same_values, same_files=same_files,
+                               files=files)
     decision = decide(against_baseline, policy)
     paths_after = len(against_baseline.after.critical_paths)
     complete = against_baseline.complete
 
-    change = compare(candidate, patched, inherit=inherit, same_values=same_values, same_files=same_files)
+    change = compare(candidate, patched, inherit=inherit, same_values=same_values, same_files=same_files,
+                     files=files and (files[1], files[1]))
     closed = new_findings(patched.exposures, candidate.exposures)
     submitted = _bucket_findings(candidate) | disabled_safeguards(baseline, candidate)
     now = _bucket_findings(patched) | disabled_safeguards(baseline, patched)

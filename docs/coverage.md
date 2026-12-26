@@ -544,9 +544,27 @@ that is new or different (the command itself is never read or run), a public acc
 block setting that is no longer on, and a deny statement that was removed or
 changed. So do an AWS provider whose account, role or login settings differ
 (directly, or through a local, a variable or a `.tfvars` file), `http_tokens` that is no longer `required`, and a different `user_data` script on an
-existing server. Scripts are compared only in Terraform files: a plan does not show
-them reliably, and a script loaded with `file()` can change without a visible
-difference. A policy that contains only deny statements does not need review by itself.
+existing server. A policy that contains only deny statements does not need review by itself.
+
+A start script or a command can also come from another file: `user_data = file("boot.sh")`,
+`filebase64()`, `templatefile()`, a local, a variable default or a `data "template_file"` that
+reads one, a `local-exec` command such as `./boot.sh`, a `remote-exec` `script`, a `file`
+provisioner `source`, or a `data "external"` program. When such a file is added, removed,
+changed or replaced by a link, the server (or the command) gets the same REVIEW as when the
+text in the Terraform file changes; the message names the file and the resource, never its
+contents. With `--before/--after` the files are compared on disk, inside the two folders only
+(at most 4096 files, each up to 4 MiB). A link is never followed, so a script that is a link,
+or a larger file, always counts as changed. With `--repo` and in the GitHub App, Git's object names of the files are compared,
+so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too.
+`path.module` is the module's own folder; in a module input it is also read as the root folder,
+because the value keeps the caller's text. When a name cannot be read completely (a variable
+without a default or one set by a `.tfvars` file), any changed file in the Terraform folder or
+in the folders of its local modules gives REVIEW, apart from Terraform files and documents such
+as `README.md`; files elsewhere in the repository do not. Only names written in a command are
+compared: what a script itself reads or downloads is not followed, so another `.sh` file that
+nothing names can change without a REVIEW. An upload has only Terraform files: there the file
+is not seen, which does not change the decision, and the note `SCRIPT_FILE_NOT_SEEN` says so.
+A plan does not show scripts reliably, so plan input does not compare them.
 Pure plan input shows provisioners only for resources that the plan creates.
 
 ### Data protection on resources that stay
