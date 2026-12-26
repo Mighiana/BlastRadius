@@ -2061,13 +2061,13 @@ def test_whether_every_changed_file_was_read(settings, main, changed, same):
 
 
 @pytest.mark.parametrize("changed, decision", [
-    ({"README.md": b"new"}, "SAFE TO MERGE"), ({"infra/p": b"[]"}, "REVIEW REQUIRED"),
+    ({"README.md": b"new"}, "SAFE TO MERGE"), ({"p": b"[]"}, "REVIEW REQUIRED"),
 ], ids=["document", "policy"])
 def test_a_pull_request_without_a_change_of_terraform_files(harness, monkeypatch, changed, decision):
     app, client, provider, _, _ = harness
     text = (b'data "local_file" "f" {\n  filename = "p"\n}\n'
             b'resource "aws_sqs_queue_policy" "l" {\n  queue_url = "q"\n  policy = data.local_file.f.content\n}\n')
-    old = {"infra/main.tf": text, "infra/p": b"{}", "README.md": b"old"}
+    old = {"main.tf": text, "p": b"{}", "README.md": b"old"}
     sides = {BASE: old, HEAD: {**old, **changed}}
     inner = provider.__class__.__call__
     monkeypatch.setattr(provider.__class__, "__call__",
@@ -2075,8 +2075,8 @@ def test_a_pull_request_without_a_change_of_terraform_files(harness, monkeypatch
     assert send(harness).status_code == 202
     drain(app)
     job = client.get(f"/api/analyses/{run_record(app).analysis_id}").json()
-    assert job["status"] == "succeeded" and job["result"]["analysis_complete"] is False
-    assert job["result"]["decision"] == decision
+    assert job["status"] == "succeeded", job["error"]
+    assert job["result"]["analysis_complete"] is False and job["result"]["decision"] == decision
 
 
 def test_the_modules_of_a_project_are_read_from_github(harness, monkeypatch):
@@ -2151,6 +2151,7 @@ def test_a_comment_before_a_variable_does_not_switch_the_rule_off(harness, monke
     provider.files = {BASE: text % b"a", HEAD: text % b"b"}
     asked = []
     monkeypatch.setattr(GitHubAPI, "values_can_differ", lambda self, *args: asked.append(args[-1]) or True)
+    monkeypatch.setattr(GitHubAPI, "only_read_files_differ", lambda self, *args: False)
     send(harness)
     drain(app)
     assert len(asked) == 1
