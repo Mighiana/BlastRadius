@@ -162,3 +162,14 @@ def test_literal_collections(tmp_path, source, setting, index):
     assert not gaps(diff) and not titles(diff)
     assert decide(diff).decision is Decision.SAFE
     assert titles(_diff(tmp_path, large, small)) == [f"aws_db_instance.x{index} was removed"]
+
+
+@pytest.mark.parametrize("before,after", [
+    ("count=1", "count=2"),
+    ('for_each=toset(["a"])', 'for_each=toset(["a","b"])'),
+])
+def test_length_of_growing_resource(tmp_path, before, after):
+    old, new = (f'resource "aws_subnet" "s" {{ {body} }}\n' + db("count=length(aws_subnet.s)")
+                for body in (before, after))
+    assert decide(_diff(tmp_path, old, new)).decision is Decision.SAFE
+    assert gaps(_diff(tmp_path, new, old)) == ["aws_db_instance.x"]

@@ -211,3 +211,25 @@ def literal_moves(blocks: Blocks) -> dict[str, str]:
             pairs.append((str(source)[2:-1], str(target)[2:-1]))
     starts, ends = Counter(a for a, b in pairs), Counter(b for a, b in pairs)
     return {a: b for a, b in pairs if starts[a] == ends[b] == 1}
+
+
+def only_growth(old: Block, new: Block, left: Blocks, right: Blocks) -> bool:
+    """Prove strict growth only for an unchanged count = length(resource.name)."""
+    if old.duplicate or new.duplicate or "for_each" in old.body or "for_each" in new.body:
+        return False
+    count = old.body.get("count")
+    match = re.fullmatch(r"\$\{length\(([\w-]+\.[\w-]+)\)\}", str(count))
+    if not match or count != new.body.get("count"):
+        return False
+    a, b = left.get(match[1]), right.get(match[1])
+    if not a or not b or a.kind != "resource" or b.kind != "resource":
+        return False
+    if a.duplicate or b.duplicate:
+        return False
+    if all(type(block.body.get("count")) is int for block in (a, b)):
+        before, after = keys(a, left), keys(b, right)
+        return isinstance(before, range) and isinstance(after, range) and len(before) < len(after)
+    if all(str(block.body.get("for_each")).startswith("${toset([") for block in (a, b)):
+        before, after = keys(a, {}), keys(b, {})
+        return isinstance(before, set) and isinstance(after, set) and before < after
+    return False

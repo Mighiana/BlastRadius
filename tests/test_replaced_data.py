@@ -51,6 +51,10 @@ def test_move_and_plain_bucket():
     ("aws_dynamodb_table", "hash_key"), ("aws_kinesis_stream", "name"),
     ("aws_cloudwatch_log_group", "name"), ("aws_secretsmanager_secret", "name"),
     ("aws_s3_bucket", "bucket"),
+    ("aws_db_instance", "timezone"), ("aws_db_instance", "nchar_character_set_name"),
+    ("aws_db_instance", "custom_iam_instance_profile"), ("aws_db_instance", "snapshot_identifier"),
+    ("aws_rds_cluster_instance", "identifier"), ("aws_rds_cluster_instance", "engine"),
+    ("aws_redshift_cluster", "cluster_identifier"), ("aws_ebs_snapshot", "description"),
 ])
 def test_files(tmp_path, kind, setting):
     old = f'resource "{kind}" "x" {{\n {setting}="private-old"\n tags={{Sensitive="true"}}\n}}'
@@ -86,6 +90,12 @@ def test_unknown(tmp_path):
     ("aws_kms_key", "", 'key_usage = "ENCRYPT_DECRYPT"', ""),
     ("aws_kms_key", "", 'key_usage = "SIGN_VERIFY"', "replaced"),
     ("aws_kms_key", "", "multi_region = true", "replaced"),
+    ("aws_kms_key", "", 'customer_master_key_spec="SYMMETRIC_DEFAULT"', ""),
+    ("aws_kms_key", "", 'customer_master_key_spec="RSA_2048"', "replaced"),
+    ("aws_kms_key", 'key_usage="SIGN_VERIFY"', "", "replaced"),
+    ("aws_kms_key", 'key_usage="ENCRYPT_DECRYPT"', "", ""),
+    ("aws_dynamodb_table", "", 'range_key="sort"', "replaced"),
+    ("aws_dynamodb_table", 'range_key="sort"', "", "replaced"),
 ])
 def test_a_setting_that_was_missing(tmp_path, kind, before, after, expected):
     fixed = "publicly_accessible = false\n" if kind == "aws_db_instance" else ""
@@ -100,3 +110,63 @@ def test_in_a_module(tmp_path):
     plan = plan_of("aws_db_instance", {"publicly_accessible": False}, {"publicly_accessible": False}, actions=["delete", "create"])
     text = json.dumps(plan).replace('"address": "aws_db_instance.x"', '"address": "module.m.aws_db_instance.x[0]"')
     assert titles(diff_of(json.loads(text))) == ["module.m.aws_db_instance.x[0] is replaced"]
+
+
+@pytest.mark.parametrize("kind,key", [
+    ("aws_s3_bucket", "bucket"), ("aws_cloudwatch_log_group", "name"),
+    ("aws_secretsmanager_secret", "name"), ("aws_rds_cluster_instance", "identifier"),
+])
+def test_prefix(tmp_path, kind, key):
+    named = f'resource "{kind}" "x" {{ {key}="old" tags={{Sensitive="true"}} }}'
+    prefix = named.replace(key + "=", key + "_prefix=")
+    for old, new in [(named, prefix), (prefix, named), (prefix, prefix.replace("old", "new"))]:
+        assert titles(_diff(tmp_path, old, new)) == [f"{kind}.x is replaced"]
+
+
+@pytest.mark.parametrize("before,after", [
+    ("", "provider=aws.b"), ("provider=aws.a", "provider=aws.b"),
+    ("", "lifecycle { replace_triggered_by=[aws_subnet.s] }"),
+    ("lifecycle { replace_triggered_by=[aws_subnet.s] }",
+     "lifecycle { replace_triggered_by=[aws_subnet.s.id] }"),
+])
+def test_uncertain_replacement(tmp_path, before, after):
+    diff = _diff(tmp_path, db(before), db(after))
+    assert decide(diff).decision is Decision.REVIEW
+    assert not titles(diff)
+    assert len([d for d in diff.after.diagnostics if d.code == CHANGED_SETTING and d.blocks_analysis]) == 1
+
+
+@pytest.mark.parametrize("target", ["aws_subnet.s", "aws_subnet.s.id"])
+def test_trigger_resource(tmp_path, target):
+    text = 'resource "aws_subnet" "s" { tags={Name="old"} }\n' + db(
+        f"lifecycle {{ replace_triggered_by=[{target}] }}")
+    diff = _diff(tmp_path, text, text.replace("old", "new"))
+    assert any(d.code == CHANGED_SETTING and "replace_triggered_by" in d.message for d in diff.after.diagnostics)
+    assert decide(_diff(tmp_path, text, text)).decision is Decision.SAFE
+    both = _diff(tmp_path, text, text.replace("old", "new").replace("lifecycle", 'provider=aws.b lifecycle'))
+    assert len([d for d in both.after.diagnostics if d.code == CHANGED_SETTING]) == 1
+
+
+def test_default_rewrite(tmp_path):
+    variable = 'variable "u" { type=string default="alice" }\n'
+    expr, literal = variable + db("username=var.u"), variable + db('username="alice"')
+    for old, new in [(expr, literal), (literal, expr)]:
+        assert decide(_diff(tmp_path, old, new)).decision is Decision.SAFE
+    (tmp_path / "before" / "terraform.tfvars").write_text('u="bob"')
+    assert decide(_diff(tmp_path, expr, literal)).decision is Decision.REVIEW
+
+
+def test_restore(tmp_path):
+    restore = db('restore_to_point_in_time { source_db_instance_identifier="old" }')
+    for old, new in [(db(), restore), (restore, db()), (restore, restore.replace("old", "new"))]:
+        assert titles(_diff(tmp_path, old, new)) == ["aws_db_instance.x is replaced"]
+    snapshot = db('snapshot_identifier="old"')
+    for old, new in [(db(), snapshot), (snapshot, db()), (snapshot, snapshot.replace("old", "new"))]:
+        assert titles(_diff(tmp_path, old, new)) == ["aws_db_instance.x is replaced"]
+
+
+def test_another_disk_size_is_no_replacement(tmp_path):
+    """AWS refuses a smaller size, so the disk and its data stay."""
+    volume = 'variable "n" { default=20 }\nresource "aws_ebs_volume" "x" { size=var.n }'
+    for old, new in [(volume, volume.replace("20", "40")), (volume, volume.replace("var.n", "30"))]:
+        assert decide(_diff(tmp_path, old, new)).decision is Decision.SAFE
