@@ -111,6 +111,34 @@ def _configure_logging(verbose: bool) -> None:
         logger.propagate = False
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def validate_disposable_database_url(database_url: str) -> None:
+    """Refuse non-loopback or non-empty databases before anything is migrated or written."""
+    from sqlalchemy import create_engine, inspect, make_url
+
+    url = make_url(database_url)
+    if url.get_backend_name() != "sqlite":
+        host = (url.host or "").strip("[]").lower()
+        if host not in _LOOPBACK_HOSTS:
+            raise ValueError(
+                f"Refusing --database-url with non-loopback host {url.host!r}; "
+                "use a disposable local database on 127.0.0.1, localhost, or ::1."
+            )
+    engine = create_engine(database_url)
+    try:
+        tables = inspect(engine).get_table_names()
+        if tables:
+            raise ValueError(
+                f"Refusing --database-url because the database is not empty "
+                f"(found {len(tables)} existing table(s), e.g. {tables[0]!r}); "
+                "point --database-url at a fresh, empty disposable database."
+            )
+    finally:
+        engine.dispose()
+
+
 def run_suite(
     repo: Path,
     port: int,
@@ -119,6 +147,8 @@ def run_suite(
     build_web: bool,
     verbose: bool,
 ) -> int:
+    if database_url is not None:
+        validate_disposable_database_url(database_url)
     repo = repo.resolve()
     if str(repo) not in sys.path:
         sys.path.insert(0, str(repo))
@@ -1052,6 +1082,7 @@ const SECRET_REASON = {json.dumps(alpha_reason_owner)};
 const browser = await chromium.launch({json.dumps(launch_opts)});
 const out = [];
 const pageErrors = [];
+try {{
 
 // 6a. Foreign vs ghost URLs as Workspace B owner
 const ctxB = await browser.newContext({{ viewport: {{ width: 1440, height: 900 }} }});
@@ -1150,8 +1181,10 @@ await pageAnon.goto(`${{BASE}}/invitations/accept#token=${{'a'.repeat(43)}}`, {{
 out.push({{ check: 'signed_out_strips_hash', ok: !pageAnon.url().includes('#token=') }});
 
 out.push({{ check: 'zero_page_errors', ok: pageErrors.length === 0, pageErrors }});
-await browser.close();
 console.log(JSON.stringify(out));
+}} finally {{
+  await browser.close();
+}}
 """
             )
             proc = subprocess.run(

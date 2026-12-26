@@ -13,20 +13,28 @@ import pytest
 import uvicorn
 from fastapi import Response
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.exc import OperationalError
 
 import blastradius.server.app as app_mod
+import blastradius.server.jobs as jobs_mod
 from blastradius.server.app import create_app
 from blastradius.server.auth import create_session
 from blastradius.server.config import Settings
 from blastradius.server.models import (
     Analysis,
+    AnalysisArtifact,
     AnalysisStatus,
+    Finding,
     Membership,
     Organization,
     Project,
+    Usage,
     User,
 )
+from blastradius.server.persistence import cleanup
+from blastradius.server.quotas import lock_org, period, quota
+from scripts.verify_two_workspaces import validate_disposable_database_url
 
 PG_URL = os.environ.get("BR_TEST_DATABASE_URL")
 
@@ -37,8 +45,96 @@ class _PgError(Exception):
         self.sqlstate = sqlstate
 
 
-@pytest.mark.parametrize("sqlstate", ["40P01", "40001"])
-def test_db_deadlock_and_serialization_return_503_with_retry_after(
+def _sample_result(finding_count: int = 2) -> dict:
+    snapshot = {
+        "label": "main",
+        "complete": True,
+        "paths_truncated": False,
+        "score": 80,
+        "risk_level": "HIGH",
+        "attack_paths": [
+            {
+                "id": "p1",
+                "severity": "CRITICAL",
+                "nodes": ["INTERNET", "aws_security_group.web"],
+                "labels": ["Internet", "web"],
+                "explanation": "Public SSH exposed",
+                "reaches_sensitive": True,
+                "edges": [
+                    {
+                        "source": "INTERNET",
+                        "target": "aws_security_group.web",
+                        "relationship": "exposes",
+                    }
+                ],
+            }
+        ],
+        "score_breakdown": [],
+        "exposed_resources": ["aws_security_group.web"],
+        "reachable_sensitive": [],
+        "graph": {"nodes": [], "edges": []},
+    }
+    return {
+        "schema_version": 1,
+        "analysis_complete": True,
+        "change_analysis_complete": False,
+        "decision": "BLOCK CHANGE",
+        "passed": False,
+        "headline": "New public SSH exposure",
+        "verdict": "REGRESSION",
+        "score": {"before": 100, "after": 80, "delta": -20},
+        "before": {**snapshot, "score": 100, "risk_level": "LOW", "attack_paths": []},
+        "after": snapshot,
+        "findings": [
+            {
+                "label": f"Finding {i}",
+                "detail": f"Detail {i}",
+                "delta": -1,
+                "severity": "HIGH",
+            }
+            for i in range(finding_count)
+        ],
+        "new_attack_paths": snapshot["attack_paths"],
+        "removed_attack_paths": [],
+        "new_critical_paths": snapshot["attack_paths"],
+        "removed_critical_paths": [],
+        "newly_exposed": ["aws_security_group.web"],
+        "newly_reachable_sensitive": [],
+        "new_nodes": [],
+        "removed_nodes": [],
+        "new_edges": [],
+        "removed_edges": [],
+        "responsible_change": "aws_security_group.web",
+        "responsible_changes": [],
+        "diagnostics": [],
+        "limitations": [],
+        "remediation": {
+            "recommendations": [],
+            "patched_files": {},
+            "diff": "",
+            "can_autofix": False,
+            "verification": None,
+        },
+        "reports": {
+            "markdown": "# Report\n\nDecision: BLOCK CHANGE\n",
+            "sarif": {
+                "version": "2.1.0",
+                "runs": [
+                    {
+                        "properties": {
+                            "decision": "BLOCK CHANGE",
+                            "analysisComplete": True,
+                            "pathsTruncated": False,
+                        }
+                    }
+                ],
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("sqlstate", ["40P01", "40001", "55P03"])
+def test_db_deadlock_serialization_and_lock_timeout_return_503_with_retry_after(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -56,7 +152,11 @@ def test_db_deadlock_and_serialization_return_503_with_retry_after(
 
     @app.get("/api/_test_pg_conflict")
     def _boom() -> dict[str, str]:
-        raise OperationalError("SELECT secret_sql FROM users WHERE email = %s", {"email": "secret@example.com"}, _PgError(sqlstate))
+        raise OperationalError(
+            "SELECT secret_sql FROM users WHERE email = %s",
+            {"email": "secret@example.com"},
+            _PgError(sqlstate),
+        )
 
     with caplog.at_level("WARNING"), TestClient(app, raise_server_exceptions=False) as client:
         response = client.get("/api/_test_pg_conflict")
@@ -88,14 +188,20 @@ def test_unexpected_dbapi_error_is_reraised_logged_and_returns_500(
 
     @app.get("/api/_test_pg_unexpected")
     def _boom() -> dict[str, str]:
-        raise OperationalError("SELECT secret_sql FROM users WHERE email = %s", {"email": "secret@example.com"}, _PgError("08006"))
+        raise OperationalError(
+            "SELECT secret_sql FROM users WHERE email = %s",
+            {"email": "secret@example.com"},
+            _PgError("08006"),
+        )
 
     with caplog.at_level("WARNING"), TestClient(app, raise_server_exceptions=False) as client:
         response = client.get("/api/_test_pg_unexpected")
         assert response.status_code == 500
         assert response.json() == {"detail": "internal_error"}
 
-    unhandled_logs = [rec.getMessage() for rec in caplog.records if "unhandled_exception" in rec.getMessage()]
+    unhandled_logs = [
+        rec.getMessage() for rec in caplog.records if "unhandled_exception" in rec.getMessage()
+    ]
     assert len(unhandled_logs) == 1
     assert "OperationalError" in unhandled_logs[0]
     assert "request_id" in unhandled_logs[0]
@@ -103,11 +209,95 @@ def test_unexpected_dbapi_error_is_reraised_logged_and_returns_500(
     assert "secret@example.com" not in unhandled_logs[0]
 
 
+@pytest.mark.parametrize("sqlstate", ["40P01", "40001", "55P03"])
+def test_finish_retries_with_original_result_on_transient_db_conflict(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sqlstate: str,
+) -> None:
+    monkeypatch.setattr(app_mod, "build_demos", lambda _settings: {})
+    settings = Settings(
+        environment="test",
+        auth_mode="demo",
+        public_url="http://testserver",
+        data_dir=tmp_path / "data",
+        database_url=f"sqlite:///{tmp_path / 'test.db'}",
+    )
+    app = create_app(settings)
+    with TestClient(app):
+        with app.state.db.session(write=True) as db:
+            org = Organization(name="Retry Org", plan="team")
+            db.add(org)
+            db.flush()
+            proj = Project(name="Retry Proj", organization_id=org.id)
+            db.add(proj)
+            db.flush()
+            u = User(
+                issuer="https://idp.test",
+                subject="retry-u",
+                name="Retry User",
+                email="retry@test.local",
+                email_verified=True,
+            )
+            db.add(u)
+            db.flush()
+            job = Analysis(
+                project_id=proj.id,
+                organization_id=org.id,
+                created_by=u.id,
+                base_label="main",
+                candidate_label="pr",
+                input_type="hcl",
+                status=AnalysisStatus.RUNNING,
+            )
+            db.add(job)
+            db.flush()
+            aid = job.id
+
+        real_apply = jobs_mod.apply_prepared_result
+        calls = {"n": 0}
+
+        def flaky_apply(db, job, result, summary, rows) -> None:
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OperationalError("UPDATE analyses", {}, _PgError(sqlstate))
+            real_apply(db, job, result, summary, rows)
+
+        monkeypatch.setattr(jobs_mod, "apply_prepared_result", flaky_apply)
+        outcome = app.state.jobs.finish(aid, {"result": _sample_result(3)})
+        assert outcome == AnalysisStatus.SUCCEEDED
+        assert calls["n"] == 2
+
+        with app.state.db.session() as db:
+            saved = db.get(Analysis, aid)
+            assert saved is not None
+            assert saved.status == AnalysisStatus.SUCCEEDED
+            assert saved.error is None
+            assert saved.decision == "BLOCK CHANGE"
+            assert db.scalar(select(func.count(Finding.id)).where(Finding.analysis_id == aid)) == 3
+
+
+def test_verify_two_workspaces_refuses_non_loopback_and_non_empty_database(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="non-loopback"):
+        validate_disposable_database_url("postgresql+psycopg://user:pass@db.prod.example:5432/prod")
+
+    db_path = tmp_path / "existing.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)"))
+    finally:
+        engine.dispose()
+
+    with pytest.raises(ValueError, match="not empty"):
+        validate_disposable_database_url(f"sqlite:///{db_path}")
+
+
 @pytest.mark.skipif(not PG_URL, reason="Set BR_TEST_DATABASE_URL to run PostgreSQL lock-order test")
-def test_postgres_concurrent_approve_feedback_finish_and_delete_no_deadlock(
+def test_postgres_concurrent_running_finish_approve_feedback_quota_cleanup_and_delete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Multi-round threaded PostgreSQL test covering approve/feedback/finish vs delete races."""
+    """Multi-round threaded PostgreSQL test racing real running finish() against approve/feedback/quota/cleanup/delete."""
     assert PG_URL is not None
     monkeypatch.setattr(app_mod, "build_demos", lambda _settings: {})
     port = 8197
@@ -180,25 +370,36 @@ def test_postgres_concurrent_approve_feedback_finish_and_delete_no_deadlock(
             )
             org_id, proj_id = org.id, proj.id
 
-        # Run 6 rounds of concurrent approve + feedback + delete against the same analysis
+        expected_usage = 0
+        sample = _sample_result(5)
+
+        # Rounds 0-2: real RUNNING job finishes concurrently with approve, feedback, quota, and cleanup (no delete).
+        # Rounds 3-5: same plus concurrent DELETE /analyses/{id}.
         for round_idx in range(6):
+            with_delete = round_idx >= 3
             with app.state.db.session(write=True) as db:
+                locked_org = lock_org(db, org_id)
+                quota(db, locked_org, "analyses_per_month")
+                expected_usage += 1
                 job = Analysis(
                     project_id=proj_id,
                     organization_id=org_id,
                     created_by=u1_id,
                     base_label="main",
-                    candidate_label=f"pr-{round_idx}",
+                    candidate_label=f"run-{round_idx}",
                     input_type="hcl",
-                    status=AnalysisStatus.SUCCEEDED,
-                    decision="BLOCK CHANGE",
-                    completed_at=time.time(),
+                    status=AnalysisStatus.RUNNING,
                 )
                 db.add(job)
                 db.flush()
                 aid = job.id
 
-            barrier = threading.Barrier(3)
+            workers = 6 if with_delete else 5
+            barrier = threading.Barrier(workers)
+
+            def do_finish() -> str:
+                barrier.wait(timeout=5)
+                return app.state.jobs.finish(aid, {"result": sample})
 
             def do_approve() -> int:
                 with client_for(cred1) as cl:
@@ -216,22 +417,70 @@ def test_postgres_concurrent_approve_feedback_finish_and_delete_no_deadlock(
                         json={"useful": True, "message": f"Round {round_idx} feedback"},
                     ).status_code
 
+            def do_quota() -> None:
+                barrier.wait(timeout=5)
+                with app.state.db.session(write=True) as db:
+                    locked_org = lock_org(db, org_id)
+                    quota(db, locked_org, "analyses_per_month")
+
+            def do_cleanup() -> int:
+                barrier.wait(timeout=5)
+                return cleanup(app.state.db)
+
             def do_delete() -> int:
                 with client_for(cred2) as cl:
                     barrier.wait(timeout=5)
                     return cl.delete(f"/api/analyses/{aid}").status_code
 
-            with ThreadPoolExecutor(max_workers=3) as pool:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                f_fin = pool.submit(do_finish)
                 f_app = pool.submit(do_approve)
                 f_fb = pool.submit(do_feedback)
-                f_del = pool.submit(do_delete)
-                c_app, c_fb, c_del = f_app.result(), f_fb.result(), f_del.result()
+                f_q = pool.submit(do_quota)
+                f_cln = pool.submit(do_cleanup)
+                f_del = pool.submit(do_delete) if with_delete else None
+                outcome = f_fin.result()
+                c_app = f_app.result()
+                c_fb = f_fb.result()
+                f_q.result()
+                f_cln.result()
+                c_del = f_del.result() if f_del is not None else None
 
-            assert c_app in (201, 404), f"round {round_idx}: approve returned {c_app}"
-            assert c_fb in (200, 404), f"round {round_idx}: feedback returned {c_fb}"
-            assert c_del in (200, 204), f"round {round_idx}: delete returned {c_del}"
+            expected_usage += 1
+            assert c_app in (201, 404, 409), f"round {round_idx}: approve returned {c_app}"
+            assert c_fb in (200, 404, 409), f"round {round_idx}: feedback returned {c_fb}"
+            if with_delete:
+                assert c_del in (200, 204), f"round {round_idx}: delete returned {c_del}"
+                assert outcome in (AnalysisStatus.SUCCEEDED, "deleted_or_terminal")
+            else:
+                assert outcome == AnalysisStatus.SUCCEEDED
+                with app.state.db.session() as db:
+                    saved = db.get(Analysis, aid)
+                    assert saved is not None
+                    assert saved.status == AnalysisStatus.SUCCEEDED
+                    assert saved.decision == "BLOCK CHANGE"
+                    assert (
+                        db.scalar(select(func.count(Finding.id)).where(Finding.analysis_id == aid))
+                        == 5
+                    )
+                    assert (
+                        db.scalar(
+                            select(func.count(AnalysisArtifact.id)).where(
+                                AnalysisArtifact.analysis_id == aid
+                            )
+                        )
+                        == 3
+                    )
 
-        # Clean up the test workspace
+            with app.state.db.session() as db:
+                usage = db.scalar(
+                    select(Usage).where(
+                        Usage.organization_id == org_id, Usage.period == period()
+                    )
+                )
+                assert usage is not None
+                assert usage.analyses == expected_usage
+
         with client_for(cred1) as cl:
             assert cl.delete(f"/api/organizations/{org_id}").status_code == 204
     finally:

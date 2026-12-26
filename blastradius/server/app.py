@@ -36,7 +36,7 @@ from blastradius.server.config import Settings, provider_name
 from blastradius.server.approvals import approvals_router
 from blastradius.server.approvals_export import approvals_export_router
 from blastradius.server.beta import beta_router
-from blastradius.server.db import Database, LeaseLost
+from blastradius.server.db import Database, LeaseLost, retryable_db_conflict_code
 from blastradius.server.demos import DEMO_COUNT, build_demos, demo_stages, load_demo_cache
 from blastradius.server.failures import failure_code, failure_location
 from blastradius.server.fixtures import FIXTURES
@@ -404,14 +404,9 @@ def create_app(
     async def validation_error(_request: Request, _error: RequestValidationError):
         return JSONResponse({"detail": "invalid_request"}, status_code=422)
 
-    def _retryable_db_conflict_code(error: BaseException) -> str | None:
-        orig = getattr(error, "orig", error)
-        code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-        return code if code in ("40P01", "40001") else None
-
     @app.exception_handler(DBAPIError)
     async def db_error(request: Request, error: DBAPIError):
-        code = _retryable_db_conflict_code(error)
+        code = retryable_db_conflict_code(error)
         if code is not None:
             log_event(
                 LOGGER,

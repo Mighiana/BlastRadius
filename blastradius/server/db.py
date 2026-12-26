@@ -19,6 +19,13 @@ if TYPE_CHECKING:  # pragma: no cover
 
 LOCK_TIMEOUT = "10s"
 STATEMENT_TIMEOUT = "60s"
+RETRYABLE_CONFLICT_SQLSTATES = ("40P01", "40001", "55P03")
+
+
+def retryable_db_conflict_code(error: BaseException) -> str | None:
+    orig = getattr(error, "orig", error)
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return code if code in RETRYABLE_CONFLICT_SQLSTATES else None
 
 
 class LeaseLost(RuntimeError):

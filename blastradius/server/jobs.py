@@ -17,11 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from blastradius.server.config import Settings
-from blastradius.server.db import Database, LeaseLost
+from blastradius.server.db import Database, LeaseLost, retryable_db_conflict_code
 from blastradius.server.events import analysis_event, terminal_events
 from blastradius.server.failures import FailureCode, failure_code
 from blastradius.server.models import Analysis, AnalysisStatus, GitHubRun, RunStatus
-from blastradius.server.persistence import persist_result
+from blastradius.server.persistence import apply_prepared_result, prepare_result
 from blastradius.server.quotas import lock_org_if_exists, refund_interrupted
 from blastradius.server.results import worker_response
 from blastradius.server.schemas import AnalysisInput, WorkerInput
@@ -186,6 +186,9 @@ class JobManager:
         cause: str | None = None
         for attempt in range(3):
             try:
+                prepared: tuple[dict, list[object]] | None = None
+                if not validated.get("error"):
+                    prepared = prepare_result(analysis_id, validated["result"])
                 with self.db.session(write=True) as session:
                     org_id = session.scalar(
                         select(Analysis.organization_id).where(Analysis.id == analysis_id)
@@ -201,8 +204,9 @@ class JobManager:
                     if not job or job.status not in (AnalysisStatus.QUEUED, AnalysisStatus.RUNNING):
                         return "deleted_or_terminal"
                     job.error = validated.get("error")
-                    if not job.error:
-                        persist_result(session, job, validated["result"])
+                    if prepared is not None:
+                        summary, rows = prepared
+                        apply_prepared_result(session, job, validated["result"], summary, rows)
                     else:
                         job.result, job.decision = None, None
                     job.status = AnalysisStatus.FAILED if job.error else AnalysisStatus.SUCCEEDED
@@ -220,7 +224,8 @@ class JobManager:
             except SQLAlchemyError as error:
                 cause = type(error).__name__
                 self._log_persistence_error(analysis_id, attempt, error)
-                validated = {"error": FailureCode.WORKER_FAILED}
+                if retryable_db_conflict_code(error) is None:
+                    validated = {"error": FailureCode.WORKER_FAILED}
                 if attempt < 2:
                     time.sleep(0.05 * (attempt + 1))
             except Exception as error:
