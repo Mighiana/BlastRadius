@@ -27,12 +27,13 @@ order mark is read. The `.terraform/` folder of `terraform init` is never a Terr
 | `*.tf.json`, `*_override.tf.json` | REVIEW, the message names the file |
 | `*.tofu`, `*.tofu.json` (OpenTofu) | REVIEW when one is added, removed or changed, or when a `.tf` file changes that a `.tofu` file of the same name replaces; otherwise a note that names it |
 | `terragrunt.hcl` | REVIEW when it changes in the Terraform folder; otherwise a note |
-| `.terraform.lock.hcl` | a note that names the provider and both versions; REVIEW for a new provider or another source for the same name |
+| `.terraform.lock.hcl` | a note that names the provider and both versions; REVIEW for a new provider, another source for the same name, the same version with none of its earlier checksums, or a file that could not be read or compared (a link to another file, too large, or not as Terraform writes it) |
 | `terraform.tfvars(.json)`, `*.auto.tfvars(.json)` | the variable note names the files that set the variable |
 | `-var-file`, `TF_VAR_` in a changed workflow or Makefile | the review names the changed file |
 | `*.tfbackend`, `*.tftest.hcl`, `*.tfmock.hcl` | not read; they do not change what `plan` creates |
 
-Only the Terraform folder itself is looked at for OpenTofu, Terragrunt and lock files. An upload
+Only the Terraform folder itself is looked at for Terragrunt and lock files, and for OpenTofu files also
+the folders of its local modules (there without a note while nothing changes). An upload
 has only the `.tf` files that were given, and its answer says so.
 
 ### IAM policy source forms

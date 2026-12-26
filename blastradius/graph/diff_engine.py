@@ -21,6 +21,7 @@ from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
+from blastradius.parser.local_modules import local_folder
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
 from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
@@ -1241,6 +1242,16 @@ def _has_variables(result: AnalysisResult) -> bool:
     return any(block.kind == "variable" for block in (result.graph.graph.get("blocks") or {}).values())
 
 
+def _module_folders(side: AnalysisResult) -> set[str]:
+    """The folders of the local modules, by their path from the analyzed folder, also of those that were not read."""
+    blocks = (side.graph.graph.get("blocks") or {}).values()
+    folders = {posixpath.dirname(block.source_file) or "." for block in blocks if block.source_file}
+    calls = [local_folder((block.body.get("call") or block.body).get("source"), posixpath.dirname(block.source_file) or ".")
+             for block in blocks if isinstance(block.body, dict) and (
+                 block.kind == "module" or block.type == "module_call" and isinstance(block.body.get("call"), dict))]
+    return folders | {folder for folder in calls if folder}
+
+
 def _block_names(side: AnalysisResult) -> set[str]:
     aliases = side.graph.graph.get("aliases") or {}
     return {aliases.get(address, address) for address in side.graph.graph.get("blocks") or {}}
@@ -1378,7 +1389,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *unseen])
     old_files, new_files = files or (None, None)
     beside = [*beside_diagnostics(dict(old_files.digests) if old_files is not None else None,
-                                  dict(new_files.digests) if new_files is not None else None),
+                                  dict(new_files.digests) if new_files is not None else None,
+                                  _module_folders(before) | _module_folders(after)),
               *(lock_diagnostics(*locks) if locks else [])]
     if beside:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *beside])

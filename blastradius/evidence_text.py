@@ -115,7 +115,7 @@ _INPUTS = {
     "OPENTOFU_FILE": f"OpenTofu reads a file beside the Terraform files that {NAME} does not read.",
     "TERRAGRUNT_FILE": f"Terragrunt reads a file beside the Terraform files that {NAME} does not read.",
     "PROVIDER_LOCK_CHANGED": "The provider lock file installs other provider versions.",
-    "PROVIDER_SOURCE_CHANGED": "The provider lock file installs a new provider, or one from another source.",
+    "PROVIDER_SOURCE_CHANGED": "The provider lock file installs a new provider or one from another source, or could not be compared.",
     "ONLY_TF_FILES_READ": "Only the .tf files that you gave were read.",
     "SCRIPT_FILE_NOT_SEEN": "A startup script or a command reads a file that is not part of what you gave; if it changed, look at it yourself.",
     "VARIABLE_VALUES_TAKEN_AS_UNCHANGED": "Values of variables that are set outside the files were taken to be unchanged.",

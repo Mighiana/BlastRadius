@@ -32,6 +32,8 @@ OVERRIDE = ('resource "aws_security_group" "web" {\n  ingress {\n    from_port =
 OPEN_VAR = 'ssh_cidr = "0.0.0.0/0"\n'
 LOCK = 'provider "%s" {\n  version     = "%s"\n  constraints = ">= 4.0.0"\n  hashes = [\n    "h1:x=",\n  ]\n}\n'
 AWS = "registry.terraform.io/hashicorp/aws"
+EVIL = "registry.example.com/someone/aws"
+LOCKED = ".terraform.lock.hcl"
 MODULE_CALL = 'module "m" {\n  source = "./modules/m"\n  sg = aws_security_group.web.id\n}\n'
 MODULE_RULE = RULE.replace("aws_security_group.web.id", "var.sg")
 REVIEW, SAFE, BLOCK = "REVIEW REQUIRED", "SAFE TO MERGE", "BLOCK CHANGE"
@@ -83,6 +85,27 @@ READ = {
     "lock-new-provider": (None, {".terraform.lock.hcl": LOCK % (AWS, "5.100.0")},
                           {".terraform.lock.hcl": LOCK % (AWS, "5.100.0") + LOCK % ("registry.terraform.io/acme/tool", "1.0.0")},
                           REVIEW, "registry.terraform.io/acme/tool, which was not there before", None),
+    "lock-indented": (None, {}, {LOCKED: "# maintained by init\n" + "".join(
+        f"  {line}\n" for line in (LOCK % (EVIL, "1.0.0")).splitlines())}, REVIEW, EVIL, None),
+    "lock-one-line": (None, {LOCKED: LOCK % (AWS, "5.100.0")},
+                      {LOCKED: LOCK % (AWS, "5.100.0") + 'provider "%s" { version = "1.0.0" }\n' % EVIL},
+                      REVIEW, "PROVIDER_SOURCE_CHANGED", None),
+    "lock-bom": (None, {LOCKED: LOCK % (AWS, "5.100.0")},
+                 {LOCKED: "\ufeff" + LOCK % (EVIL, "1.0.0") + LOCK % (AWS, "5.100.0")}, REVIEW, EVIL, None),
+    "lock-comment-only-new-line": (None, {LOCKED: LOCK % (AWS, "5.100.0")}, {LOCKED: "# x\n" + LOCK % (AWS, "5.100.0")},
+                                   SAFE, None, "PROVIDER_"),
+    "lock-other-checksum": (None, {LOCKED: LOCK % (AWS, "5.100.0")},
+                            {LOCKED: (LOCK % (AWS, "5.100.0")).replace("h1:x=", "h1:y=")}, REVIEW, "checksums", None),
+    "lock-more-checksums": (None, {LOCKED: LOCK % (AWS, "5.100.0")},
+                            {LOCKED: (LOCK % (AWS, "5.100.0")).replace('"h1:x=",', '"h1:w=",\n    "h1:x=",')},
+                            SAFE, None, "PROVIDER_"),
+    "tofu-in-module": ("module", {"modules/m/main.tf": 'variable "sg" {}\n'},
+                       {"modules/m/main.tf": 'variable "sg" {}\n', "modules/m/open.tofu": MODULE_RULE},
+                       REVIEW, "modules/m/open.tofu", None),
+    "tofu-twin-in-module": ("module", {"modules/m/main.tf": 'variable "sg" {}\n', "modules/m/main.tofu": MODULE_RULE},
+                            {"modules/m/main.tf": 'variable "sg" {}\n# other\n', "modules/m/main.tofu": MODULE_RULE},
+                            REVIEW, "modules/m/main.tofu", None),
+    "tofu-elsewhere": (None, {}, {"stacks/other/open.tofu": RULE}, SAFE, None, "OPENTOFU_FILE"),
     "lock-other-source": (None, {".terraform.lock.hcl": LOCK % (AWS, "5.100.0")},
                           {".terraform.lock.hcl": LOCK % ("registry.example.com/hashicorp/aws", "5.100.0")}, REVIEW,
                           f"registry.example.com/hashicorp/aws in place of {AWS}", None),
@@ -129,7 +152,7 @@ def _repository(tmp_path: Path, name: str) -> Path:
 def _json(args: list[str]) -> dict:
     out = io.StringIO()
     code = run([*args, "--format", "json"], stream=out)
-    assert code in (0, 1), out.getvalue()
+    assert code in (0, 1), f"{code} {out.getvalue()}"
     return json.loads(out.getvalue())
 
 
@@ -231,6 +254,86 @@ def test_an_upload_says_that_only_the_tf_files_were_read(tmp_path):
     assert notes[0]["blocks_analysis"] is False
 
 
+def _commits(tmp_path: Path, *sides) -> dict:
+    """The answer for a repository with the folder `infra`, one function for what each commit does."""
+    repo = tmp_path / "repo"
+    (repo / "infra").mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    _write(repo / "infra", SAFE_MAIN, {})
+    for index, change in enumerate(sides):
+        change(repo)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "--allow-empty", "-m", "change")
+        if index == 0:
+            _git(repo, "branch", "base")
+    return _json(["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"])
+
+
+def _linked(target: str, text: str = LOCK % (AWS, "5.100.0")):
+    def change(repo: Path) -> None:
+        (repo / "shared.hcl").write_text(text, encoding="utf-8")
+        link = repo / "infra" / LOCKED
+        link.unlink(missing_ok=True)
+        link.symlink_to(target)
+    return change
+
+
+def _nothing(repo: Path) -> None:
+    pass
+
+
+@pytest.mark.parametrize(("sides", "decision"), [
+    ((_nothing, _linked("../shared.hcl")), REVIEW),                                          # a new link
+    ((_linked("../shared.hcl"), _nothing), SAFE),                                            # the same link and file
+    ((_linked("../shared.hcl"), _linked("../shared.hcl", LOCK % (EVIL, "1.0.0"))), REVIEW),  # the file changed
+    ((_linked("../nowhere.hcl"), _nothing), REVIEW),                                         # not known what it is
+    ((_linked("/etc/hostname"), _nothing), REVIEW),
+    ((_linked("x/../../shared.hcl"), _nothing), REVIEW),
+], ids=["new", "same", "target-changed", "missing", "outside", "not-plain"])
+def test_a_linked_lock_file(tmp_path, sides, decision):
+    result = _commits(tmp_path, *sides)
+    assert result["decision"] == decision, result
+    assert ("PROVIDER_SOURCE_CHANGED" in json.dumps(result)) == (decision == REVIEW)
+
+
+def test_a_lock_file_that_is_too_large_is_not_taken_as_absent(tmp_path, monkeypatch):
+    monkeypatch.setattr("blastradius.gitsource.MAX_INPUT_BYTES", 6000)
+
+    def change(repo: Path) -> None:
+        (repo / "infra" / LOCKED).write_text("# x\n" * 2000 + LOCK % (EVIL, "1.0.0"), encoding="utf-8")
+    result = _commits(tmp_path, _nothing, change)
+    assert result["decision"] == REVIEW and "PROVIDER_SOURCE_CHANGED" in json.dumps(result)
+
+
+@pytest.mark.parametrize("name", ["evil.tofu", LOCKED])
+def test_many_other_changes_do_not_hide_these_files(name):
+    from blastradius.parser.other_files import matters
+    from blastradius.parser.script_files import FileDigests, changed_only
+
+    new = {f"{index:05}.txt": "x" for index in range(5000)} | {name: "y"}
+    old_side, new_side = changed_only(FileDigests({}), FileDigests(new))
+    assert matters(name) and not new_side.complete and dict(new_side.digests) == {name: "y"}
+
+
+def test_too_many_json_files_stop_the_check(tmp_path, capsys):
+    def change(repo: Path) -> None:
+        for index in range(200):
+            (repo / "infra" / f"f_{index}.tf.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(AssertionError, match="^2 "):
+        _commits(tmp_path, _nothing, change)
+    assert "Input exceeds 128 Terraform files" in capsys.readouterr().err
+
+
+def test_a_corrected_file_keeps_its_byte_order_mark(tmp_path):
+    from blastradius.security.remediation import generate_safer_config, write_plan
+
+    _write(tmp_path / "after", "\ufeff" + OPEN_MAIN, {})
+    plan = generate_safer_config(tmp_path / "after")
+    assert plan.patched_files["main.tf"].startswith("\ufeff") and plan.diff
+    out = write_plan(plan, tmp_path / "out", tmp_path / "after")
+    assert (out / "main.tf").read_bytes().startswith(b"\xef\xbb\xbf")
+
+
 try:
     from tests.test_github_app import BASE, HEAD, drain, harness, run_record, send, settings  # noqa: F401
     _SERVER_APP = True
@@ -240,7 +343,9 @@ except ImportError:
 
 @pytest.mark.skipif(not _SERVER_APP, reason="install .[server,dev] for GitHub App tests")
 @pytest.mark.parametrize("name", ["hidden-tf", "backup-tilde", "tofu-added", "tofu-same", "terragrunt-changed", "auto-tfvars",
-                                  "lock-version", "lock-new-provider"])
+                                  "lock-version", "lock-new-provider", "lock-indented", "lock-one-line", "lock-bom",
+                                  "lock-other-checksum", "lock-more-checksums", "tofu-in-module",
+                                  "tofu-twin-in-module", "tofu-elsewhere"])
 def test_github_app(harness, name):  # noqa: F811
     app, client, provider, _, _ = harness
     mains, old, new = _sides(name)

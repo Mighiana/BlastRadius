@@ -250,10 +250,13 @@ def materialize(
         written.append(unfollowed[0])
 
     # A `.tf.json` file is not read, but Terraform applies it. An empty copy makes the parser say so, by name.
-    for path in modes:
-        if configuration_path(path, (".tf.json",)) and (posixpath.dirname(path) or ".") == directory:
-            name = posixpath.basename(path)
-            (target / (name if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", name) else "_not_read.tf.json")).write_bytes(b"")
+    json_paths = [path for path in modes
+                  if configuration_path(path, (".tf.json",)) and (posixpath.dirname(path) or ".") == directory]
+    if len(tf_paths) + len(json_paths) > MAX_FILES:
+        raise InputLimitError(f"Input exceeds {MAX_FILES} Terraform files")
+    for path in json_paths:
+        name = posixpath.basename(path)
+        (target / (name if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", name) else "_not_read.tf.json")).write_bytes(b"")
 
     for path, content in _module_files(repo, ref, directory, modes=modes, sizes=sizes).items():
         file = target / stored_path(posixpath.relpath(path, directory))
@@ -414,13 +417,18 @@ def file_digests(repo: Path, sha: str, directory: str) -> FileDigests:
 
 
 def _lock_text(repo: Path, sha: str, directory: str, digests: FileDigests) -> Optional[str]:
-    """The provider lock file of `directory` at `sha`. None when it is not there, is a link or is too large."""
-    from blastradius.parser.other_files import LOCK
+    """The provider lock file of `directory` at `sha`, None when it is not there. A link is not followed."""
+    from blastradius.parser.other_files import LOCK, linked_lock, unread_lock
 
-    if digests.digests.get(LOCK, LINK) == LINK:
+    if LOCK not in digests.digests:
         return None
-    content = _run(repo, ["show", f"{sha}:./{posixpath.join(directory, LOCK)}"], binary=True)
-    return None if len(content) > MAX_INPUT_BYTES else content.decode("utf-8", "replace")
+    try:
+        content = _run(repo, ["show", f"{sha}:./{posixpath.join(directory, LOCK)}"], binary=True)
+    except GitAnalysisError:   # a submodule has no content here
+        return unread_lock()
+    if digests.digests[LOCK] == LINK:
+        return linked_lock(content, digests.digests)
+    return unread_lock(digests.digests[LOCK]) if len(content) > MAX_INPUT_BYTES else content.decode("utf-8", "replace")
 
 
 def _analyzed(path: str, mode: str, directory: str, modules: Collection[str] = ()) -> bool:

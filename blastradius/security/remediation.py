@@ -226,8 +226,9 @@ def generate_safer_config(
 
     diff_chunks: List[str] = []
     for tf_file in configuration_files(directory):
-        original = read_bounded(tf_file).removeprefix("\ufeff")
-        patched = hcl_edit.restore_settings(original, config, baseline, targets, ingress)
+        original = read_bounded(tf_file)
+        mark = "\ufeff" if original.startswith("\ufeff") else ""   # the byte order mark stays where it was
+        patched = mark + hcl_edit.restore_settings(original.removeprefix(mark), config, baseline, targets, ingress)
         if patched == original:
             continue
         plan.patched_files[tf_file.name] = patched

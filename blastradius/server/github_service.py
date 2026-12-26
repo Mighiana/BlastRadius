@@ -22,7 +22,7 @@ from blastradius.server.config import Settings
 from blastradius.server.events import analysis_event
 from blastradius.server.db import Database
 from blastradius.server.failures import FailureCode
-from blastradius.parser.other_files import LOCK
+from blastradius.parser.other_files import LOCK, linked_lock, unread_lock
 from blastradius.parser.script_files import changed_only
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
@@ -69,10 +69,18 @@ def _lock_texts(api: GitHubAPI, token: str, repository, shas: tuple[str, str], r
     path = LOCK if folder == "." else f"{folder}/{LOCK}"
     texts: list[str | None] = []
     for sha in shas:
-        entry = next((item for item in api._tree(token, repository, sha).tree
-                      if item.path == path and item.type == "blob" and item.mode in {"100644", "100755"}), None)
-        texts.append(None if entry is None or entry.size > 262144
-                     else api._blob_bytes(token, repository, entry).decode("utf-8", "replace"))
+        tree = api._tree(token, repository, sha).tree
+        entry = next((item for item in tree if item.path == path and item.type != "tree"), None)
+        if entry is None:
+            texts.append(None)
+        elif entry.type != "blob" or entry.size > 262144:
+            texts.append(unread_lock(entry.sha))
+        elif entry.mode in {"100644", "100755"}:
+            texts.append(api._blob_bytes(token, repository, entry).decode("utf-8", "replace"))
+        else:
+            texts.append(linked_lock(api._blob_bytes(token, repository, entry), {
+                posixpath.relpath(item.path, folder): f"{item.mode} {item.sha}"
+                for item in tree if item.type == "blob" and item.mode in {"100644", "100755"}}))
     return texts[0], texts[1]
 
 
@@ -769,8 +777,7 @@ class GitHubService:
                     old_files, new_files = changed_only(api.file_digests(token, repository, pull.base.sha, root, before),
                                                         api.file_digests(token, repository, pull.head.sha, root, after))
                     # The lock file is read only when it differs, to name the provider versions.
-                    locks_read = (old_files.complete and new_files.complete
-                                  and (LOCK in old_files.digests or LOCK in new_files.digests))
+                    locks_read = LOCK in old_files.digests or LOCK in new_files.digests
                     locks = _lock_texts(api, token, repository, (pull.base.sha, pull.head.sha), root) if locks_read else (None, None)
                     values_file = (api.values_file(token, repository, pull.base.sha, pull.head.sha, root, blobs)
                                    if not same_files and any(word in text for files in (before, after)

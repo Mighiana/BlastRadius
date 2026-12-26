@@ -22,6 +22,7 @@ from blastradius.parser.limits import MAX_INPUT_BYTES
 LINK = "link"
 TOO_LARGE = "too-large"
 MAX_LISTED = 4096
+MAX_NAMED = 256
 # What `changed_only` keeps of both sides together. Above it nothing is kept, and nothing is known.
 MAX_CHANGED_BYTES = 256 * 1024
 # Folders of tools, not of the project: provider downloads and Git's own data.
@@ -339,18 +340,22 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
     """Both sides with only the files that differ, and the links and large files, whose contents are not known.
 
     A file that is not listed is then the same on both sides, or on neither. When the files that
-    differ do not fit in `limit` bytes or `entries` entries, none are kept and both sides are not complete:
+    differ do not fit in `limit` bytes or `entries` entries, only the OpenTofu, Terragrunt and lock files are
+    kept and both sides are not complete:
     every file that a script reads then counts as changed. OpenTofu and Terragrunt files beside the
     Terraform files are kept even when they are the same, because a note names them.
     """
-    from blastradius.parser.other_files import kept as named
+    from blastradius.parser.other_files import kept as named, matters, replaced_by
 
     paths = sorted(path for path in old.digests.keys() | new.digests.keys()
                    if _differs(old.digests.get(path), new.digests.get(path)) or named(path))
+    # The OpenTofu file that takes the place of a changed Terraform file.
+    twins = [twin for path in paths if (twin := replaced_by(path)) and (twin in old.digests or twin in new.digests)]
+    paths = sorted({*paths, *twins})
     size = sum(len(path.encode()) + len(old.digests.get(path, "")) + len(new.digests.get(path, "")) for path in paths)
     fits = size <= limit and len(paths) <= entries
     complete = old.complete and new.complete and fits
-    kept = paths if fits else []
+    kept = paths if fits else [path for path in paths if matters(path)][:MAX_NAMED]
     return (FileDigests({path: old.digests[path] for path in kept if path in old.digests}, old.outside, complete),
             FileDigests({path: new.digests[path] for path in kept if path in new.digests}, new.outside, complete))
 

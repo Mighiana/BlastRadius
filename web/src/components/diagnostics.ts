@@ -63,7 +63,7 @@ export const CODE_HELP: Record<string, string> = {
   OPENTOFU_FILE: 'OpenTofu also reads .tofu files and prefers main.tofu over a main.tf of the same name. Only the .tf files are read here. If you use OpenTofu, look at these files yourself.',
   TERRAGRUNT_FILE: 'Terragrunt gives the variables the inputs of terragrunt.hcl and can run other commands. It is not read here.',
   PROVIDER_LOCK_CHANGED: 'The lock file .terraform.lock.hcl installs another version of a provider. A new version can have other defaults. This does not change the decision.',
-  PROVIDER_SOURCE_CHANGED: 'The lock file .terraform.lock.hcl installs a provider that was not used before, or one of the same name from another source. A provider runs with your credentials.',
+  PROVIDER_SOURCE_CHANGED: 'The lock file .terraform.lock.hcl installs a provider that was not used before, or one of the same name from another source, or the file could not be compared. A provider runs with your credentials.',
   ONLY_TF_FILES_READ: 'An upload holds only .tf files. Variable files, scripts and other files beside them were not seen.',
   SCRIPT_FILE_NOT_SEEN: 'A startup script or a command reads a file that is not part of what you gave, so a change to it is not seen. If it changed, look at it yourself, or run the check on the repository. Files that the script calls in turn are not followed either.',
   VARIABLE_VALUES_CAN_DIFFER: 'A variable file, a workflow or a script outside your Terraform folder also changed. It can give the variables other values. Check it, or use plan JSON.',

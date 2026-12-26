@@ -3,12 +3,16 @@
 OpenTofu reads `*.tofu` and `*.tofu.json` files, and prefers `main.tofu` over a `main.tf` of the
 same name. Terragrunt runs Terraform with the `inputs` of `terragrunt.hcl` as variables.
 `terraform init` installs the provider versions of `.terraform.lock.hcl`. Only the Terraform
-folder itself is looked at, and only names and digests, apart from the versions of the lock file.
+folder itself is looked at, and for OpenTofu files also the folders of its local modules. Only names
+and digests are read, apart from the lock file.
 """
 
 from __future__ import annotations
 
+import posixpath
 import re
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -23,8 +27,10 @@ OPENTOFU_FILE = "OPENTOFU_FILE"
 TERRAGRUNT_FILE = "TERRAGRUNT_FILE"
 PROVIDER_LOCK_CHANGED = "PROVIDER_LOCK_CHANGED"
 PROVIDER_SOURCE_CHANGED = "PROVIDER_SOURCE_CHANGED"
-_PROVIDER = re.compile(r'^provider\s+"([^"\n]+)"\s*\{(.*?)^\}', re.MULTILINE | re.DOTALL)
-_VERSION = re.compile(r'^\s*version\s*=\s*"([^"\n]*)"', re.MULTILINE)
+_PROVIDER = re.compile(r'provider\s+"([^"\\$%]+)"\s*\{')
+_SETTING = re.compile(r'(version|constraints)\s*=\s*"([^"\\$%]*)"')
+_HASH = re.compile(r'"([^"\\$%]+)",?')
+_NOT_READ = "(not read)"   # not a line of a lock file
 
 
 def kept(path: str) -> bool:
@@ -32,14 +38,19 @@ def kept(path: str) -> bool:
     return "/" not in path and (_tofu(path) or path in TERRAGRUNT)
 
 
-def _tofu(name: str) -> bool:
-    return name.endswith((".tofu", ".tofu.json")) and not ignored(name)
+def matters(path: str) -> bool:
+    """Files of which a change must be seen even when there are too many changes to list them all."""
+    return _tofu(path) or path == LOCK or path in TERRAGRUNT
 
 
-def _twin(name: str) -> Optional[str]:
+def _tofu(path: str) -> bool:
+    return path.endswith((".tofu", ".tofu.json")) and not ignored(posixpath.basename(path))
+
+
+def replaced_by(name: str) -> Optional[str]:
     """The OpenTofu file that OpenTofu reads in place of a Terraform file of the same name."""
     for ending, other in ((".tf.json", ".tofu.json"), (".tf", ".tofu")):
-        if name.endswith(ending) and not ignored(name):
+        if name.endswith(ending) and not ignored(posixpath.basename(name)):
             return name[: -len(ending)] + other
     return None
 
@@ -50,22 +61,27 @@ def shown(names: list[str]) -> str:
     return ", ".join(shown) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
 
 
-def beside_diagnostics(old: Optional[dict], new: Optional[dict]) -> list[Diagnostic]:
-    """Notes, and REVIEW when such a file changed, from the digests of the Terraform folder on both sides."""
+def beside_diagnostics(old: Optional[dict], new: Optional[dict], modules: Collection[str] = ()) -> list[Diagnostic]:
+    """Notes, and REVIEW when such a file changed, from the digests of the Terraform folder on both sides.
+
+    `modules` are the folders of the local modules, by their path from the Terraform folder.
+    """
     if old is None or new is None:
         return []
-    top = {path for path in (*old, *new) if "/" not in path}
+    inside = tuple(f"{folder}/" for folder in modules if folder != ".")
+    top = {path for path in (*old, *new)
+           if "/" not in path or path.startswith(inside) and (_tofu(path) or replaced_by(path) in old or replaced_by(path) in new)}
     changed = sorted(path for path in top if old.get(path) != new.get(path))
     found: list[Diagnostic] = []
     tofu = sorted(path for path in top if _tofu(path))
     if tofu:
-        replaced = [path for path in changed if _twin(path) in tofu]
+        replaced = [path for path in changed if replaced_by(path) in tofu]
         touched = [path for path in changed if _tofu(path)]
         if touched or replaced:
             found.append(Diagnostic(
                 OPENTOFU_FILE,
                 (f"This change adds, removes or changes the OpenTofu file {shown(touched)}. " if touched else "")
-                + (f"OpenTofu reads {shown([_twin(path) or '' for path in replaced])} in place of the changed "
+                + (f"OpenTofu reads {shown([replaced_by(path) or '' for path in replaced])} in place of the changed "
                    f"{shown(replaced)}. " if replaced else "")
                 + f"{NAME} reads only the .tf files: if you use OpenTofu, review this change yourself.",
                 source_file=(touched or replaced)[0]))
@@ -88,31 +104,82 @@ def beside_diagnostics(old: Optional[dict], new: Optional[dict]) -> list[Diagnos
     return found
 
 
+def unread_lock(fact: str = "") -> str:
+    """Stands for a lock file that is there and was not read. Two are the same only when `fact` says so."""
+    return f"{_NOT_READ} {fact}".rstrip()
+
+
+def linked_lock(target: bytes, digests: Mapping[str, str]) -> str:
+    """Stands for a lock file that is a link: the same as another only while it points to the same, unchanged file.
+
+    `digests` names every file of the repository by its path from the Terraform folder.
+    """
+    path = target.decode("utf-8", "replace").removeprefix("./")
+    digest = digests.get(path) if posixpath.normpath(path) == path else None
+    return unread_lock(f"{path} {digest}" if digest and digest not in ("link", "too-large") else "")
+
+
 def folder_lock(folder: Path) -> Optional[str]:
-    """The lock file of a folder on disk. A link is not followed, and a file above the size limit is not read."""
+    """The lock file of a folder on disk, None when there is none. A link is not followed, a large file is not read."""
     path = folder / LOCK
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_INPUT_BYTES:
+    if not path.is_symlink() and not path.exists():
         return None
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_INPUT_BYTES:
+        return unread_lock()
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def lock_providers(text: str) -> Optional[dict[str, str]]:
-    """`{provider address: version}` of a lock file. None when it cannot be read so."""
-    providers = {address: (match.group(1) if (match := _VERSION.search(body)) else "")
-                 for address, body in _PROVIDER.findall(text)}
-    if not providers and text.strip() and not text.lstrip().startswith("#"):
-        return None
-    return providers
+@dataclass(frozen=True)
+class LockedProvider:
+    version: str = ""
+    hashes: frozenset[str] = frozenset()
+
+
+def lock_providers(text: str) -> Optional[dict[str, LockedProvider]]:
+    """The providers of a lock file by their address. None when a line is not as Terraform and OpenTofu write it.
+
+    Only their own layout is read, so that nothing in the file is passed over in silence.
+    """
+    providers: dict[str, LockedProvider] = {}
+    address, version, hashes, listing = "", "", set(), False
+    for line in text.removeprefix("\ufeff").splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", "//")):
+            continue
+        if listing:
+            if line == "]":
+                listing = False
+            elif found := _HASH.fullmatch(line):
+                hashes.add(found[1])
+            else:
+                return None
+        elif not address:
+            found = _PROVIDER.fullmatch(line)
+            if found is None or found[1] in providers:
+                return None
+            address, version, hashes = found[1], "", set()
+        elif line == "}":
+            providers[address] = LockedProvider(version, frozenset(hashes))
+            address = ""
+        elif line == "hashes = [":
+            listing = True
+        elif line == "hashes = []":
+            continue
+        elif found := _SETTING.fullmatch(line):
+            version = found[2] if found[1] == "version" else version
+        else:
+            return None
+    return None if address or listing else providers
 
 
 def lock_diagnostics(old: Optional[str], new: Optional[str]) -> list[Diagnostic]:
     """A note for another provider version, REVIEW for a new provider or another source for the same name."""
-    if old == new:
+    if old == new and new != unread_lock():
         return []
     before, after = lock_providers(old or ""), lock_providers(new or "")
     if before is None or after is None:
         return [Diagnostic(PROVIDER_SOURCE_CHANGED,
-                           f"The provider lock file {LOCK} changed and could not be read, so the providers that "
+                           f"The provider lock file {LOCK} could not be read or compared, so the providers that "
                            "Terraform installs are not known.", source_file=LOCK)]
     reviews, notes = [], []
     for address in sorted(after.keys() - before.keys()):
@@ -121,8 +188,11 @@ def lock_diagnostics(old: Optional[str], new: Optional[str]) -> list[Diagnostic]
         reviews.append(f"{shown([address])} in place of {shown(earlier)}" if earlier else
                        f"{shown([address])}, which was not there before")
     for address in sorted(before.keys() & after.keys()):
-        if before[address] != after[address]:
-            notes.append(f"{shown([address])} from {shown([before[address]])} to {shown([after[address]])}")
+        was, now = before[address], after[address]
+        if was.version != now.version:
+            notes.append(f"{shown([address])} from {shown([was.version])} to {shown([now.version])}")
+        elif was.hashes and not was.hashes & now.hashes:   # `terraform init` for another system adds to them
+            reviews.append(f"another file for the same version of {shown([address])}: none of its checksums stayed")
     notes += [f"no longer {shown([address])}" for address in sorted(before.keys() - after.keys())
               if address.rsplit("/", 1)[-1] not in {other.rsplit("/", 1)[-1] for other in after}]
     found = []
