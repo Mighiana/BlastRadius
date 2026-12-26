@@ -8,9 +8,10 @@ belong to this page. It follows [the App design](github-app-design.md) and
 
 The App reads the Terraform files of a pull request. A plan knows more: values
 from variables files, modules from a registry, `count` and `for_each`, and what
-is really in the state. Today only the CLI and the Action
-(`docs/github-action-plan.yml`) read a plan. A customer who uses the App gets
-REVIEW where a plan would give a clear answer.
+is really in the state. Today a plan is read by the CLI, by the Action
+(`docs/github-action-plan.yml`) and by an uploaded check of a signed-in user.
+The App does not read one: its check on a pull request comes from the files
+alone, and a customer gets REVIEW there where a plan would give a clear answer.
 
 ## What exists
 
@@ -77,16 +78,20 @@ want a public endpoint for uploads. C adds a secret for no gain.
    stage 1: on `pull_request` events the token's `sha` is the merge commit, not
    the head, so the head commit is the sent field and is compared with the pull
    request's present head through the API.
-   So the token does not prove the head commit in the request: a workflow of
-   the same pull request could send a plan made for another commit under the
-   newest head. This is harmless for the answer, because a plan can only add
-   findings and the sent head must be the newest one, so the worst case is a
-   stricter answer on the right commit. It is one more reason why a plan may
-   not answer a gap of the files before stage 3.
+   The sent head alone proves nothing: an old workflow run of the same pull
+   request could send its plan under the newest head. So the service also asks
+   GitHub for the commit in the token's `sha` and accepts the plan only when
+   that commit is the test merge of this pull request with the sent head as its
+   second parent. A run that was started for an older head has another merge
+   commit and is refused before anything is counted. If the recorded token
+   shows that `sha` cannot be used this way, the check falls back to the run:
+   `run_id` from the token, asked from GitHub, must have this head as
+   `head_sha`. One of the two must hold before stage 1 is merged; this is an
+   open point, not a settled one.
 3. It refuses, without analysing: an unknown or disconnected repository, a
    closed pull request, a head that is no longer the newest, a fork, a body
    over the size limit, more plans for one head than the allowance (proposal:
-   10). A plan that is byte for byte the same as an earlier one for this head
+   10; only plans that passed the token and head checks are counted). A plan that is byte for byte the same as an earlier one for this head
    (compared by a stored SHA-256, not by the plan) answers 200 and does
    nothing. A different plan for the same head is not refused: see "More than
    one plan" below.
@@ -100,31 +105,68 @@ run that finishes late must not replace a result that includes the plan.
 Reading the check's own marker before publishing does not solve it, because
 reading and publishing are two steps: the files run reads "no plan", the plan
 run publishes BLOCK, the files run publishes SAFE over it. So the decision is
-made in the database, not at GitHub:
+made in the database, not at GitHub.
 
-- Each finished analysis for a head (files only, or files with a plan) stores
-  its answer on the run row of that head, in one transaction that holds the
-  row lock, and keeps the strictest answer stored so far and "plan read" once
-  it was true.
-- Publication never publishes "its own" result. It reads the row under the
-  same lock and publishes what the row says, so the last publication for a
-  head always carries the strictest answer, whatever the order.
-- A files-only run that finishes late therefore publishes the stored answer
-  with the plan, not SAFE.
+**One row per head.** A run row cannot carry this. Its id is made from the
+connection, the pull request with base and head, the project folder, the
+policy and the version (`github_service.py`), so one head has a new run row
+whenever the base branch moves, the policy changes or a new version is
+deployed, and two of them can be at work at once. The lock and the plan
+answers therefore live in a new table with one row per connection, pull
+request and head commit:
 
-This needs "plan read", the strictest answer and the plan hashes on the run
-row: one additive migration, in stage 1 and no longer "only if needed".
+| Stored on the head row | Meaning |
+|---|---|
+| the SHA-256 of each plan accepted for this head, with its answer | at most the allowance; nothing of the plan itself |
+| the strictest of these plan answers | empty while no plan was analysed |
 
-**More than one plan.** The token does not prove the head commit (point 2), so
-"the first plan wins" would let an old workflow run of the same pull request
-send a harmless plan under the present head first, and the real plan would
-then be refused as a duplicate. Instead every different plan for the head is
-analysed, up to the allowance, and the answer is the strictest of the files
-and all plans received for that head. A plan can only add findings, so a
-harmless plan sent first changes nothing once the real one arrives, and a
-wrong plan can only make the answer stricter. While `require_plan` is on, a
-harmless plan sent first still ends the waiting: that is the same limit as in
-point 2, and one more reason for stage 3's own rule.
+- **The files answer is not stored there.** It belongs to the run, and only
+  the newest run of the head counts: an answer for an older base or policy
+  must not stay for ever.
+- **Publication** takes the lock of the head row, reads the files answer of
+  the newest finished run and the plan answers of the head row, and publishes
+  the stricter of the two. It never publishes "its own" result, so the last
+  publication for a head is right whatever the order, also when two runs of
+  the same head finish together.
+- **A plan answer stays for the head** when a new run starts for it. This can
+  only be too strict (a plan judged under the policy of an hour ago). Only a
+  new commit clears it; whether that is acceptable is an open question.
+
+This is one additive migration (a new table), in stage 1 and no longer "only
+if needed".
+
+**Waiting is not a result.** "Waiting for the plan" is never stored. It is
+worked out at publication, under the same lock: `require_plan` is on and the
+head row holds no plan answer. As soon as one plan answer is stored the
+waiting line is gone, and files SAFE with plan SAFE publishes SAFE. Keeping
+"the strictest answer so far" applies to plan answers only, never to the
+waiting REVIEW.
+
+**More than one plan.** Every different plan for the head is analysed, up to
+the allowance, and the plan answer is the strictest of all of them. "The first
+plan wins" would be wrong: a harmless plan sent first would make the real one
+a duplicate.
+
+**What a plan cannot prove, and what `require_plan` is for.** The workflow
+that makes the plan is code from the pull request. Its author can send any
+plan under a valid token for the right head, whatever the checks in point 2
+say; those checks only keep out a run that belongs to another head. So:
+
+- A plan can add findings and never remove one. That part is safe against a
+  dishonest author, because the files answer always stands beside it.
+- `require_plan` protects against a plan that is missing by mistake: a
+  workflow that did not run, failed or was forgotten. It does not protect
+  against an author who sends a harmless plan on purpose; that plan ends the
+  waiting. The earlier sentence that a wrong plan "can only make the answer
+  stricter" was true for the answer and wrong for the waiting.
+- The same author can use up the allowance of their own head with ten
+  harmless plans; the real plan is then refused. The answer is still the
+  stricter of files and the plans read, and the check says "plan allowance
+  used up" so that a reviewer sees it. A stale run cannot do this, because it
+  is refused before it is counted.
+- Closing this needs a plan from a place the author cannot change (a workflow
+  on the base branch, or a required workflow of the organisation). That is
+  stage 3's question and stays open here.
 
 **A missing plan.** Without a setting, no plan means the files answer alone, as
 today. With `require_plan: true` in the policy of the base branch, the answer
@@ -145,7 +187,7 @@ for one head count as one check.
 | Stage | Content | Migration | Where it runs |
 |---|---|---|---|
 | 0 | this page | no | - |
-| 1 | endpoint behind `BR_GITHUB_PLAN_CHECKS` (off: 404), token check, stricter-answer rule, stored answer per head (nullable columns on the run row) | yes, additive, tested up and down | tests with a fake GitHub and fake keys, disposable PostgreSQL |
+| 1 | endpoint behind `BR_GITHUB_PLAN_CHECKS` (off: 404), token check, stricter-answer rule, plan answers per head (a new table) | yes, additive, tested up and down | tests with a fake GitHub and fake keys, disposable PostgreSQL |
 | 2 | workflow template and docs; trial in a test repository with a second, test App and a test service | no | not production |
 | 3 | a plan may answer a files gap, under a rule the owner accepts | no | after stages 1 and 2 are in use |
 
@@ -156,16 +198,20 @@ the rollback.
 ## What is tested in stage 1
 
 - Token: wrong signature, issuer, audience, expired, another repository,
-  another pull request, an event that is not `pull_request`.
+  another pull request, an event that is not `pull_request`, a run that
+  belongs to an older head of the same pull request (refused, not counted).
 - Head: stale, closed, fork, repository disconnected between upload and
   publication.
 - Answer: each row of the table above; a plan never lowers the answer.
 - Race: plan first, files first, both at once; the files run reads before
   the plan run publishes and publishes after it (BLOCK must stay); the same
   plan twice; a harmless plan first and the real one second (the real one
-  counts); more plans than the allowance.
+  counts); more plans than the allowance; two runs of one head (another base,
+  another policy) that finish together with a plan in between.
 - Missing required plan: files BLOCK stays BLOCK; files SAFE and files REVIEW
   give a failing REVIEW also with `review_passes_check: true`.
+- Waiting ends: required plan, files SAFE, then a SAFE plan publishes SAFE;
+  a files-only run that finishes after it publishes SAFE too, not "waiting".
 - A full plan with secret values: reduced on arrival, no value in the result,
   the log or the database.
 - Setting off: 404, no work, no row.
@@ -173,7 +219,8 @@ the rollback.
 ## Decisions for the owner
 
 - [ ] Way A, B or C
-- [ ] `require_plan` in the policy: wanted or not
+- [ ] `require_plan` in the policy: wanted or not, knowing that it guards against a forgotten plan and not against a dishonest one
+- [ ] Proof that a workflow run belongs to the head: the merge commit in the token, or the run asked from GitHub (after a recorded token)
 - [ ] Size limit for a reduced plan
 - [ ] Which plans of the catalog (`free`, `pro`, `team`, `enterprise`) may send a plan
 - [ ] Stage 3 at all: may a plan ever turn a REVIEW from files into SAFE

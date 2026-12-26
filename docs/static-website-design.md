@@ -151,10 +151,11 @@ No production setting, callback address or database changes for the trial.
 | Does `POST` reach the service with body and headers? | `curl -X POST` through the static site |
 | Do request cookies and `Set-Cookie` pass? | sign in through the static site |
 | Do the redirects pass unchanged: the 302 to the provider before the callback, and the 303 after it? | the same sign-in, also "Connect GitHub" |
-| Does `Origin` arrive unchanged? | read it in the service's log for one `POST` |
+| Which `Host`, `Origin` and client-address header does the rewrite send? | The service's request log cannot answer this: it holds the method, the path, the status and the duration, and neither `Origin` nor a client-address header nor the host name. So for these three the rewrite of the throw-away static site points, for a few requests, at a page that sends the request's headers back (a public one, or twenty lines on a throw-away service). No cookie, no sign-in and no secret go through it. Write down: the `Host`, whether `Origin` is the static site's address, and which header holds the caller's address (and whether a value sent by the caller in that header is replaced or kept) |
+| Does the service accept that `Host`? | point the rewrite back at the trial service and `curl` one `GET /api/plans`, before any sign-in. The service accepts only the host name of `BR_PUBLIC_URL` and answers every other one with 400 "Invalid host header", before sign-in. The 400 alone does not say which name arrived; the row above does. If it was the service's own name, note it as its own result and stop, because every later row would fail for the same reason. Way A then needs either a host that can keep the name or a second accepted host name in the service, which is a code change and a new decision |
+| Does the service accept that `Origin`? | one signed-in `POST` with the page's own `Origin` must not answer 403 `invalid_origin`; the same `POST` with another `Origin` must |
+| Is the caller's address the one the limits count? | set `BR_CLIENT_ADDRESS_HEADER` on the trial service to the header found above; requests over the limit from one address get 429 while a second address is still served. If the header keeps a value sent by the caller, it must not be used |
 | Does a signed-in change with the CSRF token work? | create a project, then sign out |
-| Which `Host` arrives: the static site's name or the service's own? | `curl` one `GET /api/plans` through the static site, before any sign-in. The service accepts only the host name of `BR_PUBLIC_URL` and answers every other one with 400 "Invalid host header", before sign-in and before its own log line. A 400 here therefore means "the rewrite sends the service's own host name", not a fault of cookies or sign-in: note it as its own result and stop, because every later row would fail for the same reason. Way A then needs either a host that can keep the name or a second accepted host name in the service, which is a code change and a new decision |
-| Which client-address header arrives? | one request, read in the service's log |
 | What does a call get while the service sleeps, and after how long? | wait 15 minutes, then one call |
 | Is there a time limit for a long call (a check runs up to 30 s)? | one upload check |
 
@@ -167,7 +168,7 @@ In this order:
    how the data is carried over.
 2. **Stay on A** while there are few visitors.
 3. **Parts 1 to 3.** No new service, each one its own small pull request.
-4. **The trial of C** on a throw-away static site and service. If all nine answers are good,
+4. **The trial of C** on a throw-away static site and service. If all answers are good,
    parts 4 to 6. If not, stay on A; D only with the owner's yes to a new account.
 5. **B** when there is money for it: $7 more a month, $13 in total. It solves
    more than C and needs no code.
