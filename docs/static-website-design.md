@@ -130,6 +130,22 @@ file exists at that path, and no rule can be set on the root; neither is in our 
 
 ## What the trial must answer (before any code)
 
+The trial does not use the production service. That service accepts only the
+host name in `BR_PUBLIC_URL` and builds both callbacks from it
+(`server/app.py`), so a call through another name is refused, and changing the
+setting would break the live site. The trial therefore needs three throw-away
+things, all free and all removed afterwards:
+
+- a second web service from the same image, with `BR_PUBLIC_URL` set to the
+  trial static site's address and its own session secret;
+- its own empty PostgreSQL database (a free one; the production settings
+  refuse anything else), never the production one;
+- its own sign-in settings: a test client at the provider with the trial
+  callback address. "Connect GitHub" needs a second, test GitHub App; without
+  one, that row is answered by the sign-in redirects alone.
+
+No production setting, callback address or database changes for the trial.
+
 | Question | How |
 |---|---|
 | Does `POST` reach the service with body and headers? | `curl -X POST` through the static site |
@@ -150,7 +166,7 @@ In this order:
    how the data is carried over.
 2. **Stay on A** while there are few visitors.
 3. **Parts 1 to 3.** No new service, each one its own small pull request.
-4. **The trial of C** on a throw-away static site. If all nine answers are good,
+4. **The trial of C** on a throw-away static site and service. If all nine answers are good,
    parts 4 to 6. If not, stay on A; D only with the owner's yes to a new account.
 5. **B** when there is money for it: $7 more a month, $13 in total. It solves
    more than C and needs no code.
@@ -159,7 +175,9 @@ In this order:
 
 - [ ] The database before 2027-01-22: paid ($6 a month) or moved
 - [ ] B now ($13 a month in total), or stay without paid service
-- [ ] May the trial be done on the owner's Render account (free, removed afterwards)
+- [ ] May the trial be done on the owner's Render account: a static site, a second
+  web service and an empty database (all free, removed afterwards), and a test
+  client at the sign-in provider
 - [ ] New `onrender.com` name, or an own domain, for the one change of address
 - [ ] D (new account at another host) allowed if the trial fails: yes or no
 
