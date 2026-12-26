@@ -120,7 +120,10 @@ def test_disk_order_and_unknown_default(tmp_path):
     left, right = disk("a", "true"), disk("b", "false")
     assert answer(tmp_path, instance(left + right), instance(right + left)) is Decision.SAFE
     assert answer(tmp_path, instance(left + right), instance(right + disk("a", "false"))) is Decision.REVIEW
-    assert decision(plan_of("aws_ebs_volume", {}, {"encrypted": False})) is Decision.REVIEW
+    # Without the setting the account decides. Switching encryption on is never weaker.
+    for old, new, expected in ((None, False, Decision.REVIEW), (None, True, Decision.SAFE), (True, None, Decision.REVIEW)):
+        old, new = ({} if value is None else {"encrypted": value} for value in (old, new))
+        assert decision(plan_of("aws_ebs_volume", old, new)) is expected
 
 
 def test_only_changes_to_the_input_matter(tmp_path):

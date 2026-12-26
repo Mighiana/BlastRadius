@@ -512,17 +512,18 @@ Adding a key is fine. Removing it or choosing another key needs review.
 | RDS database | Backup retention, final snapshot, automated backups after deletion, deletion protection, storage encryption and key, IAM authentication and logs sent to CloudWatch |
 | Redshift cluster | Encryption and key, snapshot retention and final snapshot |
 | KMS key or alias | Whether the key stays enabled, rotation and its interval, time before deletion and which key an alias names |
-| SQS queue and SNS topic | Encryption key, plus managed encryption and message retention for queues |
+| SQS queue and SNS topic | Encryption key, plus managed encryption for queues |
+| DynamoDB table | Point-in-time recovery, deletion protection, encryption with a KMS key and which key |
 | Secrets Manager secret and SSM parameter | Encryption key, secret recovery time, blocking public policies and whether a parameter stays a SecureString |
 | ECR repository | Whether tags can be overwritten, scanning on push, forced deletion, encryption and key |
 | EBS volume and EC2 disks | Encryption and key, plus whether root and other disks are deleted with the server |
 | S3 bucket | Forced deletion, object lock, inline versioning and MFA for deletion |
 | CloudWatch log group | Encryption key, log retention and keeping the group when Terraform removes it |
 
-Shortening log or message retention needs review even though it cannot change reachability.
+Shortening log retention needs review even though it cannot change reachability.
 An omitted setting counts as its known default. Zero days keeps CloudWatch logs forever.
-Disk and Redshift encryption can depend on defaults outside the files. Changing between
-an omitted setting and an explicit value then needs review. An unchanged expression
+Disk and Redshift encryption can depend on defaults outside the files. Removing the setting,
+or switching encryption off where it was omitted, then needs review. Switching it on does not. An unchanged expression
 needs review only if its inputs can have changed. A reduced plan keeps the review
 decision for each affected setting and leaves its values out.
 

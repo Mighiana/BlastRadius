@@ -353,13 +353,12 @@ def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[s
 
 
 def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
-    """A longer log or message lifetime is harmless even when written as a plain numeric default."""
-    for name in ("retention_in_days", "message_retention_seconds"):
-        match = re.fullmatch(r"\$\{var\.([\w-]+)\}", str(body.get(name)))
-        variable = blocks.get("var." + match[1]) if match else None
-        if (variable and not variable.duplicate and not variable.overrides and isinstance(variable.body, dict)
-                and type(variable.body.get("default")) is int):
-            return {**body, name: variable.body["default"]}
+    """Keeping logs longer is harmless, also when the number is the default of a variable."""
+    match = re.fullmatch(r"\$\{var\.([\w-]+)\}", str(body.get("retention_in_days")))
+    variable = blocks.get("var." + match[1]) if match else None
+    if (variable and not variable.duplicate and not variable.overrides and isinstance(variable.body, dict)
+            and type(variable.body.get("default")) is int):
+        return {**body, "retention_in_days": variable.body["default"]}
     return body
 
 
@@ -389,7 +388,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
             continue
         if not isinstance(was, dict) or not isinstance(now, dict):
             continue
-        if kind in ("aws_cloudwatch_log_group", "aws_sqs_queue"):
+        if kind == "aws_cloudwatch_log_group":
             was, now = _retention_defaults(left, was), _retention_defaults(right, now)
         paths = weaker(kind, was, now)
         for path in SETTINGS[kind]:

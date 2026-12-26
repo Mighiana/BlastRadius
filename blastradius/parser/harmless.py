@@ -18,7 +18,7 @@ from typing import Any, Iterable, Iterator, Mapping
 
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.provider_tags import marks_data
-from blastradius.parser.protection import SETTINGS, keeps_more
+from blastradius.parser.protection import SETTINGS, keeps_more, weaker
 from blastradius.parser.tracked import TRACKED_SETTINGS
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
@@ -126,6 +126,8 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
         return type(old) is int and old > 0 and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "deletion_protection":
         return keeps_more(SETTINGS["aws_db_instance"][name], old, new)
+    if kind in _STRONGER and name in _STRONGER[kind]:
+        return not weaker(kind, {name: old}, {name: new}) and _only_protection(kind, name, old, new)
     if kind == "aws_dynamodb_table" and name == "billing_mode":
         return all(value in ("PROVISIONED", "PAY_PER_REQUEST") for value in (old, new))
     if kind == "aws_cloudfront_distribution" and name in ("default_cache_behavior", "ordered_cache_behavior"):
@@ -133,6 +135,21 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     if name in COUNTS.get(kind, ()):
         return all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in (old, new))
     return name in HARMLESS_SETTINGS.get(kind, ()) or name == "description" and kind in DESCRIPTION_TYPES
+
+
+# Switched on in place, without a new resource.
+_STRONGER = {"aws_dynamodb_table": {"point_in_time_recovery", "deletion_protection_enabled"}, "aws_kms_key": {"enable_key_rotation"}}
+
+
+def _only_protection(kind: str, name: str, old: Any, new: Any) -> bool:
+    """Whether nothing else in the same block changes, such as for how many days it can be recovered."""
+    if name in SETTINGS[kind]:
+        return True
+    known = {path.partition(".")[2] for path in SETTINGS[kind] if path.startswith(name + ".")}
+    rest = [[{key: value for key, value in item.items() if key not in known} for item in side or [] if isinstance(item, dict)]
+            for side in (old, new)]
+    return all(side is None or isinstance(side, list) and len(side) <= 1 for side in (old, new)) and (
+        not old or not new or json.dumps(rest[0], sort_keys=True) == json.dumps(rest[1], sort_keys=True))
 
 
 def _cache_times(old: Any, new: Any) -> bool:

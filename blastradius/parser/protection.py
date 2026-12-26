@@ -27,6 +27,10 @@ SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
     "aws_sns_topic": {"kms_master_key_id": _KEY},
     "aws_secretsmanager_secret": {"recovery_window_in_days": ("longer", 30), "kms_key_id": _KEY},
     "aws_secretsmanager_secret_policy": {"block_public_policy": (True, False)},
+    "aws_dynamodb_table": {
+        "point_in_time_recovery.enabled": (True, False), "deletion_protection_enabled": (True, False),
+        "server_side_encryption.enabled": (True, False), "server_side_encryption.kms_key_arn": _KEY,
+    },
     "aws_ecr_repository": {
         "image_tag_mutability": ("IMMUTABLE", "MUTABLE"), "image_scanning_configuration.scan_on_push": (True, False),
         "force_delete": (False, False), "encryption_configuration.encryption_type": ("KMS", "AES256"),
