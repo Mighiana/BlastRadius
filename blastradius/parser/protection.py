@@ -19,7 +19,7 @@ _KEY_TYPES = ("aws_kms_key", "aws_kms_external_key", "aws_kms_replica_key", "aws
 _DISK = {"encrypted": (True, _UNKNOWN), "kms_key_id": _KEY}
 _DISK_FORCENEW = {"encrypted": (_BOOL_REVIEW, _UNKNOWN), "kms_key_id": _REVIEW}
 # More hops let containers on the server reach the credentials of its role. Without the setting AWS uses 1 or the
-# image's value, so only a lower limit than before is certain. 2 -> 1 breaks containerized workloads using IMDSv2.
+# image's value, so only a lower limit than before is certain. A limit of 1 breaks containerized workloads using IMDSv2.
 _HOPS = {"metadata_options.http_put_response_hop_limit": ("hops", 1)}
 # AWS CloudWatch Logs PutRetentionPolicy positive retention values (0 = never expire; N -> 0 requires review).
 _LOG_RETENTION_DAYS = frozenset({
@@ -180,8 +180,8 @@ def keeps_more(rule: tuple[Any, Any], old: Any, new: Any) -> bool:
             return old in _LOG_RETENTION_DAYS and new in _LOG_RETENTION_DAYS and old < new
         if better in _BOUNDS:
             lo, hi, kind = _BOUNDS[better]
-            if better == "hops" and old == 2 and new == 1:
-                return False
+            if better == "hops" and new == 1:
+                return False   # containers on the server can no longer reach the metadata service
             return (lo <= old < new <= hi) if kind == "longer" else (lo <= new < old <= hi)
         return better == "longer" and old < new or better == "shorter" and old > new
     if isinstance(better, bool):

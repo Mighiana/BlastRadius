@@ -529,7 +529,16 @@ def _replacement_changes(old: Block, new: Block, sources: set[str], left: Blocks
         new_cap = number(new.body.get("storage_capacity"))
         if type(old_cap) is int and type(new_cap) is int and new_cap < old_cap:
             maybe.append("storage_capacity")
-    return forced, maybe, unknown
+    # Terraform leaves these settings of an existing resource as they are.
+    everything, ignored = _ignored_changes(new)
+    was_everything, was_ignored = _ignored_changes(old)
+    everything, ignored = everything and was_everything, ignored & was_ignored
+
+    def counts(name: str) -> bool:
+        return name in ("provider", "replace_triggered_by") or not (
+            everything or name in ignored or name.partition(".")[0] in ignored)
+
+    return [n for n in forced if counts(n)], [n for n in maybe if counts(n)], [n for n in unknown if counts(n)]
 
 
 _UNMARKED_BUCKET_DETAIL = (
@@ -1153,16 +1162,39 @@ def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[s
     return content(old) == content(new)
 
 
-def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
-    """Keeping logs longer is harmless, also when the number is the default of a variable."""
-    match = re.fullmatch(r"\$\{(var|local)\.([\w-]+)\}", str(body.get("retention_in_days")))
-    source = blocks.get(f"{match[1]}.{match[2]}") if match else None
-    if source is None or source.duplicate or source.overrides:
-        return body
-    value = source.body.get("default") if source.kind == "variable" and isinstance(source.body, dict) else (
-        source.body if source.kind == "local" else None)
-    value = number(value)
-    return {**body, "retention_in_days": value} if type(value) is int else body
+def _retention_defaults(
+    left: Dict[str, Block], right: Dict[str, Block], was: dict, now: dict, attr: str,
+    assumed: Optional[set[str]] = None,
+) -> Tuple[dict, dict]:
+    """Keeping logs or backups longer is harmless when the exact same `var.<name>` is on both sides."""
+    from blastradius.graph.inherited import _same_variable_overrides
+
+    def _literal_local(blocks: Dict[str, Block], body: dict) -> dict:
+        match = re.fullmatch(r"\$\{local\.([\w-]+)\}", str(body.get(attr)))
+        source = blocks.get(f"local.{match[1]}") if match else None
+        if source is None or source.duplicate or source.kind != "local":
+            return body
+        value = number(source.body)
+        return {**body, attr: value} if type(value) is int else body
+
+    raw_was, raw_now = was.get(attr), now.get(attr)
+    if raw_was == raw_now:
+        match = re.fullmatch(r"\$\{var\.([\w-]+)\}", str(raw_now))
+        if match:
+            address = f"var.{match[1]}"
+            old_src, new_src = left.get(address), right.get(address)
+            if (old_src is not None and new_src is not None
+                    and not old_src.duplicate and not new_src.duplicate
+                    and old_src.kind == "variable" and new_src.kind == "variable"
+                    and _same_variable_overrides(old_src, new_src)
+                    and isinstance(old_src.body, dict) and isinstance(new_src.body, dict)):
+                old_val = number(old_src.body.get("default"))
+                new_val = number(new_src.body.get("default"))
+                if type(old_val) is int and type(new_val) is int:
+                    if assumed is not None and old_val != new_val:
+                        assumed.add(address)
+                    return {**was, attr: old_val}, {**now, attr: new_val}
+    return _literal_local(left, was), _literal_local(right, now)
 
 
 # Settings whose change makes Terraform replace a security group, measured with AWS provider 5.100.0 and 6.75.0.
@@ -1257,8 +1289,11 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
             continue
         if not isinstance(was, dict) or not isinstance(now, dict):
             continue
+        assumed_vars: set[str] = set()
         if kind == "aws_cloudwatch_log_group":
-            was, now = _retention_defaults(left, was), _retention_defaults(right, now)
+            was, now = _retention_defaults(left, right, was, now, "retention_in_days", assumed_vars)
+        elif "backup_retention_period" in SETTINGS[kind]:
+            was, now = _retention_defaults(left, right, was, now, "backup_retention_period", assumed_vars)
         old_all, old_ign = _ignored_changes(left[source])
         new_all, new_ign = _ignored_changes(right[address])
         both_ign = old_ign & new_ign
@@ -1274,6 +1309,17 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
                 paths.append(path)
         if paths:
             notes.append(review_note(real, [label(path) for path in paths]))
+        elif assumed_vars:
+            from blastradius.graph.inherited import UNSEEN_VALUES
+            for var_addr in sorted(assumed_vars):
+                named = re.compile(re.escape(var_addr) + r"(?![\w-])")   # `var.days` is not `var.days_long`
+                if not any(d.code == UNSEEN_VALUES and named.search(d.message) for d in (*after.diagnostics, *notes)):
+                    notes.append(Diagnostic(
+                        UNSEEN_VALUES,
+                        f"The default of {var_addr} was used. A -var flag, TF_VAR_ environment variable or .tfvars file can override it.",
+                        resource=var_addr,
+                        blocks_analysis=False,
+                    ))
     before_aliases = before.graph.graph.get("aliases") or {}
     for source, old_block in sorted(left.items()):
         if old_block.kind != "resource" or not _has_prevent_destroy(old_block):

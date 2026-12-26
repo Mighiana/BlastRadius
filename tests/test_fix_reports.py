@@ -53,13 +53,13 @@ def test_checked_reports(tmp_path, monkeypatch):
         assert "Checked fix" in text and "--- a/" not in text
     sarif = run(*args, fmt="sarif")
     assert sarif == json.loads((tmp_path / "results.sarif").read_text())
-    monkeypatch.setattr(cli, "generate_safer_config", lambda *_: RemediationPlan())
+    monkeypatch.setattr(cli, "generate_safer_config", lambda *_, **__: RemediationPlan())
     assert run(*args) == {**result, "fix": None}
     assert run(*args, fmt="sarif") == sarif
 
 
 def test_safe_and_plan_skip_generation(monkeypatch):
-    monkeypatch.setattr(cli, "generate_safer_config", lambda *_: pytest.fail("unexpected patch"))
+    monkeypatch.setattr(cli, "generate_safer_config", lambda *_, **__: pytest.fail("unexpected patch"))
     assert run("--before", DEMO[1], "--after", DEMO[1], expected=0)["fix"] is None
     assert run("--plan", "examples/plans/ssh_open_plan.json")["fix"] is None
 
@@ -134,7 +134,7 @@ def test_git_snapshot_rules(tmp_path, monkeypatch, changed, strict, decision):
 
 def test_unresolved_patch_hidden(tmp_path, monkeypatch):
     plan = RemediationPlan(patched_files={"main.tf": OPEN}, diff="hidden patch")
-    monkeypatch.setattr(cli, "generate_safer_config", lambda *_: plan)
+    monkeypatch.setattr(cli, "generate_safer_config", lambda *_, **__: plan)
     comment = tmp_path / "comment"
     fix = run(*DEMO, "--comment-file", str(comment))["fix"]
     assert fix["status"] == "unresolved" and fix["diff"] == plan.diff
@@ -147,7 +147,7 @@ def test_unresolved_patch_hidden(tmp_path, monkeypatch):
 def test_hostile_preview(tmp_path, monkeypatch, tail):
     plan = cli.generate_safer_config(DEMO[3])
     plan.diff = "bad\x1b\x00\n\tx\n``````\n</details>\n" + tail + "END"
-    monkeypatch.setattr(cli, "generate_safer_config", lambda *_: plan)
+    monkeypatch.setattr(cli, "generate_safer_config", lambda *_, **__: plan)
     result = run(*DEMO, "--report-dir", str(tmp_path))
     assert result["fix"]["diff"] == plan.diff
     text = (tmp_path / "report.md").read_text(encoding="utf-8")
@@ -178,7 +178,7 @@ def test_review_exit_unchanged(tmp_path, monkeypatch, flags, expected):
     result = run(*args, *flags, expected=expected)
     assert result["decision"] == "REVIEW REQUIRED"
     assert result.pop("fix")["status"] == "verified"
-    monkeypatch.setattr(cli, "generate_safer_config", lambda *_: RemediationPlan())
+    monkeypatch.setattr(cli, "generate_safer_config", lambda *_, **__: RemediationPlan())
     assert run(*args, *flags, expected=expected) == {**result, "fix": None}
 
 
