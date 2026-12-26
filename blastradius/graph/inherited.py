@@ -30,7 +30,7 @@ from blastradius.parser.harmless import (
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
-from blastradius.parser.protection import equal_setting
+from blastradius.parser.protection import equal_setting, renamed_rules
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
@@ -330,6 +330,8 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
     if kind == "aws_cloudfront_distribution" and name in _VIEWER_BLOCKS:
         return harmless_setting(kind, name, was, now) and not any(
             reached(value, sources) for value in (was, now))
+    if renamed_rules(kind, name, was, now):   # what reads an ID is looked for afterwards, as for every setting
+        return not any(reached(value, sources) for value in (was, now))
     if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
         return harmless_setting(kind, name, str(was)[1:-1], str(now)[1:-1])
     if harmless_setting(kind, name, was, now) and all(
