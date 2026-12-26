@@ -162,6 +162,7 @@
       ],
       "properties": {
         "decision": "REVIEW REQUIRED",
+        "verdict": "SECURITY REGRESSION",
         "analysisComplete": true,
         "changeAnalysisComplete": true,
         "pathsTruncated": false,

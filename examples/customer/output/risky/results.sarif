@@ -390,6 +390,7 @@
       ],
       "properties": {
         "decision": "BLOCK CHANGE",
+        "verdict": "SECURITY REGRESSION",
         "analysisComplete": true,
         "changeAnalysisComplete": true,
         "pathsTruncated": false,

@@ -91,6 +91,7 @@
       ],
       "properties": {
         "decision": "SAFE TO MERGE",
+        "verdict": "NO SECURITY CHANGE",
         "analysisComplete": true,
         "changeAnalysisComplete": true,
         "pathsTruncated": false,
