@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Mapping
 
@@ -58,16 +59,80 @@ SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
 }
 
 
+_NUMERIC = ("backups", "retention", "longer", "shorter")
+_LIFECYCLE = {("aws_s3_bucket", "lifecycle_rule"), ("aws_s3_bucket_lifecycle_configuration", "rule")}
+
+
+def _literal(value: Any, direction: Any) -> Any:
+    """HCL keeps the outer quotes. Plan strings already have them removed."""
+    if not isinstance(value, str):
+        return value
+    text = value[1:-1] if value.startswith('"') and value.endswith('"') else value
+    if isinstance(direction, bool) and text in ("true", "false"):
+        return text == "true"
+    if direction in _NUMERIC and re.fullmatch(r"0|-?[1-9][0-9]*", text):
+        try:
+            return int(text)
+        except ValueError:  # Beyond Python's integer conversion limit.
+            return value
+    return value
+
+
 def number(value: Any) -> Any:
-    """A whole number also when the file writes it as text, such as `"30"`: Terraform converts it for a number setting."""
-    quoted = isinstance(value, str) and re.fullmatch(r'"([0-9]{1,9})"', value)
-    return int(quoted[1]) if quoted else value
+    """Counts and variable defaults accept only HCL literals."""
+    return _literal(value, "longer") if isinstance(value, str) and value.startswith('"') else value
+
+
+def _lifecycle_rule(rule: dict) -> dict:
+    action_fields = {"days": "longer", "noncurrent_days": "longer", "newer_noncurrent_versions": "longer",
+                     "days_after_initiation": "longer", "expired_object_delete_marker": True}
+    result = dict(rule)
+    for key, direction in (("enabled", True), ("abort_incomplete_multipart_upload_days", "longer")):
+        if key in rule:
+            result[key] = _literal(rule[key], direction)
+    for action in ("expiration", "noncurrent_version_expiration", "transition", "noncurrent_version_transition",
+                   "abort_incomplete_multipart_upload"):
+        blocks = rule.get(action)
+        if isinstance(blocks, list) and all(isinstance(block, dict) for block in blocks):
+            result[action] = [
+                {k: _literal(v, action_fields.get(k)) for k, v in block.items()}
+                for block in blocks]
+    return result
+
+
+def equal_setting(kind: str, name: str, old: Any, new: Any) -> bool:
+    """Compare only known typed fields. Lifecycle IDs label rules, including when two labels swap."""
+    if (kind, name) in _LIFECYCLE:
+        if not all(isinstance(side, list) and all(isinstance(r, dict) for r in side) for side in (old, new)):
+            return False
+
+        if any(isinstance(r.get("id"), str) and ("${" in r["id"] or "%{" in r["id"])
+               for side in (old, new) for r in side):
+            return False
+
+        def contents(side):
+            return sorted(json.dumps(_lifecycle_rule({k: v for k, v in r.items() if k != "id"}), sort_keys=True, default=str)
+                          for r in side)
+
+        return contents(old) == contents(new)
+    rules = SETTINGS.get(kind, {})
+    if name in rules:
+        direction = rules[name][0]
+        if not isinstance(direction, bool) and direction not in _NUMERIC:
+            return False
+        a, b = (_literal(v, direction) for v in (old, new))
+        return type(a) is type(b) and a == b
+    fields = {path.split(".")[1]: rule[0] for path, rule in rules.items() if path.startswith(name + ".")}
+    if not fields or not all(isinstance(side, list) and all(isinstance(r, dict) for r in side) for side in (old, new)):
+        return False
+    a, b = (json.dumps([{k: _literal(v, fields.get(k)) for k, v in r.items()} for r in side], sort_keys=True, default=str)
+            for side in (old, new))
+    return a == b
 
 
 def keeps_more(rule: tuple[Any, Any], old: Any, new: Any) -> bool:
     better, default = rule
-    if better in ("backups", "retention", "longer", "shorter"):   # Terraform converts "30" in a file for a number setting
-        old, new = (number(v) for v in (old, new))
+    old, new = (_literal(v, better) for v in (old, new))
     old, new = (v[1:-1] if isinstance(v, str) and v.startswith('"') and v.endswith('"') else v for v in (old, new))
     old, new = (default if value is None else value for value in (old, new))
     if type(old) is type(new) and old == new:
@@ -122,15 +187,16 @@ def _lifecycle_can_delete_earlier(before: Mapping[str, Any], after: Mapping[str,
     if _unknown(unknown, "lifecycle_rule"):
         return True
     old, new = before.get("lifecycle_rule"), after.get("lifecycle_rule")
-    if old == new or not new:
+    if old == new or not new or equal_setting("aws_s3_bucket", "lifecycle_rule", old, new):
         return False
     if not isinstance(new, list) or not all(isinstance(r, dict) for r in new):
         return True
+    new = [_lifecycle_rule(r) for r in new]
     if all(r.get("enabled") is False for r in new):
         return False
     if not isinstance(old, list) or len(old) != len(new) or not all(isinstance(r, dict) for r in old):
         return True
-    for left, right in zip(old, new):
+    for left, right in zip(map(_lifecycle_rule, old), new):
         if left == right or right.get("enabled") is False:
             continue
         if left.get("enabled") is not True or right.get("enabled") is not True:
