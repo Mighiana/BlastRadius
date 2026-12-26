@@ -13,7 +13,7 @@ separates verified implementation, external configuration and launch blockers.
 | GitHub | [GitHub App setup](github.md), [Hosted beta owner worksheet](github-app-owner-setup.md), [Actions onboarding](github-actions.md) |
 | CLI | [Inputs, output formats and exits](cli.md) |
 | Performance | [Analysis engine benchmark](performance.md) |
-| MCP | [Local checks from a coding assistant](mcp.md) |
+| MCP | [Local checks from a coding assistant](mcp.md), [AI workflow](ai-workflow.md) |
 | API | [Routes, configuration and errors](api.md) |
 | Private beta | [Tester welcome](beta-welcome.md), [per-tester checklist](private-beta-checklist.md), [tester tracking](beta-tester-tracking.md), [Google sign-in for testers](oidc-beta-testers.md), [eleven feedback questions](beta-feedback-form.md) |
 | Commercial beta | [Customer guide](beta-guide.md), [interest/feedback/operator API](beta-api.md) |
