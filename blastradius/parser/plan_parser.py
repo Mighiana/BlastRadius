@@ -719,9 +719,24 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
                           exposure_resources=exposure_resources, inventory=inventory, aliases=aliases,
                           tracked=plan_digests(entries, data.get("resource_changes") or [], phase),
                           commands=_commands(data) if phase == "after" else {}, harmless_change=harmless_change(data),
-                          tags_change=changes_tags(data))
+                          tags_change=changes_tags(data),
+                          replacements={str(c["address"]): names for c in data.get("resource_changes") or []
+                                        if phase == "after" and c.get("address")
+                                        and (names := replacement_settings(c.get("change") or {})) is not None})
     config.diagnostics = restore(config_diagnostics(config), aliases)
     return config
+
+
+def replacement_settings(change: dict) -> list[str] | None:
+    """None for other actions. A replacement may have no known cause."""
+    if change.get("actions") not in (["create", "delete"], ["delete", "create"]):
+        return None
+    paths = change.get("replace_paths")
+    if not isinstance(paths, list):
+        return []
+    # Later steps may be user-supplied map keys.
+    return sorted({p[0] for p in paths if isinstance(p, list) and p and isinstance(p[0], str)
+                   and re.fullmatch(r"[a-z_][a-z0-9_]*", p[0])})
 
 
 def _commands(data: Dict[str, Any]) -> Dict[str, str]:

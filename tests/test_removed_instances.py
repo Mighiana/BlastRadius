@@ -133,3 +133,32 @@ def test_moved_singleton(tmp_path):
     move = 'moved { from=aws_db_instance.x to=aws_db_instance.x["a"] }'
     diff = _diff(tmp_path, db(), db("for_each={a=1}") + move)
     assert not titles(diff) and not gaps(diff)
+
+
+@pytest.mark.parametrize("source,setting", [
+    ('resource "aws_subnet" "s" { count=2 }', "count=length(aws_subnet.s)"),
+    ('resource "aws_subnet" "s" { for_each={a=2} }', "for_each=aws_subnet.s"),
+    ('data "aws_subnets" "s" { filter { values=["2"] } }', "count=length(data.aws_subnets.s.ids)"),
+])
+def test_collection_sources(tmp_path, source, setting):
+    old = source + "\n" + db(setting)
+    assert gaps(_diff(tmp_path, old, old.replace("2", "1"))) == ["aws_db_instance.x"]
+    assert not gaps(_diff(tmp_path, old, old))
+
+
+def test_other_attribute(tmp_path):
+    old = 'resource "aws_subnet" "s" { count=2 tags={Name="old"} }\n' + db("count=length(aws_subnet.s)")
+    assert not gaps(_diff(tmp_path, old, old.replace("old", "new")))
+
+
+@pytest.mark.parametrize("source,setting,index", [
+    ('variable "l" { type=list(string) default=LIST }', "count=length(var.l)", "[1]"),
+    ('locals { l=LIST }', "count=length(local.l)", "[1]"),
+    ('variable "s" { type=set(string) default=LIST }', "for_each=var.s", '["b"]'),
+])
+def test_literal_collections(tmp_path, source, setting, index):
+    small, large = [source.replace("LIST", value) + "\n" + db(setting) for value in ('["a"]', '["a","b"]')]
+    diff = _diff(tmp_path, small, large)
+    assert not gaps(diff) and not titles(diff)
+    assert decide(diff).decision is Decision.SAFE
+    assert titles(_diff(tmp_path, large, small)) == [f"aws_db_instance.x{index} was removed"]

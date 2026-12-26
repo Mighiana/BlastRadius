@@ -70,7 +70,11 @@ def test_directions(tmp_path, kind, path):
     if isinstance(default, (bool, int, str, list)):
         cases.append((settings(kind, path, None), settings(kind, path, default), Decision.SAFE))
     for old, new, expected in cases:
-        assert answer(tmp_path, resource(kind, old), resource(kind, new)) is expected
+        # Enabling encryption or naming a key replaces an existing disk or database. The synthetic plan specifies an update.
+        replaces = (kind, path) in {("aws_db_instance", "storage_encrypted"), ("aws_ebs_volume", "encrypted"),
+                                    ("aws_db_instance", "kms_key_id"), ("aws_ebs_volume", "kms_key_id")}
+        file_expected = Decision.REVIEW if replaces and new.get(path) not in (None, False, old.get(path)) else expected
+        assert answer(tmp_path, resource(kind, old), resource(kind, new)) is file_expected
         plan = plan_of(kind, old, new)
         assert decision(plan) is expected
         assert "private-key-value" not in json.dumps(reduce_plan(plan))
