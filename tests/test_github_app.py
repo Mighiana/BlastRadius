@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
+import posixpath
 import threading
 import time
 from contextlib import contextmanager
@@ -2072,13 +2073,16 @@ def _with_modules(ranges, **files):
     (b'x = file("README.md")', {"README.md": b"new"}, False),
     (b'x = file(one(fileset(".", "READ*")))', {"README.md": b"new"}, False),
     (b'x = file("../../modules/net/main.tf")', {"modules/net/main.tf": b"b"}, False),
+    (b"a", {"live/prod/envs/prod.tfvars": b"x = 1"}, True),
+    (b'source = "acme/iam/aws"', {"live/prod/envs/prod.tfvars": b"x = 1"}, False),
+    (b'source = "acme/iam/aws"', {"live/prod/terraform.tfvars": b"x = 1"}, True),
 ])
 def test_whether_every_changed_file_was_read(settings, main, changed, same):
     provider = Provider()
     old = {"live/prod/main.tf": main, "modules/net/main.tf": b"a", "README.md": b"old"}
     sides = {BASE: old, HEAD: {**old, **changed}}
     repository = Repository.model_validate(provider.repository)
-    read = [{"main.tf": files["live/prod/main.tf"].decode(), "../../modules/net/main.tf": files["modules/net/main.tf"].decode()}
+    read = [{posixpath.relpath(name, "live/prod"): text.decode() for name, text in files.items() if name.endswith((".tf", ".tfvars"))}
             for files in sides.values()]
     with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
         assert api.only_read_files_differ(TOKEN, repository, BASE, HEAD, "live/prod", *read) is same

@@ -22,7 +22,7 @@ import re
 from dataclasses import replace
 from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
-from blastradius.parser.blocks import Block, without_program
+from blastradius.parser.blocks import Block, pinned_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
     COUNTS, HARMLESS_SETTINGS, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
@@ -303,7 +303,7 @@ def _identical(before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
         for address, old in before.items())
 
 
-def _closure(blocks: Mapping[str, Block], start: Iterable[str], same_files: bool) -> Optional[set[str]]:
+def _closure(blocks: Mapping[str, Block], start: Iterable[str], same_files: Optional[bool]) -> Optional[set[str]]:
     """The blocks and everything they depend on; None when that cannot be bounded or leaves the input.
 
     `same_files` says that no file changed that a block can read, so what it reads from a file is the same.
@@ -396,17 +396,18 @@ def mark_inherited(
     before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
     before_diagnostics: list[Diagnostic], after_diagnostics: list[Diagnostic],
     harmless_plan: bool = False, short: Mapping[str, str] = {}, plan_tags: bool = True, no_tags: Container[str] = (),
-    same_files: bool = False,
+    same_files: Optional[bool] = None,
 ) -> tuple[list[Diagnostic], list[Diagnostic]]:
     """Both diagnostic lists, with `inherited=True` on the blocking gaps this change did not touch.
 
     `short` gives the name that a resource of a local module has in the blocks. `plan_tags` says whether
     a plan changes tags, and `no_tags` which attached policies are known to choose nothing by tag.
-    `same_files` says that the change touches no file that Terraform reads as data.
+    `same_files` says that the change touches no file that Terraform reads as data; None: not known.
     """
     plan = before is None and after is None and harmless_plan
     # The files are the same and nothing else changed: Terraform gets exactly what it got before.
-    nothing = same_files and bool(before) and before is not None and after is not None and _identical(before, after)
+    identical = bool(before) and before is not None and after is not None and _identical(before, after)
+    nothing = bool(same_files) and identical
     programs: set[str] = set()
     tags = plan_tags if plan else False if nothing else _tags_of_a_neutral_change(before, after, programs)
     if tags is None:
@@ -431,6 +432,9 @@ def mark_inherited(
         if not owners or sorted(owners) != sorted(_owners(diagnostic, before, short)):
             return False
         old, new = _closure(before, owners, same_files), _closure(after, owners, same_files)
+        if identical and same_files is False and after and any(
+                name in after and after[name].kind == "module" and pinned_module(after[name].body or {}) for name in new or ()):
+            return False   # what changed is a file, and this module can be the reason to have it
         behind.update(name for name in new or () if name.startswith("var."))
         # `neutral_change` compared what is in them. A harmless setting can have moved to another variable.
         return old is not None and new is not None and all(

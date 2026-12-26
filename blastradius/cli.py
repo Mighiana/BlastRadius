@@ -303,7 +303,7 @@ def _run_analysis(args, out):
         same_values = not (git_mode and comparison.values_can_differ)
         return _report(args, before, after, before_dir, after_dir, out,
                        patched_dir=Path(workdir) / "patched", inherit=inherit, same_values=same_values,
-                       same_files=git_mode and comparison.same_files, prefix=prefix, saved=saved)
+                       same_files=comparison.same_files if git_mode else None, prefix=prefix, saved=saved)
 
 
 def _read_plan(args, comparison, head_config):
@@ -333,7 +333,7 @@ def _report(
     patched_dir: Optional[Path] = None,
     inherit: bool = True,
     same_values: bool = True,
-    same_files: bool = False,
+    same_files: Optional[bool] = None,
     prefix: Optional[Path] = None,
     saved: Optional[list] = None,
 ) -> int:

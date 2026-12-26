@@ -720,6 +720,8 @@ gap needs review:
   or `.tfvars` file, a data source of another provider than AWS (`random`, `tls`, `time`, `null` and
   `archive_file` are accepted), and a link or submodule in the repository (a link such as `AGENTS.md`
   is fine when no `.md` name is in the code);
+* when a variable file changed that somebody has to name (`envs/prod.tfvars`), also: a module that is
+  not in the repository, because it can get the folder of that file;
 * when a document changed, also: the name of an `.md` file, `templatefile`, a folder
   (`"${path.module}/policies"`, `"../policies"`), a `provisioner`, a resource of another provider, and
   Terraform code in `docs/`.
@@ -733,7 +735,8 @@ thing takes part, or a file of a local module that is not put in place (for exam
 `count`) changed.
 
 A pinned module that gets a path starting with `./` or `../` depends on files that are not read. It is
-inherited only with this proof.
+inherited only with this certainty. When the code is the same on both sides and another file changed,
+a pinned module needs review too: it can use that file.
 
 A part that is not read as a whole can be inherited (`UNSUPPORTED_RESOURCE`,
 `UNEXPANDED_MODULE`), and so can a single value of a resource that could not be read: an address

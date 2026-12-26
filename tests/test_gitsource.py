@@ -13,7 +13,6 @@ from blastradius.cli import run
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
 from blastradius.security.decision import Decision, decide
-
 from tests.conftest import SAFE_DIR, VULNERABLE_DIR
 
 
@@ -414,6 +413,9 @@ resource "aws_lb" "x" {
                  'resource "aws_vpc" "v" {\n  tags = { Name = "a" }\n}\n', "../../docs/read.json": "a"},
      {"../../docs/read.json": "b", "main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "../../docs"\n}\n'
       'resource "aws_vpc" "v" {\n  tags = { Name = "b" }\n}\n'}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  vars_dir = "envs"\n}\n', "envs/prod.tfvars": "open = false\n"},
+     {"envs/prod.tfvars": "open = true\n"}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy = "p"\n}\n', "p/one": "a"}, {"p/one": "b"}),
     # A module of this project that is not put in place.
     ({"main.tf": 'module "m" {\n  source = "./mod"\n  count = 1\n}\n', "mod/main.tf": OPEN % '"10.0.0.0/8"'},
      {"mod/main.tf": OPEN % '"0.0.0.0/0"'}),
@@ -422,7 +424,7 @@ resource "aws_lb" "x" {
     # The override file decides, and both files together still hold the same two blocks.
     ({"main.tf": LB % "false", "override.tf": LB % "true"}, {"main.tf": LB % "true", "override.tf": LB % "false"}),
 ], ids=["terraform-as-data", "terraform-as-data-and-more", "pattern", "name-in-parts", "template", "link", "data-source", "program", "archive", "folder-for-a-module",
-        "documents-for-a-module", "folder-outside-and-a-tag",
+        "documents-for-a-module", "folder-outside-and-a-tag", "variable-files-for-a-module", "bare-folder",
         "module-with-count", "module-with-override", "override"])
 def test_a_changed_file_that_terraform_can_read(modules, before, changed):
     root, commit = modules
@@ -494,6 +496,24 @@ def test_what_is_a_document(path, mode, expected):
 def test_what_proves_that_no_terraform_file_is_data(text, proven):
     """Enough when no document changes."""
     assert gitsource.reads_other_files_only([text], [("a.tf", "100644")], documents=False) is proven
+
+
+@pytest.mark.parametrize(("text", "remote"), [
+    ('source = "acme/iam/aws"', True), ('source = "app.terraform.io/acme/iam/aws"', True), ('"source": "acme/iam/aws"', True),
+    ('source = "git::https://example.com/a.git?ref=1"', True), ('source = "github.com/acme/iam?ref=1"', True),
+    ('source = "hashicorp/aws"', False), ('source = "registry.terraform.io/hashicorp/aws"', False),
+    ('source = "./modules/a"', False), ('source = "../a"', False),
+])
+def test_a_module_of_somebody_else(text, remote):
+    assert gitsource.calls_remote_module([text]) is remote
+
+
+@pytest.mark.parametrize(("path", "named"), [
+    ("infra/terraform.tfvars", False), ("infra/a.auto.tfvars", False), ("infra/a.auto.tfvars.json", False),
+    ("infra/main.tf", False), ("infra/prod.tfvars", True), ("infra/envs/terraform.tfvars", True), ("a.auto.tfvars", True),
+])
+def test_a_variable_file_that_somebody_names(path, named):
+    assert gitsource.passed_by_name(path, "infra") is named
 
 
 @pytest.mark.parametrize("documents", [False, True])

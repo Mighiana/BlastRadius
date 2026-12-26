@@ -18,7 +18,7 @@ from typing import TypeVar
 import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
-from blastradius.gitsource import is_document, reads_other_files_only
+from blastradius.gitsource import calls_remote_module, is_document, passed_by_name, reads_other_files_only
 from blastradius.parser.local_modules import called_folders
 from blastradius.parser.variable_files import (
     MENTIONS_VALUES,
@@ -493,10 +493,11 @@ class GitHubAPI:
         entries = [(path, mode) for path, _, mode in trees[0] | trees[1]]
         if not reads_other_files_only(texts, entries, documents=False):
             return False
-        documents = reads_other_files_only(texts, entries)
+        documents, remote = reads_other_files_only(texts, entries), calls_remote_module(texts)
         for tree, other, files in ((trees[0], trees[1], base_files), (trees[1], trees[0], head_files)):
             read = {posixpath.normpath(posixpath.join(root, name)) for name in files}
-            if not all(path in read or documents and is_document(path, mode) for path, _, mode in tree - other):
+            if not all(path in read and not (remote and passed_by_name(path, posixpath.normpath(root)))
+                       or documents and is_document(path, mode) for path, _, mode in tree - other):
                 return False
         return True
 

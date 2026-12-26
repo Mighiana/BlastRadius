@@ -92,7 +92,7 @@ def verify_fix(
     policy: Optional[Policy] = None,
     inherit: bool = True,
     same_values: bool = True,
-    same_files: bool = False,
+    same_files: Optional[bool] = None,
     prefix: Optional[Path] = None,
 ) -> Optional[FixVerification]:
     """Analyse ``source_dir`` with the plan applied; ``None`` when there is no patch."""

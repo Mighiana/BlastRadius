@@ -192,6 +192,9 @@ def test_nothing_changed_in_the_whole_repository(tmp_path, name):
     text = SAFE + (MODULE % ("terraform-aws-modules/vpc/aws", "") if name == "unpinned" else READS_OUTSIDE[name])
     assert _decision(tmp_path, text, text) is Decision.REVIEW
     assert _decision(tmp_path, text, text, same_files=True) is Decision.SAFE
+    module = SAFE + 'module "m" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  folder = "p"\n}\n'
+    for same_files, expected in ((True, Decision.SAFE), (None, Decision.SAFE), (False, Decision.REVIEW)):
+        assert _decision(tmp_path, module, module, same_files=same_files) is expected
 
 
 @pytest.mark.parametrize("name", sorted({*NAMES_A_FILE, "unpinned", "http", "external", "provisioner"}))
