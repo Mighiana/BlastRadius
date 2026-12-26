@@ -1,6 +1,7 @@
 """Protection that a change takes away through `for_each` or `count`, and databases opened further."""
 
 import copy
+from ipaddress import ip_network
 
 import pytest
 
@@ -55,6 +56,8 @@ def test_true_and_one_are_not_the_same(tmp_path):
     def side(given):
         return database({**KEEPS, "deletion_protection": "each.value == true"}, f"for_each = {{ prod = {given} }}")
     assert answer(tmp_path, side("true"), side("1")) is Decision.REVIEW
+    behind = [side("true").replace("{ prod = true }", "var.dbs") + f'variable "dbs" {{ default = {{ prod = {given} }} }}\n' for given in ("true", "1")]
+    assert answer(tmp_path, *behind) is Decision.REVIEW
 
     def subnet(given):
         return ('resource "aws_subnet" "a" {\n  cidr_block = "10.0.1.0/24"\n  map_public_ip_on_launch = each.value != false\n'
@@ -84,6 +87,9 @@ def test_two_rules_that_become_one(tmp_path):
                                          '    protocol = "tcp"\n    cidr_blocks = ["128.0.0.0/1"]\n  }\n  ingress {')
     assert answer(tmp_path, halves, public("0.0.0.0/0")) is Decision.SAFE
     assert answer(tmp_path, public("0.0.0.0/1"), halves) is Decision.BLOCK
+    # One address more, written as another range.
+    almost = [str(n) for n in ip_network("8.0.0.0/8").address_exclude(ip_network("8.0.0.1/32"))]
+    assert answer(tmp_path, public("20.0.0.0/8", *almost), public("20.0.0.0/8", "8.0.0.0/8")) is Decision.SAFE
 
 
 def test_a_collection_that_the_protection_does_not_use(tmp_path):

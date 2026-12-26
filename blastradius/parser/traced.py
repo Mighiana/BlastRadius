@@ -39,7 +39,7 @@ def _content(block: Optional[Block]) -> Any:
 def changed_sources(before: Blocks, after: Blocks) -> set[str]:
     """Variables and locals that can have another value than before, also through one another."""
     names = [a for a in {**before, **after} if (after.get(a) or before[a]).kind in SOURCES]
-    changed = {a for a in names if _content(before.get(a)) != _content(after.get(a))}
+    changed = {a for a in names if not same_value(_content(before.get(a)), _content(after.get(a)))}
     while True:
         more = {a for a in names if a not in changed for side in (before, after)
                 if a in side and side[a].kind == "local" and reached(side[a].body, changed)}
