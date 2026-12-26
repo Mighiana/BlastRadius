@@ -34,7 +34,7 @@ def summary_of(output: str) -> str:
 
 
 def _stop(process: subprocess.Popen[bytes]) -> None:
-    """Also what the test started and left behind."""
+    """Also what the test started and left behind. On Windows only while the test process still runs."""
     if sys.platform == "win32":
         subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, check=False)
     else:

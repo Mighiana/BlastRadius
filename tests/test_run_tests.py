@@ -18,6 +18,12 @@ def run(folder, **files):
     return done.returncode, done.stdout
 
 
+def assert_ended(pid):
+    if sys.platform == "linux":
+        status = Path(f"/proc/{pid.read_text()}/status")
+        assert not status.exists() or "State:\tZ" in status.read_text()   # ended, perhaps not collected yet
+
+
 def test_all_files_pass(tmp_path):
     skipped = 'import pytest\npytest.skip("not here", allow_module_level=True)\n'
     code, output = run(tmp_path, good=GOOD, other=GOOD, skipped=skipped)
@@ -66,18 +72,18 @@ def test_colors_and_a_program_that_a_test_leaves_behind(tmp_path, monkeypatch):
         f"    pathlib.Path({str(tmp_path / 'pid')!r}).write_text(str(left.pid))\n    time.sleep(50)\n"))
     assert code == 1 and "test_good.py: 1 passed" in output and "stopped after 6 s" in output
     assert time.monotonic() - started < 20
-    if sys.platform == "linux":
-        status = Path(f"/proc/{(tmp_path / 'pid').read_text()}/status")
-        assert not status.exists() or "State:\tZ" in status.read_text()   # ended, perhaps not collected yet
+    assert_ended(tmp_path / "pid")
 
 
 def test_a_program_that_outlives_its_test(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTEST_ADDOPTS", "-s")
     started = time.monotonic()
     code, output = run(tmp_path, child=(
-        "import subprocess, sys\ndef test_three():\n"
-        "    subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(50)'])\n"))
+        "import pathlib, subprocess, sys\ndef test_three():\n"
+        "    left = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(50)'])\n"
+        f"    pathlib.Path({str(tmp_path / 'pid')!r}).write_text(str(left.pid))\n"))
     assert code == 0 and "1 passed" in output and time.monotonic() - started < 20
+    assert_ended(tmp_path / "pid")
 
 
 def test_a_folder_without_tests_fails(tmp_path):
