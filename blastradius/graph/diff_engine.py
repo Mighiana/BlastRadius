@@ -1190,9 +1190,15 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
             continue
         if kind == "aws_cloudwatch_log_group":
             was, now = _retention_defaults(left, was), _retention_defaults(right, now)
-        paths = weaker(kind, was, now)
+        old_all, old_ign = _ignored_changes(left[source])
+        new_all, new_ign = _ignored_changes(right[address])
+        both_ign = old_ign & new_ign
+        paths = [
+            p for p in weaker(kind, was, now)
+            if not ((old_all and new_all) or p in both_ign or p.partition(".")[0] in both_ign)
+        ]
         for path in (*SETTINGS[kind], *(["lifecycle_rule"] if kind == "aws_s3_bucket" else [])):
-            if path in paths:
+            if path in paths or (old_all and new_all) or path in both_ign or path.partition(".")[0] in both_ign:
                 continue
             old_inputs, inputs = (with_instance_inputs({**body, path: values(body, path)}, path) for body in (was, now))
             if reached(inputs, sources) or not same_value(inputs[1:], old_inputs[1:]):

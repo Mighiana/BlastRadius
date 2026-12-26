@@ -726,6 +726,8 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 
 \* only when the number is above zero before and after. From or to zero starts or stops something.
 
+Changing `aws_ecr_repository.image_tag_mutability` from `MUTABLE` to `IMMUTABLE` stays harmless because BlastRadius checks security and data loss, not build pipelines.
+
 A **new** resource is also fine when it is empty and gives nobody access:
 
 | New resource | Not covered, so it asks for review |
