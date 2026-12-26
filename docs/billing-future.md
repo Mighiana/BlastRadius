@@ -16,3 +16,6 @@ signed event verification, replay and ordering rules, reconciliation, tax,
 refunds, failure/grace periods and downgrade notices. An adapter must never trust
 browser plan names, success URLs or candidate Terraform input as payment proof.
 No current variable, HTTP request or frontend interaction activates this design.
+
+A first provider-independent design is in [billing-design.md](billing-design.md). It is a
+proposal only; nothing in it is built or active.
