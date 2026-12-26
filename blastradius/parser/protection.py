@@ -13,53 +13,73 @@ CHANGED_SETTING = "UNREAD_SETTING_CHANGED"
 REVIEW = "blastradius_protection_review"
 _UNKNOWN = object()
 _KEY = ("key", "")
+_REVIEW = ("review", "")
+_BOOL_REVIEW = "bool_review"
 _KEY_TYPES = ("aws_kms_key", "aws_kms_external_key", "aws_kms_replica_key", "aws_kms_alias")
 _DISK = {"encrypted": (True, _UNKNOWN), "kms_key_id": _KEY}
+_DISK_FORCENEW = {"encrypted": (_BOOL_REVIEW, _UNKNOWN), "kms_key_id": _REVIEW}
 # More hops let containers on the server reach the credentials of its role. Without the setting AWS uses 1 or the
-# image's value, so only a lower limit than before is certain.
-_HOPS = {"metadata_options.http_put_response_hop_limit": ("shorter", 1)}
+# image's value, so only a lower limit than before is certain. 2 -> 1 breaks containerized workloads using IMDSv2.
+_HOPS = {"metadata_options.http_put_response_hop_limit": ("hops", 1)}
+# AWS CloudWatch Logs PutRetentionPolicy positive retention values (0 = never expire; N -> 0 requires review).
+_LOG_RETENTION_DAYS = frozenset({
+    1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653,
+})
+# Bounded numeric directions verified against hashicorp/terraform-provider-aws v6.75.0: (lo, hi, "longer"|"shorter").
+_BOUNDS: dict[str, tuple[int, int, str]] = {
+    "backups": (1, 35, "longer"),              # aws_db_instance.backup_retention_period (0 -> N reboots RDS)
+    "rotation": (90, 2560, "shorter"),         # aws_kms_key.rotation_period_in_days
+    "kms_window": (7, 30, "longer"),           # aws_kms_key.deletion_window_in_days
+    "hops": (1, 64, "shorter"),                # aws_instance.metadata_options.http_put_response_hop_limit
+    "sqs_retention": (60, 1209600, "longer"),  # aws_sqs_queue.message_retention_seconds
+    "secret_window": (7, 30, "longer"),        # aws_secretsmanager_secret.recovery_window_in_days
+    "redshift_days": (1, 35, "longer"),        # aws_redshift_cluster.automated_snapshot_retention_period
+}
 # Path -> stronger value or direction, provider default. Disk encryption can depend on the account or image.
 SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
     "aws_db_instance": {
-        "backup_retention_period": ("backups", 0), "storage_encrypted": (True, False),
-        "deletion_protection": (True, False), "kms_key_id": _KEY,
+        "backup_retention_period": ("backups", 0), "storage_encrypted": (_BOOL_REVIEW, False),
+        "deletion_protection": (True, False), "kms_key_id": _REVIEW,
         "skip_final_snapshot": (False, False), "delete_automated_backups": (False, True),
         "final_snapshot_identifier": _KEY, "master_user_secret_kms_key_id": _KEY,
         "iam_database_authentication_enabled": (True, False), "enabled_cloudwatch_logs_exports": ("logs", []),
     },
-    "aws_kms_key": {"enable_key_rotation": (True, False), "is_enabled": (True, True),
-                    "deletion_window_in_days": ("longer", 30), "rotation_period_in_days": ("shorter", 365)},
+    "aws_kms_key": {"enable_key_rotation": (True, False), "is_enabled": (_BOOL_REVIEW, True),
+                    "deletion_window_in_days": ("kms_window", 30), "rotation_period_in_days": ("rotation", 365)},
     "aws_kms_alias": {"target_key_id": _KEY},
-    "aws_sqs_queue": {"kms_master_key_id": _KEY, "sqs_managed_sse_enabled": (True, True),
-                      "message_retention_seconds": ("longer", 345600)},
-    "aws_sns_topic": {"kms_master_key_id": _KEY},
-    "aws_secretsmanager_secret": {"recovery_window_in_days": ("longer", 30), "kms_key_id": _KEY},
+    "aws_sqs_queue": {"kms_master_key_id": _REVIEW, "sqs_managed_sse_enabled": (True, True),
+                      "message_retention_seconds": ("sqs_retention", 345600)},
+    "aws_sns_topic": {"kms_master_key_id": _REVIEW},
+    "aws_secretsmanager_secret": {"recovery_window_in_days": ("secret_window", 30), "kms_key_id": _REVIEW},
     "aws_secretsmanager_secret_policy": {"block_public_policy": (True, False)},
     "aws_dynamodb_table": {
         "point_in_time_recovery.enabled": (True, False), "deletion_protection_enabled": (True, False),
-        "server_side_encryption.enabled": (True, False), "server_side_encryption.kms_key_arn": _KEY,
+        "server_side_encryption.enabled": (True, False), "server_side_encryption.kms_key_arn": _REVIEW,
     },
     "aws_ecr_repository": {
         "image_tag_mutability": ("IMMUTABLE", "MUTABLE"), "image_scanning_configuration.scan_on_push": (True, False),
-        "force_delete": (False, False), "encryption_configuration.encryption_type": ("KMS", "AES256"),
-        "encryption_configuration.kms_key": _KEY,
+        "force_delete": (False, False), "encryption_configuration.encryption_type": ("review", "AES256"),
+        "encryption_configuration.kms_key": _REVIEW,
     },
-    "aws_ebs_volume": {**_DISK, "final_snapshot": (True, False)},
-    "aws_instance": {**{f"{block}.{key}": rule for block in ("root_block_device", "ebs_block_device")
-                        for key, rule in {**_DISK, "delete_on_termination": (False, True)}.items()}, **_HOPS},
-    "aws_s3_bucket": {"force_destroy": (False, False), "object_lock_enabled": (True, False),
-                      "object_lock_configuration.object_lock_enabled": _KEY, "logging.target_bucket": _KEY,
+    "aws_ebs_volume": {**_DISK_FORCENEW, "final_snapshot": (True, False)},
+    "aws_instance": {
+        **{f"root_block_device.{key}": rule for key, rule in {**_DISK_FORCENEW, "delete_on_termination": (False, True)}.items()},
+        **{f"ebs_block_device.{key}": rule for key, rule in {**_DISK, "delete_on_termination": (False, True)}.items()},
+        **_HOPS,
+    },
+    "aws_s3_bucket": {"force_destroy": (False, False), "object_lock_enabled": (_BOOL_REVIEW, False),
+                      "object_lock_configuration.object_lock_enabled": _REVIEW, "logging.target_bucket": _KEY,
                       "versioning.enabled": (True, False), "versioning.mfa_delete": (True, False)},
-    "aws_cloudwatch_log_group": {"kms_key_id": _KEY, "retention_in_days": ("retention", 0),
+    "aws_cloudwatch_log_group": {"kms_key_id": _REVIEW, "retention_in_days": ("retention", 0),
                                  "skip_destroy": (True, False)},
-    "aws_ssm_parameter": {"type": ("SecureString", _UNKNOWN), "key_id": _KEY},
+    "aws_ssm_parameter": {"type": ("review", _UNKNOWN), "key_id": _REVIEW},
     "aws_redshift_cluster": {"encrypted": (True, _UNKNOWN), "kms_key_id": _KEY, "logging.enable": (True, False),
-                             "automated_snapshot_retention_period": ("longer", 1), "skip_final_snapshot": (False, False),
+                             "automated_snapshot_retention_period": ("redshift_days", 1), "skip_final_snapshot": (False, False),
                              "final_snapshot_identifier": _KEY},
 }
 
 
-_NUMERIC = ("backups", "retention", "longer", "shorter")
+_NUMERIC = frozenset({"retention", "longer", "shorter", *_BOUNDS})
 _LIFECYCLE = {("aws_s3_bucket", "lifecycle_rule"), ("aws_s3_bucket_lifecycle_configuration", "rule")}
 
 
@@ -68,7 +88,7 @@ def _literal(value: Any, direction: Any) -> Any:
     if not isinstance(value, str):
         return value
     text = value[1:-1] if value.startswith('"') and value.endswith('"') else value
-    if isinstance(direction, bool) and text in ("true", "false"):
+    if (isinstance(direction, bool) or direction == _BOOL_REVIEW) and text in ("true", "false"):
         return text == "true"
     if direction in _NUMERIC and re.fullmatch(r"0|[1-9][0-9]{0,8}", text):
         return int(text)
@@ -124,7 +144,7 @@ def equal_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     rules = SETTINGS.get(kind, {})
     if name in rules:
         direction = rules[name][0]
-        if not isinstance(direction, bool) and direction not in _NUMERIC:
+        if not isinstance(direction, bool) and direction != _BOOL_REVIEW and direction not in _NUMERIC:
             return False
         a, b = (_literal(v, direction) for v in (old, new))
         return type(a) is type(b) and a == b
@@ -145,6 +165,8 @@ def keeps_more(rule: tuple[Any, Any], old: Any, new: Any) -> bool:
         return False
     if type(old) is type(new) and old == new:
         return True
+    if better in ("review", _BOOL_REVIEW):
+        return False
     if old is _UNKNOWN or new is _UNKNOWN:
         return new == better   # the best there is, whatever it was
     if better == "key":
@@ -154,16 +176,19 @@ def keeps_more(rule: tuple[Any, Any], old: Any, new: Any) -> bool:
         return (isinstance(old, list) and isinstance(new, list)
                 and all(isinstance(v, str) and "${" not in v for v in old + new) and set(old) <= set(new))
     if type(old) is int and type(new) is int:
-        if better == "retention":   # zero keeps logs forever
-            return old > 0 and (new == 0 or new > old)
-        if better == "backups":
-            return 0 <= old < new <= 35
+        if better == "retention":
+            return old in _LOG_RETENTION_DAYS and new in _LOG_RETENTION_DAYS and old < new
+        if better in _BOUNDS:
+            lo, hi, kind = _BOUNDS[better]
+            if better == "hops" and old == 2 and new == 1:
+                return False
+            return (lo <= old < new <= hi) if kind == "longer" else (lo <= new < old <= hi)
         return better == "longer" and old < new or better == "shorter" and old > new
     if isinstance(better, bool):
         return new is better and isinstance(old, bool)
     if better == "KMS":
         return (old, new) in (("AES256", "KMS"), ("AES256", "KMS_DSSE"), ("KMS", "KMS_DSSE"))
-    return better in ("IMMUTABLE", "SecureString") and new == better
+    return better == "IMMUTABLE" and new == better
 
 
 def values(body: Mapping[str, Any], path: str) -> dict[Any, Any]:
