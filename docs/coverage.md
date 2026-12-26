@@ -805,6 +805,44 @@ whole analysis, such as a truncated path search or a `.tf.json` file, keeps REVI
 Not covered: a tag read by a policy, controller or automation that is not in the
 analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.
 
+### Who reads a changed tag key
+
+A tag change stays neutral when nothing can see the keys that change. Readers of one literal key
+are a policy condition key such as `aws:ResourceTag/Team` (`aws:RequestTag`, `aws:PrincipalTag`,
+`s3:ExistingObjectTag`, `s3:RequestObjectTag`, compared without case), a data source filter
+named `tag:Team`, a map of a data source such as `instance_tags = { Team = "a" }` or
+`resource_tags`, and `aws_x.y.tags["Team"]` or `.tags_all` of a resource whose tags change
+(of every resource when the provider's `default_tags` change). Such a reader of another key
+does not matter. Everything else that mentions tags counts as a reader of every key:
+`aws:TagKeys`, `tag:GetResources` and other permissions to read tags, a filter `tag-key`, a key
+or a map from a variable or local, the whole `tags` of a resource or a data source, tags inside
+a module call, a start script or an encoded text. Permissions to write tags
+(`ec2:CreateTags`, `TagResource`, `Put*Tagging`) and words such as `stage` are no reader.
+A changed key that is not known, such as `(var.k) = "a"`, needs review beside any reader.
+
+A gap about a policy that may choose by tag no longer counts again for a tag change when the
+policy document is written out in the files, every condition key is a literal, and its only
+expressions are `arn`, `id`, `name` or `bucket` of an `aws_*` resource. A document with a
+variable, a local, a function or a template needs review.
+
+### Numbers as text, defaults and modules without a version
+
+Terraform converts `"30"` in a file for a number setting, so retention, backup and count rules
+compare `"7"` and `"30"` as numbers. A plan that holds the text `"14"` is not converted. The
+retention of a log group may also come from a variable default or a local with a literal number.
+
+A registry module without `version` can load a new major version at any time, with or without
+the change. Its gap is inherited only when the files that Terraform reads are known to be the
+same (`same_files`), no tag changes, the module gets nothing that changed, and something else
+changes. Otherwise it needs review, as before.
+
+`aws_alb`, `aws_alb_listener`, `aws_alb_listener_rule`, `aws_alb_listener_certificate`,
+`aws_alb_target_group` and `aws_alb_target_group_attachment` are older names of the `aws_lb`
+types and follow their rules. A new `aws_dynamodb_table` without a stream, replica, restore,
+import or policy holds nothing yet and is judged when new. A higher or unknown
+`metadata_options.http_put_response_hop_limit` of `aws_instance` needs review: more hops let
+containers on the server reach the credentials of its role. A lower one does not.
+
 ### New versions of a program or of the AWS provider
 
 In Terraform files these count as neutral as well, because the network and the permissions stay

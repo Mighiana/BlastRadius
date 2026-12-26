@@ -47,7 +47,7 @@ _KEPT_FIELDS = {
     "route": ("cidr_block", "ipv6_cidr_block", "gateway_id"),
     "ingress": ("from_port", "to_port", "protocol", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
                 "prefix_list_ids", "self"),
-    "metadata_options": ("http_tokens",),
+    "metadata_options": ("http_tokens", "http_put_response_hop_limit"),
     "launch_template": ("id", "name"),
     "rule": ("apply_server_side_encryption_by_default",),
     "apply_server_side_encryption_by_default": ("sse_algorithm", "kms_master_key_id"),

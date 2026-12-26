@@ -94,7 +94,8 @@ def from_inputs(value: Any, blocks: Blocks) -> bool:
         name in blocks and blocks[name].kind in SOURCES for name in used.references)
 
 
-def retagged(old: Any, new: Any, before: Blocks, after: Blocks, changed: Collection[str]) -> Optional[bool]:
+def retagged(old: Any, new: Any, before: Blocks, after: Blocks, changed: Collection[str],
+             keys: Optional[set[str]] = None) -> Optional[bool]:
     """Whether tags change. None when a key could change that has a meaning, or that is not known.
 
     `merge(var.tags, { Name = "web" })` is read as two layers. Whatever `var.tags` holds, another
@@ -121,6 +122,9 @@ def retagged(old: Any, new: Any, before: Blocks, after: Blocks, changed: Collect
              if entry not in same or reached(_wrapped(entry[1]), changed)]
     if not all(from_inputs(_wrapped(text), blocks) for (_, text), blocks in moved):
         return None
+    if keys is not None:   # the keys whose value can differ
+        keys.update(key for (key, _), _ in moved)
+        keys.update(key for key, _ in set(plain[0]) ^ set(plain[1]))
     return bool(moved) or plain[0] != plain[1]
 
 

@@ -18,7 +18,7 @@ from typing import Any, Iterable, Iterator, Mapping
 
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.provider_tags import marks_data
-from blastradius.parser.protection import SETTINGS, keeps_more, weaker
+from blastradius.parser.protection import SETTINGS, keeps_more, number, weaker
 from blastradius.parser.tracked import TRACKED_SETTINGS
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
@@ -125,11 +125,17 @@ _READS_TAGS = re.compile(r"(?<![a-z])tag|Tag|TAG|(?i:(?:resource|request|princip
 _ENCODED = re.compile(r"[A-Za-z0-9+/\s]{16,}={0,2}\s*")
 START_SCRIPTS = frozenset({"user_data", "user_data_base64"})
 # These hold the word, but do not select anything by the tags of a resource.
-_ONLY_COPIES = frozenset({"copy_tags_to_snapshot", "propagate_tags", "image_tag_mutability"})
+ONLY_COPIES = frozenset({"copy_tags_to_snapshot", "propagate_tags", "image_tag_mutability"})
+
+
+# Older names of the load balancer types. The AWS provider treats them as the same resources.
+LB_ALIASES: Mapping[str, str] = {f"aws_alb{rest}": f"aws_lb{rest}" for rest in (
+    "", "_listener", "_listener_rule", "_listener_certificate", "_target_group", "_target_group_attachment")}
 
 
 def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     """Whether this setting of this type can go from `old` to `new` without any effect on reachability."""
+    kind = LB_ALIASES.get(kind, kind)
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "backup_retention_period":
         return type(old) is int and old > 0 and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "deletion_protection":
@@ -145,7 +151,7 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     if (kind, name) in _TIGHTER:
         return _TIGHTER[kind, name](old, new)
     if name in COUNTS.get(kind, ()):
-        return all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in (old, new))
+        return all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in map(number, (old, new)))
     return name in HARMLESS_SETTINGS.get(kind, ()) or name == "description" and kind in DESCRIPTION_TYPES
 
 
@@ -535,7 +541,7 @@ def _lookups(module: Any) -> Iterator[Any]:
 
 def _reads_tags(value: Any) -> bool:
     if isinstance(value, dict):
-        return any(key not in _ONLY_COPIES and (key, item) != ("instance_metadata_tags", "disabled")
+        return any(key not in ONLY_COPIES and (key, item) != ("instance_metadata_tags", "disabled")
                    and item not in (None, "", [], {}, False)
                    and (_READS_TAGS.search(str(key)) or _reads_tags(item) or key in START_SCRIPTS and not readable(item))
                    for key, item in value.items())
