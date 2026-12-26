@@ -305,15 +305,22 @@ def test_measured_v5_v6_differences_and_defaults(tmp_path):
     eb2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  ebs_block_device {\n    device_name = "/dev/sdf"\n    encrypted = true\n  }\n')
     assert not any(f.kind == PROTECTED_REMOVED for f in _diff(tmp_path / "ebs_enc", eb1, eb2).new_findings)
 
-    # Unset vs default for associate_public_ip_address, tenancy, private_dns_name_options -> SAFE
+    # Unset vs default for tenancy and private_dns_name_options -> SAFE
     plain = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra="")
     defaults = BASE_SERVER.format(
         ami="ami-1", itype="t3.micro",
-        extra='  associate_public_ip_address = false\n  tenancy = "default"\n  private_dns_name_options {\n    hostname_type = "ip-name"\n  }\n',
+        extra='  tenancy = "default"\n  private_dns_name_options {\n    hostname_type = "ip-name"\n  }\n',
     )
     assert decide(_diff(tmp_path / "defaults", plain, defaults)).decision is Decision.SAFE
 
-    # 5.x replaces, 6.x updates in place: placement_group and cpu_options.core_count
+    # associate_public_ip_address absent -> false or true depends on subnet -> "may be replaced"
+    for val in ("false", "true"):
+        with_pub = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra=f"  associate_public_ip_address = {val}\n")
+        d_pub = _diff(tmp_path / f"pub_absent_{val}", plain, with_pub)
+        assert decide(d_pub).decision is Decision.REVIEW
+        assert any(f.kind == PROTECTED_REMOVED and "may replace" in f.detail for f in d_pub.new_findings)
+
+    # 5.x replaces, 6.x updates in place unless Spot or disable_api_stop/force_destroy set:
     pg1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group = "pg-1"\n')
     pg2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group = "pg-2"\n')
     d_unknown = _diff(tmp_path / "pg_unk", pg1, pg2)
@@ -322,6 +329,19 @@ def test_measured_v5_v6_differences_and_defaults(tmp_path):
 
     req_v6 = 'terraform {\n  required_providers {\n    aws = {\n      source = "hashicorp/aws"\n      version = "~> 6.0"\n    }\n  }\n}\n'
     assert decide(_diff(tmp_path / "pg_v6", req_v6 + pg1, req_v6 + pg2)).decision is Decision.SAFE
+
+    # 6.x placement_group_id + disable_api_stop/force_destroy or Spot -> "may be replaced"
+    pgid1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group_id = "pg-1"\n  disable_api_stop = true\n  force_destroy = true\n')
+    pgid2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group_id = "pg-2"\n  disable_api_stop = true\n  force_destroy = true\n')
+    d_pgid = _diff(tmp_path / "pgid_v6_stop", req_v6 + pgid1, req_v6 + pgid2)
+    assert decide(d_pgid).decision is Decision.REVIEW
+    assert "may replace" in d_pgid.new_findings[0].detail
+
+    spot1 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group = "pg-1"\n  instance_market_options {\n    market_type = "spot"\n  }\n')
+    spot2 = BASE_SERVER.format(ami="ami-1", itype="t3.micro", extra='  placement_group = "pg-2"\n  instance_market_options {\n    market_type = "spot"\n  }\n')
+    d_spot = _diff(tmp_path / "pg_v6_spot", req_v6 + spot1, req_v6 + spot2)
+    assert decide(d_spot).decision is Decision.REVIEW
+    assert "may replace" in d_spot.new_findings[0].detail
 
     lock_v6 = 'provider "registry.terraform.io/hashicorp/aws" {\n  version = "6.75.0"\n}\n'
     d_lock = _dir_diff(tmp_path / "pg_lock", {"main.tf": pg1, ".terraform.lock.hcl": lock_v6},
@@ -395,3 +415,44 @@ def test_new_data_holding_types_named_replace_and_delete(tmp_path, before_hcl, a
     d_del = _diff(tmp_path / "del", keep + before_hcl, keep)
     assert decide(d_del).decision is Decision.REVIEW
     assert any(f.kind == PROTECTED_REMOVED and expected_loss in f.detail for f in d_del.new_findings)
+
+
+def test_additional_provider_forcenew_and_maybe_settings(tmp_path):
+    # MSK nested broker_node_group_info.client_subnets -> replaced
+    msk1 = 'resource "aws_msk_cluster" "x" {\n  cluster_name = "k1"\n  broker_node_group_info {\n    client_subnets = ["subnet-1"]\n    security_groups = ["sg-1"]\n    az_distribution = "DEFAULT"\n  }\n}\n'
+    msk2 = msk1.replace("subnet-1", "subnet-2")
+    d_msk = _diff(tmp_path / "msk_sub", msk1, msk2)
+    assert any(f.kind == PROTECTED_REMOVED and "is replaced" in f.title for f in d_msk.new_findings)
+
+    # MQ: ldap_server_metadata replaces; storage_type does NOT emit "is replaced"
+    mq1 = 'resource "aws_mq_broker" "x" {\n  broker_name = "b1"\n  storage_type = "efs"\n}\n'
+    mq2 = 'resource "aws_mq_broker" "x" {\n  broker_name = "b1"\n  storage_type = "ebs"\n}\n'
+    assert not any(f.kind == PROTECTED_REMOVED for f in _diff(tmp_path / "mq_st", mq1, mq2).new_findings)
+
+    # MemoryDB: port / network_type replace
+    mem1 = 'resource "aws_memorydb_cluster" "x" {\n  name = "m1"\n  port = 6379\n}\n'
+    mem2 = 'resource "aws_memorydb_cluster" "x" {\n  name = "m1"\n  port = 6380\n}\n'
+    assert any(f.kind == PROTECTED_REMOVED and "is replaced" in f.title for f in _diff(tmp_path / "mem_port", mem1, mem2).new_findings)
+
+    # Timestream: schema.composite_partition_key name/type replace
+    ts1 = 'resource "aws_timestreamwrite_table" "x" {\n  database_name = "d"\n  table_name = "t"\n  schema {\n    composite_partition_key {\n      name = "a"\n      type = "DIMENSION"\n    }\n  }\n}\n'
+    ts2 = ts1.replace('name = "a"', 'name = "b"')
+    assert any(f.kind == PROTECTED_REMOVED and "is replaced" in f.title for f in _diff(tmp_path / "ts_cpk", ts1, ts2).new_findings)
+
+    # FSx Lustre: lower storage_capacity -> "may be replaced"; higher -> no replacement finding
+    lus1 = 'resource "aws_fsx_lustre_file_system" "x" {\n  storage_capacity = 2400\n  subnet_ids = ["subnet-1"]\n}\n'
+    lus_down = lus1.replace("2400", "1200")
+    lus_up = lus1.replace("2400", "3600")
+    d_down = _diff(tmp_path / "lus_down", lus1, lus_down)
+    assert any(f.kind == PROTECTED_REMOVED and "may be replaced" in f.title for f in d_down.new_findings)
+    assert not any(f.kind == PROTECTED_REMOVED for f in _diff(tmp_path / "lus_up", lus1, lus_up).new_findings)
+
+    # FSx ONTAP: ha_pairs -> "may be replaced"
+    ont1 = 'resource "aws_fsx_ontap_file_system" "x" {\n  storage_capacity = 1024\n  subnet_ids = ["subnet-1"]\n  ha_pairs = 1\n}\n'
+    ont2 = ont1.replace("ha_pairs = 1", "ha_pairs = 2")
+    assert any(f.kind == PROTECTED_REMOVED and "may be replaced" in f.title for f in _diff(tmp_path / "ont_ha", ont1, ont2).new_findings)
+
+    # FSx OpenZFS: root_volume_configuration.copy_tags_to_snapshots -> replaced
+    zfs1 = 'resource "aws_fsx_openzfs_file_system" "x" {\n  storage_capacity = 64\n  subnet_ids = ["subnet-1"]\n  root_volume_configuration {\n    copy_tags_to_snapshots = false\n  }\n}\n'
+    zfs2 = zfs1.replace("false", "true")
+    assert any(f.kind == PROTECTED_REMOVED and "is replaced" in f.title for f in _diff(tmp_path / "zfs_rvc", zfs1, zfs2).new_findings)

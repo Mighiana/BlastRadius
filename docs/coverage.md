@@ -325,8 +325,10 @@ and replication groups, MemoryDB clusters, DocumentDB and Neptune clusters, MSK 
 MQ brokers, Timestream tables, Glacier vaults, and CloudWatch log groups.
 Unmarked S3 buckets and standalone `aws_instance` replacements (root disk deletion/replacement,
 measured against AWS provider 5.100.0 and 6.75.0; version-dependent settings such as
-`placement_group`, `placement_partition_number`, and `cpu_options.{core_count,threads_per_core}`
-report "may replace" unless `required_providers` or `.terraform.lock.hcl` proves 6.x)
+`placement_group`, `placement_group_id`, `placement_partition_number` — which also report
+"may replace" in 6.x unless `disable_api_stop` and `force_destroy` are false/absent and the
+instance is not Spot — `cpu_options.{core_count,threads_per_core}`, and `associate_public_ip_address`
+when one side is omitted report "may replace" unless proven safe)
 are also covered at MEDIUM (REVIEW).
 It applies to whole blocks and individual copies, including those in local modules.
 Removing `lifecycle.prevent_destroy = true` (or a resource/local module that had it),
@@ -359,8 +361,24 @@ Adding or changing an `import` block (or `importing` in a plan) also needs revie
 We report changed literals together. Rewriting a direct variable reference
 as its literal default (or the reverse) is unchanged if no variable file overrides it. A changed expression or input needs
 review when we cannot tell whether the value changed. So does a setting that
-was missing before, unless the default of the provider is known. Check the plan
-for other settings and provider-specific rules.
+was missing before, unless the default of the provider is known. Check the plan for other settings and provider-specific rules.
+
+ForceNew lists for `aws_instance`, MSK, MQ, FSx (4 types), MemoryDB, Timestream, and Glacier
+can be re-verified against any `hashicorp/terraform-provider-aws` tag with
+`python scripts/check_forcenew.py --tag <tag>`. Results against `v5.100.0` and `v6.75.0`:
+
+| Resource | `v5.100.0` static `ForceNew` | `v6.75.0` static `ForceNew` | Notes |
+| --- | --- | --- | --- |
+| `aws_instance` | 47 | 47 | Only the 7 `ebs_block_device.*` no-op attributes (`delete_on_termination`, `encrypted`, `iops`, `kms_key_id`, `throughput`, `volume_size`, `volume_type`) are intentionally excluded; conditional/6.x/CustomizeDiff attributes (`user_data*`, `region`, `placement_*`, `cpu_options.*`, `primary_network_interface`, `secondary_network_interface`) are handled separately. |
+| `aws_msk_cluster` | 8 | 8 | Tracks `cluster_name`, `encryption_info`, and the 3 ForceNew leaf fields of `broker_node_group_info` (`client_subnets`, `security_groups`, `az_distribution`). |
+| `aws_mq_broker` | 10 | 10 | Exact match (`storage_type` is an in-place update). |
+| `aws_fsx_lustre_file_system` | 13 | 12 | All static ForceNew matched; `file_system_type_version` (static in 5.100.0, CustomizeDiff in 6.75.0), lower `storage_capacity`, and `metadata_configuration.iops` report "may be replaced". |
+| `aws_fsx_windows_file_system` | 9 | 10 | Exact match (`network_type` added in 6.x). |
+| `aws_fsx_ontap_file_system` | 7 | 8 | All static ForceNew matched (`network_type` in 6.x); `ha_pairs` and `throughput_capacity_per_ha_pair` report "may be replaced". |
+| `aws_fsx_openzfs_file_system` | 9 | 10 | Exact match including `root_volume_configuration.copy_tags_to_snapshots` (`network_type` in 6.x). |
+| `aws_memorydb_cluster` | 11 | 12 | Exact match (`network_type` added in 6.x). |
+| `aws_timestreamwrite_table` | 6 | 6 | Tracks `database_name`, `table_name`, and `schema.composite_partition_key.{name,type}`. |
+| `aws_glacier_vault` | 1 | 1 | Exact match (`name`). |
 
 For files, we compare whole-number `count` values and the keys of literal maps
 or string sets made with `toset`. We follow locals, simple boolean conditions

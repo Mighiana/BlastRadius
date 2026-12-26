@@ -368,18 +368,43 @@ _REPLACE_SETTINGS = {
     "aws_s3_bucket": ("bucket", "bucket_prefix"),
     "aws_msk_cluster": ("cluster_name", "encryption_info"),
     "aws_mq_broker": ("broker_name", "deployment_mode", "engine_type", "publicly_accessible",
-                      "storage_type", "subnet_ids", "encryption_options"),
-    "aws_fsx_lustre_file_system": ("deployment_type", "kms_key_id", "subnet_ids", "storage_type"),
+                      "subnet_ids", "encryption_options",
+                      "data_replication_primary_broker_arn", "ldap_server_metadata"),
+    "aws_fsx_lustre_file_system": ("deployment_type", "kms_key_id", "subnet_ids", "storage_type",
+                                   "security_group_ids", "copy_tags_to_backups", "backup_id",
+                                   "drive_cache_type", "efa_enabled", "export_path", "import_path",
+                                   "imported_file_chunk_size"),
     "aws_fsx_windows_file_system": ("deployment_type", "kms_key_id", "subnet_ids", "preferred_subnet_id",
-                                    "storage_type", "active_directory_id"),
+                                    "storage_type", "active_directory_id", "backup_id",
+                                    "copy_tags_to_backups", "network_type", "security_group_ids"),
     "aws_fsx_ontap_file_system": ("deployment_type", "kms_key_id", "subnet_ids", "preferred_subnet_id",
-                                  "storage_type"),
+                                  "storage_type", "endpoint_ip_address_range", "network_type",
+                                  "security_group_ids"),
     "aws_fsx_openzfs_file_system": ("deployment_type", "kms_key_id", "subnet_ids", "preferred_subnet_id",
-                                    "storage_type"),
+                                    "storage_type", "backup_id", "endpoint_ip_address_range",
+                                    "network_type", "security_group_ids"),
     "aws_memorydb_cluster": ("name", "name_prefix", "kms_key_arn", "subnet_group_name",
-                             "tls_enabled", "data_tiering"),
+                             "tls_enabled", "data_tiering", "auto_minor_version_upgrade",
+                             "port", "snapshot_arns", "snapshot_name",
+                             "multi_region_cluster_name", "network_type"),
     "aws_timestreamwrite_table": ("database_name", "table_name"),
     "aws_glacier_vault": ("name",),
+}
+
+# Nested ForceNew attributes on protected data resources.
+_REPLACE_NESTED: Dict[str, Dict[str, tuple[str, ...]]] = {
+    "aws_msk_cluster": {"broker_node_group_info": ("client_subnets", "security_groups", "az_distribution")},
+    "aws_fsx_openzfs_file_system": {"root_volume_configuration": ("copy_tags_to_snapshots",)},
+}
+
+# Attributes on protected data resources that may replace depending on provider/AWS rules.
+_REPLACE_MAYBE_SETTINGS: Dict[str, tuple[str, ...]] = {
+    "aws_fsx_lustre_file_system": ("file_system_type_version",),
+    "aws_fsx_ontap_file_system": ("ha_pairs", "throughput_capacity_per_ha_pair"),
+}
+
+_REPLACE_MAYBE_NESTED: Dict[str, Dict[str, tuple[str, ...]]] = {
+    "aws_fsx_lustre_file_system": {"metadata_configuration": ("iops",)},
 }
 
 
@@ -395,7 +420,7 @@ _REPLACE_DEFAULTS: Dict[str, object] = {
 
 
 def _literal(value: object) -> bool:
-    return (isinstance(value, bool)
+    return (isinstance(value, (bool, int))
             or (isinstance(value, str) and value.startswith('"') and value.endswith('"')
                 and "${" not in value and "%{" not in value)
             or (isinstance(value, list) and all(_literal(item) for item in value)))
@@ -429,11 +454,21 @@ def _has_prevent_destroy(block: Optional[Block]) -> bool:
                for entry in (lifecycle if isinstance(lifecycle, list) else []))
 
 
+def _timestream_partition_key(body: dict) -> Any:
+    schemas = [s for s in (body.get("schema") or []) if isinstance(s, dict)]
+    keys = []
+    for schema in schemas:
+        for cpk in (schema.get("composite_partition_key") or []):
+            if isinstance(cpk, dict):
+                keys.append((cpk.get("name"), cpk.get("type")))
+    return keys
+
+
 def _replacement_changes(old: Block, new: Block, sources: set[str], left: Blocks, right: Blocks,
-                         changed: set[str]) -> tuple[list[str], list[str]]:
+                         changed: set[str]) -> tuple[list[str], list[str], list[str]]:
     if old.duplicate or new.duplicate or not isinstance(old.body, dict) or not isinstance(new.body, dict):
-        return [], ["replacement settings"] if instances.inputs_changed(old, new, changed) else []
-    forced, unknown = [], []
+        return [], [], ["replacement settings"] if instances.inputs_changed(old, new, changed) else []
+    forced, maybe, unknown = [], [], []
     if not same_value(old.body.get("provider"), new.body.get("provider")):
         unknown.append("provider")
     triggers = _triggers(new)
@@ -470,7 +505,27 @@ def _replacement_changes(old: Block, new: Block, sources: set[str], left: Blocks
                 continue   # removing replicate_source_db promotes a replica in place
             if key != "engine" or str(a).lower() != str(b).lower():
                 forced.append(key)
-    return forced, unknown
+    for block_name, nested_keys in _REPLACE_NESTED.get(new.type, {}).items():
+        forced.extend(_nested_block_force_new(old.body, new.body, block_name, nested_keys, sources, set()))
+    if new.type == "aws_timestreamwrite_table":
+        old_cpk, new_cpk = _timestream_partition_key(old.body), _timestream_partition_key(new.body)
+        if not same_value(old_cpk, new_cpk) or reached(new.body.get("schema"), sources):
+            forced.append("schema.composite_partition_key")
+    for key in _REPLACE_MAYBE_SETTINGS.get(new.type, ()):
+        prior, current = (with_instance_inputs(b.body, key) for b in (old, new))
+        if same_value(prior, current) and not reached(current, sources):
+            continue
+        if _matches_default(prior[0], current[0], left) or _matches_default(current[0], prior[0], right):
+            continue
+        maybe.append(key)
+    for block_name, nested_keys in _REPLACE_MAYBE_NESTED.get(new.type, {}).items():
+        maybe.extend(_nested_block_force_new(old.body, new.body, block_name, nested_keys, sources, set()))
+    if new.type == "aws_fsx_lustre_file_system":
+        old_cap = number(old.body.get("storage_capacity"))
+        new_cap = number(new.body.get("storage_capacity"))
+        if type(old_cap) is int and type(new_cap) is int and new_cap < old_cap:
+            maybe.append("storage_capacity")
+    return forced, maybe, unknown
 
 
 _UNMARKED_BUCKET_DETAIL = (
@@ -509,9 +564,10 @@ _INSTANCE_REPLACE_SETTINGS = (
     "primary_network_interface",
     "secondary_network_interface",
 )
-# Replace in provider 5.x, update in place in provider 6.x:
-_INSTANCE_V5_ONLY_SETTINGS = (
+# Replace in provider 5.x; in 6.x replace when disable_api_stop & force_destroy are true or on a Spot server:
+_INSTANCE_PLACEMENT_SETTINGS = (
     "placement_group",
+    "placement_group_id",
     "placement_partition_number",
 )
 # Nested ForceNew fields in both 5.x & 6.x.
@@ -544,7 +600,7 @@ def _private_dns_key(value: Any) -> Any:
 
 
 def _same_instance_default(key: str, prior_val: Any, proposed_val: Any) -> bool:
-    if key in ("hibernation", "associate_public_ip_address"):
+    if key == "hibernation":
         return (False if prior_val is None else prior_val) == (False if proposed_val is None else proposed_val)
     if key == "tenancy":
         a = "default" if prior_val is None else str(prior_val).strip('"')
@@ -553,6 +609,20 @@ def _same_instance_default(key: str, prior_val: Any, proposed_val: Any) -> bool:
     if key == "private_dns_name_options":
         return _private_dns_key(prior_val) == _private_dns_key(proposed_val)
     return False
+
+
+def _placement_safe_in_v6(was: Block, current: Block) -> bool:
+    """In provider 6.x placement edits update in place only if not Spot and disable_api_stop/force_destroy are false/absent."""
+    for block in (was, current):
+        body = block.body if isinstance(block.body, dict) else {}
+        if body.get("disable_api_stop") not in (None, False):
+            return False
+        if body.get("force_destroy") not in (None, False):
+            return False
+        imo = body.get("instance_market_options")
+        if imo not in (None, []):
+            return False
+    return True
 
 
 def _ignored_changes(block: Block) -> tuple[bool, set[str]]:
@@ -658,12 +728,15 @@ def _server_replacement_changes(was: Block, current: Block, sources: set[str], l
             continue
         if _same_instance_default(key, prior[0], proposed[0]) and not reached(proposed, value_sources):
             continue
+        if key == "associate_public_ip_address" and (prior[0] is None) != (proposed[0] is None):
+            maybe.append(key)
+            continue
         forced.append(key)
     for block_name, nested_keys in _INSTANCE_NESTED_REPLACE.items():
         forced.extend(_nested_block_force_new(was.body, current.body, block_name, nested_keys, value_sources, ignored))
-    if provider_major != 6:
-        target = forced if provider_major == 5 else maybe
-        for key in _INSTANCE_V5_ONLY_SETTINGS:
+    if not (provider_major == 6 and _placement_safe_in_v6(was, current)):
+        placement_target = forced if provider_major == 5 else maybe
+        for key in _INSTANCE_PLACEMENT_SETTINGS:
             if key in ignored:
                 continue
             prior, proposed = (with_instance_inputs(b.body, key) for b in (was, current))
@@ -671,9 +744,11 @@ def _server_replacement_changes(was: Block, current: Block, sources: set[str], l
                 continue
             if _matches_default(prior[0], proposed[0], left) or _matches_default(proposed[0], prior[0], right):
                 continue
-            target.append(key)
+            placement_target.append(key)
+    if provider_major != 6:
+        nested_target = forced if provider_major == 5 else maybe
         for block_name, nested_keys in _INSTANCE_V5_ONLY_NESTED.items():
-            target.extend(_nested_block_force_new(was.body, current.body, block_name, nested_keys, value_sources, ignored))
+            nested_target.extend(_nested_block_force_new(was.body, current.body, block_name, nested_keys, value_sources, ignored))
     return forced, maybe
 
 
@@ -719,19 +794,21 @@ def _server_replacement(address: str, settings: list[str], *,
 
 
 def _replacement(address: str, what: str, settings: list[str], *, resource_type: str = "",
-                 unmarked_bucket: bool = False) -> ExposureFinding:
-    cause = f" Settings forcing replacement include {', '.join(settings)}." if settings else ""
+                 unmarked_bucket: bool = False, uncertain: bool = False) -> ExposureFinding:
+    cause = f" Settings {'that may force' if uncertain else 'forcing'} replacement include {', '.join(settings)}." if settings else ""
+    title = f"{address} may be replaced" if uncertain else f"{address} is replaced"
     if unmarked_bucket:
         return ExposureFinding(
-            kind=PROTECTED_REMOVED, title=f"{address} is replaced",
+            kind=PROTECTED_REMOVED, title=title,
             detail=f"{_UNMARKED_BUCKET_DETAIL}{cause}",
             current="Replacement", fix="Run terraform plan, back up or migrate the data first, or revert the setting that forces replacement.",
             severity=Risk.MEDIUM, resource=address, subject=address,
         )
     loss = f" {_LOSS_NOTES[resource_type]}" if resource_type in _LOSS_NOTES else ""
+    action = f"Terraform may destroy the old {what} and create a new one." if uncertain else f"Terraform destroys the old {what} and creates a new one."
     return ExposureFinding(
-        kind=PROTECTED_REMOVED, title=f"{address} is replaced",
-        detail=f"Terraform destroys the old {what} and creates a new one.{loss}{cause} "
+        kind=PROTECTED_REMOVED, title=title,
+        detail=f"{action}{loss}{cause} "
                "A snapshot omits later writes. The create_before_destroy option does not copy data.",
         current="Replacement", fix="Run terraform plan, back up or migrate the data first, or revert the setting that forces replacement.",
         severity=Risk.HIGH, resource=address, subject=address,
@@ -791,7 +868,7 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
         if not was or not current:  # plans already have one address per instance
             continue
         prior, proposed = instances.keys(was, left), instances.keys(current, right)
-        forced, unknown = _replacement_changes(was, current, sources, left, right, changed)
+        forced, maybe, unknown = _replacement_changes(was, current, sources, left, right, changed)
         if _effective_region(was, left, old_regions) != _effective_region(current, right, new_regions):
             forced.append("region" if _own_region(was, left) != _own_region(current, right) else "provider region")
         unresolved = False
@@ -803,8 +880,9 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
                           and not instances.only_growth(was, current, left, right))
         else:
             lost = instances.missing(address, now, prior, proposed, moves)
-        if forced and all(keys is None or keys for keys in (prior, proposed)):
-            finding = _replacement(now, what, forced, resource_type=resource_type, unmarked_bucket=unmarked_bucket)
+        if (forced or maybe) and all(keys is None or keys for keys in (prior, proposed)):
+            finding = _replacement(now, what, forced + maybe, resource_type=resource_type,
+                                   unmarked_bucket=unmarked_bucket, uncertain=bool(maybe) and not forced)
             findings.append(replace(finding, detail=f"{finding.detail} {lost}.") if lost else finding)
         elif lost:
             findings.append(_removed(address, what, lost, resource_type=resource_type, unmarked_bucket=unmarked_bucket))
