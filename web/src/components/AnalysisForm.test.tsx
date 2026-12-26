@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { AnalysisForm } from './AnalysisForm';
@@ -54,10 +54,15 @@ describe('AnalysisForm public example loader', () => {
     await user.click(screen.getByRole('button', { name: 'Plan JSON' }));
     await user.clear(screen.getByLabelText('Before label'));
     await user.type(screen.getByLabelText('Before label'), 'release 7');
+    fireEvent.change(document.getElementById('terraform-plan')!, { target: { value: '{"first": 1}' } });
     await user.click(screen.getByRole('button', { name: 'Load an example' }));
-    await user.click(await screen.findByRole('button', { name: 'Put my input back' }));
+    await screen.findByRole('button', { name: 'Put my input back' });
+    await user.click(screen.getByRole('button', { name: 'Plan JSON' }));
+    fireEvent.change(document.getElementById('terraform-plan')!, { target: { value: '{"second": 2}' } });
+    await user.click(screen.getByRole('button', { name: 'Put my input back' }));
     expect(screen.getByRole('button', { name: 'Plan JSON' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText('Before label')).toHaveValue('release 7');
+    expect(document.getElementById('terraform-plan')).toHaveValue('{"first": 1}');
   });
 
   it('keeps the first input when the example is loaded twice', async () => {

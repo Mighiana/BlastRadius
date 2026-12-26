@@ -100,7 +100,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   }, [mode, plan, before, after, example]);
   const baseLabel = typed.base ?? automatic.base;
   const candidateLabel = typed.candidate ?? automatic.candidate;
-  const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed; mode: typeof mode } | null>(null);
+  const [replaced, setReplaced] = useState<{ before: Record<string, string>; after: Record<string, string>; typed: typeof typed; mode: typeof mode; plan: string } | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [reading, setReading] = useState(false);
@@ -124,7 +124,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
       const files = [...Object.values(before), ...Object.values(after)].some(text => text.trim())
         && !(example && sameFiles(before, example.before) && sameFiles(after, example.after));
       const own = files || typed.base !== undefined || typed.candidate !== undefined || (mode === 'plan' && plan.trim() !== '');
-      if (own && !replaced) setReplaced({ before, after, typed, mode });   // the first input stays until it is put back
+      if (own && !replaced) setReplaced({ before, after, typed, mode, plan });   // the first input stays until it is put back
       setBefore(loaded.before_files);
       setAfter(loaded.after_files);
       setExample({ before: loaded.before_files, after: loaded.after_files });
@@ -156,7 +156,7 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
   }
   function putBack() {
     if (!replaced) return;
-    setBefore(replaced.before); setAfter(replaced.after); setTyped(replaced.typed); setMode(replaced.mode);
+    setBefore(replaced.before); setAfter(replaced.after); setTyped(replaced.typed); setMode(replaced.mode); setPlan(replaced.plan);
     setReplaced(null); setError(null);
   }
   function submit(event: FormEvent) {
