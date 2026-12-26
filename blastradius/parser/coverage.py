@@ -46,6 +46,17 @@ POLICY_CHECKED_TYPES = frozenset(POLICY_CHECKED_ATTRIBUTES)
 _REFERENCE = re.compile(r"aws_[a-z0-9_]+\.[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?")
 _TRAVERSAL = re.compile(r"(?<![\w.-])([a-z][a-z0-9]*_[a-z0-9_]+)\.([A-Za-z_][A-Za-z0-9_-]*)\.[A-Za-z_]")
 _EXPRESSION = re.compile(r"\$\{|(?:var|local|module|data|each|count)\.|\b\w+\s*\(")
+TABLE_METADATA = {"id", "arn", "owner_id", "tags", "tags_all", "timeouts"}
+NETWORK_ATTRIBUTES = {
+    "aws_instance": ("associate_public_ip_address",),
+    "aws_subnet": ("map_public_ip_on_launch",),
+    "aws_route": ("route_table_id", "destination_cidr_block", "destination_ipv6_cidr_block", "gateway_id"),
+    "aws_route_table": ("route",),
+    "aws_default_route_table": ("default_route_table_id", "route"),
+    "aws_eip": ("instance", "network_interface"),
+    "aws_eip_association": ("instance_id", "network_interface_id"),
+}
+
 INERT_TYPES = frozenset({
     "aws_vpc",
     "aws_subnet",
@@ -383,8 +394,11 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
     inert = INERT_TYPES if config.blocks is not None else INERT_TYPES | PLAN_INERT_TYPES   # files or a plan
     addresses = Counter(r.address for r in config.resources)
     checked_databases = _checked_database_types(config)
+    checked = inert | POLICY_CHECKED_TYPES | checked_databases | NETWORK_ATTRIBUTES.keys()
     for unsupported in config.unsupported:
-        if unsupported in inert:
+        if unsupported in NETWORK_ATTRIBUTES:
+            message = f"Checked for changes to internet access (no reachability effect in the graph): {unsupported}"
+        elif unsupported in inert:
             message = f"Outside modeled coverage (no reachability effect): {unsupported}"
         elif unsupported in POLICY_CHECKED_TYPES:
             message = f"Checked for who its policy lets in only: {unsupported}"
@@ -395,7 +409,7 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
         findings.append(Diagnostic(
             "UNSUPPORTED_RESOURCE",
             message,
-            blocks_analysis=unsupported not in inert | POLICY_CHECKED_TYPES and unsupported not in checked_databases,
+            blocks_analysis=unsupported not in checked,
         ))
     groups = config.of_type("aws_security_group")
     for rule in config.exposure_resources:

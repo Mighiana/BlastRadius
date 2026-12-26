@@ -21,7 +21,9 @@ newer) and [`age`](https://age-encryption.org/).
 | `pg_backup.py backup DIR` | `BR_SOURCE_DATABASE_URL`, `BR_BACKUP_RECIPIENT` | `blastradius-<UTC time>.dump.age` and a `.manifest.json` |
 | `pg_backup.py verify FILE` | `BR_BACKUP_IDENTITY_FILE` | Checks one backup without any database |
 | `pg_backup.py restore FILE` | `BR_TARGET_DATABASE_URL`, `BR_BACKUP_IDENTITY_FILE` | Restores into an empty database and compares it with the manifest |
-| `pg_backup.py prune DIR --keep-days N` | nothing | Deletes backups older than N days, never the newest |
+| `pg_backup.py copy DIR DEST` | nothing | Copies finished backups to a second directory and compares the checksum |
+| `pg_backup.py prune DIR --keep-days N [--keep-weeks N] [--keep-months N]` | nothing | Deletes backups older than N days, never the newest, and nothing while the newest is damaged |
+| `pg_backup.py drill DIR` | as for `restore` | Restore test of the newest backup with one line of evidence |
 
 Properties:
 
@@ -48,7 +50,8 @@ python scripts/pg_backup.py backup /var/backups/blastradius \
 ```
 
 Copy each finished pair of files to storage at a different provider than the
-database. Alert when the newest backup is older than 26 hours, not only when a
+database with `pg_backup.py copy`; the second place, the weekly and monthly
+retention and the restore test are in [Backup and restore](backup-restore.md). Alert when the newest backup is older than 26 hours, not only when a
 run reports failure: a scheduler that stopped reports nothing.
 
 ## Integrity check

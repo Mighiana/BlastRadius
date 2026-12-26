@@ -1,5 +1,7 @@
 # Engine coverage, bounds and handoff contract
 
+[AWS services and public access decisions](aws-services.md)
+
 ## Input adapters
 
 `parse_file` and `parse_directory` read local UTF-8 `.tf` files without evaluating
@@ -168,7 +170,7 @@ ports are judged separately.
 ### Direct exposure checks
 
 These settings are named when a change introduces them, even without a complete
-attack path. They are single-resource checks (`blastradius/security/exposures.py`),
+attack path. They are single-resource checks (`blastradius/security/exposures.py` and `blastradius/security/network.py`),
 not graph nodes, so most of these resource types stay listed as outside path coverage.
 
 | Finding | Detected from | Result by default |
@@ -182,6 +184,36 @@ not graph nodes, so most of these resource types stay listed as outside path cov
 | Public repository policy | Pull, push or delete images, delete a repository or change its policy | REVIEW |
 | Full administrator permissions | `Action *` on `Resource *` in IAM policies or `aws_iam_policy_document`, or an attached `AdministratorAccess` | REVIEW |
 | SSH/RDP open to the internet | inline ingress, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | REVIEW; BLOCK with `block_public_admin_ports` |
+| Sensitive port open to the internet | The same three ingress forms allow everyone on TCP or UDP port 1433, 1521, 2375, 2376, 3306, 5432, 5439, 6379, 9200, 11211 or 27017, including ranges and unattached groups | REVIEW |
+| Existing resource gains internet access | Enable `aws_instance.associate_public_ip_address` or `aws_subnet.map_public_ip_on_launch`, point a default route at an internet gateway, or attach an Elastic IP | REVIEW |
+
+SSH, RDP and all-port rules keep their administrative finding. A database already
+reported open to the internet covers its own port.
+
+The network check combines standalone `aws_route` resources with inline routes on
+each `aws_route_table` or `aws_default_route_table`. Adding an internet gateway
+default to an existing table needs REVIEW. Each family counts separately.
+`0.0.0.0/1` plus `128.0.0.0/1` counts like `0.0.0.0/0`, and `::/1` plus
+`8000::/1` counts like `::/0`. Moving the same route between forms or creating
+a table with its routes can be SAFE. A changed `dynamic "route"` block on an
+existing table needs REVIEW. Plans show the resulting routes or unknown values.
+Changes to unchecked default table settings such as `propagating_vgws` need
+REVIEW. Metadata such as a Name tag can change without a finding.
+
+Attaching an existing `aws_eip` via `instance` or `network_interface` needs REVIEW.
+A new `aws_eip` or `aws_eip_association` attached to an existing instance also
+needs REVIEW. Attaching it to a new instance can be SAFE. Changing an association's
+`instance_id` or `network_interface_id` needs REVIEW, as does a new association or
+attached Elastic IP that cannot be matched to an instance in the input, including an
+interface target. A route table that is not in the input counts as existing,
+and so does a default route table, unless its VPC is new in the same change.
+In a plan, an ID that is not known yet counts as new only when the configuration leads to a server,
+table or VPC that the plan creates. Moving an attached Elastic IP to another server needs REVIEW too.
+
+A disabled network setting that becomes unreadable needs REVIEW. An enabled
+setting becoming unreadable adds no exposure. When both values are unreadable,
+the file check follows variables and locals and asks for REVIEW if a relevant
+default or variable file changes. These checks alone do not prove reachability.
 
 A database counts as covered, so an ordinary change to it can be SAFE, only when its
 public access is known: `publicly_accessible` is `false` (or absent in HCL, where

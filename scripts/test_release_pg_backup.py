@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
@@ -26,11 +26,30 @@ from blastradius.server.db import Database
 from blastradius.server.models import Organization, Project
 
 
+def fake(directory: Path, stamp: str, content: bytes = b"x") -> Path:
+    file = directory / f"blastradius-{stamp}.dump.age"
+    file.write_bytes(content)
+    pg_backup.manifest_path(file).write_text(
+        json.dumps(
+            {
+                "file": file.name,
+                "bytes": len(content),
+                "sha256": pg_backup.sha256(file),
+                "migration_head": "0009",
+                "rows": {},
+            }
+        )
+    )
+    return file
+
+
+def names(directory: Path) -> list[str]:
+    return sorted(path.name[12:20] for path in directory.glob("*.dump.age"))
+
+
 def test_prune_keeps_recent_backups_and_always_the_newest(tmp_path: Path) -> None:
-    names = ["20270101T000000Z", "20270110T000000Z", "20270120T000000Z"]
-    for name in names:
-        (tmp_path / f"blastradius-{name}.dump.age").write_bytes(b"x")
-        (tmp_path / f"blastradius-{name}.manifest.json").write_text("{}")
+    for name in ["20270101T000000Z", "20270110T000000Z", "20270120T000000Z"]:
+        fake(tmp_path, name)
     (tmp_path / "notes.txt").write_text("keep")
     now = datetime(2027, 3, 1, tzinfo=UTC)
 
@@ -45,6 +64,112 @@ def test_prune_keeps_recent_backups_and_always_the_newest(tmp_path: Path) -> Non
     ]
     with pytest.raises(pg_backup.BackupError):
         pg_backup.prune(tmp_path, 0, now)
+    with pytest.raises(pg_backup.BackupError):
+        pg_backup.prune(tmp_path, 1, now, keep_weeks=-1)
+
+
+def test_prune_keeps_the_first_backup_of_recent_weeks_and_months(tmp_path: Path) -> None:
+    # One backup a day from 1 January to 31 March 2027.
+    day = datetime(2027, 1, 1, tzinfo=UTC)
+    while day < datetime(2027, 4, 1, tzinfo=UTC):
+        fake(tmp_path, day.strftime(pg_backup.STAMP))
+        day += timedelta(days=1)
+    now = datetime(2027, 3, 31, 12, tzinfo=UTC)
+
+    pg_backup.prune(tmp_path, 7, now, keep_weeks=4, keep_months=3)
+
+    assert names(tmp_path) == [
+        "20270101",  # first of January
+        "20270201",  # first of February
+        "20270301",  # first of March, and the Monday of its week
+        "20270308",  # Mondays of the weeks before the last seven days
+        "20270315",
+        "20270322",
+        "20270325",  # the last seven days
+        "20270326",
+        "20270327",
+        "20270328",
+        "20270329",
+        "20270330",
+        "20270331",
+    ]
+    # Without the two options the old behaviour stays: days only.
+    pg_backup.prune(tmp_path, 7, now)
+    assert names(tmp_path)[0] == "20270325" and len(names(tmp_path)) == 7
+
+
+@pytest.mark.parametrize("damage", ["changed", "empty", "no manifest"])
+def test_prune_deletes_nothing_while_the_newest_backup_is_damaged(
+    tmp_path: Path, damage: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake(tmp_path, "20200101T000000Z")
+    newest = fake(tmp_path, "20200120T000000Z")
+    if damage == "changed":
+        newest.write_bytes(b"y")
+    elif damage == "empty":
+        newest.write_bytes(b"")
+    else:
+        pg_backup.manifest_path(newest).unlink()
+
+    assert pg_backup.main(["prune", str(tmp_path), "--keep-days", "1"]) == 1
+
+    assert names(tmp_path) == ["20200101", "20200120"]
+    assert capsys.readouterr().err.startswith("prune failed: ")
+
+
+def test_copy_brings_only_complete_backups_to_the_second_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir()
+    there.mkdir()
+    first = fake(here, "20270101T000000Z", b"first")
+    fake(here, "20270102T000000Z", b"second")
+    (here / "blastradius-20270103T000000Z.dump.age.partial").write_bytes(b"running")
+    (here / "notes.txt").write_text("not a backup")
+
+    assert pg_backup.main(["copy", str(here), str(there)]) == 0
+    assert capsys.readouterr().out == "copied 2 backup(s)\n"
+    assert sorted(path.name for path in there.iterdir()) == sorted(
+        path.name
+        for path in here.iterdir()
+        if path.name.startswith("blastradius-2027010") and not path.name.endswith(".partial")
+    )
+    copied = there / first.name
+    assert copied.read_bytes() == b"first" and copied.stat().st_mode & 0o777 == 0o600
+    assert pg_backup.check(there, 26, datetime(2027, 1, 2, 5, tzinfo=UTC))["age_hours"] == 5
+
+    # A second run copies nothing and replaces nothing, also when the copy was changed.
+    copied.write_bytes(b"other")
+    assert pg_backup.copy(here, there) == [] and copied.read_bytes() == b"other"
+
+    # A backup that is damaged at the source is not copied, and the run fails.
+    third = fake(here, "20270104T000000Z", b"third")
+    third.write_bytes(b"thirx")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert (
+        not (there / third.name).exists()
+        and not pg_backup.manifest_path(there / third.name).exists()
+    )
+    third.write_bytes(b"third")
+
+    # A copy that stops in the middle leaves nothing that looks like a backup.
+    def stops(source: object, target: object, length: int = 0) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(shutil, "copyfileobj", stops)
+    with pytest.raises(OSError):
+        pg_backup.copy(here, there)
+    monkeypatch.undo()
+    assert names(there) == ["20270101", "20270102"] and not list(there.glob(".*"))
+    assert not pg_backup.manifest_path(there / third.name).exists()
+
+    # Half a pair in the second place is reported, not repaired.
+    (there / third.name).write_bytes(b"third")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert "incomplete in the destination" in capsys.readouterr().err
+    assert pg_backup.main(["copy", str(here), str(here)]) == 1
+    assert pg_backup.main(["copy", str(here), str(tmp_path / "absent")]) == 1
 
 
 def test_check_fails_when_the_newest_backup_is_missing_old_or_changed(
@@ -214,6 +339,7 @@ def test_backup_is_encrypted_verified_and_restores_the_same_rows(
 
     # A second restore over existing tables is refused and changes nothing.
     assert pg_backup.main(["restore", str(file)]) == 1
+    assert pg_backup.main(["drill", str(store)]) == 1
     with psycopg.connect(target) as connection:
         assert pg_backup.counts(connection) == manifest["rows"]
 
@@ -271,3 +397,38 @@ def test_failed_dump_leaves_no_file_that_looks_like_a_backup(
 
     assert pg_backup.main(["backup", str(store)]) == 1
     assert [path.name for path in store.iterdir()] == [".backup.lock"]
+
+
+def test_drill_restores_the_newest_copy_and_records_the_result(
+    databases: tuple[str, str],
+    keys: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, target = databases
+    seeded(source, tmp_path).engine.dispose()
+    store, second = tmp_path / "store", tmp_path / "second"
+    store.mkdir()
+    second.mkdir()
+    monkeypatch.setenv("BR_SOURCE_DATABASE_URL", source)
+    assert pg_backup.main(["backup", str(store)]) == 0
+    assert pg_backup.main(["copy", str(store), str(second)]) == 0
+    monkeypatch.delenv("BR_SOURCE_DATABASE_URL")
+    monkeypatch.setenv("BR_TARGET_DATABASE_URL", target)
+    capsys.readouterr()
+
+    assert pg_backup.main(["drill", str(second)]) == 0
+
+    out = capsys.readouterr().out
+    record = json.loads(out.removeprefix("drill OK: "))
+    assert record["file"] == next(second.glob("*.dump.age")).name
+    manifest = json.loads(next(second.glob("*.manifest.json")).read_text())
+    assert record["migration_head"] == "0007" and record["age_hours"] == 0
+    assert record["rows"] == sum(manifest["rows"].values())
+    assert record["tables"] == len(manifest["rows"])
+    assert set(record) == {"file", "age_hours", "seconds", "tables", "rows", "migration_head"}
+    assert "postgresql" not in out and "secret" not in out
+    with psycopg.connect(target) as connection:
+        assert pg_backup.counts(connection)["projects"] == 3
+    assert pg_backup.main(["drill", str(tmp_path / "data")]) == 1

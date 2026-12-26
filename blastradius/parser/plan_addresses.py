@@ -144,6 +144,54 @@ class PlanReferences:
         found: list[str] = []
         return found if self._follow(references, owner.modules, types, found, 0) and found else None
 
+    def sources(self, address: str, setting: str, types: tuple[str, ...]) -> list[str]:
+        """Every instance of `types` that a setting can take its value from. Empty when anything else takes part."""
+        owner = parse_address(address)
+        found: list[str] = []
+        if owner is None or not self._follow_all(
+                _references(self.expressions(address).get(setting)), owner.modules, f"{owner.type}.{owner.name}", types, found, 0):
+            return []
+        return found
+
+    def _follow_all(self, references: Iterable[str], path: ModulePath, resource: str, types: tuple[str, ...],
+                    found: list[str], depth: int) -> bool:
+        names = list(dict.fromkeys(references))
+        # Which instance is meant does not matter here, so `count.index` and `each.key` say nothing.
+        leaves = [n for n in names if not any(o.startswith((f"{n}.", f"{n}[")) for o in names)
+                  and not re.match(r"(?:count\.index|each\.key)\b", n) and n != "each"]
+        if not leaves or depth > _MAX_DEPTH:
+            return False
+        for leaf in leaves:
+            segments = _segments(leaf)
+            if not segments or len(segments) < 2:
+                return False
+            (kind, _), (name, _) = segments[0], segments[1]
+            if kind in types:
+                instances = (self._instances.get((path, kind, name)) or {}).values()
+                if not instances:
+                    return False
+                found.extend(a for a in instances if a not in found)
+                continue
+            following: list[tuple[list[str], ModulePath, str]] = []
+            if kind == "each" and name == "value":
+                following = [(_references(self._module_resource(path, resource).get("for_each_expression")), path, "")]
+            elif kind == "var" and path:
+                parent, call_name = path[:-1], path[-1][0]
+                call = ((self._module(parent) or {}).get("module_calls") or {}).get(call_name) or {}
+                following = [(_references((call.get("expressions") or {}).get(name)), parent, "")]
+            elif kind == "module" and len(segments) > 2:
+                for key in self._modules.get((path, name)) or ():
+                    child = (*path, (name, key))
+                    output = ((self._module(child) or {}).get("outputs") or {}).get(segments[2][0]) or {}
+                    following.append((_references(output.get("expression")), child, ""))
+            if not following or not all(
+                    self._follow_all(refs, where, of, types, found, depth + 1) for refs, where, of in following):
+                return False
+        return True
+
+    def _module_resource(self, path: ModulePath, resource: str) -> Mapping[str, Any]:
+        return next((r for r in (self._module(path) or {}).get("resources") or [] if r.get("address") == resource), {})
+
     def repeated(self, address: str) -> bool:
         """Whether this root address stands for instances of a `count` or `for_each`."""
         parsed = parse_address(address)
