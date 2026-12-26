@@ -9,6 +9,7 @@ about HCL again.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -18,11 +19,11 @@ import hcl2
 from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.blocks import command_blocks, read_blocks
+from blastradius.parser.blocks import Block, command_blocks, read_blocks
 from blastradius.parser.provider_tags import default_tags, marks_data, provider_name, readable, with_defaults
 from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, NETWORK_ATTRIBUTES, config_diagnostics
 from blastradius.parser.ingress_rules import RULE_TYPES
-from blastradius.parser.local_modules import expand, module_path, with_locals
+from blastradius.parser.local_modules import NOT_READ, expand, module_files, module_path, with_locals
 from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
     check_structure, check_text_depth, read_bounded,
@@ -34,6 +35,8 @@ from blastradius.parser.values import (
 from blastradius.parser.plan_addresses import restore
 from blastradius.parser.variable_files import ANY_VARIABLE, MARKS_DATA, NAMES_A_FILE, variable_file_values
 from blastradius.parser.variables import apply_defaults, merged, variable_defaults
+
+MODULE_FILES = "(module files)"   # in the blocks; no address looks like this
 
 # Resource types the MVP understands. Anything else is ignored rather than
 # guessed at, so the graph never contains resources we cannot reason about.
@@ -165,10 +168,24 @@ def parse_directory(path: PathLike) -> ParsedConfig:
     if not files:
         raise FileNotFoundError(f"No .tf files found in {directory}")
     config = _parse_files(files, source_dir=str(directory), variable_files=directory)
+    if config.blocks is not None and any(d.code == NOT_READ for d in config.diagnostics):
+        config.blocks[MODULE_FILES] = _module_files_block(directory)
     if next(directory.glob("*.tf.json"), None) is not None:
         config.diagnostics.append(Diagnostic("UNSUPPORTED_HCL_JSON",
             "Terraform .tf.json files are not modeled; supply a full Terraform plan JSON."))
     return config
+
+
+def _module_files_block(directory: Path) -> Block:
+    """Stands for the content of the local modules when one of them was not put in place, so that a change in it shows."""
+    digest = hashlib.sha256()
+    unreadable = False
+    try:
+        for name, path in module_files(directory).items():
+            digest.update(json.dumps([name, read_bounded(path)]).encode())
+    except (OSError, ValueError):
+        unreadable = True
+    return Block(MODULE_FILES, "other", "module_files", "", digest.hexdigest(), frozenset(), False, False, duplicate=unreadable, body="")
 
 
 class _Reader:

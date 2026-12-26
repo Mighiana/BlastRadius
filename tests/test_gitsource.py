@@ -3,6 +3,8 @@
 import io
 import json
 import subprocess
+import time
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +13,6 @@ from blastradius.cli import run
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
 from blastradius.security.decision import Decision, decide
-
 from tests.conftest import SAFE_DIR, VULNERABLE_DIR
 
 
@@ -324,7 +325,7 @@ def modules(tmp_path):
 @pytest.mark.parametrize(("name", "text", "other_changed", "safe"), [
     ("modules/net/main.tf", MODULE.replace('name = "g"', 'name = "g"\n  tags = { Name = "x" }'), False, True),
     ("modules/net/policy.json", '{"a": 1}', True, False),
-    ("modules/other/main.tf", MODULE.replace('"g"', '"h"'), False, False),
+    ("modules/other/main.tf", MODULE.replace('"g"', '"h"'), False, True),
 ])
 def test_modules_beside_the_folder_are_compared(modules, tmp_path, name, text, other_changed, safe):
     root, commit = modules
@@ -338,6 +339,229 @@ def test_modules_beside_the_folder_are_compared(modules, tmp_path, name, text, o
                  "--format", "json"], out)
     payload = json.loads(out.getvalue())
     assert code == 0 and (payload["decision"] == "SAFE TO MERGE") is safe
+
+
+POLICY = 'resource "aws_iot_policy" "p" {\n  name = "p"\n  policy = file("${path.module}/%s")\n}\nmodule "net" {\n  source = "../../modules/net"\n  ranges = []\n}\n'
+
+
+@pytest.mark.parametrize(("policy", "changed", "text", "safe"), [
+    ("policy.json", "README.md", "new", True),
+    ("policy.json", "docs/how.md", "new", True),
+    ("policy.json", "live/prod/README.md", "new", True),
+    ("policy.json", "app/code.py", "new", False),   # a file that the policy could use for all we know
+    ("policy.json", "live/prod/policy.json", "[]", False),
+    ("policy.md", "live/prod/policy.md", "[]", False),
+    ("policy.md", "README.md", "new", False),       # this project uses documents
+])
+def test_a_change_outside_the_terraform_files(modules, policy, changed, text, safe):
+    root, commit = modules
+    for name in {"README.md", "docs/how.md", "live/prod/README.md", "app/code.py", f"live/prod/{policy}"}:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("old")
+    commit("live/prod/main.tf", POLICY % policy)
+    commit(changed, text)
+    out = io.StringIO()
+    run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+    payload = json.loads(out.getvalue())
+    assert payload["analysis_complete"] is False
+    assert (payload["decision"] == "SAFE TO MERGE") is safe
+
+
+OPEN = """resource "aws_security_group" "g" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [%s]
+  }
+}
+resource "aws_sqs_queue" "q" {
+  delay_seconds = 1
+}
+"""
+LB = """variable "subnets" {}
+resource "aws_lb" "x" {
+  internal = %s
+  subnets  = var.subnets
+}
+"""
+
+
+@pytest.mark.parametrize(("before", "changed"), [
+    # A file that the analysis reads itself, used as data.
+    ({"main.tf": OPEN % 'trimspace(trimprefix(file("range.tf"), "#"))', "range.tf": "#10.0.0.0/8"}, {"range.tf": "#0.0.0.0/0"}),
+    ({"main.tf": OPEN % 'trimspace(trimprefix(file("range.tf"), "#"))', "range.tf": "#10.0.0.0/8"},
+     {"range.tf": "#0.0.0.0/0", "main.tf": (OPEN % 'trimspace(trimprefix(file("range.tf"), "#"))').replace("delay_seconds = 1", "delay_seconds = 2")}),
+    # A document that is found by a pattern, by a name in parts, by a template or through a link.
+    ({"main.tf": OPEN % 'trimspace(file(one(fileset(".", "range.*"))))', "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % 'file("range.${"m"}d")', "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % 'templatefile("r.tftpl", {})', "r.tftpl": '${file("range.md")}', "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % 'file("range.txt")', "range.txt": Path("range.md"), "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % "trimspace(data.local_file.r.content)" + 'data local_file "r" {\n  filename = join("", ["range.", "md"])\n}\n',
+      "range.md": "10.0.0.0/8"}, {"range.md": "0.0.0.0/0"}),
+    ({"main.tf": OPEN % "data.external.r.result.range" + 'data "external" "r" {\n  program = ["sh", "read.sh"]\n}\n',
+      "read.sh": "cat range.md", "range.md": '{"range": "10.0.0.0/8"}'}, {"range.md": '{"range": "0.0.0.0/0"}'}),
+    # A program gets a whole folder.
+    ({"main.tf": 'data "archive_file" "z" {\n  type = "zip"\n  source_dir = "app"\n  output_path = "z.zip"\n}\n'
+                 'resource "aws_iot_policy" "p" {\n  name = "p"\n  policy = data.archive_file.z.output_md5\n}\n',
+      "app/range.md": "10.0.0.0/8"}, {"app/range.md": "0.0.0.0/0"}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "policies"\n}\n', "read.md": "a"},
+     {"read.md": "b"}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "../../docs"\n}\n', "../../docs/read.md": "a"},
+     {"../../docs/read.md": "b"}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "../../docs"\n}\n'
+                 'resource "aws_vpc" "v" {\n  tags = { Name = "a" }\n}\n', "../../docs/read.json": "a"},
+     {"../../docs/read.json": "b", "main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy_dir = "../../docs"\n}\n'
+      'resource "aws_vpc" "v" {\n  tags = { Name = "b" }\n}\n'}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  vars_dir = "envs"\n}\n', "envs/prod.tfvars": "open = false\n"},
+     {"envs/prod.tfvars": "open = true\n"}),
+    ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy = "p"\n}\n', "p/one": "a"}, {"p/one": "b"}),
+    # A module of this project that is not put in place.
+    ({"main.tf": 'module "m" {\n  source = "./mod"\n  count = 1\n}\n', "mod/main.tf": OPEN % '"10.0.0.0/8"'},
+     {"mod/main.tf": OPEN % '"0.0.0.0/0"'}),
+    ({"main.tf": 'module "m" {\n  source = "./mod"\n}\n', "mod/main.tf": LB % "false", "mod/a_override.tf": LB % "true"},
+     {"mod/main.tf": LB % "true", "mod/a_override.tf": LB % "false"}),
+    # The override file decides, and both files together still hold the same two blocks.
+    ({"main.tf": LB % "false", "override.tf": LB % "true"}, {"main.tf": LB % "true", "override.tf": LB % "false"}),
+], ids=["terraform-as-data", "terraform-as-data-and-more", "pattern", "name-in-parts", "template", "link", "data-source", "program", "archive", "folder-for-a-module",
+        "documents-for-a-module", "folder-outside-and-a-tag", "variable-files-for-a-module", "bare-folder",
+        "module-with-count", "module-with-override", "override"])
+def test_a_changed_file_that_terraform_can_read(modules, before, changed):
+    root, commit = modules
+    for name, text in before.items():
+        (root / "live/prod" / name).parent.mkdir(exist_ok=True)
+        if isinstance(text, Path):
+            (root / "live/prod" / name).symlink_to(text)
+        else:
+            (root / "live/prod" / name).write_text(text)
+    commit("notes.txt", "first")
+    for name, text in changed.items():
+        (root / "live/prod" / name).write_text(text)
+    commit("live/prod/README.md", "second")
+    out = io.StringIO()
+    run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+    assert json.loads(out.getvalue())["decision"] == "REVIEW REQUIRED"
+
+
+@pytest.mark.parametrize(("text", "proven"), [
+    ('resource "aws_lb" "external" {}', True),
+    ('data aws_iam_role "r" {}', True),
+    ('data "archive_file" "z" {}', True),
+    ('module "m" {\n  source   = "../net"\n}', True),
+    ('x = file("${path.module}/p.json")', True),
+    ('x = filebase64sha256("./a/b.zip")', True),
+    ('description = "customer data external use"', True),
+    ('data local_file "r" {}', False),
+    ('\tdata  "external"  "r" {}', False),
+    ('/* a\n b */ data "external" "r" {}', False),
+    ('data /* a */ "sops_file" "r" {}', False),
+    ('data"external" "r" {}', False),
+    ('resource "shell_script" "s" {}', False),
+    ('  provisioner "local-exec" {}', False),
+    ('x = provider::a::b("x")', False),
+    ('x = "./policies"', False),
+    ('x = f(["../"])', False),
+    ('x = "${path.module}/policies"', False),
+    ('x = file("range")', False),
+    ('x = file(/* a */ var.x)', False),
+    ('x = file("main.tf")', False),
+    ('x = file("a.MD")', False),
+    ('x = file("a\\u002emd")', False),
+])
+def test_what_proves_that_terraform_reads_no_document(text, proven):
+    assert gitsource.reads_other_files_only([text], [("a.tf", "100644")]) is proven
+
+
+@pytest.mark.parametrize(("path", "mode", "expected"), [
+    ("README.md", "100644", True), ("infra/Readme.md", "100644", True), ("docs/how.md", "100644", True),
+    ("infra/range.md", "100644", False), ("infra/docs/a.md", "100644", False), ("README.md", "120000", False),
+    ("docs/a.json", "100644", False),
+])
+def test_what_is_a_document(path, mode, expected):
+    assert gitsource.is_document(path, mode) is expected
+
+
+@pytest.mark.parametrize(("text", "proven"), [
+    ('provisioner "local-exec" {}', True),
+    ('source_dir = "${path.module}/src"', True),
+    ('x = templatefile("${path.module}/a.tftpl", { a = 1 })', True),
+    ('resource "local_file" "r" {}', True),
+    ('x = file("README.md")', True),
+    ('x = file("main.tf")', False),
+    ('x = file(var.x)', False),
+    ('x = templatefile(var.x, {})', False),
+    ('x = fileset(".", "*")', False),
+    ('data "local_file" "r" {}', False),
+])
+def test_what_proves_that_no_terraform_file_is_data(text, proven):
+    """Enough when no document changes."""
+    assert gitsource.reads_other_files_only([text], [("a.tf", "100644")], documents=False) is proven
+
+
+@pytest.mark.parametrize("folder", ["docs", "docs/policies", ".github"])
+def test_a_folder_of_documents_that_is_named(folder):
+    text = f'policy_dir = "{folder}"'
+    assert not gitsource.reads_other_files_only([text], [("a.tf", "100644")])
+    assert gitsource.reads_other_files_only([text], [("a.tf", "100644")], documents=False)
+
+
+@pytest.mark.parametrize(("text", "remote"), [
+    ('source = "acme/iam/aws"', True), ('source = "app.terraform.io/acme/iam/aws"', True), ('"source": "acme/iam/aws"', True),
+    ('source = "git::https://example.com/a.git?ref=1"', True), ('source = "github.com/acme/iam?ref=1"', True),
+    ('source = "hashicorp/aws"', False), ('source = "registry.terraform.io/hashicorp/aws"', False),
+    ('source = "./modules/a"', False), ('source = "../a"', False),
+])
+def test_a_module_of_somebody_else(text, remote):
+    assert gitsource.calls_remote_module([text]) is remote
+
+
+@pytest.mark.parametrize(("path", "named"), [
+    ("infra/terraform.tfvars", False), ("infra/a.auto.tfvars", False), ("infra/a.auto.tfvars.json", False),
+    ("infra/terraform.tfvars.json", False), ("infra/terraform.tfvars.prod.tfvars", True), ("infra/envs/a.auto.tfvars.json", True),
+    ("infra/main.tf", False), ("infra/prod.tfvars", True), ("infra/envs/terraform.tfvars", True), ("a.auto.tfvars", True),
+])
+def test_a_variable_file_that_somebody_names(path, named):
+    assert gitsource.passed_by_name(path, "infra") is named
+
+
+@pytest.mark.parametrize("documents", [False, True])
+@pytest.mark.parametrize(("text", "path", "mode", "proven"), [
+    ("", "AGENTS.md", "120000", True),
+    ('x = file("AGENTS.md")', "AGENTS.md", "120000", False),    # it can lead to a Terraform file
+    ("", "policy.json", "120000", False),
+    ('folder = "docs"', "AGENTS.md", "120000", False),
+    ("", "notes.md", "160000", False),                          # a submodule
+])
+def test_links_and_submodules(documents, text, path, mode, proven):
+    assert gitsource.reads_other_files_only([text], [(path, mode)], documents) is proven
+
+
+def test_terraform_code_beside_the_documents():
+    assert not gitsource.reads_other_files_only(["x"], [("docs/example/main.tf", "100644")])
+
+
+def test_a_module_that_is_not_put_in_place_and_does_not_change(modules):
+    root, commit = modules
+    commit("live/prod/main.tf", 'module "net" {\n  source = "../../modules/net"\n  ranges = []\n  count = 1\n}\n')
+    commit("README.md", "new")
+    out = io.StringIO()
+    run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+    assert json.loads(out.getvalue())["decision"] == "SAFE TO MERGE"
+
+
+def test_the_proof_is_fast():
+    start = time.monotonic()
+    for text in ("\n", " ", "/*", "data /*", "*/ data ", 'x = "./', "file ", 'file("a', "path . ", ".a", '"${path.module}/a'):
+        gitsource.reads_other_files_only([text * (1_000_000 // len(text))], [])
+    assert time.monotonic() - start < 10
+
+
+def test_a_module_that_can_be_read_on_one_side_only(modules, tmp_path):
+    root, commit = modules
+    (root / "modules/net/link.tf").symlink_to("../other/main.tf")
+    commit("modules/net/main.tf", MODULE.replace('"g"', '"h"'))
+    comparison = gitsource.prepare_comparison(root, "HEAD~1", "HEAD", tmp_path / "work", "live/prod")
+    assert not comparison.same_files
 
 
 def test_paths_in_a_module_are_named_from_the_repository(modules):

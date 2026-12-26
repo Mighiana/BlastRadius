@@ -11,7 +11,7 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
@@ -514,12 +514,14 @@ def _block_names(side: AnalysisResult) -> set[str]:
     return {aliases.get(address, address) for address in side.graph.graph.get("blocks") or {}}
 
 
-def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True, same_values: bool = True) -> GraphDiff:
+def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True, same_values: bool = True,
+            same_files: Optional[bool] = None) -> GraphDiff:
     """Compute the security diff between a BEFORE and an AFTER analysis.
 
     `inherit=False` leaves every coverage gap as it is, whether or not the change touched it.
     `same_values=False` says that the change touches a file that was not read and that can give the
     variables other values. A default, or a part that uses a variable, then counts as changed.
+    `same_files=True` says that the change touches no file that Terraform reads as data, `False` that it may.
     """
     if not same_values and (_has_variables(before) or _has_variables(after)):
         inherit = False
@@ -544,7 +546,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
             before.graph.graph.get("blocks"), after.graph.graph.get("blocks"), before.diagnostics, after.diagnostics,
             _harmless_plan(before, after), _short_names(before, after),
             plan_tags=any(side.graph.graph.get("tags_change", True) for side in (before, after)),
-            no_tags=set(before.graph.graph.get("policies_without_tags") or ()) & set(after.graph.graph.get("policies_without_tags") or ()))
+            no_tags=set(before.graph.graph.get("policies_without_tags") or ()) & set(after.graph.graph.get("policies_without_tags") or ()),
+            same_files=same_files)
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
     after = _with_changed_settings(before, after)

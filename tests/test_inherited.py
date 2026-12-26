@@ -34,7 +34,8 @@ MODULE = '\nmodule "network" {\n  source = "%s"\n%s  name   = "main"\n}\n'
 PINNED = MODULE % ("terraform-aws-modules/vpc/aws", '  version = "5.1.0"\n')
 
 
-def _diff(tmp_path: Path, before: str, after: str, inherit: bool = True, extra: dict[str, str] | None = None):
+def _diff(tmp_path: Path, before: str, after: str, inherit: bool = True, extra: dict[str, str] | None = None,
+          same_files: bool = False):
     results = []
     for label, text in (("before", before), ("after", after)):
         directory = tmp_path / f"{label}-{len(list(tmp_path.iterdir()))}"
@@ -43,15 +44,15 @@ def _diff(tmp_path: Path, before: str, after: str, inherit: bool = True, extra: 
         for name, content in (extra or {}).items():
             (directory / name).write_text(content, encoding="utf-8")
         results.append(analyze(build_graph(parse_directory(directory)), label))
-    return compare(*results, inherit=inherit)
+    return compare(*results, inherit=inherit, same_files=same_files)
 
 
 def _retag(text: str) -> str:
     return text.replace(NAME, RENAMED)
 
 
-def _decision(tmp_path, before: str, after: str) -> Decision:
-    return decide(_diff(tmp_path, before, after)).decision
+def _decision(tmp_path, before: str, after: str, same_files: bool = False) -> Decision:
+    return decide(_diff(tmp_path, before, after, same_files=same_files)).decision
 
 
 # --- the cases that become SAFE for this change
@@ -109,9 +110,12 @@ def test_a_description_edit_on_a_listed_type(tmp_path):
     assert group != SAFE and _decision(tmp_path, SAFE + LB, group + LB) is Decision.REVIEW
 
 
-def test_identical_inputs_inherit_nothing(tmp_path):
+def test_nothing_changed(tmp_path):
+    """The smallest change of all follows the rules of the other harmless ones."""
     diff = _diff(tmp_path, SAFE + LB, SAFE + LB)
-    assert not diff.change_complete and decide(diff).decision is Decision.REVIEW
+    assert not diff.complete and diff.change_complete and decide(diff).decision is Decision.SAFE
+    unpinned = SAFE + MODULE % ("terraform-aws-modules/vpc/aws", "")
+    assert _decision(tmp_path, unpinned, unpinned) is Decision.REVIEW
 
 
 def test_an_unreadable_policy_is_inherited_beside_a_new_size_but_not_beside_a_new_tag(tmp_path):
@@ -156,16 +160,15 @@ READS_OUTSIDE = {
     "http": 'data "http" "f" {\n  url = "https://example.com/p"\n}\n' + QUEUE % "data.http.f.response_body",
     "path-root": QUEUE % '"${path.root}/p"',
     "path-cwd": QUEUE % 'path.cwd',
-    "object-source": '\nresource "aws_s3_object" "o" {\n  bucket = "b"\n  key    = "k"\n  source = "p"\n}\n',
     "file-name": '\nresource "aws_lb" "front" {\n  name   = "front"\n  access = "rules.yaml"\n}\n',
     "name-in-a-local": 'locals {\n  p = "../policies/p.json"\n}\n'
-                       '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = local.p\n}\n',
+                       '\nresource "aws_iot_policy" "l" {\n  name   = "k"\n  policy = local.p\n}\n',
     "plain-name-in-a-local": 'locals {\n  p = "../policies/p"\n}\n'
-                             '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = local.p\n}\n',
+                             '\nresource "aws_iot_policy" "l" {\n  name   = "k"\n  policy = local.p\n}\n',
     "folder-in-a-local": 'locals {\n  d = "../policies"\n}\n'
-                         '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = "${local.d}/p"\n}\n',
+                         '\nresource "aws_iot_policy" "l" {\n  name   = "k"\n  policy = "${local.d}/p"\n}\n',
     "indexed-local": 'locals {\n  p = { a = "../policies/p" }\n}\n'
-                     '\nresource "aws_s3_object" "l" {\n  bucket = "b"\n  key    = "k"\n  source = local.p["a"]\n}\n',
+                     '\nresource "aws_iot_policy" "l" {\n  name   = "k"\n  policy = local.p["a"]\n}\n',
     "relative-folder": '\nresource "helm_release" "l" {\n  name  = "x"\n  chart = "../charts/app"\n}\n',
     "build-context": '\nresource "docker_image" "l" {\n  name = "x"\n  build {\n    context = "./app"\n  }\n}\n',
     "folder-in-a-local-only": 'locals {\n  c = "../charts/app"\n}\n'
@@ -177,6 +180,38 @@ READS_OUTSIDE = {
     "through-a-local": 'data "local_file" "f" {\n  filename = "p"\n}\nlocals {\n  doc = data.local_file.f.content\n}\n'
                        + QUEUE % "local.doc",
 }
+
+
+
+NAMES_A_FILE = {"local-file", "path-module", "through-a-local", "file-name", "name-in-a-local", "folder-in-a-local"}
+
+
+@pytest.mark.parametrize("name", ["unpinned", "http", "external", "path-module", "through-a-local"])
+def test_nothing_changed_in_the_whole_repository(tmp_path, name):
+    """Then Terraform gets exactly what it got before, whatever it reads."""
+    text = SAFE + (MODULE % ("terraform-aws-modules/vpc/aws", "") if name == "unpinned" else READS_OUTSIDE[name])
+    assert _decision(tmp_path, text, text) is Decision.REVIEW
+    assert _decision(tmp_path, text, text, same_files=True) is Decision.SAFE
+    module = SAFE + 'module "m" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  folder = "p"\n}\n'
+    for same_files, expected in ((True, Decision.SAFE), (None, Decision.SAFE), (False, Decision.REVIEW)):
+        assert _decision(tmp_path, module, module, same_files=same_files) is expected
+
+
+@pytest.mark.parametrize("name", sorted({*NAMES_A_FILE, "unpinned", "http", "external", "provisioner"}))
+def test_a_file_that_did_not_change(tmp_path, name):
+    """Beside a harmless change a file of the repository is the same as before. A web page or a module can differ."""
+    extra = MODULE % ("terraform-aws-modules/vpc/aws", "") if name == "unpinned" else READS_OUTSIDE[name]
+    size = SAFE.replace("t3.micro", "t3.small")
+    expected = Decision.SAFE if name in NAMES_A_FILE else Decision.REVIEW
+    assert _decision(tmp_path, SAFE + extra, size + extra, same_files=True) is expected
+    assert _decision(tmp_path, SAFE + extra, size + extra) is Decision.REVIEW
+
+
+def test_an_uploaded_file_does_not_matter(tmp_path):
+    page = '\nresource "aws_s3_object" "o" {\n  bucket = "b"\n  key    = "index.html"\n  source = "${path.module}/%s"\n  etag   = filemd5("%s")\n}\n'
+    assert _decision(tmp_path, SAFE + page % ("a", "a"), _retag(SAFE) + page % ("a", "a")) is Decision.SAFE
+    opened = page.replace("etag ", 'acl    = "public-read"\n  etag ')
+    assert _decision(tmp_path, SAFE + page % ("a", "a"), SAFE + opened % ("a", "a")) is Decision.REVIEW
 
 
 @pytest.mark.parametrize("name", sorted(READS_OUTSIDE))
@@ -417,7 +452,7 @@ def test_the_switch_only_relaxes_neutral_changes(tmp_path, gap, first, second):
     on = decide(diff).decision
     if on is not off:
         assert (off, on) == (Decision.REVIEW, Decision.SAFE)
-        assert applied and applied <= NEUTRAL and gap in ("lb", "pinned", "both")
+        assert applied <= NEUTRAL and gap in ("lb", "pinned", "both")
         assert not diff.complete and diff.change_complete
     if off is Decision.BLOCK:
         assert on is Decision.BLOCK

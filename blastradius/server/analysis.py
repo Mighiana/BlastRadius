@@ -141,7 +141,7 @@ def analyze_input(
                 resource.source_file = Path(resource.source_file).name
     before = analyze(build_graph(before_config), payload.base_label)
     after = analyze(build_graph(after_config), payload.candidate_label)
-    diff = compare(before, after, same_values=not payload.values_can_differ)
+    diff = compare(before, after, same_values=not payload.values_can_differ, same_files=payload.same_files)
     before, after = diff.before, diff.after
     policy = Policy()
     if policy_snapshot and policy_snapshot["rules"] is not None:
@@ -161,7 +161,7 @@ def analyze_input(
     )
     verification = (
         verify_fix(before, after, remediation, after_dir, workdir / "patched", policy,
-                   same_values=not payload.values_can_differ)
+                   same_values=not payload.values_can_differ, same_files=payload.same_files)
         if remediation and after_dir else None
     )
     advice = recommend(after_config, after.graph)

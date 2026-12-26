@@ -19,7 +19,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, fields, is_dataclass, replace
-from typing import Container, Any, Container, Iterable, Mapping, Optional
+from typing import Any, Container, Iterable, Mapping, Optional
 
 _NAME = re.compile(r"[A-Za-z_][\w-]*")
 _INDEX = re.compile(r'\[(?:(\d+)|("(?:[^"\\]|\\.)*"))\]')

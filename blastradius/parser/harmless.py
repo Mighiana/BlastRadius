@@ -33,6 +33,7 @@ HARMLESS_SETTINGS: Mapping[str, frozenset[str]] = {
     "aws_lambda_event_source_mapping": frozenset({"batch_size", "maximum_batching_window_in_seconds"}),
     "aws_instance": frozenset({"instance_type"}),
     "aws_launch_template": frozenset({"instance_type"}),
+    "aws_launch_configuration": frozenset({"instance_type"}),
     "aws_route53_record": frozenset({"ttl"}),
     "aws_ebs_volume": frozenset({"size", "iops", "throughput"}),
     "aws_db_instance": frozenset({"instance_class", "allocated_storage", "max_allocated_storage", "iops",
@@ -228,7 +229,7 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
     # does not have it, and does not show which settings were left out.
     if not reduced and not all(entry.get("provider_name") for entry in entries):
         return False
-    changed = retagged = False
+    retagged = False
     for entry in entries:
         change = entry.get("change") or {}
         if (entry.get("mode", "managed") != "managed" or entry.get("previous_address") or entry.get("deposed")
@@ -242,7 +243,6 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
         if change.get("actions") == ["create"]:
             if before is not None or not isinstance(after, dict) or not _harmless_creation(data, entry, change, reduced):
                 return False
-            changed = True
             retagged |= bool(after.get("tags") or after.get("tags_all"))
             continue
         if change.get("actions") != ["update"] or not isinstance(before, dict) or not isinstance(after, dict):
@@ -253,10 +253,7 @@ def harmless_change(data: Mapping[str, Any]) -> bool:
         # A reduced plan leaves settings out, or keeps only their digest. The full plan was looked at when it was made.
         if names is None or not names and not reduced:
             return False
-        changed = True
         retagged |= bool(names & set(TAG_ATTRIBUTES))
-    if not changed:
-        return False   # nothing changed: this is an analysis of one configuration, and its gaps stand
     if not reduced and not _managed((data["prior_state"].get("values") or {}).get("root_module")) <= {
             str(entry.get("address")) for entry in entries}:
         return False   # a resource whose plan is not shown
