@@ -565,7 +565,9 @@ command gets REVIEW, and the message names that value.
 
 With `--before/--after` the files are compared on disk, inside the two folders only
 (at most 4096 files, each up to 4 MiB). A link is never followed, so a script that is a link,
-or a larger file, always counts as changed. With `--repo` and in the GitHub App, Git's object names of the files are compared,
+or a larger file, always counts as changed. So does a file or folder that cannot be read, or that
+disappears while the folder is listed; it matters only when a script or a command reads it. A file
+name that is not UTF-8 is shown with its bytes escaped (`caf\xe9.sh`). With `--repo` and in the GitHub App, Git's object names of the files are compared,
 so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too. The App lists the files
 of the Terraform folder and its local modules, every file whose name is written in the Terraform
 files, and every file below a folder whose name is written there (`source = "../scripts"`). A tree

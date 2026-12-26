@@ -66,25 +66,40 @@ class Reads:
         return bool(self.names) or self.unknown
 
 
+def _printable(relative: str) -> str:
+    """A name that is not UTF-8 (`caf\\xe9.sh`), as text that can be written to every report."""
+    return relative.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+
+
 def folder_digests(root: Path) -> FileDigests:
-    """The files below `root` on disk. Links are not followed: a link counts as a link, whatever it points to."""
+    """The files below `root` on disk. Links are not followed: a link counts as a link, whatever it points to.
+
+    A file or folder that cannot be read, or that disappears while it is listed, counts as a link too:
+    what it holds is not known.
+    """
     digests: dict[str, str] = {}
-    for folder, folders, files in os.walk(root, followlinks=False):
+
+    def unreadable(error: OSError) -> None:
+        if error.filename is not None:
+            digests[_printable(Path(error.filename).relative_to(root).as_posix())] = LINK
+
+    for folder, folders, files in os.walk(root, onerror=unreadable, followlinks=False):
         folders[:] = sorted(name for name in folders if name not in _SKIPPED)
         for name in sorted([*files, *(f for f in folders if os.path.islink(os.path.join(folder, f)))]):
             if len(digests) >= MAX_LISTED:
                 return FileDigests(digests, complete=False)
             path = Path(folder) / name
-            relative = path.relative_to(root).as_posix()
-            mode = path.lstat().st_mode
-            if stat.S_ISLNK(mode):
+            relative = _printable(path.relative_to(root).as_posix())
+            try:
+                mode = path.lstat()
+                if not stat.S_ISREG(mode.st_mode):
+                    digests[relative] = LINK   # a link, a pipe or a device is not a script that can be compared
+                elif mode.st_size > MAX_INPUT_BYTES:
+                    digests[relative] = TOO_LARGE
+                else:
+                    digests[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
                 digests[relative] = LINK
-            elif not stat.S_ISREG(mode):
-                digests[relative] = LINK   # a pipe or a device is not a script that can be compared
-            elif path.lstat().st_size > MAX_INPUT_BYTES:
-                digests[relative] = TOO_LARGE
-            else:
-                digests[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
     return FileDigests(digests)
 
 
@@ -369,7 +384,8 @@ def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigest
         if name.startswith("/") or name.startswith("..") and not (old.outside and new.outside):
             unseen.append(name)
             continue
-        keys = {path for side in (old, new) for path in side.digests if _under(path, name)}
+        keys = {path for side in (old, new) for path, digest in side.digests.items()
+                if _under(path, name) or digest == LINK and _under(name, path) and path != "."}
         if not keys and not complete:
             changed.append(name)   # not listed, so not known
         elif any(_differs(old.digests.get(path), new.digests.get(path)) for path in keys):
