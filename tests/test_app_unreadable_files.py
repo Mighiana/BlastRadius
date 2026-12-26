@@ -12,7 +12,10 @@ pytestmark = pytest.mark.skipif(
     reason="install .[server,dev] for GitHub App tests")
 if not pytestmark.args[0]:
     from blastradius.server.config import Settings
-    from blastradius.server.github_api import FILE_NOT_READ, MAX_NAMED_FILES, GitHubAPI, GitHubError
+    from blastradius.server.github_api import FILE_NOT_READ, NOTHING_READ, GitHubAPI, GitHubError
+    from sqlalchemy import select
+
+    from blastradius.server.models import Project
     from tests.test_github_app import BASE, HEAD, drain, harness, run_record, send, settings  # noqa: F401
     from tests.test_linked_files import _github_transport, _repo_model
 
@@ -147,10 +150,28 @@ def test_each_left_out_file_is_named_once_and_the_rest_is_read():
     [("service/big.tf", "100644", LFS)],
     [("service/main.tf.json", "100644", HIDDEN), ("service/big.tf", "100644", LFS)],
 ], ids=["json", "name", "lfs", "two"])
-def test_nothing_left_to_read_still_stops(only):
+def test_a_folder_with_nothing_readable_is_one_empty_file_and_its_gaps(only):
+    files, found = snapshot(only)
+    assert files == {NOTHING_READ: ""}
+    assert sorted(d["source_file"] for d in found) == sorted(path for path, _, _ in only)
     with pytest.raises(GitHubError) as error:
-        snapshot(only)
+        snapshot(only, diagnostics=False)
     assert error.value.code == "github_unsupported_terraform"
+
+
+@pytest.mark.parametrize(("entries", "root", "link"), [
+    ([("src/main.tf", "100644", OPEN), ("infra", "120000", b"src")], "infra", "infra"),
+    ([("src/main.tf", "100644", OPEN), ("infra", "120000", b"src/main.tf")], "infra", "infra"),
+    ([("src/prod/main.tf", "100644", OPEN), ("live", "120000", b"src")], "live/prod", "live"),
+    ([("src/main.tf", "100644", OPEN), ("infra", "160000", b"")], "infra", "infra"),
+], ids=["to-a-folder", "to-a-file", "a-folder-above", "submodule"])
+def test_a_folder_that_is_a_link_is_named_and_nothing_is_read(entries, root, link):
+    files, found = snapshot(entries, root=root)
+    assert files == {NOTHING_READ: ""}
+    assert [(d["code"], d["source_file"]) for d in found] == [("UNFOLLOWED_LINK", link)] and link in found[0]["message"]
+    with pytest.raises(GitHubError) as error:
+        snapshot(entries, root=root, diagnostics=False)
+    assert error.value.code == "github_unsupported_tree"
 
 
 def test_a_caller_that_takes_no_diagnostics_still_stops():
@@ -166,9 +187,8 @@ def test_a_caller_that_takes_no_diagnostics_still_stops():
     ([("service/main.tf", "100644", SAFE), ("service/latin.tf", "100644", "# \u00e9\n".encode("latin-1"))], (), "github_blob_invalid"),
     ([("service/main.tf", "100644", SAFE), ("service/huge.tf", "100644", b"#" * (Settings().max_body_bytes // 2 + 1) if not pytestmark.args[0] else b"")],
      (), "github_source_limit"),
-    ([("other/main.tf", "100644", SAFE), ("service", "120000", b"other")], (), "github_unsupported_tree"),
     ([("service/main.tf", "100644", SAFE), ("service/..\\x.tf", "100644", b"# x\n")], (), "github_unsafe_tree"),
-], ids=["submodule", "binary", "not-utf8", "too-large", "folder-is-a-link", "backslash"])
+], ids=["submodule", "binary", "not-utf8", "too-large", "backslash"])
 def test_the_stops_that_stay(entries, tree, code):
     with pytest.raises(GitHubError) as error:
         snapshot(entries, tree=tree)
@@ -182,10 +202,14 @@ def test_too_many_files_still_stop():
     assert error.value.code == "github_source_limit"
 
 
-def test_many_left_out_files_are_named_up_to_a_limit_and_none_is_read():
-    odd = [(f"service/odd {i}.tf", "100644", b"# %d\n" % i) for i in range(MAX_NAMED_FILES + 20)]
+def test_many_left_out_files_are_all_named_and_more_than_the_limit_stop():
+    most = Settings().max_files - 1
+    odd = [(f"service/odd {i}.tf", "100644", b"# %d\n" % i) for i in range(most)]
     files, found = snapshot([("service/main.tf", "100644", SAFE), *odd])
-    assert list(files) == ["main.tf"] and len(found) == MAX_NAMED_FILES
+    assert list(files) == ["main.tf"] and len(found) == most
+    with pytest.raises(GitHubError) as error:
+        snapshot([("service/main.tf", "100644", SAFE), *odd, ("service/one more.tf", "100644", b"#\n")])
+    assert error.value.code == "github_source_limit"
 
 
 def test_a_module_with_a_file_in_git_lfs_is_a_module_that_was_not_read():
@@ -216,3 +240,44 @@ def test_a_module_with_a_file_in_git_lfs(harness, head, decision):  # noqa: F811
     job, body, _ = check(harness, SAFE + CALL, head + CALL, module, module)
     assert job["decision"] == decision and "SAFE TO MERGE" not in body
     assert "UNEXPANDED_MODULE" in {code for code, _ in gaps(job)}
+
+
+README = [("README.md", b"# one\n")], [("README.md", b"# two\n")]
+
+
+@pytest.mark.parametrize("case", ["json", "json-override"])
+@pytest.mark.parametrize("document", [False, True], ids=["alone", "with-a-document"])
+def test_a_changed_json_file_is_never_nothing_changed(harness, case, document):  # noqa: F811
+    """Every `.tf` file is the same on both sides; only the file that is not read differs."""
+    name, data, code = CASES[case]
+    world = data.replace(b"0.0.0.0/0", b"10.0.0.0/8")
+    old, new = (README if document else ([], []))
+    job, body, run = check(harness, SAFE, SAFE, [(name, world), *old], [(name, data), *new])
+    assert job["decision"] == "REVIEW REQUIRED" and "SAFE TO MERGE" not in body
+    assert run["conclusion"] != "success"
+    named = [d for d in job["result"]["diagnostics"] if d["code"] == code and d.get("phase") == "after"]
+    assert named and named[0]["blocks_analysis"] is True and named[0].get("inherited") is not True
+    assert name in body.replace("\\", "")
+
+
+def test_a_folder_with_only_a_json_file(harness):  # noqa: F811
+    """No `.tf` file at all. Before, the check stopped; now it names the file."""
+    app, client, provider, _, _ = harness
+    provider.entry_path = "main.tf.json"
+    job, body, run = check(harness, HIDDEN.replace(b"0.0.0.0/0", b"10.0.0.0/8"), HIDDEN, [], [])
+    assert job["decision"] == "REVIEW REQUIRED" and "SAFE TO MERGE" not in body and run["conclusion"] == "failure"
+    assert ("UNSUPPORTED_HCL_JSON", "main.tf.json") in gaps(job) and "main.tf.json" in body.replace("\\", "")
+
+
+@pytest.mark.parametrize(("target", "old", "new"), [
+    (b"src", OPEN, OPEN), (b"src", SAFE, OPEN), (b"src/main.tf", SAFE, OPEN),
+], ids=["nothing-changed", "opened-behind-the-link", "link-to-a-file"])
+def test_the_folder_itself_is_a_link(harness, target, old, new):  # noqa: F811
+    """`infra -> src`: the files behind the link are not read, whatever changed there."""
+    app, client, provider, _, _ = harness
+    with app.state.db.session() as session, session.begin():
+        session.scalar(select(Project)).terraform_root = "infra"
+    provider.entry_path, provider.entry_mode = "infra", "120000"
+    job, body, run = check(harness, target, target, [("src/main.tf", old)], [("src/main.tf", new)])
+    assert job["decision"] == "REVIEW REQUIRED" and "SAFE TO MERGE" not in body and run["conclusion"] == "failure"
+    assert ("UNFOLLOWED_LINK", "infra") in gaps(job) and "infra" in body

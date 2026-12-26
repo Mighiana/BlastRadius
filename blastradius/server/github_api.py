@@ -67,7 +67,7 @@ MAX_USER_PAGES = 5
 # Changed files outside the Terraform files that are read to see whether they can set variables.
 MAX_CHECKED_FILES = 40
 FILE_NOT_READ = "TERRAFORM_FILE_NOT_READ"   # a file of the analyzed folder that was left out
-MAX_NAMED_FILES = 100   # more are left out as well, but not named
+NOTHING_READ = "_not_read.tf"   # stands for a folder of which no file could be read
 MAX_CHECKED_BYTES = 256 * 1024
 
 
@@ -606,8 +606,9 @@ class GitHubAPI:
         record a blocking `UNFOLLOWED_LINK` diagnostic when `diagnostics` is provided.
         In `root` itself, a `.tf.json` file, a `.tf` file with an unusual name, one stored with Git LFS and
         something that is not a file are left out and recorded in `diagnostics` in the same way, so the rest
-        is analyzed and the answer is never SAFE; when nothing else is there, or without `diagnostics`, this
-        stops with `github_unsupported_terraform`.
+        is analyzed and the answer is never SAFE. A `root` that is a link or lies behind one is recorded too.
+        When nothing could be read, the result is one empty file, `NOTHING_READ`. Without `diagnostics`,
+        these cases stop with `github_unsupported_terraform` or `github_unsupported_tree`.
         Other folders are not read. A module folder that does not fit in the limits, or that holds
         something else than plain `.tf` files or valid in-repo file links, is left out, and the
         analysis then reports that the module was not read. `blobs` keeps texts by their digest,
@@ -632,7 +633,16 @@ class GitHubAPI:
                 raise GitHubError("github_unsafe_tree")
             seen.add(entry.path)
             if entry.mode in {"120000", "160000"} and f"{directory}/".startswith(f"{entry.path}/"):
-                raise GitHubError("github_unsupported_tree")   # the folder itself is somewhere else
+                if diagnostics is None:
+                    raise GitHubError("github_unsupported_tree")   # the folder itself is somewhere else
+                kind = "a link" if entry.mode == "120000" else "a Git submodule"
+                diagnostics.append({
+                    "code": UNFOLLOWED_LINK,
+                    "message": f"{entry.path[:200]} is {kind}, so the Terraform folder is somewhere else. "
+                               "It was not followed, and nothing of this folder was read.",
+                    "source_file": entry.path[:300],
+                })
+                return {NOTHING_READ: ""}
             if entry.type != "tree":
                 entry_map[entry.path] = entry
                 modes[entry.path] = entry.mode
@@ -660,7 +670,7 @@ class GitHubAPI:
             if diagnostics is None:
                 raise GitHubError("github_unsupported_terraform")
             skipped.append(entry.path)
-            if len(diagnostics) < MAX_NAMED_FILES:
+            if len(diagnostics) < min(self.settings.max_files, 128):   # what `AnalysisInput` takes
                 diagnostics.append({
                     "code": "UNSUPPORTED_HCL_JSON" if hcl_json else FILE_NOT_READ,
                     "message": (f"{entry.path[:200]} was not read: " + (
@@ -749,7 +759,7 @@ class GitHubAPI:
                 files[unfollowed[0]] = ""
                 texts[unfollowed[0]] = ""
             if folder == directory and skipped and not texts:
-                raise GitHubError("github_unsupported_terraform")   # nothing is left to read
+                files[NOTHING_READ] = texts[NOTHING_READ] = ""   # the diagnostics name what is there
             return texts
 
         files: dict[str, str] = {}

@@ -332,8 +332,10 @@ plain `.tf` files with simple names in the configured `terraform_root` are read.
 within the same limits; other folders are not. A `.tf.json` file, a `.tf` file with an unusual name
 and a Git LFS pointer in the root are left out and named: the other files are checked, the answer is
 REVIEW at best (`UNSUPPORTED_HCL_JSON`, `TERRAFORM_FILE_NOT_READ`), and a BLOCK found in the files
-that were read stays. When no file is left, and for binary/NUL data, invalid UTF-8, a submodule, too
-many or too large files and an empty Terraform snapshot, the check stops and requires review.
+that were read stays. The same holds when no other file is left, and when `terraform_root` itself is
+a link or a submodule (`UNFOLLOWED_LINK`): then nothing is read and the answer is REVIEW. For
+binary/NUL data, invalid UTF-8, a submodule inside the folder, too many or too large files and an
+empty Terraform snapshot, the check stops and requires review.
 `.tfvars` contents are never fetched, because they can hold secrets; a changed one is noticed.
 The engine also marks unsupported Terraform semantics incomplete.
 Scripts, workflows, Terraform, providers and modules are never executed.

@@ -748,7 +748,7 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
         ("unknown_failure", "The check could not be finished. Push a new commit to try again."),
         ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
         ("github_budget_exceeded", "took too long or needed too many requests. Push a new commit to try again."),
-        ("github_unsupported_terraform", "has only `.tf.json` files, `.tf` files with an unusual name, or ones that are stored with Git LFS"),
+        ("github_unsupported_terraform", "a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git LFS"),
         ("github_unsupported_tree", "is a symbolic link or a Git submodule, which BlastRadius does not follow"),
         ("github_rate_limited", "GitHub limits how many requests it answers, and that limit is reached."),
         ("github_installation_unavailable", "check that the App is installed, not suspended, and that this repository is selected"),
@@ -846,13 +846,18 @@ def test_an_empty_folder_is_not_called_moved_when_other_terraform_changes(harnes
 @pytest.mark.parametrize("path,mode", [("infra", "160000"), ("infra", "120000"), ("infra/live", "160000")])
 def test_a_folder_that_was_a_link_is_not_an_empty_start(harness, path, mode):
     """What was behind the link existed before, so it does not count as new."""
-    app, _, provider, _, _ = harness
+    app, client, provider, _, _ = harness
     with app.state.db.session(write=True) as session:
         session.scalar(select(Project)).terraform_root = "infra/live"
     provider.elsewhere, provider.modes = {BASE: path, HEAD: "infra/live/main.tf"}, {BASE: mode}
     send(harness)
     drain(app)
-    assert run_record(app).error == "github_unsupported_tree"
+    record = run_record(app)
+    assert record.status == "published" and record.error is None
+    job = client.get(f"/api/analyses/{record.analysis_id}").json()
+    assert job["decision"] in ("REVIEW REQUIRED", "BLOCK CHANGE")
+    before = [d for d in job["result"]["diagnostics"] if d.get("phase") == "before"]
+    assert ("UNFOLLOWED_LINK", path, True) in [(d["code"], d["source_file"], d["blocks_analysis"]) for d in before]
     assert provider.checks[0]["conclusion"] == "failure"
 
 
