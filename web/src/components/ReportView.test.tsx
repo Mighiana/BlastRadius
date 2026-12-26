@@ -71,6 +71,12 @@ describe('report evidence and graph', () => {
     render(<ReportView report={safe} />);
     expect(screen.queryByText('Why this needs review')).not.toBeInTheDocument();
   });
+  it('says next to SAFE what the answer does not cover, and only there', () => {
+    const { rerender } = render(<ReportView report={safe} />);
+    expect(screen.getByRole('link', { name: 'What is checked, and what is not' })).toHaveAttribute('href', '/guide#model');
+    rerender(<ReportView report={risky} />);
+    expect(screen.queryByRole('link', { name: 'What is checked, and what is not' })).not.toBeInTheDocument();
+  });
   it('opens one section at a time below the workbench', async () => {
     const user = userEvent.setup();
     render(<ReportView report={risky} />);

@@ -85,10 +85,28 @@ const REFERENCE: Guide[] = [
     <p>For open SSH or RDP and for public bucket access lists, the report includes a patch. {brand.name} applies it to a temporary copy, analyses the copy again and tells you the result.</p>
     <ul><li><strong>Checked: safe to merge.</strong> The second analysis is complete and found no new problem.</li><li><strong>Helps, but does not solve everything.</strong> Something still needs review.</li></ul>
     <p>Always read a patch before you use it. If it contains <code>10.0.0.0/24</code>, replace that with your own private range.</p></> },
-  { id: 'model', title: 'What is covered', body: <>
-    <p>AWS only: security groups, EC2, IAM roles and policies, S3, KMS keys, SNS topics, public databases and Lambda URLs. How deeply each one is checked is in the coverage list.</p>
+  // tests/test_guide_limits.py runs an example for each sentence about what is not checked.
+  { id: 'model', title: 'What is checked, and what is not', body: <>
+    <p>{brand.name} compares two versions of your Terraform for AWS and looks at what the change does.</p>
+    <h3>Checked</h3>
+    <ul><li><strong>New ways from the internet to your data:</strong> through security groups, EC2 servers, IAM roles and S3 buckets.</li>
+      <li><strong>A setting that opens something to everyone:</strong> KMS, SNS, SQS, Secrets Manager, ECR, RDS, Lambda, API Gateway, ECS, load balancers, public addresses and internet routes.</li>
+      <li><strong>Data that the change can delete or protect less:</strong> databases, buckets, disks, file systems, queues, keys, secrets and logs.</li></ul>
     <p>Data counts as sensitive when a bucket has a tag such as <code>DataClassification = "sensitive"</code>, or a name that suggests it.</p>
-    <External href={doc('coverage.md')}>Coverage list</External></> },
+    <h3>Cannot be judged, so a person has to look</h3>
+    <p>When a change touches one of these, the answer is usually REVIEW REQUIRED:</p>
+    <ul><li>Other AWS services, for example CloudFront, Step Functions and network ACLs, and other clouds.</li>
+      <li>Modules from the internet, unless you give a saved plan.</li>
+      <li>Values that are not in the files.</li></ul>
+    <h3>Not checked, also when the answer is SAFE TO MERGE</h3>
+    <p>Look at these yourself. A score of 100 says nothing about them:</p>
+    <ul><li>Passwords or keys written into the files.</li>
+      <li>Costs, for example a much larger server.</li>
+      <li>What your servers may reach on the internet (outgoing traffic).</li>
+      <li>Doors that were already open before the change.</li>
+      <li>Your live AWS account, and changes made there by hand.</li>
+      <li>Whether Terraform can apply the change, and whether your program still works after it.</li></ul>
+    <External href={doc('aws-services.md')}>Each AWS service in detail</External> <External href={doc('coverage.md')}>Full coverage list</External></> },
   { id: 'scripts', title: 'Start scripts and commands', body: <>
     <p>A server's start script or a command that Terraform runs can come from a file, such as <code>file("boot.sh")</code>. When that file changes, the answer is REVIEW REQUIRED. A changed variable that goes into the script counts too. The report names the file, never what it contains.</p>
     <p>Look at these yourself:</p>
