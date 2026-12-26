@@ -54,7 +54,7 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
     """Digest of each tracked resource on one side of a plan; one that cannot be compared differs from the other side."""
     details = {str(change.get("address")): change.get("change") or {} for change in changes}
     managed = [entry for entry in entries if entry.get("mode", "managed") == "managed"]
-    names = {(kind, (entry.get("values") or {}).get(name)) for entry in managed for kind, name in (
+    names = {(kind, str((entry.get("values") or {}).get(name))) for entry in managed for kind, name in (
         (_BUCKET, "bucket"), (_SECRET, "id"), (_SECRET, "arn")) if entry.get("type") == kind}
     # With a bucket that exists already, a new setting could be for that one.
     existing = {str(entry.get("type")) for entry in managed
@@ -71,7 +71,7 @@ def plan_digests(entries: Iterable[Mapping[str, Any]], changes: Iterable[Mapping
         setting, parent = _PART_OF.get(kind, ("", ""))
         prefix = ""
         if parent and parent not in existing:
-            prefix = _PERHAPS_OWN if values.get(setting) is None else _OWN if (parent, values[setting]) in names else ""
+            prefix = _PERHAPS_OWN if values.get(setting) is None else _OWN if (parent, str(values[setting])) in names else ""
         if detail.get("importing"):
             prefix = _IMPORTED
         reduced = values.get(TRACKED_SETTINGS)

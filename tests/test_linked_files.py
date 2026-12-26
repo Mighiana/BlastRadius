@@ -332,3 +332,48 @@ def test_github_api_symlink_respects_size_limit():
         with pytest.raises(GitHubError) as exc:
             api.snapshot("tok", _repo_model(), sha, "service", diagnostics=[])
     assert exc.value.code == "github_source_limit"
+
+
+def _counted(entries):
+    transport, sha = _github_transport(entries)
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/git/blobs/" in request.url.path:
+            asked.append(request.url.path)
+        return transport.handler(request)
+
+    return httpx.MockTransport(handler), sha, asked
+
+
+def test_github_api_counts_links_before_it_asks_for_them():
+    many = [(f"service/l{n}.tf", "120000", f"/etc/outside_{n}".encode()) for n in range(300)]
+    transport, sha, asked = _counted([("service/main.tf", "100644", SAFE_SG.encode()), *many])
+    with GitHubAPI(Settings(), transport) as api, pytest.raises(GitHubError) as error:
+        api.snapshot("tok", _repo_model(), sha, "service", diagnostics=[])
+    assert error.value.code == "github_source_limit"
+    assert asked == []
+
+
+def test_github_api_limits_the_requests_for_chains_of_links():
+    chains = [
+        (f"hops/{n}-{hop}.tf" if hop else f"service/l{n}.tf", "120000",
+         f"{'' if hop else '../hops/'}{n}-{hop + 1}.tf".encode())
+        for n in range(40) for hop in range(12)
+    ]
+    transport, sha, asked = _counted([("service/main.tf", "100644", SAFE_SG.encode()), *chains])
+    settings = Settings()
+    with GitHubAPI(settings, transport) as api, pytest.raises(GitHubError) as error:
+        api.snapshot("tok", _repo_model(), sha, "service", diagnostics=[])
+    assert error.value.code == "github_source_limit"
+    assert len(asked) <= settings.max_files
+
+
+def test_github_api_leaves_a_module_with_too_many_links_out():
+    links = [(f"net/l{n}.tf", "120000", f"/etc/outside_{n}".encode()) for n in range(100)]
+    call = b'module "net" {\n  source = "../net"\n}\n'
+    transport, sha, asked = _counted([("service/main.tf", "100644", call), *links])
+    with GitHubAPI(Settings(), transport) as api:
+        files = api.snapshot("tok", _repo_model(), sha, "service", diagnostics=[])
+    assert list(files) == ["main.tf"]
+    assert len(asked) == 1
