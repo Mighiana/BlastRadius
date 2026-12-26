@@ -100,3 +100,48 @@ def test_expiration_without_rename(tmp_path, days, expected):
 
     assert answer(tmp_path, bucket(90), bucket(days)) is expected
     assert decision(plan_of("aws_s3_bucket", body(90), body(days))) is expected
+
+
+_RULES = """
+resource "aws_s3_bucket_lifecycle_configuration" "x" {{
+  bucket = "logs"
+  rule {{
+    {0}
+    status = "Enabled"
+    filter {{ prefix = "a/" }}
+    expiration {{ days = 90 }}
+  }}
+  rule {{
+    {1}
+    status = "Enabled"
+    filter {{ prefix = "b/" }}
+    expiration {{ days = 30 }}
+  }}
+}}
+{2}
+"""
+
+
+@pytest.mark.parametrize("first, second, beside, safe", [
+    pytest.param('id = "three"', 'id = "two"', "", True, id="new name"),
+    pytest.param('id = "two"', 'id = "two"', "", False, id="same name twice"),
+    pytest.param('id = ""', 'id = "two"', "", False, id="empty"),
+    pytest.param("", 'id = "two"', "", False, id="no name"),
+    pytest.param('id = var.name', 'id = "two"', 'variable "name" { default = "z" }', False, id="variable"),
+    pytest.param('id = "three"', 'id = "two"', 'output "i" { value = aws_s3_bucket_lifecycle_configuration.x.rule[0].id }', False, id="output"),
+    pytest.param('id = "three"', 'id = "two"',
+                 'resource "aws_ssm_parameter" "p" {\n  name = "p"\n  type = "String"\n  value = aws_s3_bucket_lifecycle_configuration.x.rule[0].id\n}',
+                 False, id="read by another resource"),
+])
+def test_a_new_rule_name_is_harmless_only_when_nothing_reads_it(tmp_path, first, second, beside, safe):
+    result = answer(tmp_path, _RULES.format('id = "one"', 'id = "two"', beside), _RULES.format(first, second, beside))
+    assert (result is Decision.SAFE) is safe
+
+
+@pytest.mark.parametrize("kind, setting, old, new", [
+    ("aws_kms_key", "rotation_period_in_days", "365", '"-1"'),
+    ("aws_sqs_queue", "message_retention_seconds", "9007199254740992", '"9007199254740993"'),
+])
+def test_numbers_that_no_setting_takes_need_review(tmp_path, kind, setting, old, new):
+    text = 'resource "{0}" "x" {{\n  {1} = {2}\n}}'
+    assert answer(tmp_path, text.format(kind, setting, old), text.format(kind, setting, new)) is not Decision.SAFE

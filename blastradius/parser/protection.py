@@ -70,11 +70,8 @@ def _literal(value: Any, direction: Any) -> Any:
     text = value[1:-1] if value.startswith('"') and value.endswith('"') else value
     if isinstance(direction, bool) and text in ("true", "false"):
         return text == "true"
-    if direction in _NUMERIC and re.fullmatch(r"0|-?[1-9][0-9]*", text):
-        try:
-            return int(text)
-        except ValueError:  # Beyond Python's integer conversion limit.
-            return value
+    if direction in _NUMERIC and re.fullmatch(r"0|[1-9][0-9]{0,8}", text):
+        return int(text)
     return value
 
 
@@ -100,21 +97,30 @@ def _lifecycle_rule(rule: dict) -> dict:
     return result
 
 
+def _rules(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(rule, dict) for rule in value)
+
+
+def renamed_rules(kind: str, name: str, old: Any, new: Any) -> bool:
+    """Whether lifecycle rules only got other IDs. The IDs must stay plain, different names, or AWS refuses the rules."""
+    if (kind, name) not in _LIFECYCLE or not _rules(old) or not _rules(new):
+        return False
+    for side in (old, new):
+        ids = [rule["id"].strip('"') if isinstance(rule.get("id"), str) else "" for rule in side]
+        if not all(ids) or len(set(ids)) != len(ids) or any("${" in text or "%{" in text for text in ids):
+            return False
+
+    def contents(side: list) -> list[str]:
+        return sorted(json.dumps(_lifecycle_rule({k: v for k, v in rule.items() if k != "id"}), sort_keys=True, default=str)
+                      for rule in side)
+
+    return contents(old) == contents(new)
+
+
 def equal_setting(kind: str, name: str, old: Any, new: Any) -> bool:
-    """Compare only known typed fields. Lifecycle IDs label rules, including when two labels swap."""
+    """Whether both texts give Terraform the same value, such as `7` and `"7"` for a number."""
     if (kind, name) in _LIFECYCLE:
-        if not all(isinstance(side, list) and all(isinstance(r, dict) for r in side) for side in (old, new)):
-            return False
-
-        if any(isinstance(r.get("id"), str) and ("${" in r["id"] or "%{" in r["id"])
-               for side in (old, new) for r in side):
-            return False
-
-        def contents(side):
-            return sorted(json.dumps(_lifecycle_rule({k: v for k, v in r.items() if k != "id"}), sort_keys=True, default=str)
-                          for r in side)
-
-        return contents(old) == contents(new)
+        return _rules(old) and _rules(new) and [_lifecycle_rule(r) for r in old] == [_lifecycle_rule(r) for r in new]
     rules = SETTINGS.get(kind, {})
     if name in rules:
         direction = rules[name][0]
@@ -135,6 +141,8 @@ def keeps_more(rule: tuple[Any, Any], old: Any, new: Any) -> bool:
     old, new = (_literal(v, better) for v in (old, new))
     old, new = (v[1:-1] if isinstance(v, str) and v.startswith('"') and v.endswith('"') else v for v in (old, new))
     old, new = (default if value is None else value for value in (old, new))
+    if type(new) is int and new < 0:   # no setting of these takes it
+        return False
     if type(old) is type(new) and old == new:
         return True
     if old is _UNKNOWN or new is _UNKNOWN:
@@ -187,7 +195,8 @@ def _lifecycle_can_delete_earlier(before: Mapping[str, Any], after: Mapping[str,
     if _unknown(unknown, "lifecycle_rule"):
         return True
     old, new = before.get("lifecycle_rule"), after.get("lifecycle_rule")
-    if old == new or not new or equal_setting("aws_s3_bucket", "lifecycle_rule", old, new):
+    if old == new or not new or equal_setting("aws_s3_bucket", "lifecycle_rule", old, new) \
+            or renamed_rules("aws_s3_bucket", "lifecycle_rule", old, new):
         return False
     if not isinstance(new, list) or not all(isinstance(r, dict) for r in new):
         return True
