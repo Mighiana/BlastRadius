@@ -710,7 +710,9 @@ what. The same is true for what an uploaded file holds (`source`, `content`, `et
 
 **A changed input of a registry module** needs review, because the module is not read. A few inputs of three
 popular modules are an exception, for exact versions whose source was read: they set one harmless setting and
-do nothing else there. A version range, another version, any other input or a call inside a local module needs review.
+do nothing else there. A version range, a version that is not in the list that was read, or any other input
+needs review. So does an edit inside a local module's own files; a value that your main folder passes through a
+local module to such an input is followed.
 
 | Module | Inputs | Versions |
 |---|---|---|
