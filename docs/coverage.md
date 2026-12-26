@@ -185,10 +185,20 @@ not graph nodes, so most of these resource types stay listed as outside path cov
 | Full administrator permissions | `Action *` on `Resource *` in IAM policies or `aws_iam_policy_document`, or an attached `AdministratorAccess` | REVIEW |
 | SSH/RDP open to the internet | inline ingress, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | REVIEW; BLOCK with `block_public_admin_ports` |
 | Sensitive port open to the internet | The same three ingress forms allow everyone on TCP or UDP port 1433, 1521, 2375, 2376, 3306, 5432, 5439, 6379, 9200, 11211 or 27017, including ranges and unattached groups | REVIEW |
-| Existing resource gains internet access | Enable `aws_instance.associate_public_ip_address` or `aws_subnet.map_public_ip_on_launch`, point a default route at an internet gateway, or attach an Elastic IP | REVIEW |
+| Existing resource gains internet access | Enable public IPs, make a load balancer public, point a default route at an internet gateway, or attach an Elastic IP | REVIEW |
 
 SSH, RDP and all-port rules keep their administrative finding. A database already
 reported open to the internet covers its own port.
+
+The check flags these changes on existing resources only.
+
+- Turn on `associate_public_ip_address` on an `aws_instance` or `aws_launch_configuration`.
+- Turn on `map_public_ip_on_launch` on an `aws_subnet`.
+- Turn on `network_configuration.assign_public_ip` on an `aws_ecs_service`.
+- Turn on `network_interfaces.associate_public_ip_address` on an `aws_launch_template`.
+- Set `internal` to `false` on an `aws_lb` or `aws_alb`. Removing it also makes the load balancer public.
+
+The check does not trace traffic through services or load balancers.
 
 The network check combines standalone `aws_route` resources with inline routes on
 each `aws_route_table` or `aws_default_route_table`. Adding an internet gateway
@@ -297,14 +307,22 @@ empty configuration says nothing about safety. Git mode still exits 2 when no
 `.tf` file exists at either ref, and a `.tf.json` file still adds
 `UNSUPPORTED_HCL_JSON`.
 
-`protected_resource_removed` (HIGH, REVIEW) is reported when a bucket marked
-sensitive, a database (`aws_db_instance`, `aws_rds_cluster_instance`,
-`aws_redshift_cluster`), an `aws_kms_key` or an `aws_secretsmanager_secret` is in the baseline and not in the
-change. The only exemption is a literal `moved` block in the change whose `from`
-is the old address and whose `to` is a resource of the same type that is new in
-the change (it must not exist in the baseline) and is the target of that one
-`moved` block only. A bucket renamed this way keeps its identity for the
-sensitive-tag check, so dropping the tag during a rename is still reported.
+`protected_resource_removed` (HIGH, REVIEW) covers sensitive S3 buckets,
+databases (`aws_db_instance`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
+DynamoDB tables, Kinesis streams, KMS keys, Secrets Manager secrets, EBS volumes,
+EBS snapshots and CloudWatch log groups. It applies to whole blocks and individual
+copies, including those in local modules.
+
+For files, we compare whole-number `count` values and the keys of literal maps
+or string sets made with `toset`. We follow locals, simple boolean conditions
+and defaults of variables declared once with no `.tfvars` override. If we cannot
+compare the copies, a change to the expression or its inputs needs review.
+Adding or removing `count` preserves index zero. Switching to or from
+`for_each` replaces copies unless a literal `moved` block maps them.
+
+A whole block can move to a new address of the same type. The old address must
+disappear and only one move may target the new address. We still check the
+copies and report a sensitive bucket that loses its tag during a rename.
 Nothing is reported as removed when the change contains a `.tf.json` file,
 because its resources are not read; that input already needs review. In plan
 mode only resource instances count (a destroy plan keeps its module
@@ -505,7 +523,10 @@ Pure plan input shows provisioners only for resources that the plan creates.
 ### Data protection on resources that stay
 
 A change that weakens one of these settings needs REVIEW, even on a private resource.
-Adding a key is fine. Removing it or choosing another key needs review.
+Adding a key is fine, also a KMS key that is created in the same plan and has no name yet. Then the
+setting must use the name of one key and nothing else. A plan does not show conditions, so one that
+compares the new key's own name (`key.arn == "" ? key.arn : null`) is not noticed.
+Removing it or choosing another key needs review.
 
 | Resource | What is checked |
 | --- | --- |

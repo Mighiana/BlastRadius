@@ -19,7 +19,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, fields, is_dataclass, replace
-from typing import Any, Container, Iterable, Mapping, Optional
+from typing import Container, Any, Container, Iterable, Mapping, Optional
 
 _NAME = re.compile(r"[A-Za-z_][\w-]*")
 _INDEX = re.compile(r'\[(?:(\d+)|("(?:[^"\\]|\\.)*"))\]')
@@ -144,22 +144,25 @@ class PlanReferences:
         found: list[str] = []
         return found if self._follow(references, owner.modules, types, found, 0) and found else None
 
-    def sources(self, address: str, setting: str, types: tuple[str, ...]) -> list[str]:
-        """Every instance of `types` that a setting can take its value from. Empty when anything else takes part."""
+    def sources(self, address: str, setting: str, types: tuple[str, ...], only: Container[str] = ()) -> list[str]:
+        """Every instance of `types` that a setting can take its value from. Empty when anything else takes part.
+
+        With `only`, nothing but one of these attributes of one resource may take part.
+        """
         owner = parse_address(address)
         found: list[str] = []
         if owner is None or not self._follow_all(
-                _references(self.expressions(address).get(setting)), owner.modules, f"{owner.type}.{owner.name}", types, found, 0):
+                _references(self.expressions(address).get(setting)), owner.modules, f"{owner.type}.{owner.name}", types, found, 0, only):
             return []
         return found
 
     def _follow_all(self, references: Iterable[str], path: ModulePath, resource: str, types: tuple[str, ...],
-                    found: list[str], depth: int) -> bool:
+                    found: list[str], depth: int, only: Container[str] = ()) -> bool:
         names = list(dict.fromkeys(references))
         # Which instance is meant does not matter here, so `count.index` and `each.key` say nothing.
         leaves = [n for n in names if not any(o.startswith((f"{n}.", f"{n}[")) for o in names)
                   and not re.match(r"(?:count\.index|each\.key)\b", n) and n != "each"]
-        if not leaves or depth > _MAX_DEPTH:
+        if not leaves or depth > _MAX_DEPTH or only and len(leaves) > 1:
             return False
         for leaf in leaves:
             segments = _segments(leaf)
@@ -168,7 +171,7 @@ class PlanReferences:
             (kind, _), (name, _) = segments[0], segments[1]
             if kind in types:
                 instances = (self._instances.get((path, kind, name)) or {}).values()
-                if not instances:
+                if not instances or only and (len(segments) < 3 or segments[2][0] not in only):
                     return False
                 found.extend(a for a in instances if a not in found)
                 continue
@@ -185,7 +188,7 @@ class PlanReferences:
                     output = ((self._module(child) or {}).get("outputs") or {}).get(segments[2][0]) or {}
                     following.append((_references(output.get("expression")), child, ""))
             if not following or not all(
-                    self._follow_all(refs, where, of, types, found, depth + 1) for refs, where, of in following):
+                    self._follow_all(refs, where, of, types, found, depth + 1, only) for refs, where, of in following):
                 return False
         return True
 

@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
-from blastradius.parser.coverage import INERT_TYPES, NETWORK_ATTRIBUTES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
+from blastradius.parser.coverage import INERT_TYPES, NETWORK_ATTRIBUTES, NETWORK_FIELDS, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
 from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_tags, harmless_change
 from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.limits import MAX_INPUT_BYTES
@@ -24,6 +24,7 @@ from blastradius.parser.plan_parser import (
     ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNREAD_TABLES, unknown_masks, unread_tables, PlanParseError, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
+from blastradius.parser.plan_addresses import PlanReferences
 from blastradius.parser.protection import REVIEW, SETTINGS, plan_review
 from blastradius.parser.tracked import SECRET_TYPES, exported_settings, from_other_data
 from blastradius.parser.values import DuplicateKeyError, unique_object
@@ -42,6 +43,7 @@ KEPT_ATTRIBUTES = frozenset(
 )
 # Fields inside settings that are lists of blocks.
 _KEPT_FIELDS = {
+    **{block: (field,) for block, field in NETWORK_FIELDS.items()},
     "route": ("cidr_block", "ipv6_cidr_block", "gateway_id"),
     "ingress": ("from_port", "to_port", "protocol", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
                 "prefix_list_ids", "self"),
@@ -68,7 +70,9 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
         plan["prior_state"] = {"values": _values((data["prior_state"] or {}).get("values"), hidden)}
     if "resource_changes" in data:
         masks = unknown_masks(dict(data))
-        plan["resource_changes"] = [_change(c, hidden, masks) for c in data["resource_changes"] or []]
+        configuration = PlanReferences((data.get("configuration") or {}).get("root_module") or {},
+                                       [str(c.get("address")) for c in data["resource_changes"] or []])
+        plan["resource_changes"] = [_change(c, hidden, masks, configuration) for c in data["resource_changes"] or []]
     if "proposed_unknown" in data:
         plan["proposed_unknown"] = _values(data["proposed_unknown"], hidden)
     root = (data.get("configuration") or {}).get("root_module")
@@ -164,10 +168,11 @@ def _module(module: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
     return {**kept, "child_modules": children} if children else kept
 
 
-def _change(entry: Mapping[str, Any], hidden: set[str], masks: Mapping[str, list[Any]]) -> dict[str, Any]:
+def _change(entry: Mapping[str, Any], hidden: set[str], masks: Mapping[str, list[Any]],
+            configuration: PlanReferences) -> dict[str, Any]:
     change = entry.get("change") or {}
     kept: dict[str, Any] = {"actions": [a for a in change.get("actions") or [] if isinstance(a, str)]}
-    if reasons := plan_review(entry, masks):
+    if reasons := plan_review(entry, masks, configuration):
         kept[REVIEW] = reasons
     if change.get("importing"):
         kept["importing"] = {"id": ""}   # that it exists already, not which one it is
@@ -180,8 +185,9 @@ def _change(entry: Mapping[str, Any], hidden: set[str], masks: Mapping[str, list
     elif isinstance(unknown, dict):
         kept["after_unknown"] = {name: unknown[name] is True or [True] for name in sorted(KEPT_ATTRIBUTES & unknown.keys())
                                  if _marked(unknown[name])}
-        if "route" in kept["after_unknown"]:
-            kept["after_unknown"]["route"] = _unknown_fields("route", unknown["route"])
+        for name in ("route", *NETWORK_FIELDS):
+            if name in kept["after_unknown"]:
+                kept["after_unknown"][name] = _unknown_fields(name, unknown[name])
         if entry.get("type") == ENCRYPTION and "rule" in kept["after_unknown"]:
             kept["after_unknown"]["rule"] = _unknown_fields("rule", unknown["rule"])
         if entry.get("type") in PLAN_INERT_TYPES:

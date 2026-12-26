@@ -17,6 +17,7 @@ from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of, sensitive_node_id
 from blastradius.graph.inherited import mark_inherited
+from blastradius.parser import instances
 from blastradius.parser.blocks import Block
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
@@ -256,7 +257,21 @@ def _renames(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
     }
 
 
-def _removal_findings(before: AnalysisResult, after: AnalysisResult) -> List[ExposureFinding]:
+_PROTECTED = {
+    **dict.fromkeys(DATABASE_TYPES, "database"),
+    "aws_s3_bucket": "bucket marked sensitive",
+    "aws_dynamodb_table": "data store",
+    "aws_kinesis_stream": "data store",
+    "aws_secretsmanager_secret": "secret",
+    "aws_kms_key": "encryption key",
+    "aws_ebs_volume": "disk",
+    "aws_ebs_snapshot": "snapshot",
+    "aws_cloudwatch_log_group": "log group",
+}
+
+
+def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: set[str],
+                      gaps: List[Diagnostic]) -> List[ExposureFinding]:
     """Resources that left the configuration; an absent resource is not a safe one."""
     old, new = _managed(before), _managed(after)
     if not old or new is None:
@@ -266,19 +281,28 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult) -> List[Exp
     findings = [all_removed_finding(len(old))] if not new else []
     renamed = _renames(before, after)
     sensitive = _sensitive_buckets(before) | set(before.graph.graph.get("sensitive_buckets", ()))
+    left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
+    short = _short_names(before, after)
+    moves = instances.literal_moves(right)
     for address, resource_type in sorted(old.items()):
-        if address in new or address in renamed:
+        what = _PROTECTED.get(resource_type)
+        if not what or (resource_type == "aws_s3_bucket" and address not in sensitive):
             continue
-        if address in sensitive:
-            findings.append(protected_removed_finding(address, "bucket marked sensitive"))
-        elif resource_type in DATABASE_TYPES:
-            findings.append(protected_removed_finding(address, "database"))
-        elif resource_type in ("aws_dynamodb_table", "aws_kinesis_stream"):
-            findings.append(protected_removed_finding(address, "data store"))
-        elif resource_type == "aws_secretsmanager_secret":
-            findings.append(protected_removed_finding(address, "secret"))
-        elif resource_type == "aws_kms_key":
-            findings.append(protected_removed_finding(address, "encryption key"))
+        now = renamed.get(address, address)
+        if now not in new:
+            findings.append(protected_removed_finding(address, what))
+            continue
+        was, current = left.get(short.get(address, address)), right.get(short.get(now, now))
+        if not was or not current:  # plans already have one address per instance
+            continue
+        prior, proposed = instances.keys(was, left), instances.keys(current, right)
+        if prior is None or proposed is None:
+            if instances.inputs_changed(was, current, sources):
+                gaps.append(Diagnostic("INSTANCE_COUNT_UNRESOLVED",
+                                       "The number of copies could not be compared. Check the Terraform plan.",
+                                       resource=now))
+        elif lost := instances.missing(address, now, prior, proposed, moves):
+            findings.append(protected_removed_finding(address, what, lost))
     return findings
 
 
@@ -514,16 +538,18 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     diff.new_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
     diff.removed_attack_paths.sort(key=lambda p: (-p.severity.rank, len(p)))
 
+    sources = changed_sources(before.graph.graph.get("blocks") or {}, after.graph.graph.get("blocks") or {})
     paths, gaps = network.changes(
         before.graph.graph.get("network", {}), after.graph.graph.get("network", {}), renamed,
-        changed=changed_sources(before.graph.graph.get("blocks") or {}, after.graph.graph.get("blocks") or {}),
+        changed=sources,
         plan=after.graph.graph.get("blocks") is None, existing=_block_names(before))
+    removals = _removal_findings(before, after, sources, gaps)
     if gaps:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
     previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]
     diff.new_findings = [
         *new_findings(with_new_names(previous, renamed), after.exposures), *paths, *map(marker_removed_finding, unmarked),
-        *_removal_findings(before, after), *_weakened_findings(before, after),
+        *removals, *_weakened_findings(before, after),
     ]
     # Dropping the tag does not make opening the bucket less serious.
     diff.new_findings = [

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from ipaddress import ip_network
 from typing import Collection
 
-from blastradius.parser.coverage import NETWORK_ATTRIBUTES, TABLE_METADATA
+from blastradius.parser.coverage import NETWORK_ATTRIBUTES, PUBLIC_ADDRESS_SETTINGS, TABLE_METADATA
 from blastradius.parser.models import Diagnostic, ParsedConfig, Risk, TerraformResource
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.plan_parser import CREATED
@@ -17,6 +17,9 @@ NETWORK_PATH = "internet_path"
 _REASONS = {
     "associate_public_ip_address": "The server now requests a public IP address.",
     "map_public_ip_on_launch": "New servers in this subnet now get public IP addresses by default.",
+    "network_configuration.assign_public_ip": "New tasks in this service get public IP addresses.",
+    "network_interfaces.associate_public_ip_address": "Servers launched with this template request a public IP address.",
+    "internal": "The load balancer now faces the internet.",
     "instance": "The Elastic IP is now attached to a server.",
     "network_interface": "The Elastic IP is now attached to a network interface.",
     "instance_id": "An Elastic IP is now associated with this existing server.",
@@ -109,6 +112,16 @@ def _ids(resources: list[TerraformResource], types: tuple[str, ...]) -> dict[str
     return result
 
 
+def _public(value: object, path: str) -> bool | None:
+    if "." in path:
+        field_name = path.split(".")[1]
+        flags = {_public(item.get(field_name), field_name) if isinstance(item, dict) else None
+                 for item in as_list(value)}
+        return True if True in flags else None if None in flags else False
+    flag = False if value is None else {"true": True, "false": False}.get(str(value).lower())
+    return not flag if path == "internal" and flag is not None else flag
+
+
 def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[str, Settings]:
     blocks = config.blocks or {}
     overridden = {a.removeprefix("var.") for a, b in blocks.items() if b.overrides}
@@ -161,19 +174,20 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
         if r.type == "aws_eip_association":
             state.association = {}
         for key in NETWORK_ATTRIBUTES[r.type]:
-            state.sources[key] = with_instance_inputs(body, key)
+            path = PUBLIC_ADDRESS_SETTINGS.get(r.type, key)
+            state.sources[path] = with_instance_inputs(body, key)
             value = r.get(key)
             if state.association is not None:
                 if value:
                     state.association[key] = state.server if key == "instance_id" and state.server else str(value)
             elif overridden.intersection(config.assumed_defaults.get((r.address, key), {})):
-                state.values[key] = None
+                state.values[path] = None
             elif r.type == "aws_eip":
                 known = _reference(value) or re.fullmatch(r"(?:i|eni)-[\w-]+", str(value))
                 state.values[key] = False if not value else True if known else None
                 state.targets[key] = state.server if key == "instance" and state.server else str(value) if known else ""
             else:
-                state.values[key] = False if value is None else {"true": True, "false": False}.get(str(value).lower())
+                state.values[path] = _public(value, path)
     for address, entries in routes.items():
         _routes(result[address], entries)
     return result
@@ -181,10 +195,15 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
 
 def _finding(address: str, key: str, subject: str = "") -> ExposureFinding:
     reason = _REASONS.get(key, f"The default route for {key} now uses an internet gateway.")
+    if key == "associate_public_ip_address" and "aws_launch_configuration." in address:
+        reason = "Servers launched with this configuration request a public IP address."
+    current, fix = reason, "Confirm that this resource needs internet access."
+    if key in PUBLIC_ADDRESS_SETTINGS.values() or key == "map_public_ip_on_launch":
+        public, private = ("false", "true") if key == "internal" else ("true", "false")
+        current, fix = f"{key} = {public}", f"Set {key} to {private}."
     return ExposureFinding(
         kind=NETWORK_PATH, title=f"{subject or address} gains a path to the internet", detail=reason,
-        current=f"{key} = true" if key in ("associate_public_ip_address", "map_public_ip_on_launch") else reason,
-        fix="Confirm that this resource needs internet access.",
+        current=current, fix=fix,
         severity=Risk.MEDIUM, resource=address, subject=subject or address, scope=key)
 
 
