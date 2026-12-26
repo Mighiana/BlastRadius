@@ -25,7 +25,7 @@ separates verified implementation, external configuration and launch blockers.
 | Authentication | [OIDC, sessions, CSRF and email](auth.md) |
 | Organizations | [Workspaces, roles, invitations and projects](organizations.md) |
 | Pricing | [Plans, entitlements and operator grants](billing.md) |
-| Billing future | [Disabled payment boundary](billing-future.md) |
+| Billing future | [Disabled payment boundary](billing-future.md), [design without a provider](billing-design.md) |
 | Limitations | [Product and model boundaries](limitations.md) |
 | Security | [Threat model](threat-model.md), [vulnerability reporting](../SECURITY.md) |
 
