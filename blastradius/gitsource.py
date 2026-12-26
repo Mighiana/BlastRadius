@@ -521,6 +521,12 @@ _A_DOCUMENT = re.compile(r'\.md\b|"(?:docs|\.github)(?:/[^"]*)?"', re.IGNORECASE
 # `"./policies"`, but not `source = "./module"` or `"./policy.json"`.
 _A_FOLDER = re.compile(r'(?<!source)(?<!source")(?<!\s)\s*[=:,(\[]\s*"\.{1,2}(?:/(?![^"]*\.\w+")[^"]*)?"')
 # Every other type can read a file or run a program that does. A block starts on a new line or after a comment.
+_REMOTE_STATE = re.compile(
+    r'(?:^|\*/)[ \t]*data[ \t]*"?terraform_remote_state"?[ \t]+"?[\w-]+"?[ \t]*\{'
+    r'(?:[ \t]*(?:\r?\n|[a-z_][a-z0-9_]*[ \t]*=[ \t]*"[^"\n]*"[ \t]*\r?\n))*'
+    r'[ \t]*backend[ \t]*=[ \t]*"(?!local")[a-z0-9]+"[ \t]*(?=\r?\n|$|#|//|/\*)',
+    re.MULTILINE,
+)
 _OTHER_TYPE = (r'[ \t]*(?:/\*|(?:"|(?<=[ \t])(?=\w))'
                r'(?!(?:aws|awscc|random|tls|time|null)_|terraform_data\b|archive_file\b))')
 _OTHER_DATA = re.compile(rf"(?:^|\*/)[ \t]*data{_OTHER_TYPE}", re.MULTILINE)
@@ -546,7 +552,7 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
 
     def certain(text: str) -> bool:
         reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
-        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(text) or links and _A_DOCUMENT.search(text):
+        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(_REMOTE_STATE.sub("", text)) or links and _A_DOCUMENT.search(text):
             return False
         if not documents:
             return reads == named + len(_READS_TEMPLATE.findall(text))

@@ -596,3 +596,48 @@ def test_a_folder_that_is_analyzed_directly_cannot_do_it_either(tmp_path):
     config = parse_directory(tmp_path)
     assert not config.of_type("aws_security_group")
     assert [d.code for d in config.diagnostics if d.blocks_analysis] == ["UNEXPANDED_MODULE"]
+
+
+@pytest.mark.parametrize("backend", ["s3", "remote", "gcs", "azurerm"])
+def test_remote_state_non_local_literal_backend_keeps_same_files(backend):
+    text = f'''
+data "terraform_remote_state" "vpc" {{
+  workspace = "prod"
+  backend   = "{backend}"
+  config = {{
+    bucket = "tf-state"
+    key    = "vpc/terraform.tfstate"
+  }}
+}}
+'''
+    assert gitsource.reads_other_files_only([text], [("main.tf", "100644")], documents=False) is True
+
+
+@pytest.mark.parametrize("body", [
+    'backend = "local"\n  config = { path = "../other/terraform.tfstate" }',
+    'backend = var.state_backend',
+    'backend = local.state_backend',
+    'backend = "${var.state_backend}"',
+    'backend = "s3-${var.env}"',
+    '# backend = "s3"\n  backend = "local"',
+])
+def test_remote_state_local_variable_or_expression_backend_stays_uncertain(body):
+    text = f'''
+data "terraform_remote_state" "vpc" {{
+  {body}
+}}
+'''
+    assert gitsource.reads_other_files_only([text], [("main.tf", "100644")], documents=False) is False
+
+
+def test_remote_state_s3_beside_external_data_stays_uncertain():
+    text = '''
+data "terraform_remote_state" "vpc" {
+  backend = "s3"
+  config  = { bucket = "tf-state" }
+}
+data "external" "script" {
+  program = ["python3", "read.py"]
+}
+'''
+    assert gitsource.reads_other_files_only([text], [("main.tf", "100644")], documents=False) is False
