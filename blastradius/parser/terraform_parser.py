@@ -71,6 +71,7 @@ EXPOSURE_TYPES = (
     "aws_iam_group_policy",
     "aws_iam_user_policy_attachment",
     "aws_iam_group_policy_attachment",
+    "aws_iam_policy_attachment",
     *ACCESS_ATTRIBUTES,
     "aws_kms_key",
     "aws_sns_topic",

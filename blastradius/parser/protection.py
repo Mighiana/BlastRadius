@@ -23,12 +23,14 @@ SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
         "backup_retention_period": ("backups", 0), "storage_encrypted": (True, False),
         "deletion_protection": (True, False), "kms_key_id": _KEY,
         "skip_final_snapshot": (False, False), "delete_automated_backups": (False, True),
+        "final_snapshot_identifier": _KEY, "master_user_secret_kms_key_id": _KEY,
         "iam_database_authentication_enabled": (True, False), "enabled_cloudwatch_logs_exports": ("logs", []),
     },
     "aws_kms_key": {"enable_key_rotation": (True, False), "is_enabled": (True, True),
                     "deletion_window_in_days": ("longer", 30), "rotation_period_in_days": ("shorter", 365)},
     "aws_kms_alias": {"target_key_id": _KEY},
-    "aws_sqs_queue": {"kms_master_key_id": _KEY, "sqs_managed_sse_enabled": (True, True)},
+    "aws_sqs_queue": {"kms_master_key_id": _KEY, "sqs_managed_sse_enabled": (True, True),
+                      "message_retention_seconds": ("longer", 345600)},
     "aws_sns_topic": {"kms_master_key_id": _KEY},
     "aws_secretsmanager_secret": {"recovery_window_in_days": ("longer", 30), "kms_key_id": _KEY},
     "aws_secretsmanager_secret_policy": {"block_public_policy": (True, False)},
@@ -41,16 +43,18 @@ SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
         "force_delete": (False, False), "encryption_configuration.encryption_type": ("KMS", "AES256"),
         "encryption_configuration.kms_key": _KEY,
     },
-    "aws_ebs_volume": _DISK,
+    "aws_ebs_volume": {**_DISK, "final_snapshot": (True, False)},
     "aws_instance": {**{f"{block}.{key}": rule for block in ("root_block_device", "ebs_block_device")
                         for key, rule in {**_DISK, "delete_on_termination": (False, True)}.items()}, **_HOPS},
     "aws_s3_bucket": {"force_destroy": (False, False), "object_lock_enabled": (True, False),
+                      "object_lock_configuration.object_lock_enabled": _KEY, "logging.target_bucket": _KEY,
                       "versioning.enabled": (True, False), "versioning.mfa_delete": (True, False)},
     "aws_cloudwatch_log_group": {"kms_key_id": _KEY, "retention_in_days": ("retention", 0),
                                  "skip_destroy": (True, False)},
     "aws_ssm_parameter": {"type": ("SecureString", _UNKNOWN), "key_id": _KEY},
-    "aws_redshift_cluster": {"encrypted": (True, _UNKNOWN), "kms_key_id": _KEY,
-                             "automated_snapshot_retention_period": ("longer", 1), "skip_final_snapshot": (False, False)},
+    "aws_redshift_cluster": {"encrypted": (True, _UNKNOWN), "kms_key_id": _KEY, "logging.enable": (True, False),
+                             "automated_snapshot_retention_period": ("longer", 1), "skip_final_snapshot": (False, False),
+                             "final_snapshot_identifier": _KEY},
 }
 
 
@@ -113,12 +117,47 @@ def _unknown(mask: Any, path: str) -> bool:
     return bool(mask)
 
 
+def _lifecycle_can_delete_earlier(before: Mapping[str, Any], after: Mapping[str, Any], unknown: Any) -> bool:
+    """Whether inline S3 lifecycle_rule blocks were added or changed in a way that can delete objects earlier."""
+    if _unknown(unknown, "lifecycle_rule"):
+        return True
+    old, new = before.get("lifecycle_rule"), after.get("lifecycle_rule")
+    if old == new or not new:
+        return False
+    if not isinstance(new, list) or not all(isinstance(r, dict) for r in new):
+        return True
+    if all(r.get("enabled") is False for r in new):
+        return False
+    if not isinstance(old, list) or len(old) != len(new) or not all(isinstance(r, dict) for r in old):
+        return True
+    for left, right in zip(old, new):
+        if left == right or right.get("enabled") is False:
+            continue
+        if left.get("enabled") is not True or right.get("enabled") is not True:
+            return True
+        if {k: v for k, v in left.items() if k not in ("expiration", "noncurrent_version_expiration")} != {
+            k: v for k, v in right.items() if k not in ("expiration", "noncurrent_version_expiration")
+        }:
+            return True
+        for exp in ("expiration", "noncurrent_version_expiration"):
+            a, b = left.get(exp), right.get(exp)
+            if a == b or not b:
+                continue
+            if not (isinstance(a, list) and isinstance(b, list) and len(a) == len(b) == 1
+                    and isinstance(a[0], dict) and isinstance(b[0], dict) and a[0].keys() == b[0].keys() == {"days"}
+                    and type(a[0]["days"]) is int and type(b[0]["days"]) is int and 0 < a[0]["days"] < b[0]["days"]):
+                return True
+    return False
+
+
 def weaker(kind: str, before: Mapping[str, Any], after: Mapping[str, Any], unknown: Any = None) -> list[str]:
     found = []
     for path, rule in SETTINGS.get(kind, {}).items():
         old, new = values(before, path), values(after, path)
         if _unknown(unknown, path) or any(not keeps_more(rule, old.get(k), new.get(k)) for k in old.keys() | new.keys()):
             found.append(path)
+    if kind == "aws_s3_bucket" and _lifecycle_can_delete_earlier(before, after, unknown):
+        found.append("lifecycle_rule")
     return found
 
 
@@ -160,4 +199,8 @@ def plan_review(entry: Mapping[str, Any], masks: Mapping[str, list[Any]], config
     unknown = masks.get(address)
     found = [path for path in weaker(kind, old, new, unknown)
              if not (_unknown(unknown, path) and _first_key(kind, path, address, old, configuration))]
-    return [label(path) for path in SETTINGS[kind] if path in found or isinstance(kept, list) and label(path) in kept]
+    known = [label(path) for path in SETTINGS[kind] if path in found or isinstance(kept, list) and label(path) in kept]
+    extra = [label(path) for path in found if path not in SETTINGS[kind]]
+    if isinstance(kept, list):
+        extra.extend(item for item in kept if isinstance(item, str) and item not in known and item not in extra)
+    return known + extra

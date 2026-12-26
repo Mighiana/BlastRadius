@@ -82,7 +82,7 @@ def test_existing(tmp_path, service):
 def test_private_and_removal(tmp_path, service):
     assert decide(change(tmp_path, service.resource())).decision is Decision.SAFE
     diff = change(tmp_path, "", service.resource())
-    expected = ["protected_resource_removed"] if service.key == "secret" else []
+    expected = ["protected_resource_removed"] if service.key in ("secret", "sqs", "ecr") else []
     assert [f.kind for f in diff.new_findings] == expected
     assert decide(diff).decision is (Decision.REVIEW if expected else Decision.SAFE)
 
