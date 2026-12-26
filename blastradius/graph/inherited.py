@@ -176,7 +176,13 @@ def _above_zero(value: Any, blocks: Mapping[str, Block]) -> Optional[int]:
     return default if isinstance(default, int) and not isinstance(default, bool) and default > 0 else None
 
 
-def _harmless_value(kind: str, name: str, was: Any, now: Any, before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
+                    before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+    if kind == "aws_cloudfront_distribution" and name in ("default_cache_behavior", "ordered_cache_behavior"):
+        return harmless_setting(kind, name, was, now) and not any(
+            reached(value, sources) for value in (was, now))
+    if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
+        return harmless_setting(kind, name, str(was)[1:-1], str(now)[1:-1])
     if harmless_setting(kind, name, was, now) and all(v is None or _literal(v) for v in (was, now)):
         return True
     if name in COUNTS.get(kind, ()):
@@ -268,7 +274,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 if moved is None:
                     return None
                 tags_changed |= moved
-            elif _harmless_value(new.type, name, was, now, before, after):
+            elif _harmless_value(new.type, name, was, now, sources, before, after):
                 settings.add(name)
             elif new_program(new.type, name, was, now, before, after, sources):
                 settings.add(name)
@@ -322,6 +328,37 @@ def _owners(diagnostic: Diagnostic, blocks: Mapping[str, Block], short: Mapping[
     return []
 
 
+def _source_arn_policy(address: str, blocks: Mapping[str, Block]) -> bool:
+    """An unresolved distribution ARN is a condition value, never a tag selector."""
+    policy = blocks.get(address)
+    if not policy or policy.type != "aws_s3_bucket_policy" or not isinstance(policy.body, dict):
+        return False
+    ref = re.fullmatch(r"\$\{(data\.aws_iam_policy_document\.[\w-]+)\.json\}", str(policy.body.get("policy")))
+    document = blocks.get(ref[1]) if ref else None
+    if not document or not isinstance(document.body, dict) or document.body.keys() != {"statement"}:
+        return False
+    statements = document.body["statement"]
+    if not isinstance(statements, list) or not statements:
+        return False
+    for statement in statements:
+        if not isinstance(statement, dict) or statement.keys() - {"actions", "resources", "principals", "condition", "effect", "sid"}:
+            return False
+        conditions = statement.get("condition")
+        if not isinstance(conditions, list) or not conditions:
+            return False
+        for condition in conditions:
+            if not isinstance(condition, dict) or condition.keys() != {"test", "variable", "values"}:
+                return False
+            # AWS reads the names of condition keys in any case.
+            if str(condition["variable"]).lower() != '"aws:sourcearn"' or condition["test"] not in ('"StringEquals"', '"ArnEquals"'):
+                return False
+            values = condition["values"]
+            if not isinstance(values, list) or not values or not all(
+                    re.fullmatch(r"\$\{aws_cloudfront_distribution\.[\w-]+\.arn\}", str(v)) for v in values):
+                return False
+    return True
+
+
 def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str], conditions: Container[str]) -> bool:
     """Whether the gap hides a policy, which could give access to everything with a certain tag.
 
@@ -366,7 +403,10 @@ def mark_inherited(
     conditions = {d.resource for d in after_diagnostics if d.code == "UNSUPPORTED_IAM_SEMANTICS"}
 
     def unchanged(diagnostic: Diagnostic) -> bool:
-        if tags and _may_choose_by_tag(diagnostic, no_tags, conditions):
+        if tags and _may_choose_by_tag(diagnostic, no_tags, conditions) and not (
+                diagnostic.code == "UNRESOLVED_REFERENCE" and diagnostic.attribute == "policy"
+                and before and after and _source_arn_policy(diagnostic.resource, before)
+                and _source_arn_policy(diagnostic.resource, after)):
             return False
         if plan:
             return diagnostic.code in INHERITABLE | _READ_IN_PLAN

@@ -519,14 +519,15 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_ebs_volume` | `size`, `iops`, `throughput` |
 | `aws_db_instance` | `instance_class`, `allocated_storage`, `max_allocated_storage`, `iops`, `backup_window`, `maintenance_window` |
 | `aws_rds_cluster`, `aws_rds_cluster_instance` | `preferred_backup_window` (cluster), `preferred_maintenance_window`, `instance_class` (instance) |
-| `aws_dynamodb_table` | `read_capacity`, `write_capacity` |
+| `aws_db_instance`, `aws_rds_cluster` | `backup_retention_period` increasing between known positive integers up to 35 days |
+| `aws_dynamodb_table` | `read_capacity`, `write_capacity`, switching `billing_mode` between `PROVISIONED` and `PAY_PER_REQUEST` |
 | `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, `maintenance_window`, `snapshot_window` |
 | `aws_lb`, `aws_lb_target_group` | `idle_timeout`; `deregistration_delay`, `slow_start`, `health_check` |
 | `aws_ecs_task_definition` | `cpu`, `memory` |
 | `aws_ecs_service` | `deployment_maximum_percent`, `health_check_grace_period_seconds`, `desired_count` * |
 | `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
 | `aws_appautoscaling_target` | `min_capacity` *, `max_capacity` * |
-| `aws_cloudfront_distribution` | `comment`, `price_class` |
+| `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks |
 | `aws_iam_role`, `aws_kms_key` | `description` |
 | every type | `tags` with plain names, unless a policy, a selector or a lookup reads tags |
 
@@ -548,8 +549,10 @@ seen: a `dynamic` block of a new bucket whose *number* is known only after apply
 
 One change outside these lists and every gap asks for review again: another new resource, a
 removed, replaced, moved or imported one, another setting, a value not known until apply, or a changed
-output. Backups and protection against deletion are not
-on the list on purpose. The list is `blastradius/parser/harmless.py`.
+output. A shorter backup period, switching backups on or off, switching deletion protection off
+and changing encryption need review, also for a database that is known to be private, that is renamed
+with a `moved` block, or that a plan replaces. CloudFront behaviors are compared
+in order. Adding a behavior or changing its origin, viewer rules or `min_ttl` needs review. The list is `blastradius/parser/harmless.py`.
 
 The list is used for Terraform files and for plans. In a plan, all notes about parts that
 were read but are not modeled are covered too, such as an attached policy of AWS or a policy
@@ -558,6 +561,11 @@ it is complete (Terraform 1.8 or later). For Terraform files the rules of the ne
 
 `python -m blastradius.plan_export` looks at the full plan and passes on only yes or no, in
 `blastradius_harmless_change`, and whether tags change, in `blastradius_tags_change`. A reduced plan made by an earlier version asks for review as before.
+
+In Terraform files, a bucket policy can refer to a CloudFront distribution ARN that
+the checker cannot resolve. A plain tag change can still pass when the policy document
+uses only fixed `AWS:SourceArn` conditions (in any case) with distribution ARN values and nothing
+else can select by tag. A dynamic condition key or a tag-based condition needs review.
 
 A start script counts as a reader of tags when it mentions them, also in base64, and when it
 cannot be read: it comes from a file, is compressed, or the plan holds only its hash. Program
