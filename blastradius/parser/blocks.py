@@ -90,8 +90,8 @@ def command_blocks(blocks: Mapping[str, Block]) -> dict[str, str]:
     return found
 
 
-def value_digest(value: Any, blocks: Mapping[str, Block]) -> str:
-    """Digest of a setting and of every local, variable, module and data source behind it."""
+def values_behind(value: Any, blocks: Mapping[str, Block]) -> dict[str, Any]:
+    """`{address: what it holds}` of every local, variable, module and data source behind a setting."""
     seen: dict[str, Any] = {}
     pending = [value]
     while pending:
@@ -108,6 +108,12 @@ def value_digest(value: Any, blocks: Mapping[str, Block]) -> str:
                     body = [body.get("default"), dict(block.overrides)]   # a new description changes nothing
                 seen[name] = body
                 pending.append(body)
+    return seen
+
+
+def value_digest(value: Any, blocks: Mapping[str, Block]) -> str:
+    """Digest of a setting and of every local, variable, module and data source behind it."""
+    seen = values_behind(value, blocks)
     return hashlib.sha256(json.dumps([value, seen], sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -121,6 +127,13 @@ def pinned_module(body: Mapping[str, Any]) -> bool:
         return bool(_COMMIT_REF.search(source))
     return bool(_REGISTRY.fullmatch(source) and isinstance(version, str)
                 and "${" not in version and _EXACT_VERSION.fullmatch(_unquote(version)))
+
+
+def floating_module(body: Mapping[str, Any]) -> bool:
+    """A registry module without a version: Terraform loads the newest one, with or without a change."""
+    source = body.get("source")
+    return (isinstance(source, str) and "version" not in body and "${" not in source
+            and bool(_REGISTRY.fullmatch(_unquote(source))))
 
 
 def ranged_module(body: Mapping[str, Any]) -> bool:
@@ -205,7 +218,7 @@ def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> B
     readable = len(_KEYWORD.findall(text)) == len(_NAMED.findall(text)) + len(_DATA.findall(text))
     resources = {f"{t}.{n}" for t, n in _RESOURCE.findall(text)}
     # The contents of a module, an answer from the network or from a program can differ on every run.
-    live = ((kind == "module" and not (isinstance(body, dict) and (pinned_module(body) or ranged_module(body))))
+    live = ((kind == "module" and not (isinstance(body, dict) and (pinned_module(body) or ranged_module(body) or floating_module(body))))
             or (kind == "data" and bool(_LOCAL_DATA.match(type_)) and not _FILE_DATA.match(type_))
             or (isinstance(body, dict) and bool({"provisioner", "connection"} & body.keys())))
     outside = (live or bool(_OUTSIDE.search(text) or _PATH.search(text))

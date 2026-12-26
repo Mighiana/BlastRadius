@@ -41,7 +41,9 @@ def test_move_and_plain_bucket():
     assert not titles(diff_of(plan))
     plan["resource_changes"][0]["change"]["actions"] = ["delete", "create"]
     assert titles(diff_of(plan)) == ["aws_kms_key.x is replaced"]
-    assert not titles(diff_of(plan_of("aws_s3_bucket", {}, {}, actions=["delete", "create"])))
+    plain_plan = diff_of(plan_of("aws_s3_bucket", {}, {}, actions=["delete", "create"]))
+    assert titles(plain_plan) == ["aws_s3_bucket.x is replaced"]
+    assert plain_plan.new_findings[0].severity.value == "MEDIUM"
 
 
 @pytest.mark.parametrize("kind,setting", [
@@ -69,7 +71,9 @@ def test_multiple_and_exceptions(tmp_path):
         "aws_db_instance.x is replaced"]
     assert not titles(_diff(tmp_path, db('identifier="a"'), db('identifier="b"')))
     plain = 'resource "aws_s3_bucket" "x" { bucket="old" }'
-    assert not titles(_diff(tmp_path, plain, plain.replace("old", "new")))
+    plain_diff = _diff(tmp_path, plain, plain.replace("old", "new"))
+    assert titles(plain_diff) == ["aws_s3_bucket.x is replaced"]
+    assert plain_diff.new_findings[0].severity.value == "MEDIUM"
 
 
 def test_unknown(tmp_path):

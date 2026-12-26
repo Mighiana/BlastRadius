@@ -308,10 +308,16 @@ empty configuration says nothing about safety. Git mode still exits 2 when no
 `UNSUPPORTED_HCL_JSON`.
 
 `protected_resource_removed` (HIGH, REVIEW) covers sensitive S3 buckets,
-databases (`aws_db_instance`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
-DynamoDB tables, Kinesis streams, KMS keys, Secrets Manager secrets, EBS volumes,
-EBS snapshots and CloudWatch log groups. It applies to whole blocks and individual
-copies, including those in local modules.
+databases (`aws_db_instance`, `aws_rds_cluster`, `aws_rds_cluster_instance`, `aws_redshift_cluster`),
+DynamoDB tables, Kinesis streams, SQS queues, ECR repositories, KMS keys and replicas,
+Secrets Manager secrets, SSM parameters, EBS volumes and snapshots, EFS file systems,
+Backup vaults, Cognito user pools, OpenSearch/Elasticsearch domains, ElastiCache clusters
+and replication groups, DocumentDB and Neptune clusters, and CloudWatch log groups.
+Unmarked S3 buckets are also covered at MEDIUM (REVIEW).
+It applies to whole blocks and individual copies, including those in local modules.
+Removing `lifecycle.prevent_destroy = true` (or a resource/local module that had it),
+changing an AWS provider's `region`, or removing a managed IAM `Deny` policy, its attachment,
+or a role's `permissions_boundary` also requires REVIEW.
 
 Replacing one of these resources also needs REVIEW. Terraform destroys the old
 object. A volume created from a snapshot contains the data in that snapshot.
@@ -321,14 +327,16 @@ Plans show replacement in either action order. A move alone does not count.
 Reduced plans keep only the top-level setting names from `replace_paths`.
 
 For files, we compare a short list of settings that force replacement.
-Examples include the RDS engine and username, the EBS availability zone and
+Examples include the RDS engine, username, `identifier_prefix` and adding `replicate_source_db`,
+the EBS availability zone, `multi_attach_enabled` and `outpost_arn`, and
 the name of a DynamoDB table. We also check RDS
 restores (from a snapshot or a point in time) and changes between a name and a generated prefix
-for sensitive buckets, log groups, secrets and RDS cluster instances.
-An RDS DB instance can change its identifier in place.
-Changing the provider alias, adding or editing a `replace_triggered_by` list,
-or changing a resource it names needs review. We compare the referenced
+for sensitive buckets, log groups, secrets, RDS DB instances and RDS cluster instances.
+An RDS DB instance can change its `identifier` in place, and removing `replicate_source_db` promotes a replica in place.
+Changing the provider alias or its AWS `region`, adding or editing a `replace_triggered_by` list,
+or changing a resource it reaches (directly or through other resources) needs review. We compare the referenced
 block as a whole even when the trigger selects one attribute.
+Adding or changing an `import` block (or `importing` in a plan) also needs review because Terraform can modify or replace the existing AWS resource.
 We report changed literals together. Rewriting a direct variable reference
 as its literal default (or the reverse) is unchanged if no variable file overrides it. A changed expression or input needs
 review when we cannot tell whether the value changed. So does a setting that
@@ -549,21 +557,47 @@ existing server. A policy that contains only deny statements does not need revie
 A start script or a command can also come from another file: `user_data = file("boot.sh")`,
 `filebase64()`, `templatefile()`, a local, a variable default or a `data "template_file"` that
 reads one, a `local-exec` command such as `./boot.sh`, a `remote-exec` `script`, a `file`
-provisioner `source`, or a `data "external"` program. When such a file is added, removed,
-changed or replaced by a link, the server (or the command) gets the same REVIEW as when the
-text in the Terraform file changes; the message names the file and the resource, never its
-contents. With `--before/--after` the files are compared on disk, inside the two folders only
+provisioner `source` (a file or a whole folder), an `archive_file` `source_dir`, a `data "external"`
+program, or a `filemd5()`/`filesha256()` (and the other `file*` functions) in `triggers`. When such a
+file is added, removed, changed or replaced by a link, the server (or the command) gets the same
+REVIEW as when the text in the Terraform file changes; the message names the file and the resource,
+never its contents. A changed file whose path is a part of a command text counts as read too, with
+any ending and with spaces (`bash run_cmd`, `'./my scripts/deploy.sh'`), relative to the Terraform
+folder, the module's folder or the command's `working_dir`.
+
+What is put into a start script or a command is part of it: the second argument of `templatefile()`,
+`vars` of a `data "template_file"`, `${var.x}` and `${local.y}` in a text or a heredoc (also through a
+module input), `environment` of `local-exec` and `query` of `data "external"`. When a variable
+default, a `.tfvars` value, a local or a data source behind one of them changes, the server or the
+command gets REVIEW, and the message names that value.
+
+With `--before/--after` the files are compared on disk, inside the two folders only
 (at most 4096 files, each up to 4 MiB). A link is never followed, so a script that is a link,
-or a larger file, always counts as changed. With `--repo` and in the GitHub App, Git's object names of the files are compared,
-so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too.
+or a larger file, always counts as changed. So does a file or folder that cannot be read, or that
+disappears while the folder is listed; it matters only when a script or a command reads it. A file
+name that is not UTF-8 is shown with its bytes escaped (`caf\xe9.sh`). With `--repo` and in the GitHub App, Git's object names of the files are compared,
+so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too. The App lists the files
+of the Terraform folder and its local modules, every file whose name is written in the Terraform
+files, and every file below a folder whose name is written there (`source = "../scripts"`). A tree
+that GitHub returns truncated is not checked at all, never SAFE. Only the files that differ
+are kept, and links; when they do not fit (4096 entries or 256 KiB of names), none is kept and every
+script that is read from a file, and every command, counts as changed. The same holds for a folder
+with more than 4096 files.
 `path.module` is the module's own folder; in a module input it is also read as the root folder,
 because the value keeps the caller's text. When a name cannot be read completely (a variable
 without a default or one set by a `.tfvars` file), any changed file in the Terraform folder or
 in the folders of its local modules gives REVIEW, apart from Terraform files and documents such
-as `README.md`; files elsewhere in the repository do not. Only names written in a command are
-compared: what a script itself reads or downloads is not followed, so another `.sh` file that
-nothing names can change without a REVIEW. An upload has only Terraform files: there the file
-is not seen, which does not change the decision, and the note `SCRIPT_FILE_NOT_SEEN` says so.
+as `README.md`; files elsewhere in the repository do not.
+
+Limit: what a script itself reads, calls or downloads is not followed. When `boot.sh` runs
+`./helper.sh` and only `helper.sh` changes, the answer stays SAFE, and so does another `.sh` file that
+nothing names. The REVIEW message and the note say so.
+
+A script outside the folders given with `--before/--after` (`../scripts/boot.sh`) is not on either
+side, the same as in an upload, which has only Terraform files. There the decision stays as it is and
+the note `SCRIPT_FILE_NOT_SEEN` is shown next to the result in every format (text, Markdown, JSON,
+SARIF and the web view): "The script ../scripts/boot.sh is not part of what you gave. If it changed,
+look at it yourself. Files that the script calls in turn are not followed either."
 A plan does not show scripts reliably, so plan input does not compare them.
 Pure plan input shows provisioners only for resources that the plan creates.
 
@@ -577,15 +611,15 @@ Removing it or choosing another key needs review.
 
 | Resource | What is checked |
 | --- | --- |
-| RDS database | Backup retention, final snapshot, automated backups after deletion, deletion protection, storage encryption and key, IAM authentication and logs sent to CloudWatch |
-| Redshift cluster | Encryption and key, snapshot retention and final snapshot |
+| RDS database | Backup retention, final snapshot and identifier, automated backups after deletion, deletion protection, storage encryption and key, master user secret KMS key, IAM authentication and logs sent to CloudWatch |
+| Redshift cluster | Encryption and key, audit logging, snapshot retention, final snapshot and identifier |
 | KMS key or alias | Whether the key stays enabled, rotation and its interval, time before deletion and which key an alias names |
-| SQS queue and SNS topic | Encryption key, plus managed encryption for queues |
+| SQS queue and SNS topic | Encryption key, plus managed encryption and message retention for queues |
 | DynamoDB table | Point-in-time recovery, deletion protection, encryption with a KMS key and which key |
 | Secrets Manager secret and SSM parameter | Encryption key, secret recovery time, blocking public policies and whether a parameter stays a SecureString |
 | ECR repository | Whether tags can be overwritten, scanning on push, forced deletion, encryption and key |
-| EBS volume and EC2 disks | Encryption and key, plus whether root and other disks are deleted with the server |
-| S3 bucket | Forced deletion, object lock, inline versioning and MFA for deletion |
+| EBS volume and EC2 disks | Encryption and key, final snapshot on EBS volumes, plus whether root and other disks are deleted with the server |
+| S3 bucket | Forced deletion, object lock, inline object lock configuration, inline logging, inline lifecycle rules that can expire objects earlier, inline versioning and MFA for deletion |
 | CloudWatch log group | Encryption key, log retention and keeping the group when Terraform removes it |
 
 Shortening log retention needs review even though it cannot change reachability.
@@ -615,13 +649,20 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_db_instance`, `aws_rds_cluster` | `backup_retention_period` increasing between known positive integers up to 35 days; switching `deletion_protection` on |
 | `aws_dynamodb_table` | `read_capacity`, `write_capacity`, switching `billing_mode` between `PROVISIONED` and `PAY_PER_REQUEST` ; switching on `point_in_time_recovery`, `deletion_protection_enabled` or `server_side_encryption` |
 | `aws_kms_key` | switching `enable_key_rotation` on |
+| `aws_ecr_repository` | switching `image_scanning_configuration.scan_on_push` on; `image_tag_mutability` to `IMMUTABLE` |
+| `aws_s3_bucket_versioning` | `versioning_configuration.status` from `Suspended` (or `Disabled`) to `Enabled`, with nothing else in the block changing |
+| `aws_s3_bucket` | inline `versioning.enabled` switched on, with `mfa_delete` unchanged |
+| `aws_s3_bucket_public_access_block`, `aws_s3_account_public_access_block` | any of the four settings switched on |
+| `aws_instance`, `aws_launch_template` | `metadata_options.http_tokens` from `optional` to `required`, with nothing else in the block changing |
+| `aws_sqs_queue` | `sqs_managed_sse_enabled` from `false` to `true` |
+| `aws_cloudtrail` | switching `enable_log_file_validation` on |
 | `aws_elasticache_cluster`, `aws_elasticache_replication_group` | `node_type`, `maintenance_window`, `snapshot_window` |
 | `aws_lb`, `aws_lb_target_group` | `idle_timeout`, `enable_deletion_protection` when it is switched on; `deregistration_delay`, `slow_start`, `health_check` |
 | `aws_ecs_task_definition` | `cpu`, `memory` |
 | `aws_ecs_service` | `deployment_maximum_percent`, `health_check_grace_period_seconds`, `desired_count` * |
 | `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
 | `aws_appautoscaling_target` | `min_capacity` *, `max_capacity` * |
-| `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks |
+| `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks; as the only change of a behavior, a stricter `viewer_protocol_policy` (`allow-all` < `redirect-to-https` < `https-only`) or a first `trusted_key_groups` where there were no key groups and no trusted signers; a higher `viewer_certificate.minimum_protocol_version` from `SSLv3` up to `TLSv1.2_2021`, with nothing else in the block changing; a new geographic restriction, more blocked countries or fewer allowed ones |
 | `aws_iam_role`, `aws_kms_key` | `description` |
 | every type | `tags` with plain names, unless a policy, a selector or a lookup reads tags |
 
@@ -633,8 +674,10 @@ A **new** resource is also fine when it is empty and gives nobody access:
 |---|---|
 | `aws_s3_bucket`, `aws_sqs_queue`, `aws_sns_topic`, `aws_dynamodb_table`, `aws_cloudwatch_log_group` | a policy, an ACL, a website, copied data, a stream, a tag that marks sensitive data |
 | `aws_s3_bucket_public_access_block` | any of the four settings that is not `true` |
-| `aws_s3_bucket_versioning` | a status that is not `Enabled` |
-| `aws_s3_bucket_server_side_encryption_configuration` | a bucket that is not new in the same change. In a plan its name must be known: write `aws_s3_bucket.x.bucket`, not `.id` |
+| `aws_s3_bucket_versioning` | a status that is not `Enabled`, MFA delete, `count`, `for_each` or `expected_bucket_owner`. In Terraform files it is quiet only while every resource of the type is new |
+| `aws_s3_account_public_access_block` | any of the four settings that is not `true`, or an `account_id` |
+| `aws_cloudfront_origin_access_control` | any setting other than its name, description, origin type and signing settings. Attaching it to an origin needs review |
+| `aws_s3_bucket_server_side_encryption_configuration` | a bucket that is not new in the same change. In a plan its name must be known: write `aws_s3_bucket.x.bucket`, not `.id`. In a plan it may also be for a bucket that stays, when AWS reported that bucket encrypted with S3 keys (`AES256`) and the new rule is the same `AES256` and nothing else |
 | `aws_cloudwatch_metric_alarm` | an action that is not an SNS topic, or in a plan is not known yet |
 | `random_id`, `random_string`, `random_pet`, `random_integer` | `keepers` |
 
@@ -647,7 +690,7 @@ output. A shorter backup period, switching backups on or off, switching deletion
 final snapshot or no automated backups after deletion, and changing encryption need review, also when the value comes
 from `for_each` or `count`, and also for a database that is known to be private, that is renamed
 with a `moved` block, or that a plan replaces (almost always: a plan does not know the key of the new one). CloudFront behaviors are compared
-in order. Adding a behavior or changing its origin, viewer rules or `min_ttl` needs review. The list is `blastradius/parser/harmless.py`.
+in order. Adding a behavior or changing its origin, functions, a key group that was there, trusted signers, `min_ttl`, or the viewer rules in any other way than listed needs review. So does a looser viewer rule, a removed geographic restriction, another certificate, a security policy of 2025 (not yet a proven subset), attaching an origin access control (a bucket policy may already let the distribution read), a web ACL (it can add request headers), MFA delete, a KMS key for a bucket that exists, and `drop_invalid_header_fields` or S3 object ownership (`BucketOwnerEnforced` lets the bucket policy cover objects of other accounts). The list is `blastradius/parser/harmless.py`.
 
 The list is used for Terraform files and for plans. In a plan, all notes about parts that
 were read but are not modeled are covered too, such as an attached policy of AWS or a policy
@@ -725,6 +768,18 @@ what. The same is true for what an uploaded file holds (`source`, `content`, `et
 | Registry with no version or a range that can reach another major version (`~> 5`, `>= 5.1.0`) | no |
 | Git with a tag, a branch or no ref | no |
 | Local path (`./modules/x`) | no, if the call [could not be read](#local-modules-in-source-files). A module that is read is compared like the root folder |
+
+**A changed input of a registry module** needs review, because the module is not read. A few inputs of three
+popular modules are an exception, for exact versions whose source was read: they set one harmless setting and
+do nothing else there. A version range, a version that is not in the list that was read, or any other input
+needs review. So does an edit inside a local module's own files; a value that your main folder passes through a
+local module to such an input is followed.
+
+| Module | Inputs | Versions |
+|---|---|---|
+| `terraform-aws-modules/rds/aws`, also `//modules/db_instance` | `instance_class`, `allocated_storage` (not 6.0.0 to 6.5.0), `max_allocated_storage`, `iops` | 5.0.0 to 7.2.2 |
+| `terraform-aws-modules/autoscaling/aws` | `instance_type` | 6.0.0 to 9.3.2 |
+| `terraform-aws-modules/lambda/aws` | `memory_size` | 4.0.0 to 8.13.4 |
 
 **A version range.** Terraform can load a newer version of such a module at any time, also without
 this change. Both sides are compared at the same moment, so what the module allows is taken to be the same.
@@ -813,6 +868,49 @@ whole analysis, such as a truncated path search or a `.tf.json` file, keeps REVI
 
 Not covered: a tag read by a policy, controller or automation that is not in the
 analyzed folder. Set `gate.strict_coverage: true` to keep REVIEW for every gap.
+
+### Who reads a changed tag key
+
+A tag change stays neutral when nothing can see the keys that change. Readers of one literal key
+are a policy condition key such as `aws:ResourceTag/Team` (`aws:RequestTag`, `aws:PrincipalTag`,
+`s3:ExistingObjectTag`, `s3:RequestObjectTag`, compared without case), a data source filter
+named `tag:Team`, a map of a data source such as `instance_tags = { Team = "a" }` or
+`resource_tags`, and `aws_x.y.tags["Team"]` or `.tags_all` of a resource whose tags change
+(of every resource when the provider's `default_tags` change). Such a reader of another key
+does not matter. Everything else that mentions tags counts as a reader of every key:
+`aws:TagKeys`, `tag:GetResources` and other permissions to read tags, a filter `tag-key`, a key
+or a map from a variable or local, the whole `tags` of a resource or a data source, tags inside
+a module call, a start script or an encoded text. Permissions to write tags
+(`ec2:CreateTags`, `TagResource`, `Put*Tagging`) and words such as `stage` are no reader.
+A changed key that is not known, such as `(var.k) = "a"`, needs review beside any reader.
+The values of `tags`, `tags_all` and `default_tags` are read too: `Team = aws_instance.web.tags["Name"]`
+copies the key `Name`. In `merge`, the last layer wins: a key whose last value changes, or that
+moves past a layer such as `var.tags`, counts as changed; a change of tags in which no named key
+can be found needs review. An attached policy whose `policy_arn` is not one resource's `arn`,
+such as `tags["Team"] == "b" ? admin : read`, is reported as not followed.
+
+A gap about a policy that may choose by tag no longer counts again for a tag change when the
+policy document is written out in the files, every condition key is a literal, and its only
+expressions are `arn`, `id`, `name` or `bucket` of an `aws_*` resource. A document with a
+variable, a local, a function or a template needs review.
+
+### Numbers as text, defaults and modules without a version
+
+Terraform converts `"30"` in a file for a number setting, so retention, backup and count rules
+compare `"7"` and `"30"` as numbers. A plan that holds the text `"14"` is not converted. The
+retention of a log group may also come from a variable default or a local with a literal number.
+
+A registry module without `version` can load a new major version at any time, with or without
+the change. Its gap is inherited only when the files that Terraform reads are known to be the
+same (`same_files`), no tag changes, the module gets nothing that changed, and something else
+changes. Otherwise it needs review, as before.
+
+`aws_alb`, `aws_alb_listener`, `aws_alb_listener_rule`, `aws_alb_listener_certificate`,
+`aws_alb_target_group` and `aws_alb_target_group_attachment` are older names of the `aws_lb`
+types and follow their rules. A new `aws_dynamodb_table` without a stream, replica, restore,
+import or policy holds nothing yet and is judged when new. A higher or unknown
+`metadata_options.http_put_response_hop_limit` of `aws_instance` needs review: more hops let
+containers on the server reach the credentials of its role. A lower one does not.
 
 ### New versions of a program or of the AWS provider
 

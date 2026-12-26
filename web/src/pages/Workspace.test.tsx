@@ -111,4 +111,53 @@ describe('workspace roles and polling', () => {
     expect(screen.queryByRole('button', { name: /before → after/ })).not.toBeInTheDocument();
     expect(polls).toBe(2);
   });
+  it.each([1, 2])('starts a check that an update stopped again, but only once (%d interruptions)', async interruptions => {
+    const user = userEvent.setup();
+    const posts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/analyses') { posts.push(options?.body as string); return new Response(JSON.stringify({ ...queued, id: `job${posts.length}` }), { status: 201 }); }
+      const number = Number(/^\/api\/analyses\/job(\d)$/.exec(url)?.[1]);
+      if (number) return new Response(JSON.stringify({ ...queued, id: `job${number}`, ...(number <= interruptions ? { status: 'failed', error: 'server_restarted' } : {}) }));
+      const body = url === '/api/me' ? { ...viewer, organizations: [{ ...viewer.organizations[0]!, role: 'owner' }] }
+        : url.startsWith('/api/demo/') ? { scenario_id: 'public_ssh', title: 'Example', before_files: { 'main.tf': 'resource "a" "b" {}' }, after_files: { 'main.tf': 'resource "a" "c" {}' } }
+          : url.startsWith('/api/projects?') ? { projects: [project] } : url === '/api/projects/project' ? project : { analyses: [], total: 0, limit: 50, offset: 0 };
+      return new Response(JSON.stringify(body));
+    }));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('Candidate HCL')).toBeVisible());
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    expect(await screen.findByText(/we started the check again/)).toBeVisible();
+    await screen.findByText(interruptions === 1 ? /Queued — waiting/ : /The service restarted during this check/);
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toBe(posts[0]);
+  });
+  it('does not pull a person back who left while the check was sent again', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    const aborted: boolean[] = [];
+    let posts = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/analyses' && ++posts === 2) {
+        await new Promise<void>(resolve => { release = resolve; });
+        aborted.push(options?.signal?.aborted ?? false);
+        return new Response(JSON.stringify({ ...queued, id: 'job2' }), { status: 201 });
+      }
+      const body = url === '/api/analyses' ? { ...queued, id: 'job1' } : url === '/api/analyses/job1' ? { ...queued, id: 'job1', status: 'failed', error: 'server_restarted' }
+        : url === '/api/me' ? { ...viewer, organizations: [{ ...viewer.organizations[0]!, role: 'owner' }] }
+          : url.startsWith('/api/demo/') ? { scenario_id: 'public_ssh', title: 'Example', before_files: { 'main.tf': 'resource "a" "b" {}' }, after_files: { 'main.tf': 'resource "a" "c" {}' } }
+            : url.startsWith('/api/projects?') ? { projects: [project] } : url === '/api/projects/project' ? project : { analyses: [], total: 0, limit: 50, offset: 0 };
+      return new Response(JSON.stringify(body));
+    }));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('Candidate HCL')).toBeVisible());
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(posts).toBe(2));
+    await user.click(screen.getByRole('button', { name: project.name }));
+    release();
+    await waitFor(() => expect(aborted).toEqual([true]));
+    expect(screen.queryByLabelText('Selected analysis')).not.toBeInTheDocument();
+    expect(screen.queryByText(/we started the check again/)).not.toBeInTheDocument();
+  });
 });

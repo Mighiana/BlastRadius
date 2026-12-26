@@ -12,19 +12,19 @@ import posixpath
 import re
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import node_of, sensitive_node_id
-from blastradius.graph.inherited import mark_inherited
+from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
 from blastradius.parser import instances
-from blastradius.parser.blocks import Block, command_blocks
+from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
+from blastradius.parser.protection import number, CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
 from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
-from blastradius.parser.protection import CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
@@ -37,12 +37,14 @@ from blastradius.security.exposures import (
     ExposureFinding,
     all_removed_finding,
     command_file_finding,
+    file_names,
     deny_removed_finding,
     guard_removed_finding,
     marker_removed_finding,
     new_findings,
     protected_removed_finding,
     provider_changed_finding,
+    provider_region_changed_finding,
     provider_targets,
     encryption_finding,
     script_file_finding,
@@ -265,30 +267,85 @@ def _renames(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
 
 _PROTECTED = {
     **dict.fromkeys(DATABASE_TYPES, "database"),
+    "aws_rds_cluster": "database cluster",
     "aws_s3_bucket": "bucket marked sensitive",
     "aws_dynamodb_table": "data store",
     "aws_kinesis_stream": "data store",
+    "aws_sqs_queue": "queue",
+    "aws_ecr_repository": "container image repository",
     "aws_secretsmanager_secret": "secret",
+    "aws_ssm_parameter": "parameter",
     "aws_kms_key": "encryption key",
+    "aws_kms_replica_key": "encryption key replica",
+    "aws_kms_replica_external_key": "encryption key replica",
     "aws_ebs_volume": "disk",
     "aws_ebs_snapshot": "snapshot",
+    "aws_efs_file_system": "file system",
+    "aws_backup_vault": "backup vault",
+    "aws_cognito_user_pool": "user pool",
+    "aws_opensearch_domain": "search domain",
+    "aws_elasticsearch_domain": "search domain",
+    "aws_elasticache_cluster": "cache cluster",
+    "aws_elasticache_replication_group": "cache replication group",
+    "aws_docdb_cluster": "document database cluster",
+    "aws_neptune_cluster": "graph database cluster",
     "aws_cloudwatch_log_group": "log group",
+}
+
+_LOSS_NOTES = {
+    "aws_sqs_queue": "Waiting messages in this queue are lost.",
+    "aws_ecr_repository": "Container images in this repository are lost (with force_delete, even when it is not empty).",
+    "aws_kms_key": "Data encrypted with this key can no longer be decrypted.",
+    "aws_kms_replica_key": "Data encrypted with this key can no longer be decrypted.",
+    "aws_kms_replica_external_key": "Data encrypted with this key can no longer be decrypted.",
+    "aws_secretsmanager_secret": "Stored secret values and versions are deleted (immediately if recovery_window_in_days is 0).",
+    "aws_ssm_parameter": "The stored parameter value and its history are deleted.",
+    "aws_backup_vault": "Recovery points stored in this vault are at risk (deletion fails while recovery points exist unless force_destroy is true).",
+    "aws_cognito_user_pool": "All users of this pool are deleted.",
+    "aws_rds_cluster": "All data in this database cluster is deleted.",
+    "aws_efs_file_system": "All files stored on this EFS file system are deleted.",
+    "aws_opensearch_domain": "All indexed data in this search domain is deleted.",
+    "aws_elasticsearch_domain": "All indexed data in this search domain is deleted.",
+    "aws_elasticache_cluster": "All cached data in this cluster is lost.",
+    "aws_elasticache_replication_group": "All cached data in this replication group is lost.",
+    "aws_docdb_cluster": "All data in this DocumentDB cluster is deleted.",
+    "aws_neptune_cluster": "All data in this Neptune cluster is deleted.",
 }
 
 
 _REPLACE_SETTINGS = {
     "aws_db_instance": ("engine", "username", "db_name", "storage_encrypted", "kms_key_id",
                         "availability_zone", "character_set_name", "timezone", "nchar_character_set_name",
-                        "custom_iam_instance_profile", "snapshot_identifier", "restore_to_point_in_time"),
+                        "custom_iam_instance_profile", "snapshot_identifier", "restore_to_point_in_time",
+                        "identifier_prefix", "replicate_source_db"),
+    "aws_rds_cluster": ("cluster_identifier", "cluster_identifier_prefix", "engine", "master_username",
+                        "database_name", "storage_encrypted", "kms_key_id", "snapshot_identifier"),
     "aws_rds_cluster_instance": ("cluster_identifier", "availability_zone", "identifier",
                                  "identifier_prefix", "engine"),
     "aws_redshift_cluster": ("master_username", "cluster_identifier"),
-    "aws_ebs_volume": ("availability_zone", "encrypted", "kms_key_id", "snapshot_id"),
+    "aws_ebs_volume": ("availability_zone", "encrypted", "kms_key_id", "snapshot_id",
+                       "multi_attach_enabled", "outpost_arn"),
     "aws_ebs_snapshot": ("volume_id", "description"),
+    "aws_efs_file_system": ("creation_token", "encrypted", "kms_key_id", "availability_zone_name"),
     "aws_dynamodb_table": ("name", "hash_key", "range_key"),
     "aws_kinesis_stream": ("name",),
+    "aws_sqs_queue": ("name", "name_prefix", "fifo_queue"),
+    "aws_ecr_repository": ("name", "encryption_configuration"),
     "aws_kms_key": ("customer_master_key_spec", "key_usage", "multi_region"),
+    "aws_kms_replica_key": ("primary_key_arn",),
+    "aws_kms_replica_external_key": ("primary_key_arn",),
     "aws_secretsmanager_secret": ("name", "name_prefix"),
+    "aws_ssm_parameter": ("name",),
+    "aws_backup_vault": ("name", "kms_key_arn"),
+    "aws_cognito_user_pool": ("name", "alias_attributes", "username_attributes"),
+    "aws_opensearch_domain": ("domain_name",),
+    "aws_elasticsearch_domain": ("domain_name",),
+    "aws_elasticache_cluster": ("cluster_id", "engine"),
+    "aws_elasticache_replication_group": ("replication_group_id", "at_rest_encryption_enabled", "kms_key_id"),
+    "aws_docdb_cluster": ("cluster_identifier", "cluster_identifier_prefix", "master_username",
+                          "storage_encrypted", "kms_key_id", "snapshot_identifier"),
+    "aws_neptune_cluster": ("cluster_identifier", "cluster_identifier_prefix",
+                            "storage_encrypted", "kms_key_id", "snapshot_identifier"),
     "aws_cloudwatch_log_group": ("name", "name_prefix"),
     "aws_s3_bucket": ("bucket", "bucket_prefix"),
 }
@@ -296,7 +353,9 @@ _REPLACE_SETTINGS = {
 
 # What the provider uses when the setting is missing. Every other one is chosen by AWS or must be set.
 _REPLACE_DEFAULTS: Dict[str, object] = {
-    "storage_encrypted": False, "multi_region": False, "range_key": '""',
+    "storage_encrypted": False, "multi_region": False, "multi_attach_enabled": False,
+    "fifo_queue": False, "at_rest_encryption_enabled": False,
+    "range_key": '""', "outpost_arn": '""', "replicate_source_db": '""',
     "description": '""', "custom_iam_instance_profile": '""', "restore_to_point_in_time": [],
     "snapshot_identifier": '""',   # users report a replacement when it is removed
     "customer_master_key_spec": '"SYMMETRIC_DEFAULT"', "key_usage": '"ENCRYPT_DECRYPT"',
@@ -328,6 +387,14 @@ def _triggers(block: Block) -> list:
             if isinstance(entry, dict) and "replace_triggered_by" in entry]
 
 
+def _has_prevent_destroy(block: Optional[Block]) -> bool:
+    if not block or not isinstance(block.body, dict):
+        return False
+    lifecycle = block.body.get("lifecycle")
+    return any(isinstance(entry, dict) and entry.get("prevent_destroy") is True
+               for entry in (lifecycle if isinstance(lifecycle, list) else []))
+
+
 def _replacement_changes(old: Block, new: Block, sources: set[str], left: Blocks, right: Blocks,
                          changed: set[str]) -> tuple[list[str], list[str]]:
     if old.duplicate or new.duplicate or not isinstance(old.body, dict) or not isinstance(new.body, dict):
@@ -355,25 +422,57 @@ def _replacement_changes(old: Block, new: Block, sources: set[str], left: Blocks
         elif a is None and b is not None:
             # A configured name and a generated name use mutually exclusive settings.
             other = key.removesuffix("_prefix") if key.endswith("_prefix") else key + "_prefix"
-            if other in _REPLACE_SETTINGS[new.type] and _literal(old.body.get(other)) and other not in new.body:
+            if (other in _REPLACE_SETTINGS[new.type] or key == "identifier_prefix") and _literal(old.body.get(other)) and other not in new.body:
                 forced.append(key)
             else:
                 unknown.append(key)   # it can be the value that AWS chose before
+        elif a is not None and b is None and key == "identifier_prefix":
+            if _literal(new.body.get("identifier")):
+                forced.append(key)
+            else:
+                unknown.append(key)
         elif b is not None and a != b:
+            if key == "replicate_source_db" and b == '""':
+                continue   # removing replicate_source_db promotes a replica in place
             if key != "engine" or str(a).lower() != str(b).lower():
                 forced.append(key)
     return forced, unknown
 
 
-def _replacement(address: str, what: str, settings: list[str]) -> ExposureFinding:
+_UNMARKED_BUCKET_DETAIL = (
+    "Terraform deletes this bucket. That fails while it holds objects, "
+    "unless force_destroy is set; then all objects are deleted."
+)
+
+
+def _replacement(address: str, what: str, settings: list[str], *, resource_type: str = "",
+                 unmarked_bucket: bool = False) -> ExposureFinding:
     cause = f" Settings forcing replacement include {', '.join(settings)}." if settings else ""
+    if unmarked_bucket:
+        return ExposureFinding(
+            kind=PROTECTED_REMOVED, title=f"{address} is replaced",
+            detail=f"{_UNMARKED_BUCKET_DETAIL}{cause}",
+            current="Replacement", fix="Plan and verify the data migration before applying this change.",
+            severity=Risk.MEDIUM, resource=address, subject=address,
+        )
+    loss = f" {_LOSS_NOTES[resource_type]}" if resource_type in _LOSS_NOTES else ""
     return ExposureFinding(
         kind=PROTECTED_REMOVED, title=f"{address} is replaced",
-        detail=f"Terraform destroys the old {what} and creates a new one.{cause} "
+        detail=f"Terraform destroys the old {what} and creates a new one.{loss}{cause} "
                "A snapshot omits later writes. The create_before_destroy option does not copy data.",
         current="Replacement", fix="Plan and verify the data migration before applying this change.",
         severity=Risk.HIGH, resource=address, subject=address,
     )
+
+
+def _removed(address: str, what: str, instance_title: str = "", *, resource_type: str = "",
+             unmarked_bucket: bool = False) -> ExposureFinding:
+    finding = protected_removed_finding(address, what, instance_title)
+    if unmarked_bucket:
+        return replace(finding, detail=_UNMARKED_BUCKET_DETAIL, severity=Risk.MEDIUM)
+    if resource_type in _LOSS_NOTES:
+        return replace(finding, detail=f"{finding.detail} {_LOSS_NOTES[resource_type]}")
+    return finding
 
 
 def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: set[str],
@@ -391,26 +490,37 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
     short = _short_names(before, after)
     moves = instances.literal_moves(right)
     changed = sources | {a for a in left.keys() | right.keys()
-                         if a not in left or a not in right or left[a].fingerprint != right[a].fingerprint
-                         or right[a].references & sources}
+                         if a not in left or a not in right or left[a].fingerprint != right[a].fingerprint}
+    while True:
+        more = {a for a, b in right.items() if a not in changed and b.references & changed}
+        if not more:
+            break
+        changed |= more
     collections = None
     replacements = after.graph.graph.get("replacements", {})
+    old_regions, new_regions = _provider_regions(left), _provider_regions(right)
     for address, resource_type in sorted(old.items()):
         what = _PROTECTED.get(resource_type)
-        if not what or (resource_type == "aws_s3_bucket" and address not in sensitive):
+        if not what:
             continue
+        unmarked_bucket = resource_type == "aws_s3_bucket" and address not in sensitive
+        if unmarked_bucket:
+            what = "bucket"
         now = renamed.get(address, address)
         if now not in new:
-            findings.append(protected_removed_finding(address, what))
+            findings.append(_removed(address, what, resource_type=resource_type, unmarked_bucket=unmarked_bucket))
             continue
         if now in replacements:
-            findings.append(_replacement(now, what, replacements[now]))
+            findings.append(_replacement(now, what, replacements[now], resource_type=resource_type,
+                                         unmarked_bucket=unmarked_bucket))
             continue
         was, current = left.get(short.get(address, address)), right.get(short.get(now, now))
         if not was or not current:  # plans already have one address per instance
             continue
         prior, proposed = instances.keys(was, left), instances.keys(current, right)
         forced, unknown = _replacement_changes(was, current, sources, left, right, changed)
+        if _effective_region(was, left, old_regions) != _effective_region(current, right, new_regions):
+            forced.append("region" if _own_region(was, left) != _own_region(current, right) else "provider region")
         unresolved = False
         lost = ""
         if prior is None or proposed is None:
@@ -421,10 +531,10 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
         else:
             lost = instances.missing(address, now, prior, proposed, moves)
         if forced and all(keys is None or keys for keys in (prior, proposed)):
-            finding = _replacement(now, what, forced)
+            finding = _replacement(now, what, forced, resource_type=resource_type, unmarked_bucket=unmarked_bucket)
             findings.append(replace(finding, detail=f"{finding.detail} {lost}.") if lost else finding)
         elif lost:
-            findings.append(protected_removed_finding(address, what, lost))
+            findings.append(_removed(address, what, lost, resource_type=resource_type, unmarked_bucket=unmarked_bucket))
         elif unknown:
             gaps.append(review_note(now, unknown))
         elif unresolved:
@@ -472,6 +582,38 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
         in_modules = {f"provider.{short}": real for side in (before, after)
                       for short, real in (side.graph.graph.get("aliases") or {}).items()}
         findings.extend(provider_changed_finding(in_modules.get(address, address)) for address in changed)
+        old_regions, new_regions = _provider_regions(old_blocks), _provider_regions(new_blocks)
+        if old_blocks is not None and new_blocks is not None:
+            short = _short_names(before, after)
+            region_providers: set[str] = set()
+            region_resources: set[str] = set()
+            for address, resource_type in sorted(managed.items()):
+                now = renamed.get(address, address)
+                if now not in present or not resource_type.startswith("aws_"):
+                    continue
+                was, current = old_blocks.get(short.get(address, address)), new_blocks.get(short.get(now, now))
+                if not was or not current:
+                    continue
+                if _effective_region(was, old_blocks, old_regions) != _effective_region(current, new_blocks, new_regions):
+                    old_prov, new_prov = _provider_address(was), _provider_address(current)
+                    if old_prov == new_prov and _own_region(was, old_blocks) == _own_region(current, new_blocks):
+                        if new_prov not in changed:
+                            region_providers.add(new_prov)
+                    else:
+                        region_resources.add(now)
+            for mod_addr, mod_block in old_blocks.items():
+                if mod_block.kind != "module" or mod_addr not in new_blocks:
+                    continue
+                for prov in _module_providers(mod_block) | _module_providers(new_blocks[mod_addr]):
+                    if prov not in changed and old_regions.get(prov, "") != new_regions.get(prov, ""):
+                        region_providers.add(prov)
+            findings.extend(provider_region_changed_finding(in_modules.get(address, address))
+                            for address in sorted(region_providers))
+            findings.extend(provider_region_changed_finding(address) for address in sorted(region_resources))
+        else:
+            for address, attrs in sorted((after.graph.graph.get("replacements") or {}).items()):
+                if "region" in attrs and managed.get(address) not in _PROTECTED:
+                    findings.append(provider_region_changed_finding(address))
     scripts = old_blocks is not None and new_blocks is not None
     for address in before.graph.nodes:
         now = renamed.get(address, address)
@@ -481,10 +623,26 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
     return findings
 
 
+def _changed_values(old: Any, old_blocks: Mapping, new: Any, new_blocks: Mapping) -> List[str]:
+    """The locals, variables and data sources behind a setting that hold something else now."""
+    before, after = values_behind(old, old_blocks), values_behind(new, new_blocks)
+    return sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+
+
+def _script_parts(block: Any, server: bool) -> Any:
+    if block is None or not isinstance(block.body, dict):
+        return None
+    if server:
+        return [block.body.get(name) for name in ("user_data", "user_data_base64")]
+    if block.kind == "data":
+        return block.body
+    return [block.body.get(name) for name in ("provisioner", "triggers", "triggers_replace")]
+
+
 def _script_file_findings(before: AnalysisResult, after: AnalysisResult,
                           files: Optional[Tuple[Optional[FileDigests], Optional[FileDigests]]]
                           ) -> Tuple[List[ExposureFinding], List[Diagnostic]]:
-    """Start scripts and commands that read a file which changed, while their text stayed the same."""
+    """Start scripts and commands whose text stayed the same, while a file or a value that they use changed."""
     old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
     if old_blocks is None or new_blocks is None:   # a plan shows no files
         return [], []
@@ -495,29 +653,94 @@ def _script_file_findings(before: AnalysisResult, after: AnalysisResult,
                for block in blocks.values() if block.source_file}
     renamed = _renames(before, after)
     findings: List[ExposureFinding] = []
-    unseen: List[str] = []
+    notes: List[Diagnostic] = []
 
-    def check(address: str, reads, finding) -> None:
-        names, hidden = changed_names(reads, folders, old_files, new_files)
-        if names:
-            findings.append(finding(address, names))
-        elif hidden:
-            unseen.append(address)
+    def check(address: str, old_block: Any, new_block: Any, server: bool) -> None:
+        reads = (server_reads if server else command_reads)
+        names, unseen = changed_names(reads(old_block, old_blocks) | reads(new_block, new_blocks),
+                                      folders, old_files, new_files)
+        values = _changed_values(_script_parts(old_block, server), old_blocks, _script_parts(new_block, server), new_blocks)
+        if names or values:
+            findings.append((script_file_finding if server else command_file_finding)(address, names, values))
+        elif unseen:
+            notes.append(Diagnostic(
+                SCRIPT_FILE_NOT_SEEN,
+                f"The script {file_names(unseen)} is not part of what you gave. If it changed, look at it yourself. "
+                "Files that the script calls in turn are not followed either.",
+                severity="info", resource=address, blocks_analysis=False))
 
     for address in before.graph.nodes:
         now = renamed.get(address, address)
         if node_of(before.graph, address).type is NodeType.EC2 and after.graph.has_node(now):
-            check(now, server_reads(old_blocks.get(short.get(address, address)), old_blocks)
-                  | server_reads(new_blocks.get(short.get(now, now)), new_blocks), script_file_finding)
+            check(now, old_blocks.get(short.get(address, address)), new_blocks.get(short.get(now, now)), True)
     old_commands = command_blocks(old_blocks)
     for name in sorted(set(command_blocks(new_blocks)) & set(old_commands)):
-        check(real.get(name, name), command_reads(old_blocks[name], old_blocks) | command_reads(new_blocks[name], new_blocks),
-              command_file_finding)
-    notes = [Diagnostic("SCRIPT_FILE_NOT_SEEN",
-                        "A startup script or a command reads a file that is not part of this input, so a change to "
-                        "that file is not seen here.", severity="info", resource=address, blocks_analysis=False)
-             for address in unseen]
+        check(real.get(name, name), old_blocks[name], new_blocks[name], False)
     return findings, notes
+
+
+def _provider_address(block: Block) -> str:
+    raw = block.body.get("provider") if isinstance(block.body, dict) else None
+    if isinstance(raw, str):
+        name = raw[2:-1] if raw.startswith("${") and raw.endswith("}") else raw.strip('"')
+        if name.startswith("aws."):
+            return f"provider.{name}"
+    return "provider.aws"
+
+
+def _resolve_region(value: object, blocks: Dict[str, Block]) -> str:
+    """Canonical key for an AWS region setting; literal values and unoverridden variable defaults match."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = value.strip()
+        if "${" not in text and "%{" not in text:
+            return "lit:" + text.strip('"')
+        match = re.fullmatch(r"\$\{\s*var\.([\w-]+)\s*\}", text)
+        if match:
+            variable = blocks.get("var." + match[1])
+            if (variable and not variable.duplicate and not variable.overrides and not variable.outside
+                    and isinstance(variable.body, dict)):
+                default = variable.body.get("default")
+                if isinstance(default, str) and "${" not in default and "%{" not in default:
+                    return "lit:" + default.strip('"')
+    return value_digest(value, blocks)
+
+
+def _own_region(block: Block, blocks: Dict[str, Block]) -> Optional[str]:
+    raw = block.body.get("region") if isinstance(block.body, dict) else None
+    return _resolve_region(raw, blocks) if raw is not None else None
+
+
+def _effective_region(block: Block, blocks: Dict[str, Block], provider_regions: Dict[str, str]) -> str:
+    own = _own_region(block, blocks)
+    return own if own is not None else provider_regions.get(_provider_address(block), "")
+
+
+def _module_providers(block: Block) -> set[str]:
+    given = block.body.get("providers") if isinstance(block.body, dict) else None
+    found: set[str] = set()
+    if isinstance(given, dict):
+        for outer in given.values():
+            if isinstance(outer, str):
+                name = outer[2:-1] if outer.startswith("${") and outer.endswith("}") else outer.strip('"')
+                if name == "aws" or name.startswith("aws."):
+                    found.add(f"provider.{name}")
+    return found or {"provider.aws"}
+
+
+def _provider_regions(blocks: Optional[Dict[str, Block]]) -> Dict[str, str]:
+    """{AWS provider block: canonical key or digest of its region setting}."""
+    found = {}
+    for address, block in (blocks or {}).items():
+        if block.kind == "provider" and address.startswith("provider.aws"):
+            if block.duplicate or not isinstance(block.body, dict):
+                found[address] = value_digest({"duplicate": block.fingerprint}, blocks or {})
+            elif "region" in block.body:
+                found[address] = _resolve_region(block.body["region"], blocks or {})
+            else:
+                found[address] = ""
+    return found
 
 
 def _short_names(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
@@ -545,12 +768,14 @@ def _only_renamed(before: AnalysisResult, after: AnalysisResult, renamed: Dict[s
 
 def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
     """Keeping logs longer is harmless, also when the number is the default of a variable."""
-    match = re.fullmatch(r"\$\{var\.([\w-]+)\}", str(body.get("retention_in_days")))
-    variable = blocks.get("var." + match[1]) if match else None
-    if (variable and not variable.duplicate and not variable.overrides and isinstance(variable.body, dict)
-            and type(variable.body.get("default")) is int):
-        return {**body, "retention_in_days": variable.body["default"]}
-    return body
+    match = re.fullmatch(r"\$\{(var|local)\.([\w-]+)\}", str(body.get("retention_in_days")))
+    source = blocks.get(f"{match[1]}.{match[2]}") if match else None
+    if source is None or source.duplicate or source.overrides:
+        return body
+    value = source.body.get("default") if source.kind == "variable" and isinstance(source.body, dict) else (
+        source.body if source.kind == "local" else None)
+    value = number(value)
+    return {**body, "retention_in_days": value} if type(value) is int else body
 
 
 def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:
@@ -583,7 +808,7 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         if kind == "aws_cloudwatch_log_group":
             was, now = _retention_defaults(left, was), _retention_defaults(right, now)
         paths = weaker(kind, was, now)
-        for path in SETTINGS[kind]:
+        for path in (*SETTINGS[kind], *(["lifecycle_rule"] if kind == "aws_s3_bucket" else [])):
             if path in paths:
                 continue
             old_inputs, inputs = (with_instance_inputs({**body, path: values(body, path)}, path) for body in (was, now))
@@ -591,6 +816,35 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
                 paths.append(path)
         if paths:
             notes.append(review_note(real, [label(path) for path in paths]))
+    before_aliases = before.graph.graph.get("aliases") or {}
+    for source, old_block in sorted(left.items()):
+        if old_block.kind != "resource" or not _has_prevent_destroy(old_block):
+            continue
+        address = names.get(source, source)
+        new_block = right.get(address)
+        if new_block is None or not _has_prevent_destroy(new_block):
+            real = before_aliases.get(source, source)
+            notes.append(Diagnostic(
+                CHANGED_SETTING,
+                f"{real} had lifecycle.prevent_destroy = true removed. Terraform could now destroy this resource.",
+                resource=real,
+            ))
+    for address, block in sorted(right.items()):
+        if block.type != "import":
+            continue
+        prior = left.get(address)
+        if prior is not None and prior.fingerprint == block.fingerprint and not (block.references & sources):
+            continue
+        target = ""
+        if isinstance(block.body, dict) and isinstance(block.body.get("to"), str):
+            raw = block.body["to"]
+            target = raw[2:-1] if raw.startswith("${") and raw.endswith("}") else raw.strip('"')
+        subject = aliases.get(target, target) or "import"
+        notes.append(Diagnostic(
+            CHANGED_SETTING,
+            f"{subject} is imported from existing AWS infrastructure. Check the Terraform plan so Terraform does not modify or replace existing data.",
+            resource=subject,
+        ))
     if not notes:
         return after
     return replace(after, diagnostics=[*after.diagnostics, *notes])
@@ -655,6 +909,13 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         created = set(new or {}) - set(old or {})
         after = replace(after, diagnostics=[
             d for d in after.diagnostics if d.resource not in created or d.code not in _ABOUT_A_NEW_RESOURCE])
+        # A type that is not read, of which every resource is new and was judged in full.
+        types = new or {}
+        judged = {kind for kind in JUDGED_WHEN_NEW if kind in types.values()
+                  and all(address in created for address, of in types.items() if of == kind)}
+        after = replace(after, diagnostics=[
+            replace(d, blocks_analysis=False) if d.code == "UNSUPPORTED_RESOURCE" and not d.resource and d.blocks_analysis
+            and d.message.rsplit(": ", 1)[-1] in judged else d for d in after.diagnostics])
     diff = GraphDiff(before=before, after=after)
 
     before_nodes, after_nodes = set(before.graph.nodes), set(after.graph.nodes)
@@ -723,8 +984,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         *removals, *_weakened_findings(before, after),
     ]
     from_files, unseen = _script_file_findings(before, after, files)
-    written = {f.subject for f in diff.new_findings if f.kind == STARTUP_SCRIPT_CHANGED}
-    diff.new_findings += [f for f in from_files if f.kind != STARTUP_SCRIPT_CHANGED or f.subject not in written]
+    written = {(f.kind, f.subject) for f in diff.new_findings}
+    diff.new_findings += [f for f in from_files if (f.kind, f.subject) not in written]
     if unseen:
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *unseen])
     # Dropping the tag does not make opening the bucket less serious.

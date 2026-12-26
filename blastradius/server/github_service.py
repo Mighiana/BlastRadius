@@ -21,6 +21,7 @@ from blastradius.server.config import Settings
 from blastradius.server.events import analysis_event
 from blastradius.server.db import Database
 from blastradius.server.failures import FailureCode
+from blastradius.parser.script_files import changed_only
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
 from blastradius.server.github_repos import RepositoryLists
@@ -749,8 +750,9 @@ class GitHubService:
                         after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
                     same_files = api.only_read_files_differ(
                         token, repository, pull.base.sha, pull.head.sha, root, before, after)
-                    before_digests, base_complete = api.file_digests(token, repository, pull.base.sha, root, before)
-                    after_digests, head_complete = api.file_digests(token, repository, pull.head.sha, root, after)
+                    # Only the files that differ are sent: the names of the others are not needed.
+                    old_files, new_files = changed_only(api.file_digests(token, repository, pull.base.sha, root, before),
+                                                        api.file_digests(token, repository, pull.head.sha, root, after))
                     inputs = AnalysisInput(
                         project_id=project.id,
                         before_files=before,
@@ -758,9 +760,9 @@ class GitHubService:
                         base_label=pull.base.ref,
                         candidate_label=pull.head.ref,
                         same_files=same_files,
-                        before_file_digests=before_digests,
-                        after_file_digests=after_digests,
-                        file_digests_complete=base_complete and head_complete,
+                        before_file_digests=dict(old_files.digests),
+                        after_file_digests=dict(new_files.digests),
+                        file_digests_complete=old_files.complete and new_files.complete,
                         before_diagnostics=before_diags,
                         after_diagnostics=after_diags,
                         values_can_differ=not same_files and any(word in text for files in (before, after) for text in files.values() for word in ("variable", "module"))

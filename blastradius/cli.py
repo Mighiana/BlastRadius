@@ -30,7 +30,7 @@ from blastradius.parser.inputs import parse_input
 from blastradius.parser.limits import InputLimitError
 from blastradius.parser.coverage import safe_source
 from blastradius.parser.plan_defaults import settled_by_files
-from blastradius.parser.script_files import folder_digests
+from blastradius.parser.script_files import changed_only, folder_digests
 from blastradius.parser.plan_parser import PlanParseError, load_plan, parse_plan, parse_plan_pair
 from blastradius.parser.terraform_parser import TerraformSyntaxError
 from blastradius.report import build_report, build_pr_comment, coverage_lines, fix_summary, policy_lines
@@ -305,8 +305,9 @@ def _run_analysis(args, out):
         # In Git mode a changed file beside the Terraform files means no gap counts as untouched.
         inherit = not (git_mode and comparison.other_files_changed)
         same_values = not (git_mode and comparison.values_can_differ)
-        files = ((comparison.base_digests, comparison.head_digests) if git_mode
-                 else tuple(folder_digests(side) if side.is_dir() else None for side in (before_dir, after_dir)))
+        old_files, new_files = ((comparison.base_digests, comparison.head_digests) if git_mode
+                                else (folder_digests(side) if side.is_dir() else None for side in (before_dir, after_dir)))
+        files = changed_only(old_files, new_files) if old_files and new_files else None
         return _report(args, before, after, before_dir, after_dir, out,
                        patched_dir=Path(workdir) / "patched", inherit=inherit, same_values=same_values,
                        same_files=comparison.same_files if git_mode else None, prefix=prefix, saved=saved,

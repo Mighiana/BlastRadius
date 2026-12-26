@@ -72,7 +72,9 @@ def _run(repo: Path, args: Sequence[str], binary: bool = False) -> str | bytes:
 
     if completed.returncode != 0:
         message = completed.stderr.decode("utf-8", "replace").strip()
-        if args[0] == "grep" and completed.returncode == 1 and not message:
+        # `git grep` warns about a working-tree folder it cannot read (`.gitattributes`); it searches commits only.
+        warnings_only = all(line.startswith("warning: ") for line in message.splitlines())
+        if args[0] == "grep" and completed.returncode == 1 and warnings_only:
             return b"" if binary else ""
         raise GitAnalysisError(message or f"git {' '.join(args)} failed")
     return completed.stdout if binary else completed.stdout.decode("utf-8", "replace")

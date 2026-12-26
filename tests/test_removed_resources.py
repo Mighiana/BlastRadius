@@ -104,8 +104,12 @@ def test_protected_resource_removed(tmp_path, text, address):
 
 
 def test_removing_an_ordinary_resource_is_safe(tmp_path):
-    diff = _diff(tmp_path, OTHER + PLAIN_BUCKET, OTHER)
+    extra_sg = 'resource "aws_security_group" "extra" {\n  name = "extra"\n}\n'
+    diff = _diff(tmp_path, OTHER + extra_sg, OTHER)
     assert not diff.new_findings and decide(diff).decision is Decision.SAFE
+    plain_diff = _diff(tmp_path, OTHER + PLAIN_BUCKET, OTHER)
+    assert [f.resource for f in plain_diff.new_findings] == ["aws_s3_bucket.logs"]
+    assert decide(plain_diff).decision is Decision.REVIEW
 
 
 def test_moved_block_to_an_existing_address_is_a_rename(tmp_path):
