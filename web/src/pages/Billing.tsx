@@ -47,7 +47,7 @@ export function PlanCards({ currentPlan }: { currentPlan?: string }) {
           <div><dt>Results kept</dt><dd>{plan.configurable ? 'By agreement' : `${plan.limits.retention_days} days`}</dd></div>
         </dl>
         {extras.length > 0 ? <ul>{extras.map(text => <li key={text}><Check size={17} aria-hidden="true" />{text}</li>)}</ul>
-          : <p className="plan-basic">The same checks and verdicts as every other plan.</p>}
+          : <p className="plan-basic">Same analysis engine and default checks as every other plan.</p>}
         {currentPlan === plan.code
           ? <button type="button" className="button secondary" disabled>Current plan</button>
           : plan.assignment === 'signup'
@@ -114,5 +114,13 @@ function BillingContent() {
   return <><Usage /><PlanCards currentPlan={organization?.plan} /></>;
 }
 export default function Billing() {
-  return <div className="container page"><PageHeading title="Usage and plans">What this workspace has used and what it includes.</PageHeading><AuthGate><BillingContent /></AuthGate></div>;
+  const { session, loading } = useSession();
+  const signedIn = session?.authenticated === true;
+  const showPlansFirst = !signedIn && (!loading || session !== null);
+  return <div className="container page">
+    <PageHeading title={showPlansFirst ? 'Plans and pricing' : 'Usage and plans'}>
+      {showPlansFirst ? 'Free during the beta. Paid plans are proposed prices and cannot be bought yet.' : 'What this workspace has used and what it includes.'}
+    </PageHeading>
+    {showPlansFirst ? <><PlanCards /><AuthGate>{null}</AuthGate></> : <AuthGate><BillingContent /></AuthGate>}
+  </div>;
 }
