@@ -17,6 +17,7 @@ export const CODE_LABEL: Record<string, string> = {
   VARIABLE_VALUES_CAN_DIFFER: 'Another file can change the variables',
   VARIABLE_VALUES_TAKEN_AS_UNCHANGED: 'Variable values taken as unchanged',
   PROGRAM_NOT_CHECKED: 'New program version, not checked',
+  MODULE_VERSION_NOT_FIXED: 'Module version is a range',
   UNREAD_SETTING_CHANGED: 'Settings changed that are not evaluated',
   OWNER_GRANT_ASSUMED: 'Bucket access taken to be the owner’s',
   INVALID_INGRESS: 'Firewall rule not readable',
@@ -56,6 +57,7 @@ export const CODE_HELP: Record<string, string> = {
   VARIABLE_VALUES_TAKEN_AS_UNCHANGED: 'Values that are set outside your files, with a -var flag, TF_VAR_ or a workspace, are not seen here. If this change also alters one of them, use plan JSON.',
   VARIABLE_DEFAULT_ASSUMED: 'The default from your files was used. A .tfvars file or -var flag can set another value, so confirm the real one or use plan JSON.',
   PROGRAM_NOT_CHECKED: 'The network and the permissions stay the same. What the new program does with them is not checked, so review its code as usual.',
+  MODULE_VERSION_NOT_FIXED: 'Terraform may load a newer version of this module at any time, also without this change. Write an exact version, such as 5.1.0, to prevent this.',
   UNREAD_SETTING_CHANGED: 'This change alters or removes something that exists and that is not evaluated, such as how data is encrypted, kept or deleted. Check in your files that this is intended.',
   OWNER_GRANT_ASSUMED: 'The bucket gives one account full control, and this change leaves that as it is. A plan does not name the owner, so check the account if someone else may have been given access.',
 };

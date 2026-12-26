@@ -18,7 +18,7 @@ from blastradius.cli import json_payload, run
 from blastradius.graph.attack_paths import analyze
 from blastradius.graph.diff_engine import compare
 from blastradius.graph.graph_builder import build_graph
-from blastradius.parser.blocks import pinned_module
+from blastradius.parser.blocks import pinned_module, ranged_module
 from blastradius.parser.terraform_parser import parse_directory
 from blastradius.policy import load_policy_data
 from blastradius.report import build_report
@@ -300,7 +300,7 @@ def test_in_git_mode_a_file_outside_the_terraform_folder_does_not_matter(tmp_pat
     ("terraform-aws-modules/iam/aws//modules/iam-user", '  version = "5.1.0"\n', True),
     ("terraform-aws-modules/iam/aws//modules/iam-user", "", False),
     ("terraform-aws-modules/vpc/aws", "", False),
-    ("terraform-aws-modules/vpc/aws", '  version = "~> 5.1"\n', False),
+    ("terraform-aws-modules/vpc/aws", '  version = "~> 5.1"\n', True),
     ("terraform-aws-modules/vpc/aws", '  version = ">= 5.1.0"\n', False),
     ("git::https://example.com/vpc.git?ref=" + "a" * 40, "", True),
     ("git::https://example.com/vpc.git?ref=v1.2.0", "", False),
@@ -320,6 +320,16 @@ def test_a_computed_module_source_is_not_pinned():
     assert not pinned_module({"source": '"${var.source}"', "version": '"5.1.0"'})
     assert not pinned_module({"source": '"terraform-aws-modules/vpc/aws"', "version": "${var.v}"})
     assert pinned_module({"source": '"terraform-aws-modules/vpc/aws"', "version": '"5.1.0"'})
+
+
+@pytest.mark.parametrize("version, one_major", [
+    ("~> 5.0", True), ("~> 5.1.2", True), ("~> 0.3", True), (">= 5.1, < 6.0", True), (">= 5.1, < 6", True), (">= 5, <= 5.9", True),
+    (">= 5.0, ~> 5.2", True), ("~> 5.0, != 5.3.0", True), ("= 5.1.0", True), ("5.1", True),
+    ("~> 5", False), (">= 5.0", False), ("< 6.0", False), (">= 4.0, < 6.0", False), (">= 5.1, < 6.1", False), ("!= 5.1", False),
+    (">= 6.0, ~> 5.2", False), ("~> 5.0-beta", False), ("latest", False), ("", False), ("${var.v}", False)])
+def test_a_range_within_one_major_version(version, one_major):
+    assert ranged_module({"source": '"terraform-aws-modules/vpc/aws"', "version": f'"{version}"'}) is one_major
+    assert not ranged_module({"source": '"./modules/vpc"', "version": f'"{version}"'})
 
 
 # --- section 5.6: these must still give REVIEW

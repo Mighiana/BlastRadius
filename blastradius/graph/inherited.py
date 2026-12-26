@@ -22,7 +22,7 @@ import re
 from dataclasses import replace
 from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
-from blastradius.parser.blocks import Block, pinned_module, without_program
+from blastradius.parser.blocks import Block, pinned_module, ranged_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
     COUNTS, HARMLESS_SETTINGS, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
@@ -34,6 +34,7 @@ _BY_TYPE = "UNSUPPORTED_RESOURCE"
 _BY_MODULE = "UNEXPANDED_MODULE"
 UNSEEN_VALUES = "VARIABLE_VALUES_TAKEN_AS_UNCHANGED"
 PROGRAM = "PROGRAM_NOT_CHECKED"
+MODULE_VERSION = "MODULE_VERSION_NOT_FIXED"
 # A whole block that the model does not read.
 INHERITABLE = frozenset({_BY_TYPE, _BY_MODULE})
 # In Terraform files also a value of one resource that could not be read. Not in this list: whatever
@@ -392,17 +393,34 @@ def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
     return diagnostic.code, diagnostic.resource, diagnostic.attribute, diagnostic.message
 
 
+def _policy_in_sight(address: str, blocks: Mapping[str, Block]) -> bool:
+    """Whether a policy is written out in the files, so that a tag in it would have been found there."""
+    holder = blocks.get(address)
+    if not holder or not holder.type.endswith("_policy") or not isinstance(holder.body, dict) or holder.duplicate:
+        return False
+    ref = re.fullmatch(r"\$\{(data\.aws_iam_policy_document\.[\w-]+)\.json\}", str(holder.body.get("policy")))
+    document = blocks.get(ref[1]) if ref else None
+    if not document or document.duplicate or not isinstance(document.body, dict) or document.body.keys() - {"statement", "version", "policy_id"}:
+        return False
+    statements = document.body.get("statement")
+    if not isinstance(statements, list) or not all(isinstance(statement, dict) and "dynamic" not in statement for statement in statements):
+        return False
+    conditions = [condition for statement in statements for condition in statement.get("condition") or []]
+    return all(isinstance(condition, dict) and _literal(condition.get("variable")) for condition in conditions)
+
+
 def mark_inherited(
     before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
     before_diagnostics: list[Diagnostic], after_diagnostics: list[Diagnostic],
     harmless_plan: bool = False, short: Mapping[str, str] = {}, plan_tags: bool = True, no_tags: Container[str] = (),
-    same_files: Optional[bool] = None,
+    same_files: Optional[bool] = None, same_commands: bool = True,
 ) -> tuple[list[Diagnostic], list[Diagnostic]]:
     """Both diagnostic lists, with `inherited=True` on the blocking gaps this change did not touch.
 
     `short` gives the name that a resource of a local module has in the blocks. `plan_tags` says whether
     a plan changes tags, and `no_tags` which attached policies are known to choose nothing by tag.
     `same_files` says that the change touches no file that Terraform reads as data; None: not known.
+    `same_commands=False` says that it touches a file, such as a workflow, that can run Terraform differently.
     """
     plan = before is None and after is None and harmless_plan
     # The files are the same and nothing else changed: Terraform gets exactly what it got before.
@@ -414,6 +432,9 @@ def mark_inherited(
         return before_diagnostics, after_diagnostics
 
     behind: set[str] = set()
+    modules = {name: block.body for name, block in (after or {}).items() if block.kind == "module" and isinstance(block.body, dict)}
+    ranged = {name for name, body in modules.items() if ranged_module(body) and not pinned_module(body)}
+    used = set(ranged) if nothing else set()
     conditions = {d.resource for d in after_diagnostics if d.code == "UNSUPPORTED_IAM_SEMANTICS"}
 
     def unchanged(diagnostic: Diagnostic) -> bool:
@@ -422,7 +443,9 @@ def mark_inherited(
         if tags and _may_choose_by_tag(diagnostic, no_tags, conditions) and not (
                 diagnostic.code == "UNRESOLVED_REFERENCE" and diagnostic.attribute == "policy"
                 and before and after and _source_arn_policy(diagnostic.resource, before)
-                and _source_arn_policy(diagnostic.resource, after)):
+                and _source_arn_policy(diagnostic.resource, after)) and not (
+                diagnostic.code == "UNEXPANDED_RESOURCE" and before and after
+                and _policy_in_sight(diagnostic.resource, before) and _policy_in_sight(diagnostic.resource, after)):
             return False
         if plan:
             return diagnostic.code in INHERITABLE | _READ_IN_PLAN
@@ -432,9 +455,12 @@ def mark_inherited(
         if not owners or sorted(owners) != sorted(_owners(diagnostic, before, short)):
             return False
         old, new = _closure(before, owners, same_files), _closure(after, owners, same_files)
-        if identical and same_files is False and after and any(
-                name in after and after[name].kind == "module" and pinned_module(after[name].body or {}) for name in new or ()):
+        if identical and same_files is False and any(
+                name in modules and (name in ranged or pinned_module(modules[name])) for name in new or ()):
             return False   # what changed is a file, and this module can be the reason to have it
+        if not same_commands and new and not ranged.isdisjoint(new):
+            return False   # `terraform init -upgrade` loads a newer version
+        used.update(ranged & (new or set()))
         behind.update(name for name in new or () if name.startswith("var."))
         # `neutral_change` compared what is in them. A harmless setting can have moved to another variable.
         return old is not None and new is not None and all(
@@ -450,6 +476,11 @@ def mark_inherited(
         after_diagnostics = [*after_diagnostics, Diagnostic(
             PROGRAM, "A new program version or a new setting of a program is not checked: " + ", ".join(names[:5])
             + (" and more" if len(names) > 5 else "") + ". It can use every right that is already there.", blocks_analysis=False)]
+    if inherited and used:
+        names = sorted(used)
+        after_diagnostics = [*after_diagnostics, Diagnostic(
+            MODULE_VERSION, "Terraform may load a newer version of " + ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
+            + ", with or without this change, because the version is a range. An exact version prevents this.", blocks_analysis=False)]
     if inherited and behind:
         names = sorted(behind)
         after_diagnostics = [*after_diagnostics, Diagnostic(

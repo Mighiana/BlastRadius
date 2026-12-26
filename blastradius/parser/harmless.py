@@ -127,6 +127,8 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
         return type(old) is int and old > 0 and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "deletion_protection":
         return keeps_more(SETTINGS["aws_db_instance"][name], old, new)
+    if kind == "aws_lb" and name == "enable_deletion_protection":
+        return new is True
     if kind in _STRONGER and name in _STRONGER[kind]:
         return not weaker(kind, {name: old}, {name: new}) and _only_protection(kind, name, old, new)
     if kind == "aws_dynamodb_table" and name == "billing_mode":

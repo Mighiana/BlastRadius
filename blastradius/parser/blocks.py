@@ -10,7 +10,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field, replace
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Optional
 
 _NAMED = re.compile(r"(?<![\w.-])(var|local|module)\s*\.\s*([A-Za-z_][\w-]*)")
 _DATA = re.compile(r"(?<![\w.-])data\s*\.\s*([A-Za-z_][\w-]*)\s*\.\s*([A-Za-z_][\w-]*)")
@@ -38,7 +38,8 @@ _MANAGED = re.compile(r'\$\{[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:[.\[][\
 _LOCAL_DATA = re.compile(r"(?:local|external|archive|template|http|null|terraform)(?:_|$)")
 _FILE_DATA = re.compile(r"(?:local|archive|template)(?:_|$)")
 _OVERRIDE = re.compile(r"(?:^|_)override\.tf(?:\.json)?$")
-_EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
+_EXACT_VERSION = re.compile(r"(?:=\s*)?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?")   # `5.1` is 5.1.0
+_LIMIT = re.compile(r"(~>|>=|<=|!=|<|>|=)?\s*(\d+)((?:\.\d+){0,2})")
 _REGISTRY = re.compile(r"(?:[a-z0-9.-]+/)?[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[a-z0-9]+(?://[A-Za-z0-9_./-]+)?")
 _COMMIT_REF = re.compile(r"[?&]ref=[0-9a-f]{40}(?:&|$)")
 
@@ -122,6 +123,33 @@ def pinned_module(body: Mapping[str, Any]) -> bool:
                 and "${" not in version and _EXACT_VERSION.fullmatch(_unquote(version)))
 
 
+def ranged_module(body: Mapping[str, Any]) -> bool:
+    """Whether a registry module may load another version, but only within one major version.
+
+    `~> 5.0` stays below 6.0. `~> 5` does not: it allows version 6 as well.
+    """
+    source, version = body.get("source"), body.get("version")
+    if not (isinstance(source, str) and isinstance(version, str) and _REGISTRY.fullmatch(_unquote(source))):
+        return False
+    lowest: Optional[int] = None
+    ends_at: Optional[int] = None   # the last major version that is allowed
+    for part in _unquote(version).split(","):
+        found = _LIMIT.fullmatch(part.strip())
+        if found is None:
+            return False
+        how, major, rest = found[1] or "=", int(found[2]), found[3]
+        if how in ("=", "~>", ">=", ">"):
+            lowest = major if lowest is None else max(lowest, major)
+        if how == "=" or how == "~>" and rest:
+            last = major
+        elif how in ("<", "<="):
+            last = major - 1 if how == "<" and not rest.strip(".0") else major
+        else:
+            continue
+        ends_at = last if ends_at is None else min(ends_at, last)
+    return lowest is not None and lowest == ends_at
+
+
 def expression(value: Any) -> Block:
     """What one expression refers to."""
     return _block("", "local", "local", "", value)
@@ -177,7 +205,7 @@ def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> B
     readable = len(_KEYWORD.findall(text)) == len(_NAMED.findall(text)) + len(_DATA.findall(text))
     resources = {f"{t}.{n}" for t, n in _RESOURCE.findall(text)}
     # The contents of a module, an answer from the network or from a program can differ on every run.
-    live = ((kind == "module" and not (isinstance(body, dict) and pinned_module(body)))
+    live = ((kind == "module" and not (isinstance(body, dict) and (pinned_module(body) or ranged_module(body))))
             or (kind == "data" and bool(_LOCAL_DATA.match(type_)) and not _FILE_DATA.match(type_))
             or (isinstance(body, dict) and bool({"provisioner", "connection"} & body.keys())))
     outside = (live or bool(_OUTSIDE.search(text) or _PATH.search(text))

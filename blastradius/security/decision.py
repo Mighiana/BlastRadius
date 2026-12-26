@@ -396,6 +396,8 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
             headline = INHERITED_HEADLINE
             if any(d.code == "PROGRAM_NOT_CHECKED" for d in diff.after.diagnostics):
                 headline += " What the new program does is not checked."
+            if any(d.code == "MODULE_VERSION_NOT_FIXED" for d in diff.after.diagnostics):
+                headline += " A module without an exact version can change by itself."
         known = {(d.resource, d.message) for d in diff.before.diagnostics if d.code == ACTIONS_NOT_MODELED}
         unjudged = [d for d in diff.after.diagnostics
                     if d.code == ACTIONS_NOT_MODELED and (d.resource, d.message) not in known]

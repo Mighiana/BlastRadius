@@ -15,6 +15,9 @@ from blastradius.parser.traced import from_inputs, reached
 _FUNCTION = "aws_lambda_function"
 _CODE = frozenset({"runtime", "filename", "source_code_hash", "s3_key", "s3_object_version"})
 _IMAGE = re.compile(r'(?<![\w.\\-])("?image"?\s*[=:]\s*)"((?:[^"\\$]|\$\{[^{}"]*\})*)"')
+# What new servers start with. Not the image of an `aws_instance`: Terraform deletes the server and its disk.
+_IMAGES = {("aws_launch_template", "image_id"), ("aws_launch_configuration", "image_id")}
+_AMI = re.compile(r'"ami-[0-9a-f]+"')
 _TAG = re.compile(r"(?:\$\{\s*((?:var|local)\s*\.\s*[A-Za-z_][\w-]*)\s*\}|[\w.-]{1,128})")
 _DIGEST = re.compile(r"@sha256:[0-9a-f]{64}\Z")
 # A name that says that the value opens something.
@@ -57,6 +60,9 @@ def new_program(kind: str, name: str, was: Any, now: Any, before: Mapping[str, B
     if kind == "aws_ecs_task_definition" and name == "container_definitions" or kind == _FUNCTION and name == "image_uri":
         old, new = (_images(value if name != "image_uri" else f"image = {value}") for value in (was, now))
         return old is not None and old == new and not reached(new, sources)
+    if (kind, name) in _IMAGES:
+        return all(isinstance(value, str) and (_AMI.fullmatch(value) or from_inputs(value, side))
+                   for value, side in ((was, before), (now, after)))
     if kind != _FUNCTION:
         return False
     if name == "environment":

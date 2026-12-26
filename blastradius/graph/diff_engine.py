@@ -523,6 +523,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     variables other values. A default, or a part that uses a variable, then counts as changed.
     `same_files=True` says that the change touches no file that Terraform reads as data, `False` that it may.
     """
+    same_commands = same_values
     if not same_values and (_has_variables(before) or _has_variables(after)):
         inherit = False
         after = _with_diagnostic(
@@ -547,7 +548,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
             _harmless_plan(before, after), _short_names(before, after),
             plan_tags=any(side.graph.graph.get("tags_change", True) for side in (before, after)),
             no_tags=set(before.graph.graph.get("policies_without_tags") or ()) & set(after.graph.graph.get("policies_without_tags") or ()),
-            same_files=same_files)
+            same_files=same_files, same_commands=same_commands)
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
     after = _with_changed_settings(before, after)
