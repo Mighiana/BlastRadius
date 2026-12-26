@@ -22,6 +22,19 @@ EXPECTED = {
     "moved_into_module_p6": Decision.SAFE,
     "removed_destroy_p5": Decision.REVIEW,
     "db_removed_p6": Decision.REVIEW,
+    # Tags of `for_each`, `count` and module resources: the plan lists every instance.
+    "tag_for_each_p6": Decision.SAFE,
+    "tag_module_p5": Decision.SAFE,
+    "tag_for_each_condition_p6": Decision.REVIEW,
+    "tag_count_and_open_p5": Decision.REVIEW,
+    # `removed` with `destroy = false`: the resource stays in AWS.
+    "forget_sg_p6": Decision.SAFE,
+    "forget_db_p5": Decision.REVIEW,
+    "forget_and_open_p6": Decision.REVIEW,
+    # `import` of an existing resource.
+    "import_noop_p5": Decision.SAFE,
+    "import_changed_p6": Decision.REVIEW,
+    "import_and_public_p5": Decision.REVIEW,
 }
 
 
@@ -68,7 +81,7 @@ def test_a_new_region_of_the_provider_is_not_in_the_plan():
 
 
 @pytest.mark.parametrize("output", ["json", "pr", "sarif"])
-@pytest.mark.parametrize("name", ["sensitive_tag_p6", "db_replaced_p6"])
+@pytest.mark.parametrize("name", ["sensitive_tag_p6", "db_replaced_p6", "forget_db_p5"])
 def test_sensitive_values_reach_no_report(name, output, tmp_path):
     plan = load(name)
     assert "placeholder-sensitive" in json.dumps(plan)
@@ -108,3 +121,29 @@ def test_unknown_nested_blocks_never_stop_the_check(name):
     for label, plan in _unknown_blocks(load(name)):
         for side in (plan, reduce_plan(copy.deepcopy(plan))):
             assert decide(diff_of(side)).decision in Decision, label
+
+
+def notes(name):
+    return {(d.code, d.resource, d.blocks_analysis) for d in diff_of(load(name)).after.diagnostics
+            if d.code in ("NO_LONGER_MANAGED", "IMPORTED_UNCHANGED", "UNREAD_SETTING_CHANGED")}
+
+
+@pytest.mark.parametrize(("name", "expected"), [
+    ("forget_sg_p6", {("NO_LONGER_MANAGED", "aws_security_group.adm", False)}),
+    ("forget_db_p5", {("NO_LONGER_MANAGED", "aws_db_instance.db", True)}),
+    ("forget_and_open_p6", {("NO_LONGER_MANAGED", "aws_cloudwatch_log_group.g", True)}),
+    ("import_noop_p5", {("IMPORTED_UNCHANGED", "aws_cloudwatch_log_group.imp", False)}),
+    ("import_changed_p6", {("UNREAD_SETTING_CHANGED", "aws_cloudwatch_log_group.imp", True)}),
+])
+def test_a_note_names_the_resource(name, expected):
+    assert notes(name) == expected
+
+
+def test_a_resource_that_terraform_forgets_still_exists_in_aws():
+    diff = diff_of(load("forget_sg_p6"))
+    assert "aws_security_group.adm" in diff.after.graph
+    assert not diff.new_findings
+
+
+def test_an_open_group_beside_a_forgotten_one_is_still_found():
+    assert any("aws_security_group.adm" in f.resource for f in diff_of(load("forget_and_open_p6")).new_findings)

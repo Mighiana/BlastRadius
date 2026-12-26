@@ -23,6 +23,7 @@ from blastradius.parser.blocks import Block, command_blocks, value_digest, value
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, with_instance_inputs
+from blastradius.parser.plan_parser import FORGOTTEN
 from blastradius.parser.protection import number, CHANGED_SETTING, SETTINGS, label, review_note, values, weaker
 from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
 from blastradius.parser.tracked import changed_settings
@@ -778,6 +779,21 @@ def _retention_defaults(blocks: Dict[str, Block], body: dict) -> dict:
     return {**body, "retention_in_days": value} if type(value) is int else body
 
 
+def _with_forgotten(after: AnalysisResult) -> AnalysisResult:
+    """A `removed` block with `destroy = false`: the resource stays in AWS, but Terraform no longer manages it."""
+    aliases = after.graph.graph.get("aliases") or {}
+    notes = []
+    for address, kind in sorted((after.graph.graph.get("forgotten") or {}).items()):
+        real = aliases.get(address, address)
+        what = "bucket" if kind == "aws_s3_bucket" else _PROTECTED.get(kind)
+        notes.append(Diagnostic(
+            FORGOTTEN,
+            f"{real} stays in AWS as it is, but Terraform no longer manages it: nothing in this configuration protects or "
+            "restores it any more." + (f" It is a {what}, which holds data. Confirm who looks after it now." if what else ""),
+            resource=real, blocks_analysis=bool(what)))
+    return replace(after, diagnostics=[*after.diagnostics, *notes]) if notes else after
+
+
 def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> AnalysisResult:
     old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
@@ -904,6 +920,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         if old_notes is not before.diagnostics:
             before, after = replace(before, diagnostics=old_notes), replace(after, diagnostics=new_notes)
     after = _with_changed_settings(before, after)
+    after = _with_forgotten(after)
     if inherit and _harmless_plan(before, after):
         # Every new resource was found to be empty and to give nobody access, so what it is part of does not matter.
         created = set(new or {}) - set(old or {})

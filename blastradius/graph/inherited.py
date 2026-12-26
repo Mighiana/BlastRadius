@@ -51,8 +51,9 @@ _HIDDEN_POLICY = frozenset({
 _MAY_HIDE_A_POLICY = frozenset({
     "UNRESOLVED_EXPRESSION", "UNRESOLVED_RELATIONSHIP", "UNRESOLVED_REFERENCE", "UNEXPANDED_RESOURCE", "UNSUPPORTED_CONTROL"})
 # In a plan also these: the setting was read in full, only what lies behind it is not modeled.
+# A plan lists every instance of a module or of `count`/`for_each` with its values.
 _READ_IN_PLAN = frozenset({
-    "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
+    "UNEXPANDED_RESOURCE", "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
     "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
 _TAG_WORD = re.compile(r"(?<!\be)tag", re.IGNORECASE)   # an `etag` is the digest of a file
 _FROM_A_FILE = re.compile(r"file\w*\s*\(")
