@@ -20,7 +20,7 @@ from blastradius.server.config import Settings
 from blastradius.server.db import Database, LeaseLost
 from blastradius.server.events import analysis_event, terminal_events
 from blastradius.server.failures import FailureCode, failure_code
-from blastradius.server.models import Analysis, AnalysisStatus, GitHubRun, RunStatus
+from blastradius.server.models import Analysis, AnalysisStatus, GitHubRun, Organization, RunStatus
 from blastradius.server.persistence import persist_result
 from blastradius.server.quotas import refund_interrupted
 from blastradius.server.results import worker_response
@@ -126,25 +126,48 @@ class JobManager:
     def recover(self) -> None:
         while True:
             with self.db.session(write=True) as session:
-                rows = list(
-                    session.scalars(
-                        select(Analysis)
-                        .where(Analysis.status.in_((AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)))
-                        .order_by(Analysis.id)
-                        .limit(100)
-                        .with_for_update()
+                candidates = session.execute(
+                    select(Analysis.organization_id, Analysis.id)
+                    .where(Analysis.status.in_((AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)))
+                    .order_by(Analysis.organization_id, Analysis.id)
+                    .limit(100)
+                ).all()
+                by_org: dict[str, list[str]] = {}
+                for org_id, analysis_id in candidates:
+                    by_org.setdefault(org_id, []).append(analysis_id)
+                for org_id, ids in by_org.items():
+                    if (
+                        session.scalar(
+                            select(Organization.id)
+                            .where(Organization.id == org_id)
+                            .with_for_update()
+                        )
+                        is None
+                    ):
+                        continue
+                    rows = list(
+                        session.scalars(
+                            select(Analysis)
+                            .where(
+                                Analysis.id.in_(ids),
+                                Analysis.status.in_(
+                                    (AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)
+                                ),
+                            )
+                            .order_by(Analysis.id)
+                            .with_for_update()
+                        )
                     )
-                )
-                for job in rows:
-                    job.status, job.error, job.completed_at = (
-                        AnalysisStatus.FAILED,
-                        FailureCode.SERVER_RESTARTED,
-                        time.time(),
-                    )
-                    job.result, job.decision = None, None
-                    terminal_events(session, job)
-                    refund_interrupted(session, job)
-            if len(rows) < 100:
+                    for job in rows:
+                        job.status, job.error, job.completed_at = (
+                            AnalysisStatus.FAILED,
+                            FailureCode.SERVER_RESTARTED,
+                            time.time(),
+                        )
+                        job.result, job.decision = None, None
+                        terminal_events(session, job)
+                        refund_interrupted(session, job)
+            if len(candidates) < 100:
                 break
         directory = self.settings.data_dir / "jobs"
         if directory.exists():
@@ -173,8 +196,25 @@ class JobManager:
         for attempt in range(3):
             try:
                 with self.db.session(write=True) as session:
+                    org_id = session.scalar(
+                        select(Analysis.organization_id).where(Analysis.id == analysis_id)
+                    )
+                    if org_id is None:
+                        return "deleted_or_terminal"
+                    if (
+                        session.scalar(
+                            select(Organization.id)
+                            .where(Organization.id == org_id)
+                            .with_for_update()
+                        )
+                        is None
+                    ):
+                        return "deleted_or_terminal"
                     job = session.scalar(
-                        select(Analysis).where(Analysis.id == analysis_id).with_for_update()
+                        select(Analysis)
+                        .where(Analysis.id == analysis_id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
                     )
                     if not job or job.status not in (AnalysisStatus.QUEUED, AnalysisStatus.RUNNING):
                         return "deleted_or_terminal"
@@ -235,7 +275,24 @@ class JobManager:
         context: dict = {"analysis_id": analysis_id, "outcome": "deleted"}
         try:
             with self.db.session(write=True) as session:
-                job = session.get(Analysis, analysis_id)
+                org_id = session.scalar(
+                    select(Analysis.organization_id).where(Analysis.id == analysis_id)
+                )
+                if org_id is None:
+                    return
+                if (
+                    session.scalar(
+                        select(Organization.id).where(Organization.id == org_id).with_for_update()
+                    )
+                    is None
+                ):
+                    return
+                job = session.scalar(
+                    select(Analysis)
+                    .where(Analysis.id == analysis_id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
                 if not job or job.status != AnalysisStatus.QUEUED:
                     return
                 job.status, job.started_at = AnalysisStatus.RUNNING, time.time()

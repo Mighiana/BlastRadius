@@ -51,7 +51,9 @@ function RouteFocus() {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
     if ((previous.current !== null && previous.current !== current) || hash === '#main') {
-      document.getElementById('main')?.focus({ preventScroll: true });
+      const focusMain = () => { document.getElementById('main')?.focus({ preventScroll: true }); };
+      focusMain();
+      if (hash && hash !== '#main') requestAnimationFrame(focusMain);
     }
     previous.current = current;
   }, [pathname, hash]);

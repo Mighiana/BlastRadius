@@ -20,6 +20,7 @@ from blastradius.server.models import (
     ProductEvent,
 )
 from blastradius.server.persistence import audit, visible_analysis
+from blastradius.server.quotas import lock_org
 from blastradius.server.schemas import StrictModel, email_identity
 
 PRIVACY_VERSION = "2026-09-20"
@@ -171,9 +172,18 @@ def beta_router(db: Database, settings: Settings) -> APIRouter:
         with db.session(write=True) as session:
             user = require_user(request, session, settings, True)
             job, _ = visible_analysis(session, user, analysis_id)
-            if job.status not in (AnalysisStatus.SUCCEEDED, AnalysisStatus.FAILED):
+            lock_org(session, job.organization_id)
+            locked = session.scalar(
+                select(Analysis)
+                .where(Analysis.id == job.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if locked is None:
+                raise HTTPException(404, "not_found")
+            if locked.status not in (AnalysisStatus.SUCCEEDED, AnalysisStatus.FAILED):
                 raise HTTPException(409, "analysis_not_terminal")
-            session.scalar(select(Analysis).where(Analysis.id == job.id).with_for_update())
+            job = locked
             lock_commercial(session)
             row = session.scalar(
                 select(AnalysisFeedback).where(

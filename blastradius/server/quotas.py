@@ -104,11 +104,9 @@ REFUNDED = (
 def refund_interrupted(db: Session, job: Analysis) -> None:
     """Return the monthly check of an upload that the service itself interrupted.
 
-    Call once, in the transaction that makes the job terminal and after
-    `terminal_events`: its insert holds a key-share lock on the workspace, which
-    keeps `quota` out. Locking the workspace here instead can deadlock with other
-    jobs that finish. GitHub checks are excluded: they rerun by themselves
-    without being charged again.
+    Call once, in the transaction that makes the job terminal (after locking the
+    workspace Organization first, then Analysis). GitHub checks are excluded:
+    they rerun by themselves without being charged again.
     """
     if job.error not in REFUNDED or job.input_type == "github":
         return

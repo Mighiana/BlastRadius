@@ -20,6 +20,7 @@ from blastradius.server.config import Settings
 from blastradius.server.db import Database
 from blastradius.server.models import Analysis, AnalysisStatus, AuditEvent, User
 from blastradius.server.persistence import visible_analysis
+from blastradius.server.quotas import lock_org
 from blastradius.server.schemas import StrictModel
 
 ACTION = "analysis.approved"
@@ -101,8 +102,9 @@ def approvals_router(db: Database, settings: Settings) -> APIRouter:
         with db.session(write=True) as session:
             user = require_user(request, session, settings, True)
             job, _ = visible_analysis(session, user, analysis_id)
+            # Always lock Organization before Analysis so concurrent deletes cannot deadlock.
+            lock_org(session, job.organization_id)
             membership(session, user, job.organization_id, APPROVERS)
-            # One writer per analysis: the table has no unique rule to lean on.
             locked = session.scalar(
                 select(Analysis)
                 .where(Analysis.id == job.id)
