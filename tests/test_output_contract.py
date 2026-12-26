@@ -68,7 +68,7 @@ def test_output_contract(after, blocked, complete):
     fields(run_data, tool=dict, results=list, properties=dict)
     fields(run_data["tool"]["driver"], name=str, version=str, rules=list)
     fields(run_data["properties"], decision=str, analysisComplete=bool,
-           changeAnalysisComplete=bool, pathsTruncated=bool)
+           changeAnalysisComplete=bool, pathsTruncated=bool, verdict=str)
     assert run_data["properties"]["decision"] == report["decision"]
     assert run_data["properties"]["analysisComplete"] is complete
     assert bool(run_data["results"]) is (blocked or not complete)

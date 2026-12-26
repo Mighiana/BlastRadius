@@ -1205,7 +1205,7 @@ legacy evidence and new properties. Existing keys, including the legacy
 SARIF stdout remain one parseable document on successful analysis.
 
 SARIF rule BR005 reports each new direct exposure. SARIF adds rule BR004, one result per phase/diagnostic, structured diagnostic
-properties, `runs[0].properties.analysisComplete`, `changeAnalysisComplete`, and `pathsTruncated`.
+properties, `runs[0].properties.verdict`, `analysisComplete`, `changeAnalysisComplete`, and `pathsTruncated`.
 Attack-path results include `properties.edgeEvidence`. Physical locations are
 relative file paths; logical locations preserve resource addresses.
 

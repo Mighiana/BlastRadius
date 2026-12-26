@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, List, Optional
 from blastradius.parser.models import Risk, NodeType, TerraformResource
 from blastradius.policy import Policy
 from blastradius.security.exposures import (
+    WEAKER_PROTECTION,
     PARTY_KINDS, PUBLIC_ADMIN_PORT, PUBLIC_DATABASE, PUBLIC_KMS_POLICY, PUBLIC_ROLE_TRUST,
     PUBLIC_S3_POLICY, PUBLIC_SECRET_POLICY, ExposureFinding,
 )
@@ -150,7 +151,7 @@ def _score_reason(delta: int) -> DecisionReason:
 def named_findings(diff: "GraphDiff") -> List[ExposureFinding]:
     """New exposures to name separately, without repeating a critical path's entry point."""
     explained = {edge.terraform_resource for path in diff.new_critical_paths for edge in path.edges}
-    return [f for f in diff.new_findings if f.resource not in explained]
+    return [f for f in diff.new_findings if f.resource not in explained or f.kind == WEAKER_PROTECTION]
 
 
 def _join_titles(findings: List[ExposureFinding], limit: int = 3) -> str:
@@ -212,7 +213,7 @@ def _some(texts: list[str]) -> str:
 
 INHERITED_HEADLINE = "Nothing in your change needs a review. Parts that were already there were not checked"
 LIMITS_NOTE = "Network limits in effect: "
-INHERITED_NOTE = "Not analyzed, and not touched by this change:"
+INHERITED_NOTE = "Already there and not checked:"
 STRICT_NOTE = "The policy sets strict_coverage, so this still needs review."
 
 

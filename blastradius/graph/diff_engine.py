@@ -1298,13 +1298,14 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
         if not isinstance(was, dict) or not isinstance(now, dict):
             continue
         assumed_vars: set[str] = set()
+        written = was, now
         if kind == "aws_cloudwatch_log_group":
             was, now = _retention_defaults(left, right, was, now, "retention_in_days", assumed_vars)
         elif "backup_retention_period" in SETTINGS[kind]:
             was, now = _retention_defaults(left, right, was, now, "backup_retention_period", assumed_vars)
         ignored = _ignored_by_both(left[source], right[address])
-        certain, open_ = explained(kind, [path for path in weaker(kind, was, now) if not ignored(path)], was, now)
         paths = [path for path in weaker(kind, was, now) if not ignored(path)]
+        certain, open_ = explained(kind, paths, *written)   # the default of a variable is no certain value
         added = []
         for path in (*SETTINGS[kind], *(["lifecycle_rule"] if kind == "aws_s3_bucket" else [])):
             if path in paths or ignored(path):

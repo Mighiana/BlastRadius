@@ -396,3 +396,48 @@ def test_every_setting_with_a_known_direction_has_plain_words():
             if any(protects_less(rule, a, b) for a in values for b in values):
                 assert path in PLAIN, (kind, path)
                 assert not any(protects_less(rule, a, b) and protects_less(rule, b, a) for a in values for b in values)
+
+
+DISKS = 'resource "aws_instance" "x" {{\n  associate_public_ip_address = false\n{}}}\n'
+
+
+def _disk(name, encrypted=""):
+    return f'  ebs_block_device {{\n    device_name = "{name}"\n{encrypted}  }}\n'
+
+
+def test_a_certain_loss_does_not_hide_an_open_point_of_another_disk(tmp_path):
+    on, off = "    encrypted = true\n", "    encrypted = false\n"
+    diff = _files(tmp_path, DISKS.format(_disk("a", on) + _disk("b", on)), DISKS.format(_disk("a", off) + _disk("b")))
+    assert any("encryption of a disk is switched off" in f.title for f in diff.new_findings)
+    assert not diff.complete and any("may lose protection" in d.message for d in diff.after.diagnostics)
+
+
+def test_a_reduced_plan_never_calls_a_weaker_value_certain():
+    hops = [{"metadata_options": [{"http_put_response_hop_limit": n, "http_tokens": "required"}]} for n in (2, 5)]
+    plan = plan_of("aws_instance", *hops)
+    assert any("credentials of its role" in f.title for f in diff_of(plan).new_findings)
+    reduced = diff_of(reduce_plan(plan))
+    assert not reduced.complete and not any(f.kind == "weaker_protection" for f in reduced.new_findings)
+
+
+def test_the_default_of_a_variable_is_no_certain_value(tmp_path):
+    text = 'variable "days" {{ default = {} }}\n' + LOGS.format("retention_in_days = var.days").replace("{", "{{").replace("}", "}}")
+    diff = _files(tmp_path, text.format(30), text.format(7))
+    assert not diff.complete and not any(f.kind == "weaker_protection" for f in diff.new_findings)
+    assert any("may lose protection" in d.message for d in diff.after.diagnostics)
+
+
+def test_sarif_names_the_verdict_and_a_weaker_setting_beside_a_critical_path(tmp_path):
+    from pathlib import Path
+
+    from blastradius.sarif import build_sarif
+
+    examples = Path(__file__).resolve().parent.parent / "examples"
+    safe, risky = ((examples / side / "main.tf").read_text(encoding="utf-8") for side in ("safe", "vulnerable"))
+    start = 'resource "aws_instance" "web_server" {\n'
+    assert start in safe
+    options = "  metadata_options {{\n    http_put_response_hop_limit = {}\n  }}\n"
+    diff = _files(tmp_path, safe.replace(start, start + options.format(1)), risky.replace(start, start + options.format(2)))
+    run = build_sarif(diff)["runs"][0]
+    assert run["properties"]["verdict"] == "SECURITY REGRESSION" and run["properties"]["decision"] == "BLOCK CHANGE"
+    assert any(result["properties"].get("kind") == "weaker_protection" for result in run["results"])

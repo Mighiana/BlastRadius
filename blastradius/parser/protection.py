@@ -282,7 +282,7 @@ PLAIN: dict[str, str] = {
     "enable_key_rotation": "automatic rotation of the key is switched off",
     "is_enabled": "the key is disabled",
     "deletion_window_in_days": "the waiting time before the key is deleted is shorter",
-    "rotation_period_in_days": "the key is rotated less often",
+    "rotation_period_in_days": "the time between two rotations of the key is longer",
     "sqs_managed_sse_enabled": "queue encryption is switched off",
     "message_retention_seconds": "messages are kept for a shorter time",
     "recovery_window_in_days": "a deleted secret can be restored for a shorter time",
@@ -360,15 +360,21 @@ def explained(kind: str, paths: Iterable[str], before: Mapping[str, Any], after:
     for path in paths:
         rule = SETTINGS.get(kind, {}).get(path)
         old, new = values(before, path), values(after, path)
-        pairs = [(old.get(key), new.get(key)) for key in new] if rule is not None and not _unknown(unknown, path) else []
-        weak = [pair for pair in pairs if path in PLAIN and rule is not None and protects_less(rule, *pair)]
-        if weak and rule is not None:
+        if rule is None or path not in PLAIN or _unknown(unknown, path):
+            open_.append(label(path))
+            continue
+        pairs = [(old.get(key), new.get(key)) for key in sorted(old.keys() | new.keys(), key=str)]
+        weak = [pair for pair in pairs if protects_less(rule, *pair)]
+        if weak:
             certain.append(_plain(path, rule, *weak[0]))
-        elif rule is not None and rule[0] == "hops" and any(_literal(n, "hops") == 1 for _, n in pairs):
+        # Every other pair is an open point, also beside a certain one. Several disks have the same setting.
+        rest = [new_value for old_value, new_value in pairs
+                if (old_value, new_value) not in weak and not keeps_more(rule, old_value, new_value)]
+        if rule[0] == "hops" and any(_literal(value, "hops") == 1 for value in rest):
             open_.append("the hop limit of 1: containers on the server can no longer reach the instance metadata")
-        elif rule is not None and rule[0] == _BOOL_REVIEW and any(_literal(n, _BOOL_REVIEW) is True for _, n in pairs):
+        elif rule[0] == _BOOL_REVIEW and any(_literal(value, _BOOL_REVIEW) is True for value in rest):
             open_.append(f"{label(path)}: switching it on can replace or interrupt the resource")
-        else:
+        elif rest or not weak:
             open_.append(label(path))
     return certain, open_
 
@@ -434,6 +440,9 @@ def plan_notes(entry: Mapping[str, Any], masks: Mapping[str, list[Any]], configu
     if found is None:
         return [review_note(address, ["data protection"])]
     change = entry.get("change") or {}
+    if isinstance(change.get(REVIEW), list):   # a reduced plan: most values are gone, so nothing is certain
+        names = [label(path) for path in found]
+        names += _kept(entry, names)
+        return [review_note(address, names)] if names else []
     certain, open_ = explained(str(entry.get("type")), found, change.get("before") or {}, change.get("after") or {}, unknown)
-    open_ += _kept(entry, [label(path) for path in found])
     return [*([weaker_note(address, certain)] if certain else []), *([review_note(address, open_)] if open_ else [])]

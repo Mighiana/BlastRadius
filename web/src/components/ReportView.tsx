@@ -138,7 +138,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
           : report.decision === 'SAFE TO MERGE'
             ? 'Nothing in your change needs a review. Parts that were already there were not checked. Counts are lower bounds.'
             : 'The decision is REVIEW REQUIRED because the model could not fully evaluate this change. Counts are lower bounds.'}</p>
-        <h3>{report.decision === 'BLOCK CHANGE' ? 'Coverage gaps in this analysis' : report.decision === 'SAFE TO MERGE' ? 'Unchanged parts that were not analyzed' : 'Why this needs review'}</h3>
+        <h3>{report.decision === 'BLOCK CHANGE' ? 'Coverage gaps in this analysis' : report.decision === 'SAFE TO MERGE' ? 'Parts that were already there and were not checked' : 'Why this needs review'}</h3>
         <ul>
           {diagnosticGroups.flatMap(([code, diagnostics]) => code === 'UNSUPPORTED_RESOURCE'
             ? unsupportedSummaries(diagnostics).map(([summary, help]) => <li key={`${code}-${summary}`}>

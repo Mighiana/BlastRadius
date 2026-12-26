@@ -111,7 +111,7 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
     """
     state = "Analysis coverage: " + (
         "complete within documented model" if diff.complete else
-        "complete for this change only; the unchanged parts marked 'inherited' were not analyzed"
+        "complete for this change only; parts that were already there, marked 'inherited', were not checked"
         if diff.change_complete else "INCOMPLETE")
     sides = [list(dict.fromkeys(result.diagnostics)) for result in (diff.before, diff.after)]
     gaps: list[str] = []
@@ -144,7 +144,7 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
     for (side, about, blocks), kinds in types.items():
         (gaps if blocks else notes).append(f"- {side}{_safe_markdown(about)}: {', '.join(kinds)} [UNSUPPORTED_RESOURCE]")
     if unchanged:
-        notes.insert(0, "- (inherited) Not analyzed, and not touched by this change: " + ", ".join(unchanged))
+        notes.insert(0, "- (inherited) Already there and not checked: " + ", ".join(unchanged))
     return state, gaps, notes
 
 
@@ -169,7 +169,7 @@ def policy_lines(decision: DeploymentDecision) -> list[str]:
         if not note.startswith(INHERITED_NOTE):
             lines.append(note)
         elif note.endswith(STRICT_NOTE):
-            lines.append("Unchanged parts were not analyzed. " + STRICT_NOTE)
+            lines.append("Parts that were already there were not checked. " + STRICT_NOTE)
     return lines
 
 
