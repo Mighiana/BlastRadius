@@ -23,9 +23,10 @@ describe('API-backed plans and retention', () => {
     vi.stubGlobal('fetch', fetcher);
     mount(<Pricing />);
     await screen.findByText('enterprise', { exact: true });
-    expect(screen.getAllByText('777')).toHaveLength(3);
+    expect(screen.getAllByText('777')).toHaveLength(2);
+    expect(screen.getByText('777 or more')).toBeInTheDocument();
     expect(screen.getAllByText('123 days')).toHaveLength(3);
-    expect(screen.getByText(/These limits can be changed/)).toBeInTheDocument();
+    expect(screen.getByText(/We agree on the limits together/)).toBeInTheDocument();
     expect(screen.getAllByText('SARIF reports for code scanning')).toHaveLength(3);
     expect(screen.getByRole('link', { name: 'Get started' })).toHaveAttribute('href', '/dashboard');
     expect(screen.queryByRole('button', { name: /checkout|upgrade|subscribe/i })).not.toBeInTheDocument();
