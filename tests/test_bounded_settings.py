@@ -228,16 +228,19 @@ resource "aws_ebs_volume" "data" {{
   size              = 10
   encrypted         = {value}
   lifecycle {{
-    ignore_changes = [{ignored}]
+    ignore_changes = {ignored}
   }}
 }}
 '''
 
 
 @pytest.mark.parametrize("before, after, expected", [
-    ("encrypted", "encrypted", Decision.SAFE),
-    ("size", "size", Decision.REVIEW),
-    ("size", "encrypted", Decision.REVIEW),   # only one side
+    ("[encrypted]", "[encrypted]", Decision.SAFE),
+    ("all", "[encrypted]", Decision.SAFE),
+    ("[encrypted]", "all", Decision.SAFE),
+    ("[size]", "[size]", Decision.REVIEW),
+    ("[size]", "[encrypted]", Decision.REVIEW),   # only one side
+    ("all", "[size]", Decision.REVIEW),
 ])
 def test_terraform_does_not_replace_for_a_setting_that_it_ignores(tmp_path, before, after, expected):
     old = ENCRYPTED.format(value="false", ignored=before)

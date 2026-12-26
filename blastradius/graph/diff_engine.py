@@ -12,7 +12,7 @@ import posixpath
 import re
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Callable, Any, Dict, List, Mapping, Optional, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
@@ -530,13 +530,10 @@ def _replacement_changes(old: Block, new: Block, sources: set[str], left: Blocks
         if type(old_cap) is int and type(new_cap) is int and new_cap < old_cap:
             maybe.append("storage_capacity")
     # Terraform leaves these settings of an existing resource as they are.
-    everything, ignored = _ignored_changes(new)
-    was_everything, was_ignored = _ignored_changes(old)
-    everything, ignored = everything and was_everything, ignored & was_ignored
+    ignored = _ignored_by_both(old, new)
 
     def counts(name: str) -> bool:
-        return name in ("provider", "replace_triggered_by") or not (
-            everything or name in ignored or name.partition(".")[0] in ignored)
+        return name in ("provider", "replace_triggered_by") or not ignored(name)
 
     return [n for n in forced if counts(n)], [n for n in maybe if counts(n)], [n for n in unknown if counts(n)]
 
@@ -651,6 +648,13 @@ def _ignored_changes(block: Block) -> tuple[bool, set[str]]:
             clean = re.sub(r"\[[^\]]*\]", "", text)
             ignored.add(clean)
     return False, ignored
+
+
+def _ignored_by_both(old: Block, new: Block) -> Callable[[str], bool]:
+    """Whether `ignore_changes` names a setting, or all of them, before and after."""
+    sides = [_ignored_changes(block) for block in (old, new)]
+    return lambda name: all(everything or name in ignored or name.partition(".")[0] in ignored
+                            for everything, ignored in sides)
 
 
 def _is_create_before_destroy(block: Optional[Block]) -> bool:
@@ -1294,15 +1298,10 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
             was, now = _retention_defaults(left, right, was, now, "retention_in_days", assumed_vars)
         elif "backup_retention_period" in SETTINGS[kind]:
             was, now = _retention_defaults(left, right, was, now, "backup_retention_period", assumed_vars)
-        old_all, old_ign = _ignored_changes(left[source])
-        new_all, new_ign = _ignored_changes(right[address])
-        both_ign = old_ign & new_ign
-        paths = [
-            p for p in weaker(kind, was, now)
-            if not ((old_all and new_all) or p in both_ign or p.partition(".")[0] in both_ign)
-        ]
+        ignored = _ignored_by_both(left[source], right[address])
+        paths = [path for path in weaker(kind, was, now) if not ignored(path)]
         for path in (*SETTINGS[kind], *(["lifecycle_rule"] if kind == "aws_s3_bucket" else [])):
-            if path in paths or (old_all and new_all) or path in both_ign or path.partition(".")[0] in both_ign:
+            if path in paths or ignored(path):
                 continue
             old_inputs, inputs = (with_instance_inputs({**body, path: values(body, path)}, path) for body in (was, now))
             if reached(inputs, sources) or not same_value(inputs[1:], old_inputs[1:]):
