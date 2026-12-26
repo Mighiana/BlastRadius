@@ -108,7 +108,7 @@ def test_unsupported_security_resource_still_requires_review(tmp_path):
     )
     result = analyze(build_graph(parse_directory(tmp_path)))
     assert not result.complete
-    assert decide(compare(result, result)).decision is Decision.REVIEW
+    assert decide(compare(analyze(build_graph(ParsedConfig())), result)).decision is Decision.REVIEW
 
 
 def test_unmodeled_inert_reference_in_security_attribute_requires_review(tmp_path):
@@ -355,7 +355,7 @@ def test_unsupported_security_resources_require_review(tmp_path, resource_type):
     (tmp_path / "main.tf").write_text(f'resource "{resource_type}" "external" {{}}')
     result = analyze(build_graph(parse_directory(tmp_path)))
     assert not result.complete
-    assert decide(compare(result, result)).decision is Decision.REVIEW
+    assert decide(compare(analyze(build_graph(ParsedConfig())), result)).decision is Decision.REVIEW
 
 
 def test_missing_relationship_never_claims_safe():
@@ -434,9 +434,11 @@ def test_symlink_inputs_are_rejected(tmp_path):
 
 @pytest.mark.parametrize("fmt", ["summary", "pr", "json", "sarif"])
 def test_cli_diagnostics_and_fail_on_review_contract(tmp_path, fmt):
-    (tmp_path / "main.tf").write_text('resource "aws_s3_bucket" "data" { acl = var.acl }')
+    for side, name in (("before", "old"), ("after", "acl")):
+        (tmp_path / side).mkdir()
+        (tmp_path / side / "main.tf").write_text(f'resource "aws_s3_bucket" "data" {{ acl = var.{name} }}')
     out = io.StringIO()
-    args = ["--before", str(tmp_path), "--after", str(tmp_path), "--format", fmt]
+    args = ["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after"), "--format", fmt]
     assert run(args, stream=out) == 0
     assert str(tmp_path) not in out.getvalue()
     assert "UNRESOLVED_EXPRESSION" in out.getvalue()

@@ -186,6 +186,9 @@ class AnalysisInput(StrictModel):
     plan: dict[str, JsonValue] | None = None
     # The change also touches a file that is not sent here and that can give the variables other values.
     values_can_differ: bool = False
+    # The change touches no other file than those that are sent here, apart from documents, and Terraform reads none of them as data.
+    # None for an upload: nobody looked.
+    same_files: bool | None = None
     base_ref: str | None = Field(default=None, min_length=1, max_length=120)
     candidate_ref: str | None = Field(default=None, min_length=1, max_length=120)
     base_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")

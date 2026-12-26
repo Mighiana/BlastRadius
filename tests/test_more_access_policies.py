@@ -175,7 +175,9 @@ def test_unknown_service_condition(tmp_path, service):
 def test_existing_unlinked(tmp_path, service):
     text = service.policy(service.grant(), True, "var.missing")
     diff = change(tmp_path, text, text)
-    assert not diff.new_findings and decide(diff).decision is Decision.REVIEW
+    assert not diff.new_findings and not diff.complete and decide(diff).decision is Decision.SAFE
+    diff = change(tmp_path, text, text.replace("var.missing", "var.another"))
+    assert decide(diff).decision is service.decision
 
 
 @pytest.mark.parametrize("address, values", [("module.a.OWNER.x", {}), ("OWNER.x[0]", {}), ("OWNER.x", None)])

@@ -27,13 +27,16 @@ _FILE_KEY = re.compile(r"(?:^|_)(?:source|filename|file|path|script|template|arc
 _NOT_A_FILE = frozenset({"path", "path_part", "path_pattern", "source_arn", "source_account", "source_security_group_id",
                          "referenced_security_group_id", "package_type", "default_root_object", "index_document", "error_document",
                          "suffix", "key", "response_page_path"})
-# The program that a function runs. It is not read, and it does not decide who may reach what.
-_PROGRAM = {"aws_lambda_function": ("filename", "source_code_hash", "s3_key"), "aws_lambda_layer_version": ("filename", "source_code_hash")}
+# The program that a function runs, or an uploaded file. It is not read, and it does not decide who may reach what.
+_PROGRAM = {"aws_lambda_function": ("filename", "source_code_hash", "s3_key"), "aws_lambda_layer_version": ("filename", "source_code_hash"),
+            # What an uploaded file holds. Who may read it is decided elsewhere.
+            **dict.fromkeys(("aws_s3_object", "aws_s3_bucket_object"), ("source", "content", "content_base64", "etag", "source_hash"))}
 _FILE_NAME = re.compile(r"\.(?:json|ya?ml|zip|jar|tar|t?gz|tpl|tmpl|tftpl|sh|bash|ps1|py|js|rb|txt|pem|crt|cer|key|pub|sql|xml|html?|conf|cfg|ini|toml|env|csv)$",
                         re.IGNORECASE)
 _MANAGED = re.compile(r'\$\{[a-z][a-z0-9]*_[a-z0-9_]+\.[A-Za-z_][\w-]*(?:[.\[][\w\[\]*."-]+)?\}')
 # Data sources of these providers read files, run programs or fetch URLs when Terraform runs.
 _LOCAL_DATA = re.compile(r"(?:local|external|archive|template|http|null|terraform)(?:_|$)")
+_FILE_DATA = re.compile(r"(?:local|archive|template)(?:_|$)")
 _OVERRIDE = re.compile(r"(?:^|_)override\.tf(?:\.json)?$")
 _EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?")
 _REGISTRY = re.compile(r"(?:[a-z0-9.-]+/)?[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[a-z0-9]+(?://[A-Za-z0-9_./-]+)?")
@@ -51,6 +54,7 @@ class Block:
     everything: bool                # holds a reference that cannot be read: it may refer to any block
     outside: bool                   # its value depends on something that is not in the Terraform files
     duplicate: bool = False
+    live: bool = False              # `outside`, and not only because of a file in the repository
     body: Any = field(default=None, repr=False, compare=False)
     # Hashes of what .tfvars files set a variable to; see `variable_files.py`.
     overrides: Mapping[str, str] = field(default_factory=dict, repr=False, compare=False)
@@ -130,7 +134,7 @@ def without_program(block: Block) -> Block:
         return block
     rest = _block(block.address, block.kind, block.type, block.source_file,
                   {name: value for name, value in block.body.items() if name not in program})
-    return replace(block, references=rest.references, everything=rest.everything, outside=rest.outside)
+    return replace(block, references=rest.references, everything=rest.everything, outside=rest.outside, live=rest.live)
 
 
 def names_a_file(value: Any, key: str = "", aws: bool = False) -> bool:
@@ -155,6 +159,13 @@ def names_a_file(value: Any, key: str = "", aws: bool = False) -> bool:
                 and not _MANAGED.fullmatch(text) and not (text.startswith("/") and text.endswith("/")))
 
 
+def _names_a_folder(value: Any) -> bool:
+    """A path of the project that a module gets, such as `"../policies"`."""
+    if isinstance(value, (dict, list)):
+        return any(map(_names_a_folder, value.values() if isinstance(value, dict) else value))
+    return isinstance(value, str) and (_unquote(value) + "/").startswith(("./", "../", "~/"))
+
+
 def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> Block:
     body = _strip(raw)
     whole = json.dumps(body, sort_keys=True, default=str)
@@ -165,12 +176,17 @@ def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> B
     data = {f"data.{t}.{n}" for t, n in _DATA.findall(text)}
     readable = len(_KEYWORD.findall(text)) == len(_NAMED.findall(text)) + len(_DATA.findall(text))
     resources = {f"{t}.{n}" for t, n in _RESOURCE.findall(text)}
-    outside = (bool(_OUTSIDE.search(text) or _PATH.search(text))
-               or (kind == "module" and not (isinstance(body, dict) and pinned_module(body)))
+    # The contents of a module, an answer from the network or from a program can differ on every run.
+    live = ((kind == "module" and not (isinstance(body, dict) and pinned_module(body)))
+            or (kind == "data" and bool(_LOCAL_DATA.match(type_)) and not _FILE_DATA.match(type_))
+            or (isinstance(body, dict) and bool({"provisioner", "connection"} & body.keys())))
+    outside = (live or bool(_OUTSIDE.search(text) or _PATH.search(text))
                or (kind == "data" and bool(_LOCAL_DATA.match(type_)))
+               or (kind == "module" and isinstance(body, dict)
+                   and _names_a_folder([item for key, item in body.items() if _unquote(key) != "source"]))
                or (kind in ("resource", "data", "local", "variable") and names_a_file(value, aws=kind == "resource" and type_.startswith("aws_"))))
     return Block(address, kind, type_, source_file, hashlib.sha256(whole.encode()).hexdigest(),
-                 frozenset(names | data | resources) - {address}, not readable, outside, body=body)
+                 frozenset(names | data | resources) - {address}, not readable, outside, live=live, body=body)
 
 
 def read_blocks(documents: Iterable[tuple[str, dict]]) -> dict[str, Block]:
@@ -186,11 +202,11 @@ def read_blocks(documents: Iterable[tuple[str, dict]]) -> dict[str, Block]:
             both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
             block = Block(address, kind, type_, old.source_file, both, old.references | block.references,
                           old.everything or block.everything, old.outside or block.outside,
-                          old.duplicate or block.duplicate, None)
+                          old.duplicate or block.duplicate, old.live or block.live, None)
         elif old is not None:   # two blocks under one address: keep both fingerprints, in a stable order
             both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
             block = Block(address, kind, type_, old.source_file, both, old.references | block.references,
-                          old.everything or block.everything, old.outside or block.outside, True, None)
+                          old.everything or block.everything, old.outside or block.outside, True, old.live or block.live, None)
         found[address] = block
 
     for source_file, document in documents:

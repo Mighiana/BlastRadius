@@ -6,7 +6,7 @@ reachable changed (`parser/harmless.py`), to literal values, variables or locals
 was added or removed, except new resources that open nothing. A variable or local that changed
 is followed to every setting that uses it (`parser/traced.py`).
 For a plan, `harmless_change` answers instead, from the values that Terraform resolved.
-Two identical inputs are not a change, so nothing is inherited there. This is
+Two identical inputs are the smallest change of all, and follow the same rules. This is
 the only place that can turn REVIEW into SAFE, so every doubt answers "not inherited".
 
 A policy or rule that could not be read counts too. What it allows is not known, but it allows
@@ -22,7 +22,7 @@ import re
 from dataclasses import replace
 from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
-from blastradius.parser.blocks import Block, without_program
+from blastradius.parser.blocks import Block, pinned_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
     COUNTS, HARMLESS_SETTINGS, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
@@ -52,7 +52,7 @@ _MAY_HIDE_A_POLICY = frozenset({
 _READ_IN_PLAN = frozenset({
     "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
     "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
-_TAG_WORD = re.compile(r"tag", re.IGNORECASE)
+_TAG_WORD = re.compile(r"(?<!\be)tag", re.IGNORECASE)   # an `etag` is the digest of a file
 _FROM_A_FILE = re.compile(r"file\w*\s*\(")
 # A setting that is nothing but one variable or local, and a map key that is one.
 _WHOLE = re.compile(r"\$\{\s*(?:base64encode\(\s*)?(var|local)\s*\.\s*([A-Za-z_][\w-]*)([^{}(),?+]*?)\s*\)?\s*\}")
@@ -283,8 +283,6 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                     programs.add(address)
             else:
                 return None
-    if not (tags_changed or settings or added or edited or changed):
-        return None   # nothing changed: this is an analysis of one configuration, and its gaps stand
     # A tag that anything else reads (a policy condition, a data source filter, a selector, an
     # expression) is not neutral. Any other mention of tags in the input counts as such a reader.
     if tags_changed and any(_mentions(side, _TAG_WORD, TAG_ATTRIBUTES) or _hidden_tag_reader(side) for side in (before, after)):
@@ -298,8 +296,18 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
     return tags_changed
 
 
-def _closure(blocks: Mapping[str, Block], start: Iterable[str]) -> Optional[set[str]]:
-    """The blocks and everything they depend on; None when that cannot be bounded or leaves the input."""
+def _identical(before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+    """Whether both sides hold the same blocks. Of two blocks for one thing the files decide which one wins."""
+    return before.keys() == after.keys() and all(
+        not old.duplicate and not after[address].duplicate and old.fingerprint == after[address].fingerprint and old.overrides == after[address].overrides
+        for address, old in before.items())
+
+
+def _closure(blocks: Mapping[str, Block], start: Iterable[str], same_files: Optional[bool]) -> Optional[set[str]]:
+    """The blocks and everything they depend on; None when that cannot be bounded or leaves the input.
+
+    `same_files` says that no file changed that a block can read, so what it reads from a file is the same.
+    """
     seen: set[str] = set()
     pending = list(start)
     while pending:
@@ -310,7 +318,7 @@ def _closure(blocks: Mapping[str, Block], start: Iterable[str]) -> Optional[set[
         if block is None:
             continue   # a name with no block: nothing here to compare
         block = without_program(block)
-        if block.everything or block.outside or block.duplicate:
+        if block.everything or (block.live if same_files else block.outside) or block.duplicate:
             return None
         seen.add(address)
         pending.extend(block.references)
@@ -388,15 +396,20 @@ def mark_inherited(
     before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
     before_diagnostics: list[Diagnostic], after_diagnostics: list[Diagnostic],
     harmless_plan: bool = False, short: Mapping[str, str] = {}, plan_tags: bool = True, no_tags: Container[str] = (),
+    same_files: Optional[bool] = None,
 ) -> tuple[list[Diagnostic], list[Diagnostic]]:
     """Both diagnostic lists, with `inherited=True` on the blocking gaps this change did not touch.
 
     `short` gives the name that a resource of a local module has in the blocks. `plan_tags` says whether
     a plan changes tags, and `no_tags` which attached policies are known to choose nothing by tag.
+    `same_files` says that the change touches no file that Terraform reads as data; None: not known.
     """
     plan = before is None and after is None and harmless_plan
+    # The files are the same and nothing else changed: Terraform gets exactly what it got before.
+    identical = bool(before) and before is not None and after is not None and _identical(before, after)
+    nothing = bool(same_files) and identical
     programs: set[str] = set()
-    tags = plan_tags if plan else _tags_of_a_neutral_change(before, after, programs)
+    tags = plan_tags if plan else False if nothing else _tags_of_a_neutral_change(before, after, programs)
     if tags is None:
         return before_diagnostics, after_diagnostics
 
@@ -404,6 +417,8 @@ def mark_inherited(
     conditions = {d.resource for d in after_diagnostics if d.code == "UNSUPPORTED_IAM_SEMANTICS"}
 
     def unchanged(diagnostic: Diagnostic) -> bool:
+        if nothing:
+            return True
         if tags and _may_choose_by_tag(diagnostic, no_tags, conditions) and not (
                 diagnostic.code == "UNRESOLVED_REFERENCE" and diagnostic.attribute == "policy"
                 and before and after and _source_arn_policy(diagnostic.resource, before)
@@ -416,7 +431,10 @@ def mark_inherited(
         owners = _owners(diagnostic, after, short)
         if not owners or sorted(owners) != sorted(_owners(diagnostic, before, short)):
             return False
-        old, new = _closure(before, owners), _closure(after, owners)
+        old, new = _closure(before, owners, same_files), _closure(after, owners, same_files)
+        if identical and same_files is False and after and any(
+                name in after and after[name].kind == "module" and pinned_module(after[name].body or {}) for name in new or ()):
+            return False   # what changed is a file, and this module can be the reason to have it
         behind.update(name for name in new or () if name.startswith("var."))
         # `neutral_change` compared what is in them. A harmless setting can have moved to another variable.
         return old is not None and new is not None and all(

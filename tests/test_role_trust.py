@@ -505,13 +505,19 @@ def test_a_changed_definition_behind_a_chain_needs_review(tmp_path):
 
 @pytest.mark.parametrize("expression", [
     'file("${path.module}/trust.json")', 'templatefile("trust.json", {})', "local.trust",
-    "data.local_file.trust.content", "var.trust",
-], ids=["file", "templatefile", "local-file", "data-local-file", "variable-from-tfvars"])
+    "data.local_file.trust.content",
+], ids=["file", "templatefile", "local-file", "data-local-file"])
 def test_a_trust_read_from_outside_the_compared_files_always_needs_review(tmp_path, expression):
     """Review cases 1 and 2: the text is identical, but what it reads may not be."""
     text = (VPC + role_block(expression) + 'locals {\n  trust = file("trust.json")\n}\n'
-            'data "local_file" "trust" {\n  filename = "trust.json"\n}\nvariable "trust" {\n  type = string\n}\n')
+            'data "local_file" "trust" {\n  filename = "trust.json"\n}\n')
     assert decide(_diff(tmp_path, text, text)).decision is Decision.REVIEW
+
+
+def test_a_trust_from_a_variable_needs_review_only_when_something_else_can_reach_it(tmp_path):
+    text = VPC + role_block("var.trust") + 'variable "trust" {\n  type = string\n}\n'
+    assert decide(_diff(tmp_path, text, text)).decision is Decision.SAFE
+    assert decide(_diff(tmp_path, text, text.replace("type = string", 'default = "{}"'))).decision is Decision.REVIEW
 
 
 def test_git_mode_reviews_a_change_to_a_trust_file(tmp_path, capsys):
@@ -543,7 +549,7 @@ def test_git_mode_reviews_a_change_to_a_trust_file(tmp_path, capsys):
 
 
 def test_a_trust_built_from_a_module_output_always_needs_review(tmp_path):
-    text = VPC + role_block("module.trust.json")
+    text = VPC + role_block("module.trust.json") + 'module "trust" {\n  source = "acme/trust/aws"\n}\n'
     assert decide(_diff(tmp_path, text, text)).decision is Decision.REVIEW
 
 

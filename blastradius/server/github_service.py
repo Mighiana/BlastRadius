@@ -745,13 +745,16 @@ class GitHubService:
                         before = {"main.tf": ""}
                     if after is None:
                         after = api.snapshot(token, repository, pull.head.sha, root, blobs)
+                    same_files = api.only_read_files_differ(
+                        token, repository, pull.base.sha, pull.head.sha, root, before, after)
                     inputs = AnalysisInput(
                         project_id=project.id,
                         before_files=before,
                         after_files=after,
                         base_label=pull.base.ref,
                         candidate_label=pull.head.ref,
-                        values_can_differ=any("variable" in text for files in (before, after) for text in files.values())
+                        same_files=same_files,
+                        values_can_differ=not same_files and any("variable" in text for files in (before, after) for text in files.values())
                         and api.values_can_differ(token, repository, pull.base.sha, pull.head.sha, root, blobs),
                     )
                     if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:

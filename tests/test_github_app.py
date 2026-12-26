@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
+import posixpath
 import threading
 import time
 from contextlib import contextmanager
@@ -2062,6 +2063,53 @@ def _with_modules(ranges, **files):
             **{name.replace("__", "/"): data for name, data in files.items()}}
 
 
+@pytest.mark.parametrize("main, changed, same", [
+    (b"a", {}, True),
+    (b"a", {"README.md": b"new", "docs/x.md": b"new"}, True),
+    (b"a", {"live/prod/main.tf": b"b", "modules/net/main.tf": b"b"}, True),
+    (b"a", {"app.py": b"new"}, False),
+    (b"a", {"live/prod/policy.json": b"new"}, False),
+    (b"a", {"modules/unused/main.tf": b"new"}, False),
+    (b'x = file("README.md")', {"README.md": b"new"}, False),
+    (b'x = file(one(fileset(".", "READ*")))', {"README.md": b"new"}, False),
+    (b'x = file("../../modules/net/main.tf")', {"modules/net/main.tf": b"b"}, False),
+    (b"a", {"live/prod/envs/prod.tfvars": b"x = 1"}, True),
+    (b'source = "acme/iam/aws"', {"live/prod/envs/prod.tfvars": b"x = 1"}, False),
+    (b'source = "acme/iam/aws"', {"live/prod/terraform.tfvars": b"x = 1"}, True),
+])
+def test_whether_every_changed_file_was_read(settings, main, changed, same):
+    provider = Provider()
+    old = {"live/prod/main.tf": main, "modules/net/main.tf": b"a", "README.md": b"old"}
+    sides = {BASE: old, HEAD: {**old, **changed}}
+    repository = Repository.model_validate(provider.repository)
+    read = [{posixpath.relpath(name, "live/prod"): text.decode() for name, text in files.items()
+             if name in ("live/prod/main.tf", "modules/net/main.tf") or name.endswith(".tfvars")}
+            for files in sides.values()]
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        assert api.only_read_files_differ(TOKEN, repository, BASE, HEAD, "live/prod", *read) is same
+        left = api.remaining
+        api.only_read_files_differ(TOKEN, repository, BASE, HEAD, "live/prod", *read)
+        assert api.remaining == left   # the lists of files are asked for once
+
+
+@pytest.mark.parametrize("changed, decision", [
+    ({"README.md": b"new"}, "SAFE TO MERGE"), ({"p.json": b"[]"}, "REVIEW REQUIRED"),
+], ids=["document", "policy"])
+def test_a_pull_request_without_a_change_of_terraform_files(harness, monkeypatch, changed, decision):
+    app, client, provider, _, _ = harness
+    text = b'resource "aws_sqs_queue_policy" "l" {\n  queue_url = "q"\n  policy = file("p.json")\n}\n'
+    old = {"main.tf": text, "p.json": b"{}", "README.md": b"old"}
+    sides = {BASE: old, HEAD: {**old, **changed}}
+    inner = provider.__class__.__call__
+    monkeypatch.setattr(provider.__class__, "__call__",
+                        lambda self, request: _several_files(lambda other: inner(self, other), sides)(request))
+    assert send(harness).status_code == 202
+    drain(app)
+    job = client.get(f"/api/analyses/{run_record(app).analysis_id}").json()
+    assert job["status"] == "succeeded", job["error"]
+    assert job["result"]["analysis_complete"] is False and job["result"]["decision"] == decision
+
+
 def test_the_modules_of_a_project_are_read_from_github(harness, monkeypatch):
     app, client, provider, project, _ = harness
     sides = {BASE: _with_modules(b'["10.0.0.0/8"]'), HEAD: _with_modules(b'["0.0.0.0/0"]')}
@@ -2134,6 +2182,7 @@ def test_a_comment_before_a_variable_does_not_switch_the_rule_off(harness, monke
     provider.files = {BASE: text % b"a", HEAD: text % b"b"}
     asked = []
     monkeypatch.setattr(GitHubAPI, "values_can_differ", lambda self, *args: asked.append(args[-1]) or True)
+    monkeypatch.setattr(GitHubAPI, "only_read_files_differ", lambda self, *args: False)
     send(harness)
     drain(app)
     assert len(asked) == 1

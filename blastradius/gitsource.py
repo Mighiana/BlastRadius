@@ -11,10 +11,11 @@ from __future__ import annotations
 import hashlib
 import json
 import posixpath
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Collection, List, Literal, Optional, Sequence, overload
+from typing import Collection, Iterable, List, Literal, Optional, Sequence, overload
 
 from blastradius.brand import NAME
 from blastradius.parser.limits import MAX_FILES, check_text_depth
@@ -236,8 +237,10 @@ def _blocks(value: object) -> List[dict]:
     return [item for item in (value if isinstance(value, list) else [value]) if isinstance(item, dict)]
 
 
-def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] = ()) -> str:
+def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] = (), documents: bool = False) -> str:
     """A digest of everything under `directory` and `modules` at `ref` except the files that the analysis reads itself.
+
+    `documents` leaves documents out too.
 
     Those are the `.tf` files directly in these folders, and variable files where `variable_file_paths` finds them.
     """
@@ -245,6 +248,7 @@ def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] =
     entries = [
         entry for entry in _run(repo, args).split("\0")
         if entry and not _analyzed(entry.partition("\t")[2], entry[:6], directory, modules)
+        and not (documents and is_document(entry.partition("\t")[2], entry[:6]))
     ]
     lock = posixpath.normpath(posixpath.join(directory, ".terraform.lock.hcl"))
     for number, entry in enumerate(entries):
@@ -276,7 +280,13 @@ def values_can_differ(repo: Path, base_sha: str, head_sha: str, directory: str) 
     them can. Both versions of a file count.
     """
     from blastradius.parser.variable_files import (
-        LOCAL_SOURCE, MENTIONS_VALUES, TERRAFORM, calls_folder, may_set_values, read_by_terragrunt)
+        LOCAL_SOURCE,
+        MENTIONS_VALUES,
+        TERRAFORM,
+        calls_folder,
+        may_set_values,
+        read_by_terragrunt,
+    )
 
     top = Path(_run(repo, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
     directory = posixpath.normpath(posixpath.join(_run(repo, ["rev-parse", "--show-prefix"]).rstrip("\n"), directory))
@@ -305,6 +315,106 @@ def values_can_differ(repo: Path, base_sha: str, head_sha: str, directory: str) 
     return False
 
 
+def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
+                           head_modules: Collection[str], documents: bool, remote: bool = False) -> bool:
+    """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out.
+
+    With `remote` a variable file that Terraform does not load by itself is not enough: see `calls_remote_module`.
+
+    A module folder can be read on one side only, for example because a link was added to it.
+    """
+    inside = _run(repo, ["rev-parse", "--show-prefix"]).rstrip("\n")
+    top = Path(_run(repo, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
+
+    def from_top(folder: str) -> str:
+        return posixpath.normpath(posixpath.join(inside, folder))
+
+    root, sides = from_top(directory), [{from_top(m) for m in modules} for modules in (base_modules, head_modules)]
+    fields = _run(top, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", base_sha, head_sha]).split("\0")
+    return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
+               and not (remote and passed_by_name(path, root))
+               or documents and is_document(path, mode)
+               for details, path in zip(fields[::2], fields[1::2])
+               for mode, modules in zip(details.lstrip(":").split(" ")[:2], sides))
+
+
+_DOCUMENTS = frozenset({"readme.md", "changelog.md", "contributing.md", "security.md", "license.md", "code_of_conduct.md",
+                        "support.md", "agents.md", "claude.md"})
+
+
+def is_document(path: str, mode: str) -> bool:
+    """A text for people, by its usual name or place. Any other `.md` file can be data for a program or a module.
+
+    It counts as a file like any other unless `reads_other_files_only` holds.
+    """
+    return (path.endswith(".md") and mode.startswith("100")
+            and (path.startswith(("docs/", ".github/")) or posixpath.basename(path).lower() in _DOCUMENTS))
+
+
+# The source of a module that is not in this repository. `hashicorp/aws` is a provider.
+_REMOTE_MODULE = re.compile(r'\bsource"?\s*[=:]\s*"(?!\.{1,2}/|(?:[\w-]+(?:\.[\w-]+)+/)?[\w-]+/[\w-]+")')
+
+
+def calls_remote_module(texts: Iterable[str]) -> bool:
+    """Whether the code calls a module that is not read. It can get a folder and read every variable file in it."""
+    return any(map(_REMOTE_MODULE.search, texts))
+
+
+def passed_by_name(path: str, directory: str) -> bool:
+    """Whether this variable file has a value for Terraform in `directory` only when somebody names it."""
+    name = posixpath.basename(path)
+    return path.endswith((".tfvars", ".tfvars.json")) and not (
+        (posixpath.dirname(path) or ".") == directory
+        and (name in ("terraform.tfvars", "terraform.tfvars.json") or name.endswith((".auto.tfvars", ".auto.tfvars.json"))))
+
+
+_READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|md5|sha\w+)?)\s*(?=[(#/])")
+_NAME = r'(?:\$\{\s*path\.(?:module|root|cwd)\s*\}/)?[^"$%\\]*\.\w+"'
+_READS_ONE = re.compile(rf'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*"{_NAME}\s*\)')
+_READS_TEMPLATE = re.compile(rf'\btemplatefile\s*\(\s*"{_NAME}\s*,')
+_FOLDER = re.compile(r"\bpath\s*\.\s*(?:module|root|cwd)\b")
+_IN_A_NAME = re.compile(r'"\$\{\s*path\.(?:module|root|cwd)\s*\}/[^"$%\\]*\.\w+"')
+# A Terraform file that is named in the code, and functions of a provider.
+_CODE_AS_DATA = re.compile(r'\.tf(?:vars)?(?:\.json)?"|provider::', re.IGNORECASE)
+_A_DOCUMENT = re.compile(r'\.md\b|"(?:docs|\.github)(?:/[^"]*)?"', re.IGNORECASE)
+# `"./policies"`, but not `source = "./module"` or `"./policy.json"`.
+_A_FOLDER = re.compile(r'(?<!source)(?<!source")(?<!\s)\s*[=:,(\[]\s*"\.{1,2}(?:/(?![^"]*\.\w+")[^"]*)?"')
+# Every other type can read a file or run a program that does. A block starts on a new line or after a comment.
+_OTHER_TYPE = (r'[ \t]*(?:/\*|(?:"|(?<=[ \t])(?=\w))'
+               r'(?!(?:aws|awscc|random|tls|time|null)_|terraform_data\b|archive_file\b))')
+_OTHER_DATA = re.compile(rf"(?:^|\*/)[ \t]*data{_OTHER_TYPE}", re.MULTILINE)
+_CAN_READ = re.compile(rf"(?:^|\*/)[ \t]*(?:provisioner\b|resource{_OTHER_TYPE})", re.MULTILINE)
+
+
+def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, str]], documents: bool = True) -> bool:
+    """Whether Terraform certainly uses no Terraform file as data and, with `documents`, no document.
+
+    Every file that the code (`texts`) reads must have its name written there, and that name must
+    not be one of these. A data source of another provider can read any file. So can a program, a
+    template or a module that gets a folder; for them only documents are thought of, because
+    nobody keeps values for them in a `.tf` file.
+    Behind a link (`entries` holds the path and mode of every file in the repository) can be any
+    file; one with the name of a document (`AGENTS.md`) is fine when the code names no document.
+    Terraform code in `docs/` can use its texts.
+    """
+    entries = list(entries)
+    links = [(path, mode) for path, mode in entries if not mode.startswith("100")]
+    if any(mode != "120000" or not path.endswith(".md") for path, mode in links) or documents and any(
+            path.startswith("docs/") and path.endswith((".tf", ".tf.json")) for path, _ in entries):
+        return False
+
+    def certain(text: str) -> bool:
+        reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
+        if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(text) or links and _A_DOCUMENT.search(text):
+            return False
+        if not documents:
+            return reads == named + len(_READS_TEMPLATE.findall(text))
+        return reads == named and len(_FOLDER.findall(text)) == len(_IN_A_NAME.findall(text)) and not any(
+            pattern.search(text) for pattern in (_A_DOCUMENT, _A_FOLDER, _CAN_READ))
+
+    return all(map(certain, texts))
+
+
 def _searched(top: Path, sha: str, pattern: str) -> list[str]:
     """The files at `sha` that contain `pattern`."""
     found = _run(top, ["grep", "-l", "-z", "-i", "--full-name", "-E", "-e", pattern, sha]).split("\0")
@@ -329,6 +439,8 @@ class GitComparison:
     other_files_changed: bool = False
     # A file anywhere in the repository that can give variables other values differs.
     values_can_differ: bool = False
+    # Every file that differs, anywhere in the repository, was read or is a document that Terraform does not use.
+    same_files: bool = False
     head_files: List[str] = field(default_factory=list)
 
     @property
@@ -359,6 +471,7 @@ def base_policy(comparison: GitComparison):
 
 def policy_at_ref(repo, base_sha):
     import yaml
+
     from blastradius.policy import POLICY_FILENAMES, Policy, PolicyError, load_policy_data
 
     paths = _run(repo, [
@@ -416,7 +529,13 @@ def prepare_comparison(
             f"All .tf files in '{directory}' were removed in {head_ref} - nothing to analyze"
         )
 
-    modules = module_folders(repository, base_sha, directory) | module_folders(repository, head_sha, directory)
+    base_modules, head_modules = (module_folders(repository, sha, directory) for sha in (base_sha, head_sha))
+    modules = base_modules | head_modules
+    top = Path(_run(repository, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
+    texts = [path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file()]
+    entries = [(entry.partition("\t")[2], entry[:6]) for sha in (base_sha, head_sha)
+               for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0") if entry]
+    documents = reads_other_files_only(texts, entries)
     return GitComparison(
         repo=repository,
         base_ref=base_ref,
@@ -428,7 +547,10 @@ def prepare_comparison(
         after_dir=after_dir,
         base_files=base_files,
         head_files=head_files,
-        other_files_changed=(other_files(repository, base_sha, directory, modules)
-                             != other_files(repository, head_sha, directory, modules)),
+        other_files_changed=(other_files(repository, base_sha, directory, modules, documents)
+                             != other_files(repository, head_sha, directory, modules, documents)),
         values_can_differ=values_can_differ(repository, base_sha, head_sha, directory),
+        same_files=reads_other_files_only(texts, entries, documents=False) and only_read_files_differ(
+            repository, base_sha, head_sha, directory, base_modules, head_modules, documents,
+            calls_remote_module(texts)),
     )

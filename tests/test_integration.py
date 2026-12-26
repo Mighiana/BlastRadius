@@ -45,7 +45,8 @@ def test_demo_decisions_and_path_deltas(integrated_demos, scenario):
 def test_api_report_preserves_engine_coverage_and_export_diagnostics(tmp_path):
     files = {"main.tf": 'resource "aws_db_instance" "database" { publicly_accessible = true }'}
     report = analyze_input(
-        AnalysisInput(project_id="test", before_files=files, after_files=files),
+        AnalysisInput(project_id="test", before_files=files,
+                      after_files={"main.tf": files["main.tf"].replace("}", 'engine = "mysql" }')}),
         tmp_path, 300,
     )
     assert report["decision"] == "REVIEW REQUIRED"

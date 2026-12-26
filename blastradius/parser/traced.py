@@ -65,7 +65,21 @@ def with_instance_inputs(body: Any, name: str) -> list[Any]:
                                 if re.search(rf"(?<![\w.-]){word}\s*[.\[]", text))]
     if len(inputs) > 1 and isinstance(inputs[1], dict) and not re.search(r"(?<![\w.-])each\s*(?!\.key\b)[.\[]", text):
         inputs[1] = sorted(map(str, inputs[1]))   # the setting uses the names in the collection, not what they hold
+    elif len(inputs) > 1 and isinstance(inputs[1], dict):
+        inputs[1] = _used_parts(inputs[1], text)
     return inputs
+
+
+def _used_parts(collection: dict[str, Any], text: str) -> dict[str, Any]:
+    """The collection without the parts that no `each.value.name` in `text` uses. All of it when that is not certain."""
+    uses = [re.match(r"each\.(?:key\b|value\.([A-Za-z_]\w*))", text[found.start():])
+            for found in re.finditer(r"(?<![\w.-])each\s*[.\[]", text)]
+    if not all(uses) or not all(isinstance(item, dict) and all(re.fullmatch(r"[A-Za-z_]\w*", _plain(str(name))) for name in item)
+                                for item in collection.values()):
+        return collection
+    used = {use[1] for use in uses if use}
+    return {key: {_plain(str(name)): value for name, value in item.items() if _plain(str(name)) in used}
+            for key, item in collection.items()}
 
 
 def same_value(old: Any, new: Any) -> bool:
