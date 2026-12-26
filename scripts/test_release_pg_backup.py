@@ -279,6 +279,16 @@ def test_copy_brings_only_complete_backups_to_the_second_place(
         "copy failed: copied 0 backup(s); manifest in the destination without its backup file: "
         f"{pg_backup.manifest_path(only_there).name}\n"
     )
+    # The unfinished file of a copy that stopped does not hide it, also when the source
+    # has removed that backup since.
+    stopped = there / f".{only_there.name}.partial"
+    stopped.write_bytes(b"old")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err.endswith(
+        f"without its backup file: {pg_backup.manifest_path(only_there).name}\n"
+    )
+    assert stopped.read_bytes() == b"old"
+    stopped.unlink()
     pg_backup.manifest_path(only_there).unlink()
     assert pg_backup.copy(here, there) == []
 

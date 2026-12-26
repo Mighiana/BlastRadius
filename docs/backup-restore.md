@@ -119,7 +119,8 @@ no storage credentials and speaks to no provider; the mount does.
   readable manifest, is named apart ("whole in the destination, but ..."). The
   fault may be at the source, and this copy may be the only good one: look at
   the source first and remove nothing in `DEST` until you know which side is right.
-- A manifest in `DEST` whose backup file is gone is named and fails the run.
+- A manifest in `DEST` whose backup file is gone is named and fails the run,
+  also when an unfinished `.NAME.partial` of a stopped copy lies beside it.
 - A run removes only the unfinished files it made itself. When it finds the
   unfinished file of another run it fails and leaves that file; after a crash,
   remove `.NAME.partial` by hand.

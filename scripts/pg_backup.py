@@ -423,14 +423,12 @@ def copy(directory: Path, destination: Path) -> list[str]:
                 matches_manifest(destination / name)
             except BackupError:
                 damaged.append(name)
-    # A manifest whose backup file is gone: nothing above lists it.
+    # A manifest whose backup file is gone: nothing above lists it. An unfinished file beside it
+    # is no excuse: a copy of a backup that the source still holds has already stopped the run.
     lost = sorted(
         path.name
         for path in destination.glob("blastradius-*.manifest.json")
-        if not any(
-            (destination / form.format(path.name.removesuffix(".manifest.json"))).exists()
-            for form in ("{}.dump.age", ".{}.dump.age.partial")  # the second: a copy is running
-        )
+        if not (destination / f"{path.name.removesuffix('.manifest.json')}.dump.age").exists()
     )
     faults = [
         f"{text}: " + ", ".join(sorted(found))
