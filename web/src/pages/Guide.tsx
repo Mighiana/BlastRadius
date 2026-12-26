@@ -118,8 +118,8 @@ const Nav = ({ title, items }: { title: string; items: Guide[] }) => <div><h2>{t
 const Section = ({ item }: { item: Guide }) => <section id={item.id} aria-labelledby={`${item.id}-title`}><h2 id={`${item.id}-title`}>{item.title}</h2>{item.body}</section>;
 
 export default function Guide() {
-  return <div className="container page"><PageHeading title="Documentation">Start with your first check. It takes a few minutes and needs no account.</PageHeading>
+  return <div className="container page" id="guide-top"><PageHeading title="Documentation">Start with your first check. It takes a few minutes and needs no account.</PageHeading>
     <div className="docs"><nav className="docs-nav" aria-label="Guides"><Nav title="Set up" items={START} /><Nav title="Understand" items={REFERENCE} /></nav>
-      <div className="docs-body">{START.map(item => <Section key={item.id} item={item} />)}{REFERENCE.map(item => <Section key={item.id} item={item} />)}</div></div>
+      <div className="docs-body">{START.map(item => <Section key={item.id} item={item} />)}<p className="guide-top-link"><a className="inline-link" href="#guide-top">Back to top</a></p>{REFERENCE.map(item => <Section key={item.id} item={item} />)}<p className="guide-top-link"><a className="inline-link" href="#guide-top">Back to top</a></p></div></div>
   </div>;
 }

@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode } from 'react';
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, GitBranch, Menu, Moon, Sun, X } from 'lucide-react';
 import Landing from './pages/Landing';
@@ -39,7 +39,9 @@ function decodeFragment(fragment: string): string {
 }
 function RouteFocus() {
   const { pathname, hash } = useLocation();
+  const previous = useRef<string | null>(null);
   useEffect(() => {
+    const current = `${pathname}${hash}`;
     const title = (pageTitles as Record<string, string>)[pathname.replace(/^\/|\/$/g, '')] ?? 'Page not found';
     document.title = pathname === '/' ? `${brand.name} — ${brand.headline}` : `${title} — ${brand.name}`;
     const target = hash ? document.getElementById(decodeFragment(hash.slice(1))) : null;
@@ -48,7 +50,10 @@ function RouteFocus() {
     } else {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
-    document.getElementById('main')?.focus({ preventScroll: true });
+    if ((previous.current !== null && previous.current !== current) || hash === '#main') {
+      document.getElementById('main')?.focus({ preventScroll: true });
+    }
+    previous.current = current;
   }, [pathname, hash]);
   return null;
 }
@@ -149,7 +154,7 @@ function UpdateNotice() {
   return <div aria-live="polite" className="container">{updating && <p className="notice">We are updating the service. Please wait a moment and keep this page open.</p>}</div>;
 }
 export default function App() {
-  return <><a className="skip-link" href="#main">Skip to content</a><Header /><RouteFocus /><main id="main" tabIndex={-1}>
+  return <><a className="skip-link" href="#main" onClick={() => { document.getElementById('main')?.focus(); }}>Skip to content</a><Header /><RouteFocus /><main id="main" tabIndex={-1}>
     <ErrorBoundary><Routes><Route path="/" element={<Landing />} /><Route path="/demo" element={<Demo />} />
       <Route path="/overview" element={<Overview />} /><Route path="/dashboard" element={<Workspace />} /><Route path="/history" element={<Workspace />} />
       <Route path="/pricing" element={<Pricing />} /><Route path="/billing" element={<Billing />} /><Route path="/guide" element={<Guide />} />

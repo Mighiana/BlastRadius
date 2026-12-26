@@ -103,7 +103,7 @@ export default function Landing() {
     <section className="landing-hero container">
       <div className="landing-intro">
         <h1>See what your Terraform changes make reachable before you merge.</h1>
-        <div><p>{brand.name} finds new paths from the internet to your AWS data, and gives one clear answer.</p>
+        <div><p>{brand.name} reads your AWS Terraform and flags new paths from the internet to data marked sensitive before you merge.</p>
           <div className="button-row"><Link className="button primary large" to="/demo">Try the live demo</Link><Link className="button secondary large" to="/dashboard">Check your own change</Link></div></div>
       </div>
       <LandingDemo demo={demo} />

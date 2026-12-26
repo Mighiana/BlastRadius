@@ -70,3 +70,19 @@ it('shows in the header, which stays visible, that the service is being updated'
   act(() => { window.dispatchEvent(new CustomEvent('br:updating', { detail: false })); });
   expect(within(header).queryByText(notice)).not.toBeInTheDocument();
 });
+
+it('keeps first Tab on Skip to content and header on initial load, then focuses main on route changes', async () => {
+  vi.stubGlobal('scrollTo', vi.fn());
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? session : url === '/api/demo/scenarios' ? { scenarios: [] } : safe))));
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/guide']}><SessionProvider><App /></SessionProvider></MemoryRouter>);
+  const main = screen.getByRole('main');
+  expect(main).not.toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveFocus();
+  await user.click(screen.getByRole('link', { name: 'Skip to content' }));
+  expect(main).toHaveFocus();
+  await user.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('link', { name: 'Security' }));
+  expect(await screen.findByRole('heading', { name: 'Security' })).toBeInTheDocument();
+  expect(main).toHaveFocus();
+});

@@ -9,6 +9,7 @@ import { Pricing } from './Billing';
 import Billing from './Billing';
 import Integrations from './Integrations';
 import Trust from './Trust';
+import Guide from './Guide';
 
 const catalog = { payments_enabled: false, mode: 'commercial_beta', plans: [
   { code: 'free', monthly_price_usd: 0, price_status: 'free', assignment: 'signup', configurable: false, limits: organization.usage.limits, features: organization.usage.features },
@@ -33,6 +34,16 @@ describe('API-backed plans and retention', () => {
     expect(screen.getByText(/cannot be bought yet/)).toBeInTheDocument();
     expect(screen.queryByText('Your own rules for each project')).not.toBeInTheDocument();
     expect(fetcher.mock.calls.every(([url]) => url === '/api/me' || url === '/api/plans')).toBe(true);
+  });
+  it('shows plans before sign-in on /billing when signed out and uses accurate Free wording', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? session : catalog))));
+    mount(<Billing />);
+    expect(await screen.findByRole('heading', { name: 'Plans and pricing' })).toBeInTheDocument();
+    expect(screen.getByText(/Paid plans are proposed prices and cannot be bought yet/)).toBeInTheDocument();
+    expect(await screen.findByText('Same analysis engine and default checks as every other plan.')).toBeInTheDocument();
+    const freeHeading = screen.getByRole('heading', { name: 'free' });
+    const signInHeading = screen.getByRole('heading', { name: 'Sign in to your workspace' });
+    expect(freeHeading.compareDocumentPosition(signInHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
   it('reads current usage rather than hardcoding session limits', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? account : url === '/api/plans' ? catalog : { ...organization.usage, analyses: 12, exports: 4, limits: { ...organization.usage.limits, retention_days: 17 } }))));
@@ -237,5 +248,15 @@ describe('trust templates', () => {
     expect(within(navigation).getByRole('link', { name: 'Security' })).toHaveAttribute('href', '/security');
     expect(within(navigation).getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', '/privacy');
     expect(within(navigation).getByRole('link', { name: 'Terms' })).toHaveAttribute('href', '/terms');
+  });
+  it('uses plain workspace wording on /privacy and adds Back to top links on /guide', () => {
+    const { unmount } = render(<MemoryRouter><Trust kind="privacy" /></MemoryRouter>);
+    expect(screen.getByText(/Deleting a report or workspace also removes its feedback/)).toBeInTheDocument();
+    expect(screen.queryByText(/analysis or tenant/)).not.toBeInTheDocument();
+    unmount();
+    render(<MemoryRouter><Guide /></MemoryRouter>);
+    const backLinks = screen.getAllByRole('link', { name: 'Back to top' });
+    expect(backLinks).toHaveLength(2);
+    backLinks.forEach(link => expect(link).toHaveAttribute('href', '#guide-top'));
   });
 });
