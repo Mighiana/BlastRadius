@@ -275,6 +275,29 @@ describe('platform operator access and bounded inspection', () => {
     expect(screen.getByText(/Private operator review/)).toBeVisible();
     expect(container.querySelector('img,script')).toBeNull();
   });
+  it('shows the health of the service: nothing wrong, then what needs attention', async () => {
+    const finished = { succeeded: 4, failed: 1, failures: { analysis_timeout: 1 } };
+    const health = {
+      generated_at: 1798282000, problems: [] as string[],
+      queue: { queued: 0, oldest_queued_seconds: 0, running: 1, longest_running_seconds: 12 },
+      analyses: { last_hour: finished, last_day: finished },
+      github: { waiting: 0, retrying: 0, oldest_waiting_seconds: 0, most_attempts: 0, rejected_last_day: 0 },
+      database: { size_bytes: 9 * 1024 * 1024, migration_head: '0014', expected_migration_head: '0014' },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url === '/api/me' ? operator : url === '/api/admin/status' ? health : events)));
+    mount(<Operator />);
+    await userEvent.selectOptions(await screen.findByLabelText('Operator view'), 'health');
+    expect(await screen.findByText('No problem found.')).toBeVisible();
+    expect(screen.getByText('1, the oldest for 12 s')).toBeVisible();
+    expect(screen.getByText('9.0 MB')).toBeVisible();
+    expect(screen.getByText('Failed in the last day: analysis timeout')).toBeVisible();
+    health.problems = ['queue stuck: 3 waiting, oldest for 1200s'];
+    health.queue = { ...health.queue, queued: 3, oldest_queued_seconds: 1200 };
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('queue stuck: 3 waiting');
+    expect(screen.getByText('3, the oldest for 20 min')).toBeVisible();
+    expect(screen.queryByText('No problem found.')).not.toBeInTheDocument();
+  });
   it('resets pagination when page size changes and shows an accessible empty page', async () => {
     const fetcher = vi.fn(async (url: string) => json(url === '/api/me' ? operator : url === '/api/admin/events' ? events : { items: [], limit: url.includes('limit=100') ? 100 : 25, offset: 0, next_offset: null }));
     vi.stubGlobal('fetch', fetcher);
