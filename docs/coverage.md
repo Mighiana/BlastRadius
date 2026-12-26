@@ -186,7 +186,8 @@ one group with the same protocol and ports. Ingress counts as public when the
 merged ranges open at least 2^24 public IPv4 addresses (a /8) or 2^112 public IPv6
 addresses (a /16), so `["0.0.0.0/1", "128.0.0.0/1"]` is treated as `0.0.0.0/0`.
 Private, shared, loopback, link-local, multicast and reserved space is not counted.
-Smaller public ranges are not reported. Ranges split across rules with different
+Smaller public ranges are not counted as public. A new one still asks for review from 512 public
+IPv4 addresses (a /23) or a /47 of IPv6 by default; see [public network ranges](#public-network-ranges). Ranges split across rules with different
 ports are judged separately. For a [public database](#direct-exposure-checks), every rule that reaches its port counts together.
 
 ### Direct exposure checks
@@ -555,8 +556,9 @@ public policy is still reported and anything else gives
 `UNRESOLVED_RELATIONSHIP`. When a key or topic has both an inline and a
 separate policy, or two separate ones, each is evaluated and `AMBIGUOUS_CONTROL`
 requires review. External and restricted findings follow the `trust` lists of
-the policy file, like role trust. Unlike role trust, an unreadable key or topic
-policy needs review on every change, also one that leaves it alone.
+the policy file, like role trust. An unreadable key or topic policy needs review when it is new
+or when the change could matter to it. Beside a neutral change that leaves it alone it is an
+[old gap](#unchanged-parts-outside-coverage-inherited), as an unreadable role trust is: the answer is SAFE for this change and the policy is listed as not read.
 
 `aws_kms_grant`, `aws_kms_replica_key`, `aws_kms_external_key` and
 `aws_sns_topic_data_protection_policy` are not evaluated and require review. A
@@ -1054,7 +1056,8 @@ holds only whether the plan changes it.
 A change of only description, billing mode or capacity stays quiet. Tags do not, because a policy can
 use them to decide who has access. A new lifecycle rule,
 versioning, logging setting or secret version asks for review unless every bucket or secret of the
-plan is new and the setting certainly belongs to one of them. While its name is not known yet, only
+plan is new and the setting certainly belongs to one of them. The one exception is new versioning that is only switched on
+(`status = "Enabled"`, no MFA delete): it needs no review, whichever bucket it is for. While its name is not known yet, only
 the Terraform files can show that (`--repo` with `--plan`). An imported resource asks for review,
 because it exists already, unless the plan shows `no-op` for it, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
 route table, outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new

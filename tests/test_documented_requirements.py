@@ -95,6 +95,23 @@ VPC = 'resource "aws_vpc_security_group_ingress_rule" "remote" {\n' + RULE + '''
 GRANT = """jsonencode({
     Statement = [{ Effect = "Allow", Principal = "*", Action = "kms:Decrypt", Resource = "*" }]
   })"""
+UNREAD = 'variable "document" {}\n'
+UNREAD_KEY = UNREAD + 'resource "aws_kms_key" "vault" { policy = var.document }\n'
+UNREAD_TOPIC = UNREAD + 'resource "aws_sns_topic" "events" { policy = var.document }\n'
+STORE = 'resource "aws_s3_bucket" "store" { bucket = "store" }\n'
+VERSIONS = '''resource "aws_s3_bucket_versioning" "keep" {
+  bucket = aws_s3_bucket.store.id
+  versioning_configuration { status = "Enabled" }
+}
+'''
+OTHER_VERSIONS = VERSIONS.replace('"keep"', '"older"').replace("aws_s3_bucket.store.id", '"another"')
+ROLE = '''resource "aws_iam_role" "worker" {
+  assume_role_policy = jsonencode({
+    Statement = [{ Effect = "Allow", Principal = { Service = "ec2.amazonaws.com" }, Action = "sts:AssumeRole" }]
+  })
+  tags = { team = "reports" }
+}
+'''
 DEMO = ("--before", "examples/safe", "--after", "examples/vulnerable")
 REVIEW = ("--before", "before", "--after", "after", "--format", "json")
 
@@ -160,6 +177,31 @@ CASES = [
          Change(GROUP, OFFICE, Decision.BLOCK, {"network": {
              "trusted_cidrs": ["12.62.8.0/24"], "block_public_ipv4_prefix": 24,
              "review_public_ipv4_prefix": 24}})),
+    Case("review-ipv4", COVERAGE, "A new one still asks for review from 512 public IPv4 addresses (a /23)",
+         Change(GROUP, ingress('"12.62.8.0/23"'), Decision.REVIEW, complete=True)),
+    Case("review-ipv6", COVERAGE, "or a /47 of IPv6 by default",
+         Change(GROUP, ingress('"2600:1f00::/47"').replace("cidr_blocks", "ipv6_cidr_blocks"), Decision.REVIEW, complete=True)),
+    Case("small-ipv6", COVERAGE, "Smaller public ranges are not counted as public.",
+         Change(GROUP, ingress('"2600:1f00::/48"').replace("cidr_blocks", "ipv6_cidr_blocks"), Decision.SAFE, complete=True)),
+    Case("unread-key-new", COVERAGE, "An unreadable key or topic policy needs review when it is new",
+         Change(KEY, KEY + UNREAD_KEY, Decision.REVIEW, diagnostic="RESOURCE_POLICY_UNRESOLVED", complete=False)),
+    Case("unread-key-old", COVERAGE, "the answer is SAFE for this change and the policy is listed as not read",
+         Change(KEY + UNREAD_KEY, KEY.replace("weekly", "daily") + UNREAD_KEY, Decision.SAFE,
+                diagnostic="RESOURCE_POLICY_UNRESOLVED", complete=False, change_complete=True)),
+    Case("unread-topic-old", COVERAGE, "Beside a neutral change that leaves it alone it is an",
+         Change(KEY + UNREAD_TOPIC, KEY.replace("weekly", "daily") + UNREAD_TOPIC, Decision.SAFE,
+                diagnostic="RESOURCE_POLICY_UNRESOLVED", complete=False, change_complete=True)),
+    Case("unread-key-matters", COVERAGE, "or when the change could matter to it",
+         Change(UNREAD_KEY + 'resource "aws_sqs_queue" "jobs" { tags = { team = "a" } }\n',
+                UNREAD_KEY + 'resource "aws_sqs_queue" "jobs" { tags = { team = "b" } }\n', Decision.REVIEW, complete=False)),
+    Case("versioning-on", COVERAGE, "it needs no review, whichever bucket it is for",
+         Change(STORE, STORE + VERSIONS, Decision.SAFE)),
+    Case("versioning-off", COVERAGE, "a status that is not `Enabled`",
+         Change(STORE, STORE + VERSIONS.replace("Enabled", "Suspended"), Decision.REVIEW)),
+    Case("versioning-second", COVERAGE, "In Terraform files it is quiet only while every resource of the type is new",
+         Change(STORE + OTHER_VERSIONS, STORE + OTHER_VERSIONS + VERSIONS, Decision.REVIEW)),
+    Case("role-tag", "docs/limitations.md", "A changed tag on an IAM role is SAFE when no policy in the input reads that tag",
+         Change(ROLE, ROLE.replace("reports", "admin"), Decision.SAFE, complete=True)),
     Case("demo", "AGENTS.md", "`compare(safe, vulnerable)` → `Verdict.REGRESSION`, `Decision.BLOCK`",
          Command((*DEMO, "--format", "json"), 1, Decision.BLOCK, "SECURITY REGRESSION")),
     Case("json", CLI, "JSON/SARIF stdout is one parseable document.",
@@ -256,3 +298,17 @@ def test_documented_requirement(case: Case, tmp_path: Path, request: pytest.Fixt
         else:
             assert report["version"] == "2.1.0"
             assert report["runs"][0]["results"]
+
+
+@pytest.mark.parametrize("status, expected", [("Enabled", Decision.SAFE), ("Suspended", Decision.REVIEW)])
+def test_new_versioning_in_a_saved_plan_for_a_bucket_that_stays(status: str, expected: Decision) -> None:
+    """`docs/coverage.md`: "it needs no review, whichever bucket it is for", here in a plan whose buckets all exist."""
+    from tests import test_harmless_new_resources as plans
+
+    plan = plans.copy.deepcopy(plans.PLAN)
+    plans.quiet(plan)
+    assert plans.decision(plan) is Decision.SAFE
+    assert not any(c["type"] == "aws_s3_bucket" and c["change"]["actions"] != ["no-op"] for c in plan["resource_changes"])
+    plans.create(plan, plans.VERSIONING, {"bucket": plans.named("aws_s3_bucket.used"), "versioning_configuration": {}},
+                 versioning_configuration=[{"status": status, "mfa_delete": None}])
+    assert plans.decision(plan) is expected

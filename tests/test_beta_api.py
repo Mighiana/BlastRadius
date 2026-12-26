@@ -47,6 +47,7 @@ from blastradius.server.models import (
 from blastradius.server.failures import FailureCode
 from blastradius.server.operator import FAILURE_CODES, RESOURCES
 from test_server import identity_client, login, project, submit, terminal
+from tests.log_capture import capture_once
 from tests.oauth_http import oauth_transport
 
 backend_client = test_server.backend_client
@@ -775,7 +776,7 @@ def test_admin_failures_log_unknown_codes_without_leaking_them(operator_client, 
         session.get(Analysis, unknown_id).error = "PRIVATE-TOKEN-unregistered-code"
     logger = logging.getLogger("blastradius.server.operator")
     caplog.set_level(logging.WARNING, logger=logger.name)
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     try:
         failures = {
             item["id"]: item["error"]

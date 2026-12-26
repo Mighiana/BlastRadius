@@ -69,6 +69,7 @@ from blastradius.server.quotas import (
 )
 from blastradius.server.retention import run_retention_sweep
 from blastradius.server.schemas import AnalysisInput, EnterpriseLimits
+from tests.log_capture import capture_once
 from tests.oauth_http import oauth_transport
 
 
@@ -95,7 +96,7 @@ def app(settings, demo_results, monkeypatch, caplog):
     app = create_app(settings)
     logger = logging.getLogger("blastradius")
     caplog.handler.setLevel(logging.WARNING)
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     try:
         yield app
     finally:
@@ -2166,7 +2167,7 @@ def backend_client(migration_database, settings, demo_results, monkeypatch, capl
     app = create_app(settings)
     logger = logging.getLogger("blastradius")
     caplog.handler.setLevel(logging.WARNING)
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     with TestClient(app) as client:
         try:
             yield client, app
@@ -2328,7 +2329,7 @@ def test_retention_sweep_worker_logs_failures_and_continues(
     monkeypatch.setattr("blastradius.server.app.run_retention_sweep", sweep)
     caplog.set_level(logging.INFO, logger="blastradius.server.app")
     logger = logging.getLogger("blastradius")
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     try:
         with TestClient(create_app(replace(settings, retention_sweep_seconds=60))):
             assert called.wait(2)
@@ -2358,7 +2359,7 @@ def test_oidc_callback_failure_is_logged_without_changing_the_response(
     app = create_app(settings)
     logger = logging.getLogger("blastradius")
     caplog.handler.setLevel(logging.WARNING)
-    logger.addHandler(caplog.handler)
+    capture_once(logger, caplog.handler)
     try:
         with TestClient(app) as client:
             response = client.get("/api/auth/callback?code=private-code&state=private-state")
