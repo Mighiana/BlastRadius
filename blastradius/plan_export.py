@@ -21,7 +21,7 @@ from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_ta
 from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.parser.plan_parser import (
-    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, PlanParseError, check_plan, validate_shape,
+    ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNREAD_TABLES, unread_tables, PlanParseError, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
 from blastradius.parser.tracked import RDS_REVIEW, SECRET_TYPES, database_review, exported_settings, from_other_data
@@ -72,6 +72,10 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
     root = (data.get("configuration") or {}).get("root_module")
     if root:
         plan["configuration"] = {"root_module": _configured_module(root)}
+    # Preserve the decision without exporting arbitrary unchecked attributes.
+    unread = unread_tables(dict(data))
+    if unread:
+        plan[UNREAD_TABLES] = sorted(unread)
     plan[HARMLESS_CHANGE] = harmless_change(data)
     plan[TAGS_CHANGE] = changes_tags(data)
     earlier = data.get(HIDDEN_VALUES)

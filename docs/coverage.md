@@ -190,11 +190,28 @@ not graph nodes, so most of these resource types stay listed as outside path cov
 SSH, RDP and all-port rules keep their administrative finding. A database already
 reported open to the internet covers its own port.
 
-The network check compares existing resources. It checks IPv4 and IPv6 default
-routes in `aws_route`, `aws_route_table` and `aws_default_route_table`. It also checks
-`instance` and `network_interface` on an existing `aws_eip` and a new
-`aws_eip_association` naming an existing instance. A previously readable setting
-that becomes unknown needs review. These settings alone do not prove reachability.
+The network check combines standalone `aws_route` resources with inline routes on
+each `aws_route_table` or `aws_default_route_table`. Adding an internet gateway
+default to an existing table needs REVIEW. Each family counts separately.
+`0.0.0.0/1` plus `128.0.0.0/1` counts like `0.0.0.0/0`, and `::/1` plus
+`8000::/1` counts like `::/0`. Moving the same route between forms or creating
+a table with its routes can be SAFE. A changed `dynamic "route"` block on an
+existing table needs REVIEW. Plans show the resulting routes or unknown values.
+Changes to unchecked default table settings such as `propagating_vgws` need
+REVIEW. Metadata such as a Name tag can change without a finding.
+
+Attaching an existing `aws_eip` via `instance` or `network_interface` needs REVIEW.
+A new `aws_eip` or `aws_eip_association` attached to an existing instance also
+needs REVIEW. Attaching it to a new instance can be SAFE. Changing an association's
+`instance_id` or `network_interface_id` needs REVIEW, as does a new association or
+attached Elastic IP that cannot be matched to an instance in the input, including an
+interface target. A route table that is not in the input counts as existing,
+and so does a default route table, unless its VPC is new in the same change.
+
+A disabled network setting that becomes unreadable needs REVIEW. An enabled
+setting becoming unreadable adds no exposure. When both values are unreadable,
+the file check follows variables and locals and asks for REVIEW if a relevant
+default or variable file changes. These checks alone do not prove reachability.
 
 A database counts as covered, so an ordinary change to it can be SAFE, only when its
 public access is known: `publicly_accessible` is `false` (or absent in HCL, where
@@ -530,8 +547,8 @@ seen: a `dynamic` block of a new bucket whose *number* is known only after apply
 
 One change outside these lists and every gap asks for review again: another new resource, a
 removed, replaced, moved or imported one, another setting, a value not known until apply, or a changed
-output. A shorter backup period, switching backups on or off, changing deletion protection
-or changing the database engine version still needs review. CloudFront behaviors are compared
+output. A shorter backup period, switching backups on or off, and changing deletion protection
+or encryption need review, also for a database that is known to be private. CloudFront behaviors are compared
 in order. Adding a behavior or changing its origin, viewer rules or `min_ttl` needs review. The list is `blastradius/parser/harmless.py`.
 
 The list is used for Terraform files and for plans. In a plan, all notes about parts that

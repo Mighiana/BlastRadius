@@ -28,12 +28,18 @@ A direct check flags a setting without tracing a path.
 
 - Opening a database, cache, search or container management port to everyone, even on an unattached group.
 - Enabling public IPs on an existing server or subnet, or adding a default internet gateway route to an existing table.
-- Attaching an existing Elastic IP or adding an association to an existing server.
+  Inline and standalone routes count together. Two complementary /1 routes count as a default.
+- Attaching an existing Elastic IP, attaching a new one to an existing server, changing an association target or adding an association or attached Elastic IP whose server cannot be matched.
+- Adding a default internet gateway route to a table that is not in the input, because such a table exists already. Taking over the default table of an existing VPC counts too.
+- Changing a dynamic route on an existing table or an unchecked default table setting such as gateway propagation.
+- Changing an input used by an unreadable network setting, or losing visibility into a previously disabled setting.
 - Changing a setting the checker cannot assess, including the unread examples above and network ACL rules.
 
 **What can still be SAFE**
 
-- Creating a public subnet, server or standalone route.
+- Creating a public subnet or server, including a new Elastic IP attached to that new server.
+- Adding a default internet gateway route to a new table, or moving the same route between inline and standalone forms on the same table.
+- Replacing an enabled public IP setting with an unknown value, or leaving an unreadable setting and its inputs unchanged.
 - Opening HTTP or HTTPS (80 or 443) without a visible server.
 - Opening SSH to one public address without a network policy.
 

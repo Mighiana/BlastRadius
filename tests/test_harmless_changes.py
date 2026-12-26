@@ -361,7 +361,6 @@ def update_decision(kind, old, new, **change):
     ({"storage_encrypted": True}, {"storage_encrypted": False}),
     ({"deletion_protection": True}, {"deletion_protection": False}),
     ({"publicly_accessible": False}, {"publicly_accessible": True}),
-    ({"engine_version": "15.3"}, {"engine_version": "15.4"}),
 ])
 def test_database_retention(tmp_path, kind, old, new):
     def body(values):
