@@ -552,6 +552,8 @@ class GitHubAPI:
             ):
                 raise GitHubError("github_unsafe_tree")
             seen.add(entry.path)
+            if entry.mode in {"120000", "160000"} and f"{directory}/".startswith(f"{entry.path}/"):
+                raise GitHubError("github_unsupported_tree")   # the folder itself is somewhere else
             if entry.path.endswith(TERRAFORM):
                 folders.setdefault(posixpath.dirname(entry.path) or ".", {})[path.name] = entry
         total = 0

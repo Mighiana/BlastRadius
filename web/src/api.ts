@@ -264,7 +264,7 @@ const errorMessages: Record<string, string> = {
   github_terraform_moved: 'The target branch has no .tf file in the folder of this project, and the change also changes or removes Terraform files in another place. Parts may have moved, so a comparison with an empty folder could miss what gets weaker. Add the new folder in a pull request of its own, or check a saved plan by upload or with the GitHub Action.',
   github_unsupported_terraform: 'The folder, or a local module it calls, contains a .tf.json file, a .tf file with an unusual name, or one that is stored with Git LFS. These cannot be read from GitHub. Change that file, or check a saved plan by upload or with the GitHub Action.',
   github_blob_invalid: 'A .tf file of this project is not plain UTF-8 text. Save it as UTF-8 and push again.',
-  github_unsupported_tree: 'A .tf file in the folder is a symbolic link, which is not followed. Use a normal file there, or check a saved plan by upload or with the GitHub Action.',
+  github_unsupported_tree: 'The folder, or something in it that ends in .tf, is a symbolic link or a Git submodule, which is not followed. Use normal files there, or check a saved plan by upload or with the GitHub Action.',
   github_unsafe_tree: 'A file or folder name in the repository has a form that is not accepted, for example a backslash. Rename it and push again.',
   github_source_limit: 'There are too many files in the folder of this project, or they are too large, for a check from GitHub. Choose a smaller folder in the project settings, or use the GitHub Action.',
   github_response_limit: 'The repository has a file or a list of files that is too large to read from GitHub. Use the GitHub Action instead.',
@@ -293,6 +293,11 @@ const errorMessages: Record<string, string> = {
 export const jobStatus: Record<Job['status'], string> = {
   queued: 'Queued', running: 'Running', succeeded: 'Analysis completed', failed: 'Analysis failed',
 };
+// The same codes as above, for a check of a pull request in place of a click on this website.
+const unfinishedChecks: Record<string, string> = {
+  github_rate_limited: 'This change was not checked, because GitHub limits how many requests it answers. Push a new commit in an hour to try again.',
+  github_unavailable: 'This change was not checked, because GitHub did not answer in time. Push a new commit in a few minutes to try again.',
+};
 export function jobError(code: string | null, location?: Job['error_location']) {
   if (location) {
     const side = location.snapshot.replace(/^\w/, letter => letter.toUpperCase());
@@ -301,7 +306,7 @@ export function jobError(code: string | null, location?: Job['error_location']) 
         : `has a syntax error near line ${location.line}. Look for a missing bracket, quote or value there or just above.`;
     return `${side} file ${location.file} ${problem} Fix it, then run a new check.`;
   }
-  return (code && errorMessages[code]) || 'The analysis could not be completed. Please try again.';
+  return (code && (unfinishedChecks[code] ?? errorMessages[code])) || 'The analysis could not be completed. Please try again.';
 }
 export class ApiError extends Error {
   constructor(public status: number, public code: string, public requestId: string | null) {

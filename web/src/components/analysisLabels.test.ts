@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jobError } from '../api';
+import { ApiError, jobError } from '../api';
 import { fileLabels, planLabels } from './analysisLabels';
 
 const sg = (cidr: string) => `resource "aws_security_group" "web" {\n  ingress {\n    cidr_blocks = ["${cidr}"]\n  }\n}\n`;
@@ -38,4 +38,6 @@ it('says which file and line is broken', () => {
   expect(jobError('invalid_analysis_input', { snapshot: 'candidate', line: 9, file: 'main.tf', reason: 'end' }))
     .toContain('ends too early, at line 9: a closing } or quote is missing.');
   expect(jobError('invalid_analysis_input', null)).toContain('could not analyze this input');
+  expect(jobError('github_rate_limited')).toContain('Push a new commit in an hour');
+  expect(new ApiError(429, 'github_rate_limited', null).message).toContain('Wait a minute');
 });

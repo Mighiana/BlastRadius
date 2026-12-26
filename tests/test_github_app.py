@@ -100,6 +100,7 @@ class Provider:
         self.elsewhere = {}   # commit -> path of its only file, in place of `entry_path`
         self.entry_path = "main.tf"
         self.entry_mode = "100644"
+        self.modes = {}   # commit -> mode of its only file, in place of `entry_mode`
         self.transient_reads = 0
         self.uncertain_check = False
         self.uncertain_comment = False
@@ -216,7 +217,7 @@ class Provider:
                     "tree": [
                         {
                             "path": self.elsewhere.get(sha, self.entry_path),
-                            "mode": self.entry_mode,
+                            "mode": self.modes.get(sha, self.entry_mode),
                             "type": "blob",
                             "sha": git_blob(data),
                             "size": len(data),
@@ -747,7 +748,8 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
         ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
         ("github_budget_exceeded", "took too long or needed too many requests. Push a new commit to try again."),
         ("github_unsupported_terraform", "a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git LFS"),
-        ("github_unsupported_tree", "is a symbolic link, which BlastRadius does not follow"),
+        ("github_unsupported_tree", "is a symbolic link or a Git submodule, which BlastRadius does not follow"),
+        ("github_rate_limited", "GitHub limits how many requests it answers, and that limit is reached."),
         ("github_installation_unavailable", "check that the App is installed, not suspended, and that this repository is selected"),
     ],
 )
@@ -827,7 +829,30 @@ def test_a_github_limit_is_not_called_missing_access(harness, monkeypatch):
     send(harness)
     drain(app)
     body = provider.comments[0]["body"]
-    assert "can no longer read" not in body and "Push a new commit" in body
+    assert "can no longer read" not in body and "GitHub limits how many requests" in body
+
+
+def test_an_empty_folder_is_not_called_moved_when_other_terraform_changes(harness):
+    app, _, provider, _, _ = harness
+    with app.state.db.session(write=True) as session:
+        session.scalar(select(Project)).terraform_root = "infra"
+    provider.entry_path = "other/main.tf"   # another text in each commit, and `infra` has no file in either
+    send(harness)
+    drain(app)
+    assert run_record(app).error == "github_no_terraform"
+
+
+@pytest.mark.parametrize("path,mode", [("infra", "160000"), ("infra", "120000"), ("infra/live", "160000")])
+def test_a_folder_that_was_a_link_is_not_an_empty_start(harness, path, mode):
+    """What was behind the link existed before, so it does not count as new."""
+    app, _, provider, _, _ = harness
+    with app.state.db.session(write=True) as session:
+        session.scalar(select(Project)).terraform_root = "infra/live"
+    provider.elsewhere, provider.modes = {BASE: path, HEAD: "infra/live/main.tf"}, {BASE: mode}
+    send(harness)
+    drain(app)
+    assert run_record(app).error == "github_unsupported_tree"
+    assert provider.checks[0]["conclusion"] == "failure"
 
 
 def test_no_terraform_on_both_sides_names_the_folder(harness):

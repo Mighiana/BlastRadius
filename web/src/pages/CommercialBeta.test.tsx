@@ -280,7 +280,7 @@ describe('platform operator access and bounded inspection', () => {
     const health = {
       generated_at: 1798282000, problems: [] as string[],
       queue: { queued: 0, oldest_queued_seconds: 0, running: 1, longest_running_seconds: 12 },
-      analyses: { last_hour: finished, last_day: finished },
+      analyses: { last_hour: { ...finished, succeeded: 2, failed: 0, failures: {} }, last_day: finished },
       github: { waiting: 0, retrying: 0, oldest_waiting_seconds: 0, most_attempts: 0, rejected_last_day: 0 },
       database: { size_bytes: 9 * 1024 * 1024, migration_head: '0014', expected_migration_head: '0014' },
     };
@@ -290,6 +290,8 @@ describe('platform operator access and bounded inspection', () => {
     expect(await screen.findByText('No problem found.')).toBeVisible();
     expect(screen.getByText('1, the oldest for 12 s')).toBeVisible();
     expect(screen.getByText('9.0 MB')).toBeVisible();
+    expect(screen.getByText('Checks in the last hour').nextElementSibling).toHaveTextContent('2 succeeded, 0 failed');
+    expect(screen.getByText('Checks in the last day').nextElementSibling).toHaveTextContent('4 succeeded, 1 failed');
     expect(screen.getByText('Failed in the last day: analysis timeout')).toBeVisible();
     health.problems = ['queue stuck: 3 waiting, oldest for 1200s'];
     health.queue = { ...health.queue, queued: 3, oldest_queued_seconds: 1200 };
