@@ -98,6 +98,29 @@ def test_prune_keeps_the_first_backup_of_recent_weeks_and_months(tmp_path: Path)
     assert names(tmp_path)[0] == "20270325" and len(names(tmp_path)) == 7
 
 
+def test_prune_counts_calendar_months_and_weeks_not_the_ones_that_hold_a_backup(
+    tmp_path: Path,
+) -> None:
+    for stamp in ["20240105T000000Z", "20261201T000000Z", "20261220T000000Z"]:
+        fake(tmp_path, stamp)
+    now = datetime(2026, 12, 26, tzinfo=UTC)
+
+    # The last two months are November and December 2026; January 2024 is not one of them.
+    pg_backup.prune(tmp_path, 1, now, keep_weeks=2, keep_months=2)
+
+    assert names(tmp_path) == ["20261201", "20261220"]
+    # The last week with a backup is two weeks back, so two weeks keep nothing of it.
+    fake(tmp_path, "20261208T000000Z")
+    pg_backup.prune(tmp_path, 1, now, keep_weeks=2)
+    assert names(tmp_path) == ["20261220"]
+    # The turn of the year: three months from January are November, December, January.
+    for stamp in ["20261005T000000Z", "20261105T000000Z"]:
+        fake(tmp_path, stamp)
+    fake(tmp_path, "20270110T000000Z")
+    pg_backup.prune(tmp_path, 1, datetime(2027, 1, 20, tzinfo=UTC), keep_months=3)
+    assert names(tmp_path) == ["20261105", "20261220", "20270110"]
+
+
 @pytest.mark.parametrize("damage", ["changed", "empty", "no manifest"])
 def test_prune_deletes_nothing_while_the_newest_backup_is_damaged(
     tmp_path: Path, damage: str, capsys: pytest.CaptureFixture[str]
@@ -139,9 +162,23 @@ def test_copy_brings_only_complete_backups_to_the_second_place(
     assert copied.read_bytes() == b"first" and copied.stat().st_mode & 0o777 == 0o600
     assert pg_backup.check(there, 26, datetime(2027, 1, 2, 5, tzinfo=UTC))["age_hours"] == 5
 
-    # A second run copies nothing and replaces nothing, also when the copy was changed.
+    # A second run copies nothing and replaces nothing.
+    assert pg_backup.copy(here, there) == []
+
+    # A copy that was changed in the second place is reported and not replaced; the
+    # backups that are still missing there are copied first.
     copied.write_bytes(b"other")
-    assert pg_backup.copy(here, there) == [] and copied.read_bytes() == b"other"
+    fake(here, "20270102T120000Z", b"noon")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert capsys.readouterr().err == (
+        f"copy failed: copied 1 backup(s); damaged in the destination, not replaced: {first.name}\n"
+    )
+    assert copied.read_bytes() == b"other" and len(names(there)) == 3
+    copied.write_bytes(b"first")
+    (here / "blastradius-20270102T120000Z.dump.age").unlink()
+    pg_backup.manifest_path(here / "blastradius-20270102T120000Z.dump.age").unlink()
+    (there / "blastradius-20270102T120000Z.dump.age").unlink()
+    pg_backup.manifest_path(there / "blastradius-20270102T120000Z.dump.age").unlink()
 
     # A backup that is damaged at the source is not copied, and the run fails.
     third = fake(here, "20270104T000000Z", b"third")
@@ -163,6 +200,15 @@ def test_copy_brings_only_complete_backups_to_the_second_place(
     monkeypatch.undo()
     assert names(there) == ["20270101", "20270102"] and not list(there.glob(".*"))
     assert not pg_backup.manifest_path(there / third.name).exists()
+
+    # A second run that finds the unfinished file of a first one leaves that file alone.
+    running = there / f".{third.name}.partial"
+    running.write_bytes(b"thi")
+    assert pg_backup.main(["copy", str(here), str(there)]) == 1
+    assert "another copy" in capsys.readouterr().err
+    assert running.read_bytes() == b"thi"
+    assert not pg_backup.manifest_path(there / third.name).exists()
+    running.unlink()
 
     # Half a pair in the second place is reported, not repaired.
     (there / third.name).write_bytes(b"third")
@@ -414,6 +460,8 @@ def test_drill_restores_the_newest_copy_and_records_the_result(
     monkeypatch.setenv("BR_SOURCE_DATABASE_URL", source)
     assert pg_backup.main(["backup", str(store)]) == 0
     assert pg_backup.main(["copy", str(store), str(second)]) == 0
+    # An older file that cannot be restored: a drill of the oldest copy would fail.
+    fake(second, "20200101T000000Z")
     monkeypatch.delenv("BR_SOURCE_DATABASE_URL")
     monkeypatch.setenv("BR_TARGET_DATABASE_URL", target)
     capsys.readouterr()
@@ -422,8 +470,8 @@ def test_drill_restores_the_newest_copy_and_records_the_result(
 
     out = capsys.readouterr().out
     record = json.loads(out.removeprefix("drill OK: "))
-    assert record["file"] == next(second.glob("*.dump.age")).name
-    manifest = json.loads(next(second.glob("*.manifest.json")).read_text())
+    assert record["file"] == next(store.glob("*.dump.age")).name
+    manifest = pg_backup.load_manifest(second / record["file"])
     assert record["migration_head"] == "0007" and record["age_hours"] == 0
     assert record["rows"] == sum(manifest["rows"].values())
     assert record["tables"] == len(manifest["rows"])

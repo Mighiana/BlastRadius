@@ -109,6 +109,13 @@ no storage credentials and speaks to no provider; the mount does.
   manifest, so a stopped copy never looks like a backup.
 - An existing file is never replaced. Half a pair in `DEST` fails the run and
   must be removed by hand.
+- Every copy that `DEST` holds already is compared with its manifest on each
+  run. A damaged one is named, the run fails after the missing backups were
+  copied, and the file stays as it is: look at it, then remove the pair by hand
+  and run `copy` again. `check` looks only at the newest backup.
+- A run removes only the unfinished files it made itself. When it finds the
+  unfinished file of another run it fails and leaves that file; after a crash,
+  remove `.NAME.partial` by hand.
 - It needs no key and no database, so the machine that copies cannot read the
   data.
 
@@ -126,6 +133,10 @@ when the mount is missing.
 | every backup of the last N days | `--keep-days` (required) | 30 in the second place, 7 beside the database |
 | the first backup of each of the last N weeks | `--keep-weeks` | 8 |
 | the first backup of each of the last N months | `--keep-months` | 12 |
+
+Weeks and months are those of the calendar, counted back from today and with
+the present one included: `--keep-months 2` in December keeps the first backup of
+November and of December. A month without a backup keeps nothing in its place.
 
 Without the two new options `prune` behaves as before. It never deletes the
 newest backup, and it deletes nothing at all while the newest backup is missing

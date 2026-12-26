@@ -51,6 +51,16 @@ _PLAIN = re.compile(
 )
 
 
+# An option that names the database again, or one given twice: with "host=a&host=b" psycopg
+# takes the last one and SQLAlchemy both.
+_WHERE = {"host", "hostaddr", "port", "dbname", "user", "password", "service", "passfile"}
+
+
+def _two_readings(url: str) -> bool:
+    keys = [part.partition("=")[0] for part in url.partition("?")[2].split("&") if part]
+    return len(keys) != len(set(keys)) or bool(_WHERE.intersection(keys))
+
+
 def main() -> int:
     """Exit 0 only when the PostgreSQL database certainly is at the newest migration."""
     url = os.environ.get("BR_DATABASE_URL", "")
@@ -58,7 +68,7 @@ def main() -> int:
     # psycopg and the service read some addresses differently ("%2D" in a database name, a
     # second "@"), so the two could look at different databases. Only the plain form is checked
     # here; every other address is left to Alembic.
-    if prefix is None or not _PLAIN.fullmatch(url[len(prefix) :]):
+    if prefix is None or not _PLAIN.fullmatch(url[len(prefix) :]) or _two_readings(url):
         return 1
     try:
         import psycopg

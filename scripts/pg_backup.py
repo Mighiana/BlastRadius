@@ -309,12 +309,21 @@ def prune(
     if not old:
         return []
     matches_manifest(directory / found[-1])
+    # The last N weeks and months of the calendar, counted back from today: a week
+    # or month without a backup uses up its place and keeps nothing.
+    today = now or datetime.now(UTC)
+    weeks = {(today - timedelta(weeks=back)).strftime("%G-%V") for back in range(keep_weeks)}
+    newest_month = today.year * 12 + today.month - 1
+    months = {
+        f"{number // 12:04d}-{number % 12 + 1:02d}"
+        for number in range(newest_month - keep_months + 1, newest_month + 1)
+    }
     kept: set[str] = set()
-    for count, period in ((keep_weeks, "%G-%V"), (keep_months, "%Y-%m")):
+    for periods, form in ((weeks, "%G-%V"), (months, "%Y-%m")):
         first: dict[str, str] = {}
         for name in found:
-            first.setdefault(taken_at(name).strftime(period), name)
-        kept.update(first[key] for key in sorted(first)[-count:] if count)
+            first.setdefault(taken_at(name).strftime(form), name)
+        kept.update(name for key, name in first.items() if key in periods)
     removed = []
     for name in old:
         if name not in kept:
@@ -328,7 +337,9 @@ def copy(directory: Path, destination: Path) -> list[str]:
     """Copy every finished backup that `destination` does not hold yet.
 
     A copy gets its final name only after its checksum was compared, so a
-    stopped copy never looks like a backup. Existing files are never replaced.
+    stopped copy never looks like a backup. Existing files are never replaced;
+    one that no longer matches its manifest makes the run fail after the rest
+    was copied.
     """
     names = found_backups(directory)
     if not destination.is_dir():
@@ -336,21 +347,28 @@ def copy(directory: Path, destination: Path) -> list[str]:
     if destination.resolve() == directory.resolve():
         raise BackupError("destination must be another directory")
     copied = []
+    damaged = []
     for name in names:
         target = destination / name
         record = manifest_path(target)
         if target.exists() and record.exists():
+            try:
+                matches_manifest(target)
+            except BackupError:
+                damaged.append(name)
             continue
         manifest = matches_manifest(directory / name)
         if target.exists() or record.exists():
             raise BackupError(f"{name} is incomplete in the destination; remove it by hand")
         partial = destination / f".{name}.partial"
+        created: list[Path] = []  # only these are removed: another run may be copying too
         try:
             for source, final in (
                 (directory / name, partial),
                 (manifest_path(directory / name), record),
             ):
                 with source.open("rb") as read, final.open("xb") as write:
+                    created.append(final)
                     os.chmod(write.fileno(), 0o600)
                     shutil.copyfileobj(read, write, 1 << 20)
                     write.flush()
@@ -358,12 +376,22 @@ def copy(directory: Path, destination: Path) -> list[str]:
             if partial.stat().st_size != manifest["bytes"] or sha256(partial) != manifest["sha256"]:
                 raise BackupError(f"copy of {name} differs from the manifest")
             partial.rename(target)
+        except FileExistsError:
+            for path in created:
+                path.unlink(missing_ok=True)
+            raise BackupError(
+                f"another copy of {name} is running or has stopped; look at the destination"
+            ) from None
         except BaseException:
-            partial.unlink(missing_ok=True)
-            if not target.exists():
-                record.unlink(missing_ok=True)
+            for path in created:
+                path.unlink(missing_ok=True)
             raise
         copied.append(name)
+    if damaged:
+        raise BackupError(
+            f"copied {len(copied)} backup(s); damaged in the destination, not replaced: "
+            + ", ".join(damaged)
+        )
     return copied
 
 
