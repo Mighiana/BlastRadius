@@ -97,8 +97,10 @@ def test_only_loss_of_readability_needs_review(tmp_path):
     diff = _hcl_diff(tmp_path, before, after)
     assert not kinds(diff) and decide(diff).decision is Decision.REVIEW
     assert any(d.code == "UNRESOLVED_EXPRESSION" for d in diff.after.diagnostics)
-    for value in ("true", "false", "var.other"):
-        assert decide(_hcl_diff(tmp_path, after, after.replace("var.public", value))).decision is Decision.SAFE
+    # What could not be read before can have been off, unless the change leaves it alone or switches it off.
+    for value, expected in (("true", Decision.REVIEW), ("var.other", Decision.REVIEW), ("false", Decision.SAFE), ("var.public", Decision.SAFE)):
+        edited = after.replace("var.public", value).replace("\n}", '\n  tags = { Name = "a" }\n}')
+        assert decide(_hcl_diff(tmp_path, after, edited)).decision is expected
 
 
 def test_moved(tmp_path):

@@ -39,7 +39,7 @@ def _content(block: Optional[Block]) -> Any:
 def changed_sources(before: Blocks, after: Blocks) -> set[str]:
     """Variables and locals that can have another value than before, also through one another."""
     names = [a for a in {**before, **after} if (after.get(a) or before[a]).kind in SOURCES]
-    changed = {a for a in names if _content(before.get(a)) != _content(after.get(a))}
+    changed = {a for a in names if not same_value(_content(before.get(a)), _content(after.get(a)))}
     while True:
         more = {a for a in names if a not in changed for side in (before, after)
                 if a in side and side[a].kind == "local" and reached(side[a].body, changed)}
@@ -54,6 +54,23 @@ def reached(value: Any, changed: Collection[str]) -> bool:
         return False
     used = expression(value)
     return used.everything or not used.references.isdisjoint(changed)
+
+
+def with_instance_inputs(body: Any, name: str) -> list[Any]:
+    """A setting, and the collection or number that gives it its `each.` or `count.` value."""
+    if not isinstance(body, dict):
+        return [None]
+    text = json.dumps(body.get(name), default=str)
+    inputs = [body.get(name), *(body.get(source) for source, word in (("for_each", "each"), ("count", "count"))
+                                if re.search(rf"(?<![\w.-]){word}\s*[.\[]", text))]
+    if len(inputs) > 1 and isinstance(inputs[1], dict) and not re.search(r"(?<![\w.-])each\s*(?!\.key\b)[.\[]", text):
+        inputs[1] = sorted(map(str, inputs[1]))   # the setting uses the names in the collection, not what they hold
+    return inputs
+
+
+def same_value(old: Any, new: Any) -> bool:
+    """Equal as Terraform sees it. Python takes `true` and `1` for the same."""
+    return json.dumps(old, sort_keys=True, default=str) == json.dumps(new, sort_keys=True, default=str)
 
 
 def from_inputs(value: Any, blocks: Blocks) -> bool:

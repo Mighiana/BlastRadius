@@ -20,7 +20,8 @@ from blastradius.parser.blocks import Block, value_digest
 from blastradius.parser.coverage import DATABASE_ENGINE_PORTS, DATABASE_TYPES
 from blastradius.parser.ingress_rules import linked_groups, standalone_ingress
 from blastradius.parser.models import ParsedConfig, Risk, TerraformResource
-from blastradius.parser.values import as_list, named_resource, parse_policy_document, policy_statements, references
+from blastradius.parser.values import (
+    as_list, broad_public_ranges, named_resource, parse_policy_document, policy_statements, references)
 from blastradius.security import permissions, resource_policy, rules
 from blastradius.security.resource_policy import Audience, Grant
 from blastradius.security.rules import aws_pattern_matches
@@ -192,6 +193,9 @@ def new_findings(before: Iterable[ExposureFinding], after: Iterable[ExposureFind
         if finding.kind == PUBLIC_SENSITIVE_PORT:
             return not set(finding.grants) <= ports.get(finding.subject, set())
         old = known.get((finding.kind, finding.subject, finding.scope))
+        if finding.kind == PUBLIC_DATABASE and old:
+            opened = finding.severity is Risk.CRITICAL and old.severity is not Risk.CRITICAL
+            return opened or rules.opens_more(old.grants, finding.grants)
         if finding.allows:
             # Going from everyone to one account is not new access. Only a full match counts.
             # What a role may do and who may use it are separate questions about one subject.
@@ -839,15 +843,22 @@ def _database_findings(database: TerraformResource, groups: List[TerraformResour
     attached = linked_groups(database.get("vpc_security_group_ids"), groups)
     for group in attached:
         database_ports.setdefault(group.address, set()).update(ports)
-    opened_by = next((
+    openings = [
         ingress for group in attached
         for ingress in rules.public_ingress_findings(group)
         if ingress.protocol in ("-1", "all") or ingress.protocol in ("tcp", "6")
         and any(ingress.from_port <= port <= ingress.to_port for port in ports)
-    ), None)
+    ]
+    opened_by = max(openings, key=lambda ingress: ingress.covers_everyone, default=None)
+    # Rules that are narrow on their own, also for different ports, can open it together.
+    sources = sorted({cidr for group in attached for cidr in rules.sources_of(group, ports)})
+    together = broad_public_ranges(sources)
     if opened_by is not None:
         title = f"Database {database.address} is open to {_audience(opened_by)}"
         detail = f"It has a public address and its security group allows {opened_by.cidr} on {opened_by.port_label}."
+    elif together:
+        title = f"Database {database.address} is open to a very large part of the internet"
+        detail = f"It has a public address and its security group rules together allow {', '.join(together[:3])}."
     else:
         title = f"Database {database.address} is set to be publicly accessible"
         detail = "It has a public address. No open security group was found for it, so check who can connect."
@@ -855,8 +866,10 @@ def _database_findings(database: TerraformResource, groups: List[TerraformResour
         kind=PUBLIC_DATABASE, title=title, detail=detail,
         current="publicly_accessible = true",
         fix="Set publicly_accessible = false and connect through a private network or VPN.",
-        severity=Risk.CRITICAL if opened_by is not None else Risk.HIGH,
+        severity=Risk.CRITICAL if opened_by is not None or together else Risk.HIGH,
         resource=database.address, subject=database.address,
+        # Every range that reaches it, also a narrow one: together they show what a change opens further.
+        grants=tuple(sources),
     )]
 
 

@@ -28,7 +28,7 @@ from blastradius.parser.harmless import (
     COUNTS, HARMLESS_SETTINGS, START_SCRIPTS, TAG_ATTRIBUTES, decoded, harmless_new, harmless_setting, readable)
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.program import harmless_output, new_program, newer_provider
-from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, without_names
+from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 
 _BY_TYPE = "UNSUPPORTED_RESOURCE"
 _BY_MODULE = "UNEXPANDED_MODULE"
@@ -266,7 +266,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             return None
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
-            if was == now and not reached(now, sources):
+            if same_value(was, now) and not reached(now, sources):
                 continue
             changed.setdefault(address, set()).add(name)
             if name in TAG_ATTRIBUTES:

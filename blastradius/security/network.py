@@ -9,7 +9,7 @@ from blastradius.parser.coverage import NETWORK_ATTRIBUTES, TABLE_METADATA
 from blastradius.parser.models import Diagnostic, ParsedConfig, Risk, TerraformResource
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.plan_parser import CREATED
-from blastradius.parser.traced import reached
+from blastradius.parser.traced import reached, same_value, with_instance_inputs
 from blastradius.parser.values import as_list, named_resource
 from blastradius.security.exposures import ExposureFinding
 
@@ -134,7 +134,7 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
                 state.owner = _owner(target, r, (*_TABLES, "aws_vpc"), blocks)
                 state.created = target == CREATED
             routes.setdefault(table, []).append((r.attributes, "destination_"))
-            state.sources.setdefault("route", []).append([body.get(k) for k in NETWORK_ATTRIBUTES[r.type]])
+            state.sources.setdefault("route", []).append([with_instance_inputs(body, k) for k in NETWORK_ATTRIBUTES[r.type]])
             continue
 
         state = result[r.address]
@@ -144,14 +144,14 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
                 state.takes_over = True
                 state.owner, state.created = _owner(table_id, r, ("aws_vpc",), blocks), table_id == CREATED
             routes.setdefault(r.address, []).extend((item, "") for item in as_list(r.get("route")))
-            state.sources.setdefault("route", []).append(body.get("route"))
+            state.sources.setdefault("route", []).append(with_instance_inputs(body, "route"))
             if r.type == "aws_default_route_table" and block:
                 state.unchecked = {k: v for k, v in r.attributes.items() if k not in TABLE_METADATA and k != "route"}
             dynamic = [d["route"] for d in as_list(r.get("dynamic")) if isinstance(d, dict) and "route" in d]
             if dynamic:
                 state.unchecked["dynamic"] = dynamic
             for key in state.unchecked:
-                state.sources[key] = [body.get(key)]
+                state.sources[key] = with_instance_inputs(body, key)
             continue
 
         if r.type in ("aws_eip", "aws_eip_association"):
@@ -161,7 +161,7 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
         if r.type == "aws_eip_association":
             state.association = {}
         for key in NETWORK_ATTRIBUTES[r.type]:
-            state.sources[key] = [body.get(key)]
+            state.sources[key] = with_instance_inputs(body, key)
             value = r.get(key)
             if state.association is not None:
                 if value:
@@ -228,18 +228,23 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
             continue
         if state.association is not None:
             targets = {k: renamed.get(v, v) for k, v in (prior.association or {}).items()}
-            if targets != state.association or any(reached(state.sources[k], changed) for k in state.association):
+            if targets != state.association or any(
+                    # The target itself is compared above, under its new name. The rest is its collection.
+                    reached(state.sources[k], changed) or not same_value(prior.sources.get(k, [])[1:], state.sources[k][1:])
+                    for k in state.association):
                 gaps.append(Diagnostic(code, "The Elastic IP association target changed.", resource=address,
                                        attribute=next(iter(state.association or targets))))
         for key in sorted(state.unchecked.keys() | prior.unchecked.keys()):
-            if prior.unchecked.get(key) != state.unchecked.get(key) or reached(state.sources.get(key), changed):
+            if not same_value(prior.unchecked.get(key), state.unchecked.get(key)) or reached(state.sources.get(key), changed):
                 reason = ("A dynamic route block changed and cannot be expanded." if key == "dynamic"
                           else "An unchecked default route table setting changed.")
                 gaps.append(Diagnostic(code, reason, resource=address, attribute=key))
         for key, value in state.values.items():
             previous = prior.values.get(key)
             attr = "route" if "/" in key else key
-            if value is None and (previous is False or previous is None and reached(state.sources.get(attr), changed)):
+            unread = previous is None and (
+                reached(state.sources.get(attr), changed) or not same_value(prior.sources.get(attr), state.sources.get(attr)))
+            if value is None and previous is False or value is not False and unread:
                 gaps.append(Diagnostic(code, "Internet access cannot be determined for the changed setting.",
                                        resource=address, attribute=attr))
             elif value and (previous is False or state.targets.get(key, "") != renamed.get(prior.targets.get(key, ""), prior.targets.get(key, ""))):

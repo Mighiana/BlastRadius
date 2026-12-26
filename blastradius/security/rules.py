@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from blastradius.parser.ingress_rules import RULE_SOURCE, rule_source_lines
 from blastradius.parser.models import Risk, TerraformResource
@@ -23,7 +23,8 @@ from blastradius.parser.terraform_parser import (
     policy_statements,
     references,
 )
-from blastradius.parser.values import broad_public_ranges, named_resource, policy_references
+from blastradius.parser.values import (
+    BROAD, broad_public_ranges, interval_size, named_resource, policy_references, public_intervals, subtract_intervals)
 
 # CIDRs that mean "anyone on the internet".
 PUBLIC_CIDRS = {"0.0.0.0/0", "::/0"}
@@ -107,6 +108,13 @@ class S3AccessFinding:
         return f'"Action": {self.actions}, "Resource": {scope}'
 
 
+def opens_more(old: Iterable[str], new: Iterable[str]) -> bool:
+    """Whether another very large part of the internet is let in than before."""
+    had, has = list(old), list(new)
+    return any(interval_size(subtract_intervals(public_intervals(has, family), public_intervals(had, family))) >= broad
+               for family, broad in BROAD.items())
+
+
 def _open_ranges(cidrs: List[Any]) -> List[str]:
     """What a rule opens to the internet, one entry per IP version."""
     shown = []
@@ -143,6 +151,28 @@ def covered_admin_port(from_port: int, to_port: int) -> int:
     return next(port for port in ADMIN_PORTS if from_port <= port <= to_port)
 
 
+def sources_of(security_group: TerraformResource, ports: Iterable[int]) -> set[str]:
+    """Every address range that this security group lets in on one of these TCP ports."""
+    found: set[str] = set()
+    for rule in as_list(security_group.get("ingress")):
+        if not isinstance(rule, dict):
+            continue
+        protocol = str(rule.get("protocol", "tcp"))
+        low, high = _rule_ports(rule) or (1, 0)
+        if protocol in ("-1", "all") or protocol in ("tcp", "6") and any(low <= port <= high for port in ports):
+            cidrs = as_list(rule.get("cidr_blocks")) + as_list(rule.get("ipv6_cidr_blocks"))
+            found.update(cidr for cidr in cidrs if isinstance(cidr, str))
+    return found
+
+
+def _rule_ports(rule: Dict[str, Any]) -> Optional[Tuple[int, int]]:
+    try:
+        from_port = int(rule.get("from_port", 0) or 0)
+        return from_port, int(rule.get("to_port", from_port) or from_port)
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
 def public_ingress_findings(security_group: TerraformResource) -> List[IngressFinding]:
     """Find every ingress rule on this security group open to the internet.
 
@@ -157,11 +187,10 @@ def public_ingress_findings(security_group: TerraformResource) -> List[IngressFi
         if not isinstance(rule, dict):
             continue
         protocol = str(rule.get("protocol", "tcp"))
-        try:
-            from_port = int(rule.get("from_port", 0) or 0)
-            to_port = int(rule.get("to_port", from_port) or from_port)
-        except (ValueError, TypeError, OverflowError):
+        read = _rule_ports(rule)
+        if read is None:
             continue
+        from_port, to_port = read
         cidrs = as_list(rule.get("cidr_blocks")) + as_list(rule.get("ipv6_cidr_blocks"))
         opened = _open_ranges(cidrs)
         findings.extend(_ingress_finding(cidr, from_port, to_port, protocol, rule) for cidr in opened)

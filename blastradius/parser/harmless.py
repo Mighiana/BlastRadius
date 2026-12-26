@@ -18,7 +18,7 @@ from typing import Any, Iterable, Iterator, Mapping
 
 from blastradius.parser.plan_addresses import parse_address
 from blastradius.parser.provider_tags import marks_data
-from blastradius.parser.tracked import TRACKED_SETTINGS, longer_backups
+from blastradius.parser.tracked import TRACKED_SETTINGS, keeps_more, longer_backups
 
 # Sizes, times and numbers. Not listed on purpose: what is kept as a backup, protection
 # against deletion, program code, environment values, schedules and network settings.
@@ -123,6 +123,8 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     """Whether this setting of this type can go from `old` to `new` without any effect on reachability."""
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "backup_retention_period":
         return longer_backups(old, new)
+    if kind in ("aws_db_instance", "aws_rds_cluster") and name == "deletion_protection":
+        return keeps_more(name, old, new)
     if kind == "aws_dynamodb_table" and name == "billing_mode":
         return all(value in ("PROVISIONED", "PAY_PER_REQUEST") for value in (old, new))
     if kind == "aws_cloudfront_distribution" and name in ("default_cache_behavior", "ordered_cache_behavior"):

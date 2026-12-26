@@ -39,11 +39,21 @@ _FROM_OTHER_DATA = re.compile(r"restore_|import_table|snapshot")
 
 
 RDS_REVIEW = "blastradius_rds_review"  # Keep only the decision in a reduced plan.
-RDS_SETTINGS = frozenset({"backup_retention_period", "storage_encrypted", "deletion_protection", "kms_key_id"})
+RDS_SETTINGS = frozenset({"backup_retention_period", "storage_encrypted", "deletion_protection", "kms_key_id",
+                          "skip_final_snapshot", "delete_automated_backups"})
+# The value that keeps more data, and what AWS uses without the setting.
+_KEEPS = {"deletion_protection": (True, False), "skip_final_snapshot": (False, False), "delete_automated_backups": (False, True)}
 
 
 def longer_backups(old: Any, new: Any) -> bool:
     return type(old) is int and type(new) is int and 0 < old < new <= 35
+
+
+def keeps_more(name: str, old: Any, new: Any) -> bool:
+    """Whether a database keeps at least as much when it is deleted as before."""
+    better, default = _KEEPS[name]
+    old, new = (default if value is None else value for value in (old, new))
+    return new is better or old is new
 
 
 def changed_database(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
@@ -52,7 +62,7 @@ def changed_database(before: Mapping[str, Any], after: Mapping[str, Any]) -> boo
         if type(old) is type(new) and old == new:
             continue
         stronger = longer_backups(old, new) if name == "backup_retention_period" else (
-            name == "deletion_protection" and old in (None, False) and new is True)
+            name in _KEEPS and keeps_more(name, old, new))
         if not stronger:
             return True
     return False
