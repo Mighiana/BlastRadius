@@ -701,7 +701,7 @@ def parse_plan(data: Dict[str, Any], phase: str = "after", source: str = "plan")
     if configuration:
         masks = unknown_masks(data)
         diagnostics.extend(review_note(str(entry.get("address")), reasons)
-                           for entry in data.get("resource_changes") or [] if (reasons := plan_review(entry, masks)))
+                           for entry in data.get("resource_changes") or [] if (reasons := plan_review(entry, masks, configuration)))
         short_names = {real: short for short, real in aliases.items()}
         actions = {str(c.get("address")): (c.get("change") or {}).get("actions") or []
                    for c in data.get("resource_changes") or []}

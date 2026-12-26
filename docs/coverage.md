@@ -505,7 +505,8 @@ Pure plan input shows provisioners only for resources that the plan creates.
 ### Data protection on resources that stay
 
 A change that weakens one of these settings needs REVIEW, even on a private resource.
-Adding a key is fine. Removing it or choosing another key needs review.
+Adding a key is fine, also a KMS key that is created in the same plan and has no name yet.
+Removing it or choosing another key needs review.
 
 | Resource | What is checked |
 | --- | --- |

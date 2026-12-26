@@ -24,6 +24,7 @@ from blastradius.parser.plan_parser import (
     ENCRYPTION, HIDDEN_VALUES, KNOWN_TYPES, UNREAD_TABLES, unknown_masks, unread_tables, PlanParseError, check_plan, validate_shape,
 )
 from blastradius.parser.terraform_parser import EXPOSURE_TYPES
+from blastradius.parser.plan_addresses import PlanReferences
 from blastradius.parser.protection import REVIEW, SETTINGS, plan_review
 from blastradius.parser.tracked import SECRET_TYPES, exported_settings, from_other_data
 from blastradius.parser.values import DuplicateKeyError, unique_object
@@ -68,7 +69,9 @@ def reduce_plan(data: Mapping[str, Any]) -> dict[str, Any]:
         plan["prior_state"] = {"values": _values((data["prior_state"] or {}).get("values"), hidden)}
     if "resource_changes" in data:
         masks = unknown_masks(dict(data))
-        plan["resource_changes"] = [_change(c, hidden, masks) for c in data["resource_changes"] or []]
+        configuration = PlanReferences((data.get("configuration") or {}).get("root_module") or {},
+                                       [str(c.get("address")) for c in data["resource_changes"] or []])
+        plan["resource_changes"] = [_change(c, hidden, masks, configuration) for c in data["resource_changes"] or []]
     if "proposed_unknown" in data:
         plan["proposed_unknown"] = _values(data["proposed_unknown"], hidden)
     root = (data.get("configuration") or {}).get("root_module")
@@ -164,10 +167,11 @@ def _module(module: Mapping[str, Any], hidden: set[str]) -> dict[str, Any]:
     return {**kept, "child_modules": children} if children else kept
 
 
-def _change(entry: Mapping[str, Any], hidden: set[str], masks: Mapping[str, list[Any]]) -> dict[str, Any]:
+def _change(entry: Mapping[str, Any], hidden: set[str], masks: Mapping[str, list[Any]],
+            configuration: PlanReferences) -> dict[str, Any]:
     change = entry.get("change") or {}
     kept: dict[str, Any] = {"actions": [a for a in change.get("actions") or [] if isinstance(a, str)]}
-    if reasons := plan_review(entry, masks):
+    if reasons := plan_review(entry, masks, configuration):
         kept[REVIEW] = reasons
     if change.get("importing"):
         kept["importing"] = {"id": ""}   # that it exists already, not which one it is

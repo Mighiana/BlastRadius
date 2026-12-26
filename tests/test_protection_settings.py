@@ -190,3 +190,30 @@ def test_recovery_of_a_table_that_is_not_read(tmp_path):
     assert answer(tmp_path, table("false"), table("true")) is Decision.SAFE
     assert answer(tmp_path, table("true"), table("false")) is Decision.REVIEW
     assert answer(tmp_path, table("true", "    recovery_period_in_days = 30\n"), table("true", "    recovery_period_in_days = 2\n")) is Decision.REVIEW
+
+
+KEY = "aws_kms_key.k"
+OF_THE_KEY = {"references": [f"{KEY}.arn", KEY]}
+
+
+@pytest.mark.parametrize("old, expression, expected", [
+    ({}, OF_THE_KEY, Decision.SAFE),
+    ({"kms_key_id": ""}, OF_THE_KEY, Decision.SAFE),
+    ({"kms_key_id": "another"}, OF_THE_KEY, Decision.REVIEW),
+    ({}, {"references": ["var.encrypt", *OF_THE_KEY["references"]]}, Decision.REVIEW),   # it can end up without one
+    ({}, {"references": ["data.external.k.result"]}, Decision.REVIEW),
+    ({}, {}, Decision.REVIEW),
+], ids=["first", "empty", "another", "condition", "other-source", "not-told"])
+@pytest.mark.parametrize("kind", ["aws_cloudwatch_log_group", "aws_secretsmanager_secret"])
+def test_a_first_key_made_in_the_same_plan(kind, old, expression, expected):
+    plan = plan_of(kind, {"name": "x", **old}, {"name": "x"}, after_unknown={"kms_key_id": True})
+    added(plan, "aws_kms_key", None, {"enable_key_rotation": True}, actions=["create"], after_unknown={"arn": True})
+    plan["resource_changes"][-1].update(address=KEY, name="k")
+    plan["planned_values"]["root_module"]["resources"][-1].update(address=KEY, name="k")
+    plan["prior_state"]["values"]["root_module"]["resources"].pop()
+    plan["configuration"]["root_module"] = {"resources": [
+        {"address": f"{kind}.x", "mode": "managed", "type": kind, "name": "x", "expressions": {"kms_key_id": expression}},
+        {"address": KEY, "mode": "managed", "type": "aws_kms_key", "name": "k", "expressions": {}}]}
+    assert decision(plan) is expected
+    assert decision(reduce_plan(plan)) is expected
+    assert decision(reduce_plan(reduce_plan(plan))) is expected

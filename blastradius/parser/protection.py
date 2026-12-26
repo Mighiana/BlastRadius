@@ -6,11 +6,13 @@ import re
 from typing import Any, Mapping
 
 from blastradius.parser.models import Diagnostic
+from blastradius.parser.plan_addresses import PlanReferences
 
 CHANGED_SETTING = "UNREAD_SETTING_CHANGED"
 REVIEW = "blastradius_protection_review"
 _UNKNOWN = object()
 _KEY = ("key", "")
+_KEY_TYPES = ("aws_kms_key", "aws_kms_external_key", "aws_kms_replica_key", "aws_kms_alias")
 _DISK = {"encrypted": (True, _UNKNOWN), "kms_key_id": _KEY}
 # Path -> stronger value or direction, provider default. Disk encryption can depend on the account or image.
 SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
@@ -118,7 +120,13 @@ def review_note(address: str, reasons: list[str]) -> Diagnostic:
     return Diagnostic(CHANGED_SETTING, f"{address} may lose protection. Check {', '.join(reasons)}.", resource=address)
 
 
-def plan_review(entry: Mapping[str, Any], masks: Mapping[str, list[Any]]) -> list[str]:
+def _first_key(kind: str, path: str, address: str, old: Mapping[str, Any], configuration: PlanReferences) -> bool:
+    """A key where there was none. The plan does not know its name yet when it is made in the same change."""
+    return SETTINGS[kind][path] is _KEY and old.get(path, "") in ("", None) and bool(
+        configuration.sources(address, path, _KEY_TYPES))
+
+
+def plan_review(entry: Mapping[str, Any], masks: Mapping[str, list[Any]], configuration: PlanReferences) -> list[str]:
     kind, change = str(entry.get("type")), entry.get("change") or {}
     actions = change.get("actions") or []
     if kind not in SETTINGS or entry.get("mode", "managed") != "managed":
@@ -131,5 +139,8 @@ def plan_review(entry: Mapping[str, Any], masks: Mapping[str, list[Any]]) -> lis
     if (not isinstance(old, dict) or not isinstance(new, dict) or change.get("blastradius_rds_review") is True
             or kept == ["data protection"]):
         return ["data protection"]
-    found = weaker(kind, old, new, masks.get(str(entry.get("address"))))
+    address = str(entry.get("address"))
+    unknown = masks.get(address)
+    found = [path for path in weaker(kind, old, new, unknown)
+             if not (_unknown(unknown, path) and _first_key(kind, path, address, old, configuration))]
     return [label(path) for path in SETTINGS[kind] if path in found or isinstance(kept, list) and label(path) in kept]
