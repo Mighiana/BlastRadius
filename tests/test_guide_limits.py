@@ -91,7 +91,7 @@ def test_a_safe_answer_does_not_cover_it(tmp_path, section, sentence, before, af
 
 
 def test_new_permissions_of_private_servers_are_named_and_not_judged(tmp_path, section):
-    assert "<li>New permissions of private servers. The report names them but does not judge them.</li>" in section
+    assert "<li>New permissions that the report says it did not check, for example of a private server.</li>" in section
     decision = decide(_hcl_diff(tmp_path, priv(None), priv('"dynamodb:*"')))
     assert decision.decision is Decision.SAFE
     assert "Some new permissions were not judged; see the notes." in decision.headline

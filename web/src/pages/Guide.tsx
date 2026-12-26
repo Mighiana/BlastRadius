@@ -103,7 +103,7 @@ const REFERENCE: Guide[] = [
       <li>Costs, for example a much larger server.</li>
       <li>What your servers may reach on the internet (outgoing traffic).</li>
       <li>New public servers and new public networks.</li>
-      <li>New permissions of private servers. The report names them but does not judge them.</li>
+      <li>New permissions that the report says it did not check, for example of a private server.</li>
       <li>What a new version of your program does with the permissions it has.</li>
       <li>Your live AWS account, and changes made there by hand.</li>
       <li>Whether Terraform can apply the change, and whether everything still works after it.</li></ul>
