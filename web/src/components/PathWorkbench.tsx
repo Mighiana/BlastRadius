@@ -144,7 +144,7 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, b
       <div>
         {baseline ? <span className="decision baseline"><ShieldCheck size={16} aria-hidden="true" />BASELINE</span> : <Decision decision={report.decision} />}
         <h2>{title}</h2>
-        {!brief && <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new modeled blocking findings detected.</span>} {kind === 'review' && incomplete ? `${brand.name} could not check this change completely. “No path found” does not mean safe here.` : <span>{caveat}</span>}</span></p>}
+        {!brief && <p className="wb-caveat"><Info size={16} aria-hidden="true" /><span>{kind === 'safe' && !baseline && <span>No new blocking issues found.</span>} {kind === 'review' && incomplete ? `${brand.name} could not check this change completely. “No path found” does not mean safe here.` : <span>{caveat}</span>}</span></p>}
       </div>
       {!brief && <Score score={report.score} kind={kind} empty={report.nothing_to_analyze === true} />}
     </div>

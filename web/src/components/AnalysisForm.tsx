@@ -7,7 +7,7 @@ import { ErrorNotice } from './UI';
 
 export function validateFiles(files: Record<string, string>) {
   const entries = Object.entries(files);
-  if (!entries.length) throw new Error('Select at least one .tf file for both Before and After.');
+  if (!entries.length) throw new Error('Select at least one .tf file for both Before and After. To test an edit in one folder, upload the same files to both sides and replace the changed file on After.');
   if (entries.length > 60) throw new Error('Each side supports up to 60 Terraform files.');
   for (const [name, text] of entries) {
     const lower = name.toLowerCase();
@@ -177,14 +177,14 @@ export function AnalysisForm({ projectId, onSubmitted }: { projectId: string; on
     {replaced.length > 0 && <div className="notice" role="status"><span>The example replaced your input.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={putBack}>Put my input back</button></div>}
     <fieldset disabled={busy || reading} className="form-fields">
       <div className="form-grid"><label>Before label<input required maxLength={120} value={baseLabel} onChange={e => setTyped({ ...typed, base: e.target.value })} /></label><label>After label<input required maxLength={120} value={candidateLabel} onChange={e => setTyped({ ...typed, candidate: e.target.value })} /></label></div>
-      {mode === 'hcl' ? <div className="form-grid"><FileEditor title="Before (current files)" files={before} setFiles={setBefore} disabled={busy} onReading={track} /><FileEditor title="After (your change)" files={after} setFiles={setAfter} disabled={busy} onReading={track} /></div>
-        : <div className="plan-editor"><label className="upload"><FileUp size={20} aria-hidden="true" /><span>Choose Terraform plan JSON<input aria-label="Terraform plan file" type="file" accept=".json" onChange={event => { void uploadPlan(event); }} /></span></label>
-          <label htmlFor="terraform-plan">Plan JSON</label><textarea id="terraform-plan" rows={12} spellCheck={false} value={plan} onChange={e => setPlan(e.target.value)} placeholder="Paste terraform show -json output" />
+      {mode === 'hcl' ? <div className="form-grid"><FileEditor title="Before (current files)" files={before} setFiles={next => { setBefore(next); setError(null); }} disabled={busy} onReading={track} /><FileEditor title="After (your change)" files={after} setFiles={next => { setAfter(next); setError(null); }} disabled={busy} onReading={track} /></div>
+        : <div className="plan-editor"><label className="upload"><FileUp size={20} aria-hidden="true" /><span>Choose Terraform plan JSON<input aria-label="Terraform plan file" type="file" accept=".json" onChange={event => { setError(null); void uploadPlan(event); }} /></span></label>
+          <label htmlFor="terraform-plan">Plan JSON</label><textarea id="terraform-plan" rows={12} spellCheck={false} value={plan} onChange={e => { setPlan(e.target.value); setError(null); }} placeholder="Paste terraform show -json output" />
           <p className="muted">The plan contains both prior and proposed state. Source patch generation is unavailable for plan input.</p></div>}
     </fieldset>
     {nothingToAnalyze && <p className="notice warning" role="status">No <code>resource</code>, <code>module</code>, or <code>data</code> block was found in these files. You can still run the check, and the server will decide.</p>}
     {identical && <div className="notice warning" role="status"><span>Both sides are identical. Choose the changed file on the After side, or run it anyway.</span> <button className="button secondary" type="button" disabled={busy || reading} onClick={event => { if (event.currentTarget.form?.reportValidity()) void runSubmit(true); }}>Analyze anyway</button></div>}
     <ErrorNotice error={error} />
-    <div className="submit-row"><span className="muted">Up to 1 MiB and 300 resources per version</span><button className="button primary" disabled={busy || reading || identical} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
+    <div className="submit-row"><span className="muted">Up to 1 MB total and 60 files per side</span><button className="button primary" disabled={busy || reading || identical} type="submit"><Play size={16} aria-hidden="true" />{busy ? 'Submitting…' : 'Analyze change'}</button></div>
   </form>;
 }

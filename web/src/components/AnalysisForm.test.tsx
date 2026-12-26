@@ -203,4 +203,18 @@ describe('AnalysisForm public example loader', () => {
     await user.click(screen.getByRole('button', { name: 'Analyze anyway' }));
     await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1));
   });
+
+  it('clears the missing-files error once files are uploaded to the empty side', async () => {
+    const user = userEvent.setup();
+    render(<AnalysisForm projectId="project" onSubmitted={vi.fn()} />);
+
+    const file = new File(['resource "aws_vpc" "v" {}'], 'main.tf', { type: 'text/plain' });
+    file.text = async () => 'resource "aws_vpc" "v" {}';
+    await user.upload(screen.getByLabelText('After (your change) Terraform files'), file);
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('To test an edit in one folder');
+
+    await user.upload(screen.getByLabelText('Before (current files) Terraform files'), file);
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+  });
 });

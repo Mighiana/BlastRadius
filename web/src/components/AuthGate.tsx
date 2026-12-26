@@ -28,8 +28,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     <Link to="/demo" className="text-link">Try the public demo<ArrowRight size={16} aria-hidden="true" /></Link>
   </section>;
   if (session?.authenticated) return children;
-  return <section className="auth-card panel"><LockKeyhole size={32} aria-hidden="true" /><h2>Sign in to your workspace</h2>
-    <p>Check your own Terraform and keep every result.</p>
+  const sharedResult = Boolean(new URLSearchParams(window.location.search).get('analysis'));
+  return <section className="auth-card panel"><LockKeyhole size={32} aria-hidden="true" /><h2>{sharedResult ? 'Sign in to view this result' : 'Sign in to your workspace'}</h2>
+    <p>{sharedResult ? 'You opened a link to a saved result. Sign in with an account in this workspace to view it.' : 'Check your own Terraform and keep every result.'}</p>
     {session?.auth.mode === 'oidc' && session.auth.enabled && <a className="button primary" href="/api/auth/login">{signInLabel(session.auth)}<ArrowRight size={16} aria-hidden="true" /></a>}
     {session?.auth.mode === 'oidc' && session.auth.enabled && session.auth.github_login_url && <><a className="button secondary" href={session.auth.github_login_url}>Sign in with GitHub<ArrowRight size={16} aria-hidden="true" /></a>
       <p className="muted">Each sign-in has its own workspace. Use the one you used before.</p></>}
