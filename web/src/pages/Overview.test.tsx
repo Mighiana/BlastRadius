@@ -49,7 +49,7 @@ describe('workspace overview', () => {
   it('leads a new workspace to the first result and never shows an empty chart', async () => {
     mount(empty);
     expect(await screen.findByRole('heading', { name: 'Get to your first result' })).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Create a project' })).toHaveAttribute('href', '/dashboard?organization=org');
+    expect(within(screen.getByRole('region', { name: 'Get to your first result' })).getByRole('link', { name: 'Check a change' })).toHaveAttribute('href', '/dashboard?organization=org');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
   it('does not offer actions that a viewer cannot use', async () => {

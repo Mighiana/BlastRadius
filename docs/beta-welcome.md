@@ -25,8 +25,9 @@ If that is not you, you are still welcome — tell us what you expected instead.
    address you tried.
 3. **Create a workspace.** A workspace is your private area; nobody outside it
    can see your projects or results. Name it after your team.
-4. **Create a project.** A project groups comparisons for one Terraform root or
-   repository, e.g. `payments-production`.
+4. **Projects.** A project groups comparisons for one Terraform root or
+   repository. Your first check creates one; you can also name one yourself,
+   e.g. `payments-production`, and rename it later in Settings.
 5. **Run the example first.** In *New check*, press **Load an example**;
    it fills in a small baseline and a candidate that opens SSH to the internet.
    Press **Analyze change**. The result should be **BLOCK CHANGE** with one
