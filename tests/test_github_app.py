@@ -2082,7 +2082,8 @@ def test_whether_every_changed_file_was_read(settings, main, changed, same):
     old = {"live/prod/main.tf": main, "modules/net/main.tf": b"a", "README.md": b"old"}
     sides = {BASE: old, HEAD: {**old, **changed}}
     repository = Repository.model_validate(provider.repository)
-    read = [{posixpath.relpath(name, "live/prod"): text.decode() for name, text in files.items() if name.endswith((".tf", ".tfvars"))}
+    read = [{posixpath.relpath(name, "live/prod"): text.decode() for name, text in files.items()
+             if name in ("live/prod/main.tf", "modules/net/main.tf") or name.endswith(".tfvars")}
             for files in sides.values()]
     with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
         assert api.only_read_files_differ(TOKEN, repository, BASE, HEAD, "live/prod", *read) is same
