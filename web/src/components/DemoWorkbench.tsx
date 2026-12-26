@@ -108,5 +108,5 @@ export const SimulationNote = () => <p><Info size={17} aria-hidden="true" />Simu
 /** Tells screen readers the new answer when the stage changes. */
 export function StageStatus({ stage, report, loading }: { stage: Stage; report: Report | undefined; loading: boolean }) {
   const name = STAGES.find(([value]) => value === stage)?.[1];
-  return <p className="sr-only" role="status">{loading || !report ? '' : `${name}. ${stage === 'safe' ? 'Baseline' : report.decision}. Heuristic score ${report.score.after}.`}</p>;
+  return <p className="sr-only" role="status">{loading || !report ? '' : `${name}. ${stage === 'safe' ? 'Before' : report.decision}. Score ${report.score.after}.`}</p>;
 }
