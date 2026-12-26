@@ -408,6 +408,18 @@ describe('delete workspace', () => {
     expect(screen.getByLabelText('Workspace name')).toBeVisible();
   });
 
+  it('matches workspace names with collapsed and trimmed whitespace', async () => {
+    const spaced: Organization = { ...organization, name: '  Acme   Infra  ' };
+    mockApi({ ...account, organizations: [spaced] }, url => url.endsWith('/policy') ? { policy: null, effective_policy: policy, version: 0, editable: false } : { projects: [], total: 0 });
+    mount(<Settings />, '/settings');
+    const section = (await screen.findByRole('heading', { name: 'Delete workspace' })).closest('section')!;
+    const input = within(section).getByLabelText(/Type.*Acme.*Infra.*to confirm/);
+    const button = within(section).getByRole('button', { name: 'Delete workspace' });
+    expect(button).toBeDisabled();
+    await userEvent.type(input, 'Acme Infra');
+    expect(button).toBeEnabled();
+  });
+
   it('documents workspace deletion in /privacy and /guide', () => {
     const { unmount } = render(<MemoryRouter><Trust kind="privacy" /></MemoryRouter>);
     expect(screen.getByText(/owners only, at the end of the page/)).toBeInTheDocument();

@@ -58,13 +58,15 @@ function ProjectSettings({ project, editable, reload, onSaveStart, onSaved }: { 
       : <button className="button secondary" onClick={() => setArchiveConfirmation(true)}>{project.archived_at ? 'Restore project' : 'Archive project'}</button>)}
   </section>;
 }
+const normalizeName = (value: string) => value.trim().replace(/\s+/g, ' ');
+
 function DeleteWorkspace({ organization }: { organization: Organization }) {
   const [confirmation, setConfirmation] = useState('');
   const { session, refresh } = useSession();
   const { selectOrganization } = useOrganization();
   const navigate = useNavigate();
   const action = useAction();
-  const matches = confirmation === organization.name;
+  const matches = normalizeName(confirmation) === normalizeName(organization.name);
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!matches || action.busy) return;
