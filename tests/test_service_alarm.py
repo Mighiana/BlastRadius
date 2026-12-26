@@ -130,16 +130,23 @@ def answers(tmp_path, monkeypatch, reply):
 
 
 @pytest.mark.parametrize("reply,expected", [
-    (b'HTTP/1.1 200 OK\r\nContent-Length: 18\r\n\r\n{"status":"ready"}', (200, {"status": "ready"})),
-    (b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n{}", (503, None)),
-    (b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>", (200, None)),
-    (b"this is not HTTP\r\n\r\n", (0, None)),                                  # BadStatusLine
-    (b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{", (0, None)),            # cut off
-    (b'HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{"status":"ready"}', (0, None)),   # cut off, and what arrived is JSON
-    (b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n" + b"{}" + b" " * (1 << 20), (200, {})),   # the rest is not read
-    (b"HTTP/1.1 200 OK\r\n\r\n[" + b" " * (1 << 20) + b"]", (0, None)),   # too long
-    (b"HTTP/1.1 200 OK\r\n" + b"X: y\r\n" * 200 + b"\r\n{}", (0, None)),      # too many headers
-    (b"", (0, None)),                                                            # closed without a word
+    pytest.param(b'HTTP/1.1 200 OK\r\nContent-Length: 18\r\n\r\n{"status":"ready"}', (200, {"status": "ready"}),
+                 id="ready"),
+    pytest.param(b'HTTP/1.1 200 OK\r\nContent-Length: 018\r\n\r\n{"status":"ready"}', (200, {"status": "ready"}),
+                 id="length-with-a-leading-zero"),
+    pytest.param(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 2\r\n\r\n{}", (503, None), id="503"),
+    pytest.param(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>", (200, None), id="not-json"),
+    pytest.param(b"this is not HTTP\r\n\r\n", (0, None), id="not-http"),
+    pytest.param(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{", (0, None), id="cut-off"),
+    pytest.param(b'HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{"status":"ready"}', (0, None),
+                 id="cut-off-but-json"),
+    pytest.param(b"HTTP/1.1 200 OK\r\nContent-Length: abc\r\n\r\n{}", (0, None), id="length-not-a-number"),
+    # Short ids: the test name goes into PYTEST_CURRENT_TEST, which Windows limits to 32,767 characters.
+    pytest.param(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n" + b"{}" + b" " * (1 << 20), (200, {}),
+                 id="rest-not-read"),
+    pytest.param(b"HTTP/1.1 200 OK\r\n\r\n[" + b" " * (1 << 20) + b"]", (0, None), id="too-long"),
+    pytest.param(b"HTTP/1.1 200 OK\r\n" + b"X: y\r\n" * 200 + b"\r\n{}", (0, None), id="too-many-headers"),
+    pytest.param(b"", (0, None), id="closed-without-a-word"),
 ])
 def test_the_real_fetch_never_raises(tmp_path, monkeypatch, reply, expected):
     assert answers(tmp_path, monkeypatch, reply) == expected

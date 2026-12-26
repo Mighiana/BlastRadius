@@ -37,7 +37,7 @@ def fetch(url: str) -> tuple[int, Any]:
         ) as answer:
             status, text = answer.status, answer.read((1 << 20) + 1)
             length = answer.headers.get("Content-Length")
-        if len(text) > 1 << 20 or (length is not None and length.strip() != str(len(text))):
+        if len(text) > 1 << 20 or (length is not None and int(length) != len(text)):
             # Too long, or cut off: the part that arrived can look like a whole answer.
             return 0, None
     except urllib.error.HTTPError as error:
