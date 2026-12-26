@@ -143,7 +143,7 @@ function UpdateNotice() {
     window.addEventListener('br:updating', listener);
     return () => window.removeEventListener('br:updating', listener);
   }, []);
-  return <div role="status" className="container">{updating && <p className="notice">We are updating the service. Please wait a moment and keep this page open.</p>}</div>;
+  return <div aria-live="polite" className="container">{updating && <p className="notice">We are updating the service. Please wait a moment and keep this page open.</p>}</div>;
 }
 export default function App() {
   return <><a className="skip-link" href="#main">Skip to content</a><Header /><RouteFocus /><main id="main" tabIndex={-1}>
