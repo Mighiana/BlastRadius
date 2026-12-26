@@ -8,6 +8,7 @@ which keys it can change.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any, Collection, Iterable, Mapping, Optional, Union
@@ -19,6 +20,7 @@ Blocks = Mapping[str, Block]
 Layer = Union[str, dict[str, str]]   # an expression that is not followed, or the text of each value by key
 
 SOURCES = ("variable", "local")
+CONVERTED = "(type)"   # a module input that Terraform converts to this type: `{CONVERTED: type, "value": value}`
 _ENTRY = re.compile(r'([A-Za-z_][\w-]*|"[^"]*"|\([^()]*\))\s*[=:](?![=>])\s*(.+)', re.DOTALL)
 _LOCAL = re.compile(r"local\s*\.\s*([A-Za-z_][\w-]*)")
 _MAX_DEPTH = 20
@@ -140,6 +142,9 @@ def _read(text: str, blocks: Blocks, depth: int) -> list[Layer]:
     local = _LOCAL.fullmatch(text)
     block = blocks.get(f"local.{local[1]}") if local else None
     if block is not None and not block.duplicate:
+        if isinstance(block.body, dict) and CONVERTED in block.body:   # the type can add and drop keys, so it is a layer too
+            return [json.dumps(hashlib.sha256(_text(block.body[CONVERTED]).encode()).hexdigest()),
+                    *_layers(block.body["value"], blocks, depth + 1)]
         return _layers(block.body, blocks, depth + 1)
     return [text]
 
