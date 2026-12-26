@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from blastradius.cli import run
+from blastradius.parser.limits import MAX_INPUT_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
 SAFE_MAIN = (ROOT / "examples" / "safe" / "main.tf").read_text(encoding="utf-8")
@@ -341,7 +342,7 @@ def test_a_lock_file_in_a_folder_that_is_not_read_asks_for_a_review(tmp_path, la
         _write(tmp_path / side, SAFE_MAIN, {})
     lock = tmp_path / "after" / LOCKED
     if large:
-        lock.write_text("# x\n" * 1_000_000, encoding="utf-8")
+        lock.write_text("#" * (MAX_INPUT_BYTES + 1), encoding="utf-8")
     else:
         lock.symlink_to("main.tf")
     result = _json(["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after")])
