@@ -1,7 +1,8 @@
 # Local Terraform checks over MCP
 
-A coding assistant can check a change before you open a pull request. All six
-tools are read-only. The three checks return the [CLI](cli.md) JSON report.
+A coding assistant can check a change before you open a pull request. All nine
+tools are read-only. The four `check_*` tools return the [CLI](cli.md) JSON report.
+Try the [seven-step correction demo](ai-workflow.md).
 
 - `check_directories(before, after, policy=None)` compares two Terraform
   folders. Supply a trusted policy file or let the CLI look in the baseline
@@ -20,6 +21,20 @@ tools are read-only. The three checks return the [CLI](cli.md) JSON report.
   revisions. Use the repository root. Policy comes from the base revision.
   For multiple Terraform roots, specify a repository-relative folder such as
   `infra` unless the base policy selects one. Uncommitted changes are ignored.
+- `check_working_tree(repo, base="HEAD", terraform_dir=None)` compares the
+  base with saved files, including staged edits, unstaged edits and untracked
+  files. Git-ignored untracked files stay out. Policy comes from the base.
+  Use regular files without links. Ask “Check my saved edits in `infra`
+  against HEAD before I commit.”
+- `compare_correction(before, after, corrected, policy=None)` checks both
+  versions against one baseline. The result's `before` describes the proposal
+  and `after` describes the correction. Match `id` in `findings.resolved`,
+  `still_present` and `new`. Read `warning` if analysis is incomplete.
+  Ask “Compare my proposal and correction against `main-copy`. Which IDs remain?”
+- `preview_policy(before, after, policy)` compares the current directory policy
+  with a candidate YAML file. Read `changes[0].current` and `proposed`.
+  Ask “Would `draft.yml` change the decision on these two folders?”
+  The preview never activates the policy.
 - `check_plan(plan, policy=None)` compares prior state with planned changes in
   a regular JSON file from `terraform show -json`. The file must be at most
   4 MiB. Policy lookup starts in the plan folder, then checks the allowed
@@ -55,10 +70,11 @@ stdio messages. With a client configuration below, the client starts it for you.
 
 | Client | Verification |
 | --- | --- |
-| Official Python MCP client library | Direct stdio test of all six tools |
+| Official Python MCP client library | Direct stdio test of all nine tools |
 | Claude Code 2.1.358 on Linux | Added with the command below; connected. Tools not called from it yet |
+| VS Code | Configuration documented only |
 | Cursor | Configuration documented only |
-| Codex CLI 0.180.0 on Linux | The first four tools called (not yet `explain_change` and `preview_fix`); a folder outside `--root` was refused |
+| Codex CLI 0.180.0 on Linux | Four original tools called; a folder outside `--root` was refused |
 
 Replace the executable and project paths with absolute paths on your machine.
 
@@ -76,6 +92,22 @@ Add this entry to `.cursor/mcp.json`.
 {
   "mcpServers": {
     "blastradius": {
+      "command": "/opt/venv/bin/blastradius-mcp",
+      "args": ["--root", "/work/project"]
+    }
+  }
+}
+```
+
+### VS Code
+
+Add this to `.vscode/mcp.json` (documented only).
+
+```json
+{
+  "servers": {
+    "blastradius": {
+      "type": "stdio",
       "command": "/opt/venv/bin/blastradius-mcp",
       "args": ["--root", "/work/project"]
     }
