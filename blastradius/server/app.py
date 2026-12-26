@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
@@ -35,7 +36,7 @@ from blastradius.server.config import Settings, provider_name
 from blastradius.server.approvals import approvals_router
 from blastradius.server.approvals_export import approvals_export_router
 from blastradius.server.beta import beta_router
-from blastradius.server.db import Database, LeaseLost
+from blastradius.server.db import Database, LeaseLost, retryable_db_conflict_code
 from blastradius.server.demos import DEMO_COUNT, build_demos, demo_stages, load_demo_cache
 from blastradius.server.failures import failure_code, failure_location
 from blastradius.server.fixtures import FIXTURES
@@ -402,6 +403,24 @@ def create_app(
     @app.exception_handler(RequestValidationError)
     async def validation_error(_request: Request, _error: RequestValidationError):
         return JSONResponse({"detail": "invalid_request"}, status_code=422)
+
+    @app.exception_handler(DBAPIError)
+    async def db_error(request: Request, error: DBAPIError):
+        code = retryable_db_conflict_code(error)
+        if code is not None:
+            log_event(
+                LOGGER,
+                logging.WARNING,
+                "db.conflict",
+                code=code,
+                request_id=getattr(request.state, "request_id", None),
+            )
+            return JSONResponse(
+                {"detail": "temporary_conflict_retry"},
+                status_code=503,
+                headers={"Retry-After": "1"},
+            )
+        raise error
 
     @app.exception_handler(Exception)
     async def internal_error(_request: Request, _error: Exception):

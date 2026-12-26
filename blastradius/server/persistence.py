@@ -76,35 +76,36 @@ def public_result(result: dict | None, sarif: bool) -> dict | None:
     return {**result, "reports": {k: v for k, v in result["reports"].items() if k != "sarif"}}
 
 
-def persist_result(db: Session, job: Analysis, result: dict) -> None:
+def prepare_result(analysis_id: str, result: dict) -> tuple[dict, list[object]]:
     validate_result(result)
-    job.result = result
-    job.decision = result["decision"]
-    job.score_before = result["score"]["before"]
-    job.score_after = result["score"]["after"]
-    job.risk_before = result["before"]["risk_level"]
-    job.risk_after = result["after"]["risk_level"]
-    job.critical_paths_added = len(result["new_critical_paths"])
-    job.critical_paths_removed = len(result["removed_critical_paths"])
-    job.normalized_version = 1
-    for item in result["findings"]:
-        db.add(
-            Finding(
-                analysis_id=job.id,
-                type="decision_reason",
-                severity=item["severity"],
-                title=item["label"],
-                description=item["detail"],
-                evidence=item,
-            )
+    summary = {
+        "decision": result["decision"],
+        "score_before": result["score"]["before"],
+        "score_after": result["score"]["after"],
+        "risk_before": result["before"]["risk_level"],
+        "risk_after": result["after"]["risk_level"],
+        "critical_paths_added": len(result["new_critical_paths"]),
+        "critical_paths_removed": len(result["removed_critical_paths"]),
+        "normalized_version": 1,
+    }
+    rows: list[object] = [
+        Finding(
+            analysis_id=analysis_id,
+            type="decision_reason",
+            severity=item["severity"],
+            title=item["label"],
+            description=item["detail"],
+            evidence=item,
         )
+        for item in result["findings"]
+    ]
     for phase in ("before", "after"):
         for item in result[phase]["attack_paths"]:
             path_id = identifier()
-            db.add(
+            rows.append(
                 AttackPath(
                     id=path_id,
-                    analysis_id=job.id,
+                    analysis_id=analysis_id,
                     phase=phase,
                     severity=item["severity"],
                     path_key=item["id"],
@@ -115,7 +116,7 @@ def persist_result(db: Session, job: Analysis, result: dict) -> None:
                 )
             )
             for index, edge in enumerate(item["edges"]):
-                db.add(
+                rows.append(
                     AttackPathHop(
                         path_id=path_id,
                         position=index,
@@ -130,14 +131,29 @@ def persist_result(db: Session, job: Analysis, result: dict) -> None:
         ("markdown", "text/markdown", result["reports"]["markdown"]),
         ("sarif", "application/sarif+json", json.dumps(result["reports"]["sarif"])),
     ):
-        db.add(
+        rows.append(
             AnalysisArtifact(
-                analysis_id=job.id,
+                analysis_id=analysis_id,
                 format=format,
                 media_type=media_type,
                 content=content,
             )
         )
+    return summary, rows
+
+
+def apply_prepared_result(
+    db: Session, job: Analysis, result: dict, summary: dict, rows: list[object]
+) -> None:
+    job.result = result
+    for field, value in summary.items():
+        setattr(job, field, value)
+    db.add_all(rows)
+
+
+def persist_result(db: Session, job: Analysis, result: dict) -> None:
+    summary, rows = prepare_result(job.id, result)
+    apply_prepared_result(db, job, result, summary, rows)
 
 
 def cleanup(db: Database, limit: int = 100) -> int:
