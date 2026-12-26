@@ -185,10 +185,20 @@ not graph nodes, so most of these resource types stay listed as outside path cov
 | Full administrator permissions | `Action *` on `Resource *` in IAM policies or `aws_iam_policy_document`, or an attached `AdministratorAccess` | REVIEW |
 | SSH/RDP open to the internet | inline ingress, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | REVIEW; BLOCK with `block_public_admin_ports` |
 | Sensitive port open to the internet | The same three ingress forms allow everyone on TCP or UDP port 1433, 1521, 2375, 2376, 3306, 5432, 5439, 6379, 9200, 11211 or 27017, including ranges and unattached groups | REVIEW |
-| Existing resource gains internet access | Enable `aws_instance.associate_public_ip_address` or `aws_subnet.map_public_ip_on_launch`, point a default route at an internet gateway, or attach an Elastic IP | REVIEW |
+| Existing resource gains internet access | Enable public IPs, make a load balancer public, point a default route at an internet gateway, or attach an Elastic IP | REVIEW |
 
 SSH, RDP and all-port rules keep their administrative finding. A database already
 reported open to the internet covers its own port.
+
+The check flags these changes on existing resources only.
+
+- Turn on `associate_public_ip_address` on an `aws_instance` or `aws_launch_configuration`.
+- Turn on `map_public_ip_on_launch` on an `aws_subnet`.
+- Turn on `network_configuration.assign_public_ip` on an `aws_ecs_service`.
+- Turn on `network_interfaces.associate_public_ip_address` on an `aws_launch_template`.
+- Set `internal` to `false` on an `aws_lb` or `aws_alb`. Removing it also makes the load balancer public.
+
+The check does not trace traffic through services or load balancers.
 
 The network check combines standalone `aws_route` resources with inline routes on
 each `aws_route_table` or `aws_default_route_table`. Adding an internet gateway

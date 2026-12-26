@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
-from blastradius.parser.coverage import INERT_TYPES, NETWORK_ATTRIBUTES, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
+from blastradius.parser.coverage import INERT_TYPES, NETWORK_ATTRIBUTES, NETWORK_FIELDS, PLAN_INERT_TYPES, POLICY_CHECKED_ATTRIBUTES, RULE_ATTRIBUTES, SECURITY_ATTRIBUTES
 from blastradius.parser.harmless import HARMLESS_CHANGE, TAGS_CHANGE, changes_tags, harmless_change
 from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.limits import MAX_INPUT_BYTES
@@ -42,6 +42,7 @@ KEPT_ATTRIBUTES = frozenset(
 )
 # Fields inside settings that are lists of blocks.
 _KEPT_FIELDS = {
+    **{block: (field,) for block, field in NETWORK_FIELDS.items()},
     "route": ("cidr_block", "ipv6_cidr_block", "gateway_id"),
     "ingress": ("from_port", "to_port", "protocol", "cidr_blocks", "ipv6_cidr_blocks", "security_groups",
                 "prefix_list_ids", "self"),
@@ -180,8 +181,9 @@ def _change(entry: Mapping[str, Any], hidden: set[str], masks: Mapping[str, list
     elif isinstance(unknown, dict):
         kept["after_unknown"] = {name: unknown[name] is True or [True] for name in sorted(KEPT_ATTRIBUTES & unknown.keys())
                                  if _marked(unknown[name])}
-        if "route" in kept["after_unknown"]:
-            kept["after_unknown"]["route"] = _unknown_fields("route", unknown["route"])
+        for name in ("route", *NETWORK_FIELDS):
+            if name in kept["after_unknown"]:
+                kept["after_unknown"][name] = _unknown_fields(name, unknown[name])
         if entry.get("type") == ENCRYPTION and "rule" in kept["after_unknown"]:
             kept["after_unknown"]["rule"] = _unknown_fields("rule", unknown["rule"])
         if entry.get("type") in PLAN_INERT_TYPES:
