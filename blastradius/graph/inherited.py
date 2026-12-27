@@ -24,9 +24,11 @@ from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
 from blastradius.parser.blocks import Block, floating_module, pinned_module, ranged_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
+from blastradius.parser.expression import ExpressionError, evaluate_expression, jsonencode_argument
 from blastradius.parser.harmless import (
     COUNTS, DESCRIPTION_TYPES, HARMLESS_SETTINGS, LB_ALIASES, ONLY_COPIES, OUTGOING, START_SCRIPTS, TAG_ATTRIBUTES,
     decoded, harmless_new, harmless_setting, only_described, readable)
+from blastradius.parser.labels import DOCUMENT, only_labels, renamed_statements
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
@@ -58,9 +60,12 @@ _MAY_HIDE_A_POLICY = frozenset({
 _READ_IN_PLAN = frozenset({
     "UNEXPANDED_RESOURCE", "UNMODELED_SG_HOP", "EXTERNAL_POLICY", "UNRESOLVED_RELATIONSHIP", "UNSUPPORTED_CONTROL",
     "UNSUPPORTED_IAM_SEMANTICS", "IAM_DENY_NOT_EVALUATED"})
+# A gap at a policy whose text can still be read as a whole, with every tag in it.
+_READ_ELSEWHERE = frozenset({"UNEXPANDED_RESOURCE", "UNRESOLVED_REFERENCE", "UNRESOLVED_EXPRESSION", "RESOURCE_POLICY_UNRESOLVED"})
 _TAG_WORD = re.compile(r"(?<!\be)tag", re.IGNORECASE)   # an `etag` is the digest of a file
 _FROM_A_FILE = re.compile(r"file\w*\s*\(")
 _RESOURCE_NAME = re.compile(r"\$\{aws_\w+\.[\w-]+(?:\[\d+\])?\.(?:arn|id|name|bucket)\}")
+_WHOLE_RESOURCE = re.compile(r"\$\{\s*(aws_\w+\.[\w-]+)\s*\}")
 # A setting that is nothing but one variable or local, and a map key that is one.
 _WHOLE = re.compile(r"\$\{\s*(?:base64encode\(\s*)?(var|local)\s*\.\s*([A-Za-z_][\w-]*)([^{}(),?+]*?)\s*\)?\s*\}")
 _VARIABLE_KEY = re.compile(r"\(\s*(?:var|local)\s*\.[^()]*\)\s*[=:]")
@@ -96,6 +101,25 @@ def _mentions(blocks: Mapping[str, Block], pattern: re.Pattern, skip: tuple[str,
     return False
 
 
+# Its rules choose images by the tags of the images, never by the tags of a resource.
+_IMAGE_RULES = "aws_ecr_lifecycle_policy"
+
+
+def _written_policy(body: Mapping[str, Any]) -> Any:
+    """A `jsonencode({...})` policy that is written out: names of other resources only fill in what they are."""
+    argument = jsonencode_argument(body["policy"]) if isinstance(body.get("policy"), str) else None
+    if argument is None or any(not _RESOURCE_NAME.fullmatch(found) for found in re.findall(r"\$\{[^{}]*\}", argument)):
+        return None
+    try:
+        policy, problems = evaluate_expression(argument)
+    except ExpressionError:
+        return None
+    if problems or not isinstance(policy, dict) or any(
+            not _RESOURCE_NAME.fullmatch(found) for text in _strings(policy) for found in re.findall(r"\$\{[^{}]*\}", text)):
+        return None
+    return policy
+
+
 # Places that read one tag key: a condition key in a policy, the name of a filter, the tags of a resource.
 _TAG_CONDITION = re.compile(r"(?i)\b[\w-]+:(?:resource|request|principal|existingobject|requestobject)tag/([^\"\\\],}]*)")
 _TAG_FILTER = re.compile(r'"?tag:([^"]*)"?')
@@ -119,6 +143,8 @@ def _tag_readers(blocks: Mapping[str, Block], keys: Optional[set[str]], retagged
         body = block.body
         if block.kind == "resource" and isinstance(body, dict):
             body = {key: value for key, value in body.items() if key not in TAG_ATTRIBUTES}
+            if block.type == _IMAGE_RULES and _written_policy(body) is not None:
+                body = {key: value for key, value in body.items() if key != "policy"}
         elif block.kind == "provider" and isinstance(body, dict):
             body = {key: value for key, value in body.items() if key != "default_tags"}
         elif block.kind == "variable" and isinstance(body, dict):
@@ -208,6 +234,13 @@ def _reads(blocks: Mapping[str, Block], changed: Mapping[str, set[str]]) -> bool
         if _is_moved(block):
             continue
         body = {k: v for k, v in block.body.items() if k != "depends_on"} if isinstance(block.body, dict) else block.body
+        source = _WHOLE_RESOURCE.fullmatch(str(body.get("for_each"))) if isinstance(body, dict) else None
+        if source and source[1] in changed:
+            # One for each instance of that resource: what is read of it stands behind `each.value`.
+            body = {k: v for k, v in body.items() if k != "for_each"}
+            if any((setting := _SETTING.match(text, found.end())) is None or setting[1] in changed[source[1]]
+                   for text in _strings(body) for found in re.finditer(r"(?<![\w.-])each\s*\.\s*value(?![\w-])", text)):
+                return True
         for text in _strings(body):
             for address, settings in changed.items():
                 name = r"\s*\.\s*".join(map(re.escape, address.split(".", 1)))
@@ -359,6 +392,8 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
     if only_described(kind, name, was, now):
         return not any(reached({key: value for key, value in rule.items() if key != "description"}, sources)
                        for side in (was, now) for rule in side)
+    if only_labels(kind, name, was, now):
+        return not any(reached(value, sources) for value in (was, now))
     if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
         return harmless_setting(kind, name, str(was)[1:-1], str(now)[1:-1])
     if harmless_setting(kind, name, was, now) and all(
@@ -464,6 +499,14 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             continue
         if new.kind == old.kind == "terraform" and newer_provider(old.body, new.body):
             edited = True
+            continue
+        if new.kind == old.kind == "data" and new.type == DOCUMENT and not reached(new.body, sources):
+            users = renamed_statements(address, before, after)
+            if users is None:
+                return None
+            for user, name in users:   # who reads these policies is looked for below
+                settings.add(name)
+                changed.setdefault(user, set()).add(name)
             continue
         if new.kind != old.kind or new.kind not in ("resource", "module"):
             return None
@@ -640,6 +683,8 @@ def _policy_in_sight(address: str, blocks: Mapping[str, Block]) -> bool:
     holder = blocks.get(address)
     if not holder or not holder.type.endswith("_policy") or not isinstance(holder.body, dict) or holder.duplicate:
         return False
+    if _written_policy(holder.body) is not None:
+        return True
     ref = re.fullmatch(r"\$\{(data\.aws_iam_policy_document\.[\w-]+)\.json\}", str(holder.body.get("policy")))
     document = blocks.get(ref[1]) if ref else None
     if not document or document.duplicate or not isinstance(document.body, dict) or document.body.keys() - {"statement", "version", "policy_id"}:
@@ -808,7 +853,7 @@ def mark_inherited(
                 diagnostic.code == "UNRESOLVED_REFERENCE" and diagnostic.attribute == "policy"
                 and before and after and _source_arn_policy(diagnostic.resource, before)
                 and _source_arn_policy(diagnostic.resource, after)) and not (
-                diagnostic.code in ("UNEXPANDED_RESOURCE", "UNRESOLVED_REFERENCE", "UNRESOLVED_EXPRESSION") and before and after
+                diagnostic.code in _READ_ELSEWHERE and before and after
                 and _policy_in_sight(diagnostic.resource, before) and _policy_in_sight(diagnostic.resource, after)):
             return False
         if plan:

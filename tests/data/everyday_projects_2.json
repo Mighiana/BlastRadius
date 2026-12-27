@@ -1,0 +1,1259 @@
+{
+ "p01": {
+  "files": {
+   "database.tf": "resource \"aws_security_group\" \"db\" {\n  vpc_id = var.vpc_id\n  ingress {\n    from_port = 5432\n    to_port = 5432\n    protocol = \"tcp\"\n    security_groups = [aws_security_group.web.id]\n  }\n}\n\nresource \"aws_db_instance\" \"orders\" {\n  engine = \"postgres\"\n  instance_class = \"db.t3.micro\"\n  allocated_storage = 30\n  username = \"shopadmin\"\n  manage_master_user_password = true\n  vpc_security_group_ids = [aws_security_group.db.id]\n  backup_retention_period = 14\n  deletion_protection = true\n  storage_encrypted = true\n}\n",
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"vpc_id\" {\n  type = string\n}\nvariable \"subnet_id\" {\n  type = string\n}\nvariable \"web_ami\" {\n  type = string\n}\nresource \"aws_security_group\" \"web\" {\n  vpc_id = var.vpc_id\n  ingress {\n    protocol = \"tcp\"\n    from_port = 443\n    to_port = 443\n    cidr_blocks = [\"10.24.0.0/16\"]\n  }\n  egress {\n    protocol = \"-1\"\n    from_port = 0\n    to_port = 0\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n\nresource \"aws_instance\" \"storefront\" {\n  ami = var.web_ami\n  instance_type = \"t3.small\"\n  subnet_id = var.subnet_id\n  vpc_security_group_ids = [aws_security_group.web.id]\n  tags = { Name = \"shop\" }\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Rename the web host tag.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      44,
+      45,
+      "  tags = { Name = \"checkout\" }\n"
+     ]
+    }
+   },
+   {
+    "what": "Upsize the storefront.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      41,
+      42,
+      "  instance_type = \"t3.medium\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Disable deletion protection for orders.",
+    "expected": "REVIEW",
+    "change": {
+     "database.tf": [
+      18,
+      19,
+      "  deletion_protection = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Allow HTTPS from all IPv4 sources.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      29,
+      30,
+      "    cidr_blocks = [\"0.0.0.0/0\"]\n"
+     ]
+    }
+   },
+   {
+    "what": "Keep only one day of database backups.",
+    "expected": "REVIEW",
+    "change": {
+     "database.tf": [
+      17,
+      18,
+      "  backup_retention_period = 1\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p02": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nresource \"aws_s3_bucket\" \"files\" {\n  bucket_prefix = \"catalog-site-\"\n  force_destroy = false\n  tags = { Team = \"studio\" }\n}\nresource \"aws_s3_bucket_versioning\" \"history\" {\n  bucket = aws_s3_bucket.files.id\n  versioning_configuration {\n    status = \"Enabled\"\n  }\n}\n\nresource \"aws_s3_bucket_website_configuration\" \"site\" {\n  bucket = aws_s3_bucket.files.id\n  index_document {\n    suffix = \"index.html\"\n  }\n  error_document {\n    key = \"404.html\"\n  }\n}\n\nresource \"aws_s3_bucket_public_access_block\" \"site\" {\n  bucket = aws_s3_bucket.files.id\n  block_public_acls = true\n  ignore_public_acls = true\n  block_public_policy = false\n  restrict_public_buckets = false\n}\n\nresource \"aws_s3_bucket_policy\" \"pages\" {\n  bucket = aws_s3_bucket.files.id\n  depends_on = [aws_s3_bucket_public_access_block.site]\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect = \"Allow\"\n        Principal = \"*\"\n        Action = \"s3:GetObject\"\n        Resource = \"${aws_s3_bucket.files.arn}/public/*\"\n      }\n    ]\n  })\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Use the redesigned error page.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      32,
+      33,
+      "    key = \"missing.html\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Transfer the team tag to marketing.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      17,
+      18,
+      "  tags = { Team = \"marketing\" }\n"
+     ]
+    }
+   },
+   {
+    "what": "Suspend object versioning.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      22,
+      23,
+      "    status = \"Suspended\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Allow Terraform to empty the bucket on destroy.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      16,
+      17,
+      "  force_destroy = true\n"
+     ]
+    }
+   },
+   {
+    "what": "Serve all object keys anonymously.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      54,
+      55,
+      "        Resource = \"${aws_s3_bucket.files.arn}/*\"\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p03": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"vpc_id\" {\n  type = string\n}\nvariable \"subnet_id\" {\n  type = string\n}\nresource \"aws_security_group\" \"tasks\" {\n  vpc_id = var.vpc_id\n  ingress {\n    protocol = \"tcp\"\n    from_port = 80\n    to_port = 80\n    cidr_blocks = [\"10.24.0.0/16\"]\n  }\n  egress {\n    protocol = \"-1\"\n    from_port = 0\n    to_port = 0\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n\nresource \"aws_ecs_cluster\" \"portal\" {\n  name = \"portal\"\n}\nresource \"aws_ecs_task_definition\" \"portal\" {\n  family = \"portal\"\n  network_mode = \"awsvpc\"\n  requires_compatibilities = [\"FARGATE\"]\n  cpu = 256\n  memory = 512\n  container_definitions = jsonencode([\n    {\n      name = \"portal\"\n      image = \"public.ecr.aws/nginx/nginx:stable\"\n      portMappings = [{ containerPort = 80 }]\n      readonlyRootFilesystem = true\n    }\n  ])\n}\nresource \"aws_ecs_service\" \"portal\" {\n  name = \"portal\"\n  cluster = aws_ecs_cluster.portal.id\n  task_definition = aws_ecs_task_definition.portal.arn\n  desired_count = 2\n  launch_type = \"FARGATE\"\n  network_configuration {\n    subnets = [var.subnet_id]\n    security_groups = [aws_security_group.tasks.id]\n    assign_public_ip = false\n  }\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Double task memory.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      44,
+      45,
+      "  memory = 1024\n"
+     ]
+    }
+   },
+   {
+    "what": "Let the container write to its root filesystem.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      50,
+      51,
+      "      readonlyRootFilesystem = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Accept portal traffic from the wider corporate network.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      26,
+      27,
+      "    cidr_blocks = [\"10.0.0.0/8\"]\n"
+     ]
+    }
+   },
+   {
+    "what": "Assign public addresses to portal tasks.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      63,
+      64,
+      "    assign_public_ip = true\n"
+     ]
+    }
+   },
+   {
+    "what": "Run a third portal replica.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      58,
+      59,
+      "  desired_count = 3\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p04": {
+  "files": {
+   "http.tf": "resource \"aws_apigatewayv2_api\" \"quotes\" {\n  name = \"quotes\"\n  protocol_type = \"HTTP\"\n}\nresource \"aws_apigatewayv2_integration\" \"lookup\" {\n  api_id = aws_apigatewayv2_api.quotes.id\n  integration_type = \"AWS_PROXY\"\n  integration_uri = aws_lambda_function.quotes.invoke_arn\n  payload_format_version = \"2.0\"\n}\nresource \"aws_apigatewayv2_route\" \"lookup\" {\n  api_id = aws_apigatewayv2_api.quotes.id\n  route_key = \"GET /quotes\"\n  target = \"integrations/${aws_apigatewayv2_integration.lookup.id}\"\n  authorization_type = \"AWS_IAM\"\n}\nresource \"aws_apigatewayv2_stage\" \"live\" {\n  api_id = aws_apigatewayv2_api.quotes.id\n  name = \"$default\"\n  auto_deploy = true\n}\nresource \"aws_lambda_permission\" \"gateway\" {\n  action = \"lambda:InvokeFunction\"\n  function_name = aws_lambda_function.quotes.function_name\n  principal = \"apigateway.amazonaws.com\"\n  source_arn = \"${aws_apigatewayv2_api.quotes.execution_arn}/*/*\"\n}\n",
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"execution_role_arn\" {\n  type = string\n}\n\nresource \"aws_lambda_function\" \"quotes\" {\n  function_name = \"quotes\"\n  role = var.execution_role_arn\n  filename = \"quotes.zip\"\n  handler = \"app.handler\"\n  runtime = \"python3.12\"\n  memory_size = 256\n  timeout = 8\n  description = \"Quote lookup\"\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Clarify the function description.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      26,
+      27,
+      "  description = \"Fetch current quotes\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Increase Lambda memory.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      24,
+      25,
+      "  memory_size = 512\n"
+     ]
+    }
+   },
+   {
+    "what": "Remove the gateway source restriction.",
+    "expected": "REVIEW",
+    "change": {
+     "http.tf": [
+      25,
+      26,
+      ""
+     ]
+    }
+   },
+   {
+    "what": "Give the lookup four extra seconds.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      25,
+      26,
+      "  timeout = 12\n"
+     ]
+    }
+   },
+   {
+    "what": "Remove IAM authentication from the quote route.",
+    "expected": "REVIEW",
+    "change": {
+     "http.tf": [
+      14,
+      15,
+      "  authorization_type = \"NONE\"\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p05": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nlocals {\n  channel = \"receipts\"\n}\nresource \"aws_sns_topic\" \"sales\" {\n  name = local.channel\n  display_name = \"Receipts\"\n}\nresource \"aws_sqs_queue\" \"mail\" {\n  name = \"receipt-mail\"\n  message_retention_seconds = 345600\n  visibility_timeout_seconds = 60\n  sqs_managed_sse_enabled = true\n  tags = { Owner = \"billing\" }\n}\nresource \"aws_sns_topic_subscription\" \"mail\" {\n  topic_arn = aws_sns_topic.sales.arn\n  protocol = \"sqs\"\n  endpoint = aws_sqs_queue.mail.arn\n}\ndata \"aws_iam_policy_document\" \"delivery\" {\n  statement {\n    actions = [\"sqs:SendMessage\"]\n    resources = [aws_sqs_queue.mail.arn]\n    principals {\n      type = \"Service\"\n      identifiers = [\"sns.amazonaws.com\"]\n    }\n    condition {\n      test = \"ArnEquals\"\n      variable = \"aws:SourceArn\"\n      values = [aws_sns_topic.sales.arn]\n    }\n  }\n}\nresource \"aws_sqs_queue_policy\" \"mail\" {\n  queue_url = aws_sqs_queue.mail.id\n  policy = data.aws_iam_policy_document.delivery.json\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Turn off queue encryption.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      25,
+      26,
+      "  sqs_managed_sse_enabled = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Expire messages after one hour.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      23,
+      24,
+      "  message_retention_seconds = 3600\n"
+     ]
+    }
+   },
+   {
+    "what": "Change the topic display name.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      19,
+      20,
+      "  display_name = \"Invoices\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Update the queue owner tag.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      26,
+      27,
+      "  tags = { Owner = \"finance\" }\n"
+     ]
+    }
+   },
+   {
+    "what": "Use a wildcard ARN for SNS delivery.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      44,
+      45,
+      "      values = [\"arn:aws:sns:us-east-2:*:*\"]\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p06": {
+  "files": {
+   "inputs.tf": "variable \"owner\" {\n  type = string\n  default = \"claims-team\"\n}\n",
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nresource \"aws_s3_bucket\" \"files\" {\n  bucket_prefix = \"claims-\"\n  force_destroy = false\n  tags = { Sensitive = \"true\", Owner = var.owner }\n}\nresource \"aws_iam_role\" \"worker\" {\n  assume_role_policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect = \"Allow\"\n        Principal = { Service = \"ecs-tasks.amazonaws.com\" }\n        Action = \"sts:AssumeRole\"\n      }\n    ]\n  })\n}\nresource \"aws_iam_role_policy\" \"read\" {\n  role = aws_iam_role.worker.id\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect = \"Allow\"\n        Action = \"s3:GetObject\"\n        Resource = \"${aws_s3_bucket.files.arn}/exports/*\"\n      }\n    ]\n  })\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Allow Terraform to empty the bucket on destroy.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      16,
+      17,
+      "  force_destroy = true\n"
+     ]
+    }
+   },
+   {
+    "what": "Document the worker role.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      20,
+      20,
+      "  description = \"Claim export reader\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Change the default owner label.",
+    "expected": "SAFE",
+    "change": {
+     "inputs.tf": [
+      2,
+      3,
+      "  default = \"claims-ops\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Extend reads to the entire bucket.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      39,
+      40,
+      "        Resource = \"${aws_s3_bucket.files.arn}/*\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Allow the worker to delete exports.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      38,
+      39,
+      "        Action = [\"s3:GetObject\", \"s3:DeleteObject\"]\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p07": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"vpc_id\" {\n  type = string\n}\nvariable \"subnet_id\" {\n  type = string\n}\nresource \"aws_security_group\" \"nfs\" {\n  vpc_id = var.vpc_id\n  ingress {\n    protocol = \"tcp\"\n    from_port = 2049\n    to_port = 2049\n    cidr_blocks = [\"10.24.0.0/16\"]\n  }\n  egress {\n    protocol = \"-1\"\n    from_port = 0\n    to_port = 0\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n\nresource \"aws_efs_file_system\" \"assets\" {\n  encrypted = true\n  performance_mode = \"generalPurpose\"\n  tags = { Name = \"shared-assets\" }\n}\nresource \"aws_efs_mount_target\" \"assets\" {\n  file_system_id = aws_efs_file_system.assets.id\n  subnet_id = var.subnet_id\n  security_groups = [aws_security_group.nfs.id]\n}\nresource \"aws_efs_backup_policy\" \"assets\" {\n  file_system_id = aws_efs_file_system.assets.id\n  backup_policy {\n    status = \"ENABLED\"\n  }\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Provision the volume without encryption.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      37,
+      38,
+      "  encrypted = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Expand the NFS client network.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      26,
+      27,
+      "    cidr_blocks = [\"10.0.0.0/8\"]\n"
+     ]
+    }
+   },
+   {
+    "what": "Stop automatic file backups.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      49,
+      50,
+      "    status = \"DISABLED\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Document outbound traffic.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      29,
+      29,
+      "    description = \"Default outbound\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Relabel the shared volume.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      39,
+      40,
+      "  tags = { Name = \"design-assets\" }\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p08": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"vpc_id\" {\n  type = string\n}\nresource \"aws_security_group\" \"redis\" {\n  vpc_id = var.vpc_id\n  ingress {\n    protocol = \"tcp\"\n    from_port = 6379\n    to_port = 6379\n    cidr_blocks = [\"10.24.0.0/16\"]\n  }\n  egress {\n    protocol = \"-1\"\n    from_port = 0\n    to_port = 0\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n\nresource \"aws_elasticache_replication_group\" \"sessions\" {\n  replication_group_id = \"sessions\"\n  description = \"Portal sessions\"\n  node_type = \"cache.t4g.small\"\n  engine = \"redis\"\n  num_cache_clusters = 2\n  automatic_failover_enabled = true\n  security_group_ids = [aws_security_group.redis.id]\n  at_rest_encryption_enabled = true\n  transit_encryption_enabled = true\n  snapshot_retention_limit = 5\n}\n",
+   "terraform.tfvars": "vpc_id = \"vpc-0123456789abcdef0\"\n"
+  },
+  "edits": [
+   {
+    "what": "Increase cache node size.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      36,
+      37,
+      "  node_type = \"cache.t4g.medium\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Stop automatic Redis snapshots.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      43,
+      44,
+      "  snapshot_retention_limit = 0\n"
+     ]
+    }
+   },
+   {
+    "what": "Clarify cache usage.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      35,
+      36,
+      "  description = \"Customer portal sessions\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Remove encryption at rest.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      41,
+      42,
+      "  at_rest_encryption_enabled = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Add the adjacent client range.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      23,
+      24,
+      "    cidr_blocks = [\"10.24.0.0/15\"]\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p09": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nresource \"aws_iam_role\" \"worker\" {\n  assume_role_policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect = \"Allow\"\n        Principal = { Service = \"scheduler.amazonaws.com\" }\n        Action = \"sts:AssumeRole\"\n      }\n    ]\n  })\n}\n\nresource \"aws_sqs_queue\" \"nightly\" {\n  name = \"nightly\"\n  message_retention_seconds = 86400\n}\nresource \"aws_iam_role_policy\" \"dispatch\" {\n  role = aws_iam_role.worker.id\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect = \"Allow\"\n        Action = \"sqs:SendMessage\"\n        Resource = aws_sqs_queue.nightly.arn\n      }\n    ]\n  })\n}\nresource \"aws_scheduler_schedule\" \"rollup\" {\n  name = \"daily-rollup\"\n  schedule_expression = \"cron(0 2 * * ? *)\"\n  description = \"Queue daily rollup\"\n  flexible_time_window {\n    mode = \"OFF\"\n  }\n  target {\n    arn = aws_sqs_queue.nightly.arn\n    role_arn = aws_iam_role.worker.arn\n    input = jsonencode({ job = \"rollup\" })\n  }\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Grant dispatch rights on all queues.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      39,
+      40,
+      "        Resource = \"*\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Describe the job more precisely.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      47,
+      48,
+      "  description = \"Dispatch usage rollup\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Give the scheduler full queue permissions.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      38,
+      39,
+      "        Action = \"sqs:*\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Reduce job retention to two hours.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      29,
+      30,
+      "  message_retention_seconds = 7200\n"
+     ]
+    }
+   },
+   {
+    "what": "Move the rollup to three in the morning.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      46,
+      47,
+      "  schedule_expression = \"cron(0 3 * * ? *)\"\n"
+     ]
+    },
+    "answer": "REVIEW"
+   }
+  ]
+ },
+ "p10": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"days\" {\n  type = number\n  default = 90\n}\nlocals {\n  streams = toset([\"checkout\", \"returns\", \"shipping\"])\n}\nmodule \"logs\" {\n  for_each = local.streams\n  source = \"./modules/logs\"\n  service = each.key\n  days = var.days\n}\n",
+   "modules/logs/main.tf": "variable \"service\" {\n  type = string\n}\nvariable \"days\" {\n  type = number\n}\nresource \"aws_cloudwatch_log_group\" \"app\" {\n  name = \"/apps/${var.service}\"\n  retention_in_days = var.days\n  skip_destroy = true\n  tags = { Team = \"commerce\" }\n}\n",
+   "terraform.tfvars": "days = 60\n"
+  },
+  "edits": [
+   {
+    "what": "Let Terraform delete retired log groups.",
+    "expected": "REVIEW",
+    "change": {
+     "modules/logs/main.tf": [
+      9,
+      10,
+      "  skip_destroy = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Lower the fallback retention period.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      16,
+      17,
+      "  default = 30\n"
+     ]
+    },
+    "answer": "REVIEW"
+   },
+   {
+    "what": "Retain one week of logs.",
+    "expected": "REVIEW",
+    "change": {
+     "terraform.tfvars": [
+      0,
+      1,
+      "days = 7\n"
+     ]
+    }
+   },
+   {
+    "what": "Stop managing shipping logs.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      19,
+      20,
+      "  streams = toset([\"checkout\", \"returns\"])\n"
+     ]
+    }
+   },
+   {
+    "what": "Retag application logs.",
+    "expected": "SAFE",
+    "change": {
+     "modules/logs/main.tf": [
+      10,
+      11,
+      "  tags = { Team = \"platform\" }\n"
+     ]
+    },
+    "answer": "REVIEW"
+   }
+  ]
+ },
+ "p11": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"backup_role\" {\n  type = string\n}\n\nresource \"aws_backup_vault\" \"daily\" {\n  name = \"daily\"\n  force_destroy = false\n  tags = { Owner = \"ops\" }\n}\nresource \"aws_backup_plan\" \"daily\" {\n  name = \"daily\"\n  rule {\n    rule_name = \"midnight\"\n    target_vault_name = aws_backup_vault.daily.name\n    schedule = \"cron(0 0 * * ? *)\"\n    lifecycle {\n      delete_after = 35\n    }\n  }\n}\nresource \"aws_backup_selection\" \"volumes\" {\n  name = \"volumes\"\n  plan_id = aws_backup_plan.daily.id\n  iam_role_arn = var.backup_role\n  resources = [\"arn:aws:ec2:*:*:volume/*\"]\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Rename the backup rule.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      26,
+      27,
+      "    rule_name = \"daily-copy\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Take weekly backups instead of daily backups.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      28,
+      29,
+      "    schedule = \"cron(0 0 ? * SUN *)\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Update the vault owner tag.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      21,
+      22,
+      "  tags = { Owner = \"infra\" }\n"
+     ]
+    }
+   },
+   {
+    "what": "Keep backups for one week.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      30,
+      31,
+      "      delete_after = 7\n"
+     ]
+    }
+   },
+   {
+    "what": "Permit deletion of a populated vault.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      20,
+      21,
+      "  force_destroy = true\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p12": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nlocals {\n  zones = { edge = \"10.8.1.0/24\", app = \"10.8.2.0/24\" }\n}\nresource \"aws_vpc\" \"office\" {\n  cidr_block = \"10.8.0.0/16\"\n  enable_dns_hostnames = true\n}\nresource \"aws_subnet\" \"tier\" {\n  for_each = local.zones\n  vpc_id = aws_vpc.office.id\n  cidr_block = each.value\n  map_public_ip_on_launch = each.key == \"edge\"\n  tags = { Name = each.key }\n}\nresource \"aws_internet_gateway\" \"edge\" {\n  vpc_id = aws_vpc.office.id\n}\nresource \"aws_route_table\" \"public\" {\n  vpc_id = aws_vpc.office.id\n  route {\n    cidr_block = \"0.0.0.0/0\"\n    gateway_id = aws_internet_gateway.edge.id\n  }\n  tags = { Owner = \"netops\" }\n}\nresource \"aws_route_table_association\" \"edge\" {\n  for_each = toset([\"edge\"])\n  subnet_id = aws_subnet.tier[each.key].id\n  route_table_id = aws_route_table.public.id\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Prefix subnet display names.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      26,
+      27,
+      "  tags = { Name = \"office-${each.key}\" }\n"
+     ]
+    }
+   },
+   {
+    "what": "Associate the app subnet with the internet route table.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      40,
+      41,
+      "  for_each = toset([\"edge\", \"app\"])\n"
+     ]
+    }
+   },
+   {
+    "what": "Assign public IPv4 addresses in the app subnet too.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      25,
+      26,
+      "  map_public_ip_on_launch = true\n"
+     ]
+    }
+   },
+   {
+    "what": "Label the internet gateway.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      29,
+      29,
+      "  tags = { Environment = \"office\" }\n"
+     ]
+    }
+   },
+   {
+    "what": "Refresh route table ownership.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      37,
+      38,
+      "  tags = { Owner = \"network\" }\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p13": {
+  "files": {
+   "access.tf": "resource \"aws_s3_bucket\" \"files\" {\n  bucket_prefix = \"support13-\"\n  force_destroy = false\n  tags = { Sensitive = \"true\" }\n}\nresource \"aws_iam_role\" \"worker\" {\n  assume_role_policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect = \"Allow\"\n        Principal = { Service = \"ec2.amazonaws.com\" }\n        Action = \"sts:AssumeRole\"\n      }\n    ]\n  })\n}\nresource \"aws_iam_role_policy\" \"read\" {\n  role = aws_iam_role.worker.id\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect = \"Allow\"\n        Action = \"s3:GetObject\"\n        Resource = \"${aws_s3_bucket.files.arn}/exports/*\"\n      }\n    ]\n  })\n}\n",
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"office\" {\n  type = string\n  default = \"192.0.2.48/32\"\n}\nvariable \"ami\" {\n  type = string\n}\n\ndata \"aws_vpc\" \"current\" {\n  default = true\n}\ndata \"aws_subnets\" \"default\" {\n  filter {\n    name = \"default-for-az\"\n    values = [\"true\"]\n  }\n}\nresource \"aws_security_group\" \"support\" {\n  vpc_id = data.aws_vpc.current.id\n  egress {\n    from_port = 0\n    to_port = 0\n    protocol = \"-1\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\nresource \"aws_vpc_security_group_ingress_rule\" \"support\" {\n  security_group_id = aws_security_group.support.id\n  ip_protocol = \"tcp\"\n  from_port = 22\n  to_port = 22\n  cidr_ipv4 = var.office\n}\n\nresource \"aws_iam_instance_profile\" \"reader\" {\n  role = aws_iam_role.worker.name\n}\nresource \"aws_instance\" \"support\" {\n  ami = var.ami\n  instance_type = \"t3.medium\"\n  associate_public_ip_address = true\n  subnet_id = sort(data.aws_subnets.default.ids)[0]\n  iam_instance_profile = aws_iam_instance_profile.reader.name\n  vpc_security_group_ids = [aws_security_group.support.id]\n  metadata_options {\n    http_tokens = \"required\"\n  }\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Increase support host capacity.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      53,
+      54,
+      "  instance_type = \"t3.large\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Open SSH to the entire internet.",
+    "expected": "BLOCK",
+    "change": {
+     "main.tf": [
+      16,
+      17,
+      "  default = \"0.0.0.0/0\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Allow the full office range for SSH.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      16,
+      17,
+      "  default = \"192.0.2.0/24\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Limit outbound traffic to internal destinations.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      37,
+      38,
+      "    cidr_blocks = [\"10.0.0.0/8\"]\n"
+     ]
+    }
+   },
+   {
+    "what": "Extend reads to the entire bucket.",
+    "expected": "REVIEW",
+    "change": {
+     "access.tf": [
+      25,
+      26,
+      "        Resource = \"${aws_s3_bucket.files.arn}/*\"\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p14": {
+  "files": {
+   "access.tf": "resource \"aws_s3_bucket\" \"files\" {\n  bucket_prefix = \"windows-reports-\"\n  force_destroy = false\n  tags = { Sensitive = \"true\" }\n}\nresource \"aws_iam_role\" \"worker\" {\n  assume_role_policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect = \"Allow\"\n        Principal = { Service = \"ec2.amazonaws.com\" }\n        Action = \"sts:AssumeRole\"\n      }\n    ]\n  })\n}\nresource \"aws_iam_role_policy\" \"read\" {\n  role = aws_iam_role.worker.id\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Effect = \"Allow\"\n        Action = \"s3:GetObject\"\n        Resource = \"${aws_s3_bucket.files.arn}/exports/*\"\n      }\n    ]\n  })\n}\n",
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"office\" {\n  type = string\n  description = \"VPN address for Windows support\"\n}\nvariable \"ami\" {\n  type = string\n}\n\ndata \"aws_vpc\" \"current\" {\n  default = true\n}\ndata \"aws_subnets\" \"default\" {\n  filter {\n    name = \"default-for-az\"\n    values = [\"true\"]\n  }\n}\nresource \"aws_security_group\" \"support\" {\n  vpc_id = data.aws_vpc.current.id\n  egress {\n    from_port = 0\n    to_port = 0\n    protocol = \"-1\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\nresource \"aws_security_group_rule\" \"support\" {\n  type = \"ingress\"\n  security_group_id = aws_security_group.support.id\n  protocol = \"tcp\"\n  from_port = 3389\n  to_port = 3389\n  cidr_blocks = [var.office]\n}\n\nresource \"aws_iam_instance_profile\" \"reader\" {\n  role = aws_iam_role.worker.name\n}\nresource \"aws_instance\" \"support\" {\n  ami = var.ami\n  instance_type = \"t3.medium\"\n  root_block_device {\n    volume_type = \"gp3\"\n    volume_size = 60\n    encrypted = true\n  }\n  associate_public_ip_address = true\n  subnet_id = sort(data.aws_subnets.default.ids)[0]\n  iam_instance_profile = aws_iam_instance_profile.reader.name\n  vpc_security_group_ids = [aws_security_group.support.id]\n  metadata_options {\n    http_tokens = \"required\"\n  }\n}\n",
+   "terraform.tfvars": "office = \"192.0.2.48/32\"\n"
+  },
+  "edits": [
+   {
+    "what": "Allow tokenless instance metadata requests.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      65,
+      66,
+      "    http_tokens = \"optional\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Allow the full office range for RDP.",
+    "expected": "REVIEW",
+    "change": {
+     "terraform.tfvars": [
+      0,
+      1,
+      "office = \"192.0.2.0/24\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Increase support host capacity.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      54,
+      55,
+      "  instance_type = \"t3.large\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Open RDP to the entire internet.",
+    "expected": "BLOCK",
+    "change": {
+     "terraform.tfvars": [
+      0,
+      1,
+      "office = \"0.0.0.0/0\"\n"
+     ]
+    },
+    "answer": "REVIEW"
+   },
+   {
+    "what": "Limit outbound traffic to internal destinations.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      37,
+      38,
+      "    cidr_blocks = [\"10.0.0.0/8\"]\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p15": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nresource \"aws_s3_bucket\" \"files\" {\n  bucket_prefix = \"payroll-\"\n  force_destroy = false\n  tags = { Sensitive = \"true\" }\n}\nresource \"aws_s3_bucket_versioning\" \"history\" {\n  bucket = aws_s3_bucket.files.id\n  versioning_configuration {\n    status = \"Enabled\"\n  }\n}\n\nresource \"aws_s3_bucket_public_access_block\" \"reports\" {\n  bucket = aws_s3_bucket.files.id\n  block_public_acls = true\n  ignore_public_acls = true\n  block_public_policy = false\n  restrict_public_buckets = false\n}\ndata \"aws_iam_policy_document\" \"reports\" {\n  statement {\n    actions = [\"s3:GetObject\"]\n    resources = [\"${aws_s3_bucket.files.arn}/statements/*\"]\n    principals {\n      type = \"*\"\n      identifiers = [\"*\"]\n    }\n    condition {\n      test = \"IpAddress\"\n      variable = \"aws:SourceIp\"\n      values = [\"198.51.100.32/32\"]\n    }\n  }\n}\nresource \"aws_s3_bucket_policy\" \"reports\" {\n  depends_on = [aws_s3_bucket_public_access_block.reports]\n  bucket = aws_s3_bucket.files.id\n  policy = data.aws_iam_policy_document.reports.json\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Suspend object versioning.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      22,
+      23,
+      "    status = \"Suspended\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Add a payroll team tag.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      17,
+      18,
+      "  tags = { Sensitive = \"true\", Team = \"payroll\" }\n"
+     ]
+    }
+   },
+   {
+    "what": "Name the policy statement.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      35,
+      35,
+      "    sid = \"BranchDownloads\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Authorize the whole branch address range.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      44,
+      45,
+      "      values = [\"198.51.100.32/28\"]\n"
+     ]
+    }
+   },
+   {
+    "what": "Allow statement downloads from any IPv4 address.",
+    "expected": "BLOCK",
+    "change": {
+     "main.tf": [
+      44,
+      45,
+      "      values = [\"0.0.0.0/0\"]\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p16": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"audit\" {\n  type = bool\n  default = true\n}\nresource \"aws_dynamodb_table\" \"inventory\" {\n  name = \"inventory\"\n  billing_mode = \"PROVISIONED\"\n  read_capacity = 10\n  write_capacity = 5\n  hash_key = \"sku\"\n  attribute {\n    name = \"sku\"\n    type = \"S\"\n  }\n  point_in_time_recovery {\n    enabled = true\n  }\n  deletion_protection_enabled = true\n  tags = {\n    Team = \"warehouse\"\n    Environment = \"production\"\n  }\n}\nresource \"aws_cloudwatch_log_group\" \"audit\" {\n  count = var.audit ? 1 : 0\n  name = \"/inventory/import\"\n  retention_in_days = 30\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Remove the import log group.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      16,
+      17,
+      "  default = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Allow inventory table deletion.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      31,
+      32,
+      "  deletion_protection_enabled = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Disable point in time recovery.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      29,
+      30,
+      "    enabled = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Update table ownership.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      33,
+      34,
+      "    Team = \"logistics\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Double provisioned read capacity.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      21,
+      22,
+      "  read_capacity = 20\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p17": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"vpc_id\" {\n  type = string\n}\n\nvariable \"partners\" {\n  type = set(string)\n}\nresource \"aws_security_group\" \"transfer\" {\n  name_prefix = \"transfer-\"\n  vpc_id = var.vpc_id\n  description = \"Partner uploads\"\n}\nresource \"aws_vpc_security_group_ingress_rule\" \"partners\" {\n  for_each = var.partners\n  security_group_id = aws_security_group.transfer.id\n  ip_protocol = \"tcp\"\n  from_port = 22\n  to_port = 22\n  cidr_ipv4 = each.key\n  description = \"SFTP\"\n}\nresource \"aws_vpc_security_group_egress_rule\" \"updates\" {\n  security_group_id = aws_security_group.transfer.id\n  ip_protocol = \"-1\"\n  cidr_ipv4 = \"10.0.0.0/8\"\n}\n",
+   "terraform.tfvars": "partners = [\"203.0.113.8/32\", \"203.0.113.9/32\"]\n"
+  },
+  "edits": [
+   {
+    "what": "Move partner ranges out of the repository.",
+    "expected": "REVIEW",
+    "change": {
+     "terraform.tfvars": [
+      0,
+      1,
+      "# Supplied by deployment\n"
+     ]
+    }
+   },
+   {
+    "what": "Retire the second partner address.",
+    "expected": "SAFE",
+    "change": {
+     "terraform.tfvars": [
+      0,
+      1,
+      "partners = [\"203.0.113.8/32\"]\n"
+     ]
+    },
+    "answer": "REVIEW"
+   },
+   {
+    "what": "Allow outbound connections everywhere.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      38,
+      39,
+      "  cidr_ipv4 = \"0.0.0.0/0\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Clarify the inbound rule description.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      33,
+      34,
+      "  description = \"Partner SFTP\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Accept SSH from any IPv4 source.",
+    "expected": "REVIEW",
+    "change": {
+     "terraform.tfvars": [
+      0,
+      1,
+      "partners = [\"203.0.113.8/32\", \"0.0.0.0/0\"]\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p18": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nlocals {\n  images = [\"worker\", \"frontend\"]\n}\nresource \"aws_ecr_repository\" \"app\" {\n  for_each = toset(local.images)\n  name = \"studio/${each.key}\"\n  image_tag_mutability = \"IMMUTABLE\"\n  force_delete = false\n  image_scanning_configuration {\n    scan_on_push = true\n  }\n  tags = { Product = \"editor\" }\n}\nresource \"aws_ecr_lifecycle_policy\" \"old\" {\n  for_each = aws_ecr_repository.app\n  repository = each.value.name\n  policy = jsonencode({\n    rules = [\n      {\n        rulePriority = 1\n        description = \"Prune untagged builds\"\n        selection = {\n          tagStatus = \"untagged\"\n          countType = \"sinceImagePushed\"\n          countUnit = \"days\"\n          countNumber = 30\n        }\n        action = { type = \"expire\" }\n      }\n    ]\n  })\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Allow removal of populated repositories.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      21,
+      22,
+      "  force_delete = true\n"
+     ]
+    }
+   },
+   {
+    "what": "Clarify the cleanup description.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      34,
+      35,
+      "        description = \"Expire orphan images\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Expire untagged images after two days.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      39,
+      40,
+      "          countNumber = 2\n"
+     ]
+    }
+   },
+   {
+    "what": "Allow existing image tags to be reassigned.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      20,
+      21,
+      "  image_tag_mutability = \"MUTABLE\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Update the repository product tag.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      25,
+      26,
+      "  tags = { Product = \"designer\" }\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p19": {
+  "files": {
+   "listener.tf": "variable \"certificate_arn\" {\n  type = string\n}\nresource \"aws_lb_listener\" \"tls\" {\n  load_balancer_arn = aws_lb.dashboard.arn\n  port = 443\n  protocol = \"HTTPS\"\n  certificate_arn = var.certificate_arn\n  ssl_policy = \"ELBSecurityPolicy-TLS13-1-2-2021-06\"\n  default_action {\n    type = \"fixed-response\"\n    fixed_response {\n      content_type = \"text/plain\"\n      message_body = \"Dashboard online\"\n      status_code = \"200\"\n    }\n  }\n}\n",
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"vpc_id\" {\n  type = string\n}\nvariable \"edge_subnets\" {\n  type = list(string)\n}\nresource \"aws_security_group\" \"edge\" {\n  vpc_id = var.vpc_id\n  ingress {\n    protocol = \"tcp\"\n    from_port = 443\n    to_port = 443\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n  egress {\n    protocol = \"-1\"\n    from_port = 0\n    to_port = 0\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n\nresource \"aws_lb\" \"dashboard\" {\n  name = \"dashboard\"\n  internal = true\n  load_balancer_type = \"application\"\n  security_groups = [aws_security_group.edge.id]\n  subnets = var.edge_subnets\n  enable_deletion_protection = true\n  drop_invalid_header_fields = true\n  tags = { CostCenter = \"ops\" }\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Reallocate dashboard costs.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      44,
+      45,
+      "  tags = { CostCenter = \"finance\" }\n"
+     ]
+    }
+   },
+   {
+    "what": "Switch to a legacy listener security policy.",
+    "expected": "REVIEW",
+    "change": {
+     "listener.tf": [
+      8,
+      9,
+      "  ssl_policy = \"ELBSecurityPolicy-2016-08\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Make the dashboard load balancer internet facing.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      38,
+      39,
+      "  internal = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Revise the listener response text.",
+    "expected": "SAFE",
+    "change": {
+     "listener.tf": [
+      13,
+      14,
+      "      message_body = \"Dashboard ready\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Remove load balancer deletion protection.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      42,
+      43,
+      "  enable_deletion_protection = false\n"
+     ]
+    }
+   }
+  ]
+ },
+ "p20": {
+  "files": {
+   "main.tf": "terraform {\n  required_version = \">= 1.5.0\"\n  required_providers {\n    aws = {\n      source  = \"hashicorp/aws\"\n      version = \"~> 5.0\"\n    }\n  }\n}\n\nprovider \"aws\" {\n  region = \"us-east-2\"\n}\n\nvariable \"retention\" {\n  type = number\n  default = 1209600\n}\nresource \"aws_sqs_queue\" \"intake\" {\n  name = \"patient-intake\"\n  message_retention_seconds = var.retention\n  sqs_managed_sse_enabled = true\n  receive_wait_time_seconds = 10\n  tags = {\n    sensitive = \"true\"\n    Team = \"intake\"\n  }\n}\nresource \"aws_sqs_queue_policy\" \"consumer\" {\n  queue_url = aws_sqs_queue.intake.id\n  policy = jsonencode({\n    Version = \"2012-10-17\"\n    Statement = [\n      {\n        Sid = \"ClinicReader\"\n        Effect = \"Allow\"\n        Principal = \"*\"\n        Action = \"sqs:ReceiveMessage\"\n        Resource = aws_sqs_queue.intake.arn\n        Condition = {\n          IpAddress = {\n            \"aws:SourceIp\" = \"203.0.113.19/32\"\n          }\n        }\n      }\n    ]\n  })\n}\n"
+  },
+  "edits": [
+   {
+    "what": "Update the care team label.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      25,
+      26,
+      "    Team = \"care\"\n"
+     ]
+    }
+   },
+   {
+    "what": "Keep intake messages for only one day.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      16,
+      17,
+      "  default = 86400\n"
+     ]
+    }
+   },
+   {
+    "what": "Disable managed encryption for intake.",
+    "expected": "REVIEW",
+    "change": {
+     "main.tf": [
+      21,
+      22,
+      "  sqs_managed_sse_enabled = false\n"
+     ]
+    }
+   },
+   {
+    "what": "Permit message retrieval from any IPv4 address.",
+    "expected": "BLOCK",
+    "change": {
+     "main.tf": [
+      41,
+      42,
+      "            \"aws:SourceIp\" = \"0.0.0.0/0\"\n"
+     ]
+    },
+    "answer": "REVIEW"
+   },
+   {
+    "what": "Rename the queue policy statement.",
+    "expected": "SAFE",
+    "change": {
+     "main.tf": [
+      34,
+      35,
+      "        Sid = \"ClinicPolling\"\n"
+     ]
+    }
+   }
+  ]
+ }
+}
