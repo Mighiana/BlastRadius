@@ -30,11 +30,12 @@ _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")  
 # What a file mentions that runs Terraform or gives it values, such as a workflow or a script.
 # Written so that Python and `git grep -E` read it in the same way.
 TERRAFORM = (".tf", ".tf.json")
-# What `gives_values` looks for, for `git grep -E`: a relative path in quotes, or the name of a `.tf` file.
-LOCAL_SOURCE = r'"\.\.?(/|")|\.tf([^[:alnum:]_]|$)'
-_GAP = r"(?:\s|/\*.*?\*/|(?:#|//)[^\n]*\n)*"   # space and comments
-_LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}\(?{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"', re.DOTALL)
-_NAMES_TERRAFORM = re.compile(r'"[^"\n]*\.tf(?!\w)')   # `file("../stage/main.tf")`: a Terraform file that is read as a text
+# What `gives_values` looks for, for `git grep -E`: a relative path in quotes, the name of a `.tf` file, or `fileset`.
+LOCAL_SOURCE = r'"\.\.?(/|")|\.tf([^[:alnum:]_]|$)|fileset'
+_GAP = r"(?:[\s(]|/\*.*?\*/|(?:#|//)[^\n]*\n)*"   # space, brackets and comments
+_LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"', re.DOTALL)
+# `file("../stage/main.tf")` or `fileset("../stage", "*")`: Terraform files that are read as a text.
+_NAMES_TERRAFORM = re.compile(r'"[^"\n]*\.tf(?!\w)|\bfileset\s*\(')
 # These choose how Terraform runs, and do not have to mention it.
 _RUNS_TERRAFORM = frozenset({"atlantis.yaml", "atlantis.yml", ".terraform-version", ".opentofu-version", ".terraformrc", "terraform.rc", ".tofurc"})
 _DATA = (".yaml", ".yml", ".json", ".toml")
@@ -83,12 +84,23 @@ def read_by_terragrunt(changed: Iterable[str], everything: Iterable[str]) -> boo
             and any(path.rsplit("/", 1)[-1] in ("terragrunt.hcl", "root.hcl") for path in everything))
 
 
+def all_modules_read(files: Mapping[str, str]) -> bool:
+    """Whether each folder that these Terraform files call as a local module is among them; a module can be too large to read.
+
+    `files` holds the texts by their path. Both sides of a change are asked: then a changed `.tf` file in
+    another folder is not a part of what was analyzed.
+    """
+    folders = {posixpath.dirname(path) or "." for path in files}
+    return all(posixpath.normpath(posixpath.join(posixpath.dirname(path), source)) in folders
+               for path, text in files.items() for source in _LOCAL_SOURCE.findall(text))
+
+
 def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str]) -> str:
     """The first of the `changed` Terraform files that can give `directory` other values, or "".
 
     A folder that calls `directory` as a module chooses its variables. It can take them from its own
-    callers and from the results of the modules that it calls. When one of these files names a `.tf` file,
-    it can read any of them as a text, and every changed file counts. `sides` holds the text of the Terraform
+    callers and from the results of the modules that it calls. When one of these files names a `.tf` file
+    or lists files, it can read any of them as a text, and every changed file counts. `sides` holds the text of the Terraform
     files outside `directory` by their path, before and after the change.
     """
     changed = list(changed)

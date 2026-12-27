@@ -2128,7 +2128,8 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
     (".", {"live/main.tf": b'module "a" {\n  source = "../"\n}'}, "live/variables.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP}, "stage/main.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'strcontains(file("../../stage/main.tf"), "x")')}, "stage/main.tf", b"a", b"b", True),
-    ("modules/app", {"live/prod/main.tf": _APP + b'module "names" {\n  source /* a */ = # b\n // c\n ("../names")\n}\n'}, "live/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'[for f in fileset("../../stage", "*") : file("../../stage/${f}")]')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'module "names" {\n  source /* a */ = # b\n // c\n (("../names"))\n}\n'}, "live/names/outputs.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP + b'module "names" {\n  source = "../names"\n}\n'}, "live/names/outputs.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "all/main.tf": b'module "p" {\n  source = "../live/prod"\n}\n'}, "all/x.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "modules/app/main.tf": b'module "d" {\n  source = "../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
@@ -2136,7 +2137,7 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
                      "modules/app/sub/main.tf": b'module "x" {\n  source = "../../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
     ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
     ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
-], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "comments", "result-of-another-module",
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "comments", "result-of-another-module",
         "caller-of-the-caller", "module-of-the-module", "module-below-the-module", "terragrunt", "yaml"])
 def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
     provider = Provider()
@@ -2209,7 +2210,8 @@ def test_the_rest_of_a_group_is_not_read_when_the_budget_ends(settings, monkeypa
         api._tree(TOKEN, repository, BASE), api._tree(TOKEN, repository, HEAD)
         api.remaining = 45 if left == "requests" else 160
         assert api.values_file(TOKEN, repository, BASE, HEAD, "infra") == "m7/main.tf"
-    assert provider.groups and not provider.single
+        assert api.remaining >= 20
+    assert provider.groups and len(provider.single) == (24 if left == "requests" else 0)
 
 
 def test_too_many_files_for_groups_are_not_known(settings, monkeypatch):
@@ -2236,7 +2238,9 @@ def _with_modules(ranges, **files):
     (b"a", {"live/prod/main.tf": b"b", "modules/net/main.tf": b"b"}, True),
     (b"a", {"app.py": b"new"}, False),
     (b"a", {"live/prod/policy.json": b"new"}, False),
-    (b"a", {"modules/unused/main.tf": b"new"}, False),
+    (b"a", {"modules/unused/main.tf": b"new", "stage/x.tf.json": b"{}"}, True),
+    (b'source = "./gone"', {"stage/main.tf": b"new"}, False),   # a module that was not read can use it
+    (b'x = file("../../stage/main.tf")', {"stage/main.tf": b"new"}, False),
     (b'x = file("README.md")', {"README.md": b"new"}, False),
     (b'x = file(one(fileset(".", "READ*")))', {"README.md": b"new"}, False),
     (b'x = file("../../modules/net/main.tf")', {"modules/net/main.tf": b"b"}, False),

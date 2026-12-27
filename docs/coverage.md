@@ -1040,8 +1040,8 @@ file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
   or after the change, such as a workflow or a script;
 * a YAML, JSON or TOML file in a repository that uses Terragrunt;
 * a `.tf` file of a folder that calls the analyzed folder as a local module (`source = "../app"`), of a folder that
-  calls such a folder, or of a local module that one of them calls. When one of them names a `.tf` file, for example in
-  `file("../stage/main.tf")`, any other changed `.tf` file counts.
+  calls such a folder, or of a local module that one of them calls. When one of them names a `.tf` file or lists files, for example in
+  `file("../stage/main.tf")` or `fileset("../stage", "*")`, any other changed `.tf` file counts.
 
 `.md` files do not count. Nor do files with one fixed meaning for Git, GitHub or a checking tool:
 `CODEOWNERS`, `.gitignore`, `.gitattributes`, `.dockerignore`, `.editorconfig`, `.secrets.baseline`, `.trivyignore`
@@ -1063,7 +1063,9 @@ With `--before`/`--after` folders and uploads
 other files are not compared, so the rules above are the only protection there.
 
 With `--repo` and in the GitHub App, BlastRadius can also see that a change touches only Terraform
-files that it read, and documents. What Terraform reads from a file of the repository is then the same
+files that it read, `.tf` files of folders that the analyzed code does not use, and documents. A folder is used when
+the code calls it as a local module. When one of the local modules could not be read, every changed `.tf` file
+counts. What Terraform reads from a file of the repository is then the same
 as before, so `file()`, `path.module` and data sources that read files do not stop a gap from being
 inherited. This needs certainty that no changed file is used as data. What leaves it uncertain, so that the
 gap needs review:
