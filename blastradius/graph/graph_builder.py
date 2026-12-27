@@ -401,8 +401,10 @@ def _add_public_bucket_edges(
 ) -> None:
     """INTERNET -> S3_BUCKET (directly public bucket)."""
     for bucket in buckets:
-        # One edge stands for all of them: access without a condition says more.
-        for public_access in sorted(rules.public_bucket_findings(bucket, resources, index), key=lambda found: (found.conditional, -len(found.families))):
+        # One edge stands for all of them: access without a condition says more, for every IP version that any of them lets in.
+        found = sorted(rules.public_bucket_findings(bucket, resources, index), key=lambda one: one.conditional)
+        families = {family for one in found if not one.conditional for family in one.families}
+        for public_access in found:
             _add_edge(
                 graph,
                 GraphEdge(
@@ -414,7 +416,7 @@ def _add_public_bucket_edges(
                     terraform_resource=public_access.terraform_resource,
                     evidence=public_access.evidence,
                     confidence="conditional" if public_access.conditional else "modeled",
-                    metadata={} if public_access.conditional or len(public_access.families) == 2 else {"only": sorted(public_access.families)},
+                    metadata={"only": sorted(families)} if len(families) == 1 and not public_access.conditional else {},
                 ),
             )
 

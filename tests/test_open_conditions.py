@@ -50,6 +50,15 @@ def test_one_version_does_not_hide_the_other(tmp_path):
     assert decide(diff).decision is Decision.BLOCK
 
 
+def test_the_order_of_statements_does_not_matter(tmp_path):
+    one = '{ Effect = "Allow", Principal = "*", Action = "s3:GetObject", Resource = "${aws_s3_bucket.b.arn}/*"%s }'
+    v4, v6 = (one % (FROM % ranges) for ranges in ('"0.0.0.0/0"', '"::/0"'))
+    text = BUCKET + 'resource "aws_s3_bucket_policy" "b" {\n  bucket = aws_s3_bucket.b.id\n  policy = jsonencode({ Statement = [%s] })\n}\n'
+    for number, (before, after, new) in enumerate((((v4, v6), (v6, v4), 0), ((v6, v4), (v4, v6), 0), ((v4,), (v4, v6), 1), ((v6, v4), (v4,), 0))):
+        (tmp_path / str(number)).mkdir()
+        assert len(_hcl_diff(tmp_path / str(number), text % ", ".join(before), text % ", ".join(after)).new_attack_paths) == new
+
+
 def test_a_removed_condition(tmp_path):
     for name, bucket, expected in (("a", BUCKET, Decision.BLOCK), ("b", BUCKET.replace("Sensitive", "Team"), Decision.REVIEW)):
         (tmp_path / name).mkdir()

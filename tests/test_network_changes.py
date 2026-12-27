@@ -547,12 +547,17 @@ resource "aws_route_table_association" "a" {
     (REPEATED % (2, 2), Decision.SAFE),
     (REPEATED % (3, 3), Decision.SAFE),
     (REPEATED % (2, 1), Decision.REVIEW),
+    (REPEATED % (2, "var.n"), Decision.REVIEW),
     (REPEATED.split('resource "aws_route_table_association"')[0] % 2, Decision.REVIEW),
     ('resource "aws_route_table" "t" {}\n', Decision.SAFE),
     (REPEATED.replace('"a"', '"b"') % (2, 2), Decision.SAFE),
-], ids=["same", "more of both", "fewer links", "no links", "subnets go too", "another name"])
+], ids=["same", "more of both", "fewer links", "unknown number", "no links", "subnets go too", "another name"])
 def test_repeated_links_to_a_private_table(tmp_path, after, answer):
     assert decide(_hcl_diff(tmp_path, REPEATED % (2, 2), after)).decision is answer
+
+
+def test_more_links_to_a_private_table(tmp_path):
+    assert decide(_hcl_diff(tmp_path, REPEATED % (2, 1), REPEATED % (2, 2))).decision is Decision.SAFE
 
 
 def test_another_main_association_for_the_same_table(check):

@@ -252,7 +252,8 @@ table without an internet gateway default or renaming an unchanged association
 with a `moved` block adds no finding, and neither does another association that gives
 the same subnet the same table, or one with no wider default route. Removing the association of a subnet or VPC that
 stays needs REVIEW, because the main route table then applies, unless its table already had such a route. In Terraform
-files this includes a changed `count` or `for_each` of the association when that of the subnet stays the same. Plans still use `UNREAD_SETTING_CHANGED`
+files a `count` or `for_each` of the association that changes while that of the subnet stays the same needs REVIEW too,
+because links may have gone, unless both are plain numbers and the new one is larger. Plans still use `UNREAD_SETTING_CHANGED`
 for changes of a main association that are visible only as a settings digest.
 
 Attaching an existing `aws_eip` via `instance` or `network_interface` needs REVIEW.

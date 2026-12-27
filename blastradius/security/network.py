@@ -240,6 +240,12 @@ def _same_copies(old: Settings, new: Settings, changed: set[str]) -> bool:
     return same_value(old.copies, new.copies) and not reached(new.copies, changed)
 
 
+def _no_fewer(old: Settings, new: Settings, changed: set[str]) -> bool:
+    """The same copies, or a larger plain number of them."""
+    numbers = [side.copies[0] if side.copies and side.copies[1] is None else None for side in (old, new)]
+    return _same_copies(old, new, changed) or all(type(n) is int for n in numbers) and numbers[0] <= numbers[1]   # type: ignore[operator]
+
+
 def _links(side: dict[str, Settings], renamed: dict[str, str]) -> dict[str, Settings]:
     """{subnet or VPC: its link}. Without what differs per instance."""
     return {_target(state, renamed): state for state in side.values()
@@ -270,7 +276,7 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
             continue   # nothing to gain, or the subnet goes too
         if _PER_INSTANCE.search(target):
             # Which of them stay cannot be compared one by one: the same text for the same copies is the same.
-            left = any(_target(s, {}) == target and _same_copies(link, s, changed) for s in after.values() if s.association)
+            left = any(_target(s, {}) == target and _no_fewer(link, s, changed) for s in after.values() if s.association)
             subnets = before.get(link.owner), after.get(renamed.get(link.owner, link.owner))
             left = left or kept is not None and None not in subnets and not _same_copies(*subnets, changed)   # type: ignore[arg-type]
         else:
