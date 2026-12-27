@@ -284,6 +284,8 @@ Both formats send the same number in the header `X-Total-Count`.
 * A CSV cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return
   gets a `'` in front, so that a spreadsheet does not run it as a formula. JSON
   is unchanged.
+* A spreadsheet that opens the file directly can show a reason or a commit such as `001234` or
+  `12e4567` as a number. Import the file and choose "text" for the columns, or use JSON.
 * `401` not signed in, `403 insufficient_role` for developer and viewer, `404`
   for another or unknown workspace, `422` for an unknown format, a limit or
   offset out of range, a time that is no number, `since` later than `until`, or an `after` that is no

@@ -22,7 +22,7 @@ from blastradius.security.decision import (
 from blastradius.policy import Policy
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, read_bounded, InputLimitError
 from blastradius.parser.file_names import configuration_files
-from blastradius.parser.local_modules import module_files
+from blastradius.parser.local_modules import module_files, modules_not_read
 from blastradius.parser.variable_files import variable_file_paths
 from blastradius.github_pr import MARKER
 
@@ -72,11 +72,11 @@ def responsible_change(before_dir: Optional[Path], after_dir: Optional[Path]) ->
 
 def _changed_tf_files(before: Path, after: Path) -> list[str]:
     def snap(folder: Path) -> dict[str, bytes]:
-        files = [*sorted(folder.glob("*.tf")), *module_files(folder).values()]
+        files = {path.name: path for path in sorted(folder.glob("*.tf"))} | module_files(folder)
         out: dict[str, bytes] = {}
-        for path in files[:MAX_FILES]:
+        for name, path in list(files.items())[:MAX_FILES]:
             try:
-                out[path.relative_to(folder).as_posix()] = path.read_bytes()
+                out[name] = path.read_bytes()
             except OSError:
                 continue
         return out
@@ -150,11 +150,11 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
         about, _, kind = item.message.rpartition(": ")
         by_type = item.code == "UNSUPPORTED_RESOURCE" and bool(about)
         if item.inherited:
-            unchanged[_safe_markdown(kind if by_type else item.resource or item.message)] = None
+            unchanged[_safe_markdown(kind if by_type else item.resource or next(iter(modules_not_read([item])), item.message))] = None
             continue
         if diff.places and in_before and in_after and item.blocks_analysis and item.resource not in edited:
             # What the change edits is named as a place to look at. This was not read before the change either.
-            earlier[_safe_markdown(kind if by_type else item.resource or item.message)] = None
+            earlier[_safe_markdown(kind if by_type else item.resource or next(iter(modules_not_read([item])), item.message))] = None
             continue
         if by_type:
             types.setdefault((side, about, item.blocks_analysis), []).append(_safe_markdown(kind))
@@ -237,9 +237,13 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
     findings = named_findings(diff)
     if findings and not diff.new_critical_paths:
         return " ".join(dict.fromkeys(guidance(f) for f in findings[:3]))
-    if not (diff.complete or diff.change_complete):
+    unread = not (diff.complete or diff.change_complete)
+    if unread and not (diff.new_attack_paths or diff.newly_exposed):
         return "Review the unchecked items below (or run with a Terraform plan JSON) before merging."
+    return _path_advice(diff, decision) + (" Also review the unchecked items below." if unread else "")
 
+
+def _path_advice(diff: "GraphDiff", decision: DeploymentDecision) -> str:
     changed = {(e.source, e.target) for e in diff.new_edges}
     for path in diff.new_critical_paths or diff.new_attack_paths:
         for edge in path.edges:
@@ -255,6 +259,8 @@ def _recommendation(diff: "GraphDiff", decision: DeploymentDecision) -> str:
                 return "Scope the IAM policy to specific bucket ARNs before merging."
     if decision.decision is Decision.BLOCK:
         return "Resolve the blocking paths or repository policy violations before merging."
+    if any(edge.relationship.value == "PUBLIC_ACCESS" and edge.target in diff.newly_exposed for edge in diff.new_edges):
+        return "Remove public bucket access before merging."
     if not diff.newly_exposed and not diff.new_attack_paths:
         return "Check that this change is intended before merging."
     return "Review the new internet-facing exposure before merging."

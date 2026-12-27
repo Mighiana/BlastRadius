@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import posixpath
 from collections.abc import Callable, Collection, Mapping
 from typing import Optional
@@ -45,6 +46,33 @@ def _decode_target(raw: bytes, link_path: str) -> tuple[Optional[str], Optional[
     return target, None
 
 
+def linked_files(
+    entries: Mapping[str, tuple[str, str]], links: Collection[str], read: Callable[[str], Optional[bytes]],
+) -> dict[str, tuple[str, str]]:
+    """`{link: (where it leads to, digest of what is there)}` for the symbolic `links` of a commit.
+
+    Two digests are the same only when the link leads to the same, unchanged file or folder. A link that leads to nothing
+    in this commit is left out, and so is one to a folder with more links in it. `entries` has the mode and the Git name
+    of every path; `read` gives the text of a link by its Git name, None when it was not read.
+    """
+    if not links:
+        return {}
+    modes = {path: mode for path, (mode, _) in entries.items()}
+    folders, tf_folders = tree_folders(modes)
+    found: dict[str, tuple[str, str]] = {}
+    for link in links:
+        # A text that was not read is an empty one here, and an empty link is not followed.
+        path, _ = resolve_link(link, modes, lambda path: read(entries[path][1]) or b"", folders=folders, tf_folders=tf_folders,
+                               folder=True)
+        if path is None:
+            continue
+        there = [path] if path in entries else [entry for entry in entries if path == "." or entry.startswith(path + "/")]
+        inside = [f"{' '.join(entries[entry])} {entry}" for entry in there]
+        if path in entries or not any(entry.startswith(("120000", "160000")) for entry in inside):
+            found[link] = path, "link to " + hashlib.sha256("\0".join([path, *sorted(inside)]).encode("utf-8", "surrogateescape")).hexdigest()
+    return found
+
+
 def resolve_link(
     link_path: str,
     entries: Mapping[str, str],
@@ -52,13 +80,14 @@ def resolve_link(
     *,
     folders: Optional[Collection[str]] = None,
     tf_folders: Optional[Collection[str]] = None,
+    folder: bool = False,
 ) -> tuple[Optional[str], Optional[str]]:
     """Resolve `link_path` (mode `120000`) inside a single commit tree.
 
     Returns `(resolved_file_path, None)` when the link resolves to a regular file (`100*`)
     in the same repository, or `(None, reason)` when it must not be followed (leaves the
     repository, points to a folder, makes a circle, points to a missing file or submodule,
-    or exceeds `MAX_LINK_HOPS`).
+    or exceeds `MAX_LINK_HOPS`). With `folder` a link to a folder is followed too.
     """
     if folders is None or tf_folders is None:
         folders, tf_folders = tree_folders(entries.keys())
@@ -107,6 +136,8 @@ def resolve_link(
             done.append(part)
         else:
             return not_followed("points to a missing folder" if waiting else "points to a missing file")
+    if folder:
+        return "/".join(done) or ".", None
     if ("/".join(done) or ".") in tf_folders:
         return not_followed("points to a folder of .tf files")
     return not_followed("points to a folder")

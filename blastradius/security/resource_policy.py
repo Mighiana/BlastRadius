@@ -487,6 +487,7 @@ class RoleTrust:
     statements: tuple[PolicyAudience, ...] = ()
     unresolved: str = ""       # why the trust policy could not be read at all
     deny: bool = False
+    document: Optional[dict] = field(default=None, repr=False, compare=False)
 
     @property
     def address(self) -> str:
@@ -533,7 +534,7 @@ def role_trusts(config: ParsedConfig) -> list[RoleTrust]:
             results.append(RoleTrust(role, unresolved=reason))
         else:
             results.append(RoleTrust(role, tuple(evaluate_audience(document, TRUST_ACTIONS, (), local)),
-                                     deny=has_deny(document)))
+                                     deny=has_deny(document), document=document))
     return results
 
 
@@ -750,6 +751,7 @@ class AccessPolicy:
     deny: bool = False
     both: bool = False         # the same resource also has the other kind of policy
     target: str = ""           # what an unlinked policy says it belongs to
+    document: Optional[dict] = field(default=None, repr=False, compare=False)
 
     @property
     def address(self) -> str:
@@ -825,7 +827,7 @@ def access_policies(config: ParsedConfig) -> list[AccessPolicy]:
                 service, carrier, subject, linked,
                 tuple(evaluate_audience(document, actions, (), known)),
                 tuple(evaluate_audience(document, None, (), known)),
-                unresolved=reason or "", deny=has_deny(document), both=both, target=target))
+                unresolved=reason or "", deny=has_deny(document), both=both, target=target, document=document))
     return results
 
 

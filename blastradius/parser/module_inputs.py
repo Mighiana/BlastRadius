@@ -17,12 +17,12 @@ _SOURCE = re.compile(r"(?:registry\.terraform\.io/)?(terraform-aws-modules/[a-z0
                      r"(?://([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*))?")
 _NUMBER = r"(0|[1-9][0-9]*)"
 # As `pinned_module` reads an exact version (`= ` and `v` allowed), but stricter: all three numbers,
-# no pre-release, no leading zero and no space around it.
+# no pre-release and no leading zero. Terraform ignores spaces around it.
 _VERSION = re.compile(rf"(?:=\s*)?v?{_NUMBER}\.{_NUMBER}\.{_NUMBER}")
 
 def exact_version(version: object) -> Optional[tuple[int, int, int]]:
     """The three numbers of one released version. A range or a pre-release is not one."""
-    match = _VERSION.fullmatch(version) if isinstance(version, str) else None
+    match = _VERSION.fullmatch(version.strip(" ")) if isinstance(version, str) else None
     return (int(match[1]), int(match[2]), int(match[3])) if match else None
 
 

@@ -12,15 +12,16 @@ import posixpath
 import re
 import stat
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping, Optional
+from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
 from blastradius.parser.blocks import Block
 from blastradius.parser.limits import MAX_INPUT_BYTES
 
 LINK = "link"
 TOO_LARGE = "too-large"
+MAX_FOLLOWED = 64   # links of one commit whose target is read
 MAX_LISTED = 4096
 MAX_SEEN = 100_000
 # What `changed_only` keeps of both sides together. Above it nothing is kept, and nothing is known.
@@ -52,6 +53,8 @@ class FileDigests:
     complete: bool = True
     # Even OpenTofu, Terragrunt and Terraform files can be missing from the list.
     cut: bool = False
+    # Where the links lead to that were followed, by their path like the files.
+    targets: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,13 @@ class Reads:
 
     def __bool__(self) -> bool:
         return bool(self.names) or self.unknown
+
+
+def can_follow(path: str) -> bool:
+    """Whether a link can stand for its target. Links to the files of Terraform and its tools have rules of their own."""
+    from blastradius.parser.other_files import matters
+
+    return not matters(path) and not _ANALYZED.search(path)
 
 
 def _printable(relative: str) -> str:
@@ -373,6 +383,12 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
             FileDigests({path: new.digests[path] for path in kept if path in new.digests}, new.outside, complete, cut))
 
 
+def without(files: FileDigests, unused: Container[str], directory: str = ".") -> FileDigests:
+    """The same files without those that nothing uses, which are given by their path in the repository."""
+    return replace(files, digests={path: digest for path, digest in files.digests.items()
+                                   if posixpath.normpath(posixpath.join(directory, path)) not in unused})
+
+
 def _named_in(path: str, texts: Iterable[tuple[str, str, str]]) -> bool:
     """Whether `path`, from the analyzed folder or from a command's own folder, is a part of a command text."""
     for text, base, folder in texts:
@@ -406,7 +422,7 @@ def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigest
             unseen.append(name)
             continue
         keys = {path for side in (old, new) for path, digest in side.digests.items()
-                if _under(path, name) or digest == LINK and _under(name, path) and path != "."}
+                if _under(path, name) or digest.startswith(LINK) and _under(name, path) and path != "."}
         if not keys and not complete:
             changed.append(name)   # not listed, so not known
         elif any(differs(old.digests.get(path), new.digests.get(path)) for path in keys):

@@ -275,21 +275,28 @@ def _repo_result(tmp_path, before, after) -> dict:
 
 
 OTHER_FILES = {
-    "policy-file": "infra/p.json",
-    "nested-file": "infra/policies/p.json",
-    "variable-file": "infra/terraform.tfvars",
-    "new-file": "infra/new.txt",
+    "policy-file": ("infra/p.json", '"${path.module}/p.json"'),
+    "nested-file": ("infra/policies/p.json", '"${path.module}/policies/${var.name}.json"'),
+    "variable-file": ("infra/terraform.tfvars", ""),
+    "new-file": ("infra/new.txt", "var.name"),
 }
+READS = 'locals {\n  text = file(%s)\n}\n'
 
 
 @pytest.mark.parametrize("name", sorted(OTHER_FILES))
 def test_in_git_mode_a_changed_file_beside_the_terraform_files_inherits_nothing(tmp_path, name):
-    path = OTHER_FILES[name]
-    uses = USES_VAR if name == "variable-file" else LB   # only a variable that is used can matter
+    path, read = OTHER_FILES[name]
+    uses = USES_VAR if name == "variable-file" else LB + READS % read   # only a variable that is used can matter
     before = {"infra/main.tf": SAFE + uses} | ({} if name == "new-file" else {path: "{}"})
     after = {"infra/main.tf": _retag(SAFE) + uses, path: '{"Principal": "*"}'}
     result = _repo_result(tmp_path, before, after)
     assert result["decision"] == "REVIEW REQUIRED" and result["change_analysis_complete"] is False
+
+
+def test_in_git_mode_a_file_that_the_code_does_not_read_does_not_matter(tmp_path):
+    result = _repo_result(tmp_path, {"infra/main.tf": SAFE + LB, "infra/p.json": "{}"},
+                          {"infra/main.tf": _retag(SAFE) + LB, "infra/p.json": '{"Principal": "*"}', "infra/new.txt": "a"})
+    assert result["decision"] == "SAFE TO MERGE" and result["change_analysis_complete"] is True
 
 
 def test_in_git_mode_a_file_outside_the_terraform_folder_does_not_matter(tmp_path):

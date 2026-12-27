@@ -99,7 +99,8 @@ resource "aws_security_group" "admin" {
 ])
 def test_git_snapshot_rules(tmp_path, monkeypatch, changed, strict, decision):
     # Supply Git objects locally and exercise snapshot extraction and other_files().
-    files = {"main": SAFE + GAP, "change": OPEN.replace('Name = "web-server"', 'Name = "new"') + GAP}
+    gap = GAP + ('\nlocals {\n  policy = file("${path.module}/policy.json")\n}\n' if changed else "")
+    files = {"main": SAFE + gap, "change": OPEN.replace('Name = "web-server"', 'Name = "new"') + gap}
 
     def git(repo, args, binary=False):
         if args[0] == "rev-parse":

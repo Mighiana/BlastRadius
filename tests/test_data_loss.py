@@ -595,6 +595,27 @@ def test_data_holding_types_removal_and_replacement(tmp_path, kind, attr, old_va
     assert any(f.kind == PROTECTED_REMOVED and loss_phrase in f.detail for f in p_rep.new_findings)
 
 
+DB = 'resource "aws_db_instance" "x" {\n  snapshot_identifier = "%s"\n  lifecycle {\n    prevent_destroy = %s\n  }\n}\n'
+LOGS = 'resource "aws_cloudwatch_log_group" "x" {\n  name = "%s"\n  skip_destroy = %s\n}\n'
+REPOSITORY = 'resource "aws_ecr_repository" "x" {\n  name = "%s"\n}\n'
+
+
+@pytest.mark.parametrize(("before", "after", "says", "not_said"), [
+    (DB % ("a", "true"), DB % ("b", "true"), "the plan then fails, so nothing is deleted", "destroys"),
+    (DB % ("a", "true"), DB % ("b", "false"), "Terraform destroys the old", "nothing is deleted"),
+    (DB % ("a", "false"), DB % ("b", "true"), "the plan then fails, so nothing is deleted", "destroys"),
+    (LOGS % ("a", "true"), LOGS % ("b", "true"), "keeps this log group and its logs in AWS", "snapshot"),
+    (LOGS % ("a", "true"), "", "keeps this log group and its logs in AWS", "new, empty"),
+    (LOGS % ("a", "false"), LOGS % ("b", "true"), "Terraform destroys the old log group", "keeps this"),   # deleted as the state says
+    (REPOSITORY % "a", REPOSITORY % "b", "deleting a repository that holds images fails", "even when"),
+], ids=["kept-guard", "guard-removed", "guard-added", "logs-kept", "logs-unmanaged", "logs-lost", "images"])
+def test_the_report_knows_what_terraform_does_not_delete(tmp_path, before, after, says, not_said):
+    diff = _diff(tmp_path, VPC + before, VPC + after)
+    assert decide(diff).decision is Decision.REVIEW
+    detail = " ".join(f.detail for f in diff.new_findings if f.kind == PROTECTED_REMOVED)
+    assert says in detail and not_said not in detail
+
+
 # --- 12. Provider alias moves, AWS v6 resource region, unused aliases, var default ---
 
 

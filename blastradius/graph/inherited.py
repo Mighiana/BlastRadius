@@ -23,7 +23,7 @@ import re
 from dataclasses import replace
 from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
-from blastradius.parser.blocks import Block, floating_module, pinned_module, ranged_module, without_program
+from blastradius.parser.blocks import Block, floating_module, in_any_order, pinned_module, ranged_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.expression import ExpressionError, evaluate_expression, jsonencode_argument
 from blastradius.parser.harmless import (
@@ -111,6 +111,14 @@ def _mentions(blocks: Mapping[str, Block], pattern: re.Pattern, skip: tuple[str,
 
 # Its rules choose images by the tags of the images, never by the tags of a resource.
 _IMAGE_RULES = "aws_ecr_lifecycle_policy"
+
+
+def _same_policy(name: str, was: Any, now: Any) -> bool:
+    """Two policies that are written out, in which only the order of actions, resources, principals or values differs."""
+    if name not in ("policy", "assume_role_policy"):
+        return False
+    old, new = _written_policy({"policy": was}), _written_policy({"policy": now})
+    return old is not None and new is not None and in_any_order(old) == in_any_order(new)
 
 
 def _written_policy(body: Mapping[str, Any]) -> Any:
@@ -659,7 +667,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             continue
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
-            if (same_value(was, now) or equal_setting(new.type, name, was, now)) and not reached(now, sources):
+            if (same_value(was, now) or equal_setting(new.type, name, was, now) or _same_policy(name, was, now)) and not reached(now, sources):
                 continue
             changed.setdefault(address, set()).add(name)
             if new.kind == "module":
@@ -775,6 +783,24 @@ def _closure(blocks: Mapping[str, Block], start: Iterable[str], same_files: Opti
         seen.add(address)
         pending.extend(block.references)
     return seen
+
+
+def _without_unused(before: Mapping[str, Block], after: Mapping[str, Block]) -> tuple[dict[str, Block], dict[str, Block]]:
+    """Both sides without the variables that only one of them has, and whose name is nowhere in the code."""
+    odd = [address for address in before.keys() ^ after.keys() if address.startswith("var.")]
+    if not odd or len(odd) > 50:
+        return dict(before), dict(after)
+    texts = [json.dumps([block.address if block.kind != "variable" else "", block.body], default=str)
+             for side in (before, after) for address, block in side.items() if address not in odd]
+    unused = {address for address in odd if not any(
+        re.search(rf"(?<![\w-]){re.escape(address[4:])}(?![\w-])", text) for text in texts) and not any(
+        side[address].duplicate or side[address].overrides or _reads_itself(side[address]) for side in (before, after) if address in side)}
+    return tuple({address: block for address, block in side.items() if address not in unused} for side in (before, after))  # type: ignore[return-value]
+
+
+def _reads_itself(block: Block) -> bool:
+    """Its own rules (`validation`) can read files and other blocks, and stop Terraform."""
+    return not isinstance(block.body, dict) or bool(block.body.keys() - {"type", "default", "description", "sensitive", "nullable", "ephemeral"})
 
 
 def _owners(diagnostic: Diagnostic, blocks: Mapping[str, Block], short: Mapping[str, str]) -> list[str]:
@@ -928,6 +954,8 @@ def mark_inherited(
     `same_commands=False` says that it touches a file, such as a workflow, that can run Terraform differently.
     """
     plan = before is None and after is None and harmless_plan
+    if before is not None and after is not None:
+        before, after = _without_unused(before, after)
     # The files are the same and nothing else changed: Terraform gets exactly what it got before.
     identical = bool(before) and before is not None and after is not None and _identical(before, after)
     nothing = bool(same_files) and identical

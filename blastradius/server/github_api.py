@@ -13,7 +13,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from types import TracebackType
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import TypeVar
 
 import httpx
@@ -27,13 +27,16 @@ from blastradius.gitsource import (
     passed_by_name,
     reads_other_files_only,
 )
+from blastradius.parser.code_only import same_code
 from blastradius.parser.file_names import configuration_path
-from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, resolve_link, tree_folders
+from blastradius.parser.file_use import MAX_READ_BYTES, Beside, files_beside
+from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, linked_files, resolve_link, tree_folders
 from blastradius.parser.local_modules import called_folders
-from blastradius.parser.script_files import LINK, FileDigests
+from blastradius.parser.script_files import LINK, FileDigests, can_follow
 from blastradius.parser.variable_files import (
     MENTIONS_VALUES,
     TERRAFORM,
+    all_modules_read,
     gives_values,
     may_set_values,
     read_by_terragrunt,
@@ -85,6 +88,7 @@ GROUP_FILES = 100
 GROUP_BYTES = 300 * 1024
 MAX_GROUPS = 24
 KEPT_REQUESTS = 20   # for what follows in the same check
+MAX_LINKS_READ = 16   # links to other files, each one a request
 
 
 def _is_blob(content: bytes, sha: str) -> bool:
@@ -136,6 +140,7 @@ class GitHubAPI:
             transport=transport,
         )
         self._trees: dict[tuple[str, int, str], Tree] = {}
+        self._links: dict[str, bytes] = {}   # where links point to, by their digest
         self.remaining = 160
         self.rate_limited = False
         self.deadline = time.monotonic() + 90
@@ -509,14 +514,15 @@ class GitHubAPI:
 
     def only_read_files_differ(
         self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str,
-        base_files: Mapping[str, str], head_files: Mapping[str, str], lock: bool = False,
+        base_files: Mapping[str, str], head_files: Mapping[str, str], lock: bool = False, beside: Beside = Beside(),
     ) -> bool:
-        """Whether `snapshot` returned every file that differs, apart from documents that Terraform does not use."""
+        """Whether `snapshot` returned every file that differs, apart from those that Terraform does not use."""
         trees = [{(entry.path, entry.sha, entry.mode) for entry in self._tree(token, repository, sha).tree if entry.type != "tree"}
                  for sha in (base_sha, head_sha)]
         texts = [*base_files.values(), *head_files.values()]
         entries = [(path, mode) for path, _, mode in trees[0] | trees[1]]
-        if not reads_other_files_only(texts, entries, documents=False):
+        if beside.link_used or not beside.no_code_read and not reads_other_files_only(
+                texts, [entry for entry in entries if entry[0] not in beside.harmless_links], documents=False, programs=beside.programs):
             return False
         documents, remote = reads_other_files_only(texts, entries), calls_remote_module(texts)
         sides = [{posixpath.normpath(posixpath.join(root, name)): text for name, text in files.items()} for files in (base_files, head_files)]
@@ -524,15 +530,48 @@ class GitHubAPI:
         changed = {posixpath.dirname(path) or "." for path, _, _ in trees[0] ^ trees[1] if path.endswith(".tf")}
         # A `.tf.json` file is not read, and it can call any folder.
         whole = not any(path.endswith(".tf.json") and (posixpath.dirname(path) or ".") == posixpath.normpath(root) for path, _ in entries
-                        ) and all(other_code_unused(files, root, changed) for files in sides)
+                        ) and (beside.no_code_read and all(map(all_modules_read, sides))
+                               or all(other_code_unused(files, root, changed) for files in sides))
         for tree, other, files in ((trees[0], trees[1], base_files), (trees[1], trees[0], head_files)):
             read = {posixpath.normpath(posixpath.join(root, name)) for name in files}
             if not all(path in read and not (remote and passed_by_name(path, posixpath.normpath(root)))
-                       or documents and is_document(path, mode)
+                       or documents and is_document(path, mode) or path in beside.unused
                        or whole and mode.startswith("100") and path.endswith(".tf") and (posixpath.dirname(path) or ".") not in folders
                        or mode.startswith("100") and harmless_lock(path, posixpath.normpath(root), lock) for path, _, mode in tree - other):
                 return False
         return True
+
+    def files_beside(
+        self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str,
+        base_files: Mapping[str, str], head_files: Mapping[str, str], digests: Sequence[FileDigests],
+    ) -> Beside:
+        """Which changed files beside the Terraform code are certainly not used (`file_use.files_beside`)."""
+        directory = posixpath.normpath(root)
+        found = [{entry.path: entry for entry in self._tree(token, repository, sha).tree if entry.type != "tree"} for sha in (base_sha, head_sha)]
+        # A `.tf.json` file is not read, and it can use any file.
+        if any(path.endswith(".tf.json") and (posixpath.dirname(path) or ".") == directory for side in found for path in side):
+            return Beside()
+
+        def reader(entries: Mapping[str, TreeEntry]) -> Callable[[Collection[str]], dict[str, str]]:
+            def read(paths: Collection[str]) -> dict[str, str]:
+                wanted = {entries[path].sha: entries[path].size for path in paths if entries[path].size <= MAX_READ_BYTES}
+                texts = self._if_readable(token, repository, wanted)
+                return {path: texts[entries[path].sha].decode("utf-8", "replace") for path in paths if entries[path].sha in texts}
+            return read
+
+        return files_beside(
+            [{posixpath.normpath(posixpath.join(directory, name)): text for name, text in files.items()} for files in (base_files, head_files)],
+            directory, [{path: (entry.mode, entry.sha) for path, entry in side.items()} for side in found], digests, map(reader, found))
+
+    def _if_readable(self, token: str, repository: Repository, sizes: Mapping[str, int]) -> dict[str, bytes]:
+        """The files with these digests. A check goes on without them when they cannot be read."""
+        try:
+            return self._contents(token, repository, sizes) or {} if sizes else {}
+        except GitHubError as exc:
+            if exc.code == "service_stopping":
+                raise
+            log_event(LOGGER, logging.WARNING, "github.file_not_read", error=exc.code)
+            return {}
 
     def changed_link(self, token: str, repository: Repository, base_sha: str, head_sha: str) -> str:
         """A link or a submodule that differs, or ""."""
@@ -592,7 +631,10 @@ class GitHubAPI:
             return ""
         sides = ({path: texts[entry.sha].decode("utf-8", "replace") for path, entry in side.items()} for side in elsewhere)
         links = {path for side in (before, after) for path, entry in side.items() if entry.mode == "120000"}
-        return gives_values(sides, directory, terraform, links)
+        # A file in which only comments or its layout changed gives the values that it gave before.
+        same = {path for path in terraform - links if all(path in side for side in elsewhere)
+                and same_code(*(texts[side[path].sha].decode("utf-8", "replace") for side in elsewhere))}
+        return gives_values(sides, directory, terraform, links, same)
 
     def _contents(self, token: str, repository: Repository, sizes: Mapping[str, int]) -> dict[str, bytes] | None:
         """The files with these digests, or None when that is too much to read."""
@@ -657,6 +699,30 @@ class GitHubAPI:
                     found[sha] = content
         return found
 
+    def _followed(self, token: str, repository: Repository, tree: Tree, links: Iterable[str]) -> dict[str, tuple[str, str]]:
+        """What these links of a commit stand for (`linked_files`). A link that cannot be read is left out."""
+        entries = {entry.path: entry for entry in tree.tree if entry.type != "tree"}
+        # A link can lead to another one, which is read in the next round.
+        waiting = {entries[path].sha: entries[path].size for path in links}
+        for _ in range(3):
+            unread = {sha: size for sha, size in waiting.items() if sha not in self._links and size <= MAX_LINK_BYTES}
+            if len(unread) + len(self._links) > MAX_LINKS_READ:
+                break
+            if unread:
+                self._links |= self._if_readable(token, repository, unread)
+            waiting = {}
+
+            def target(sha: str) -> bytes | None:
+                if sha not in self._links:
+                    waiting[sha] = sizes.get(sha, MAX_LINK_BYTES + 1)
+                return self._links.get(sha)
+
+            sizes = {entry.sha: entry.size for entry in entries.values() if entry.mode == "120000"}
+            found = linked_files({path: (entry.mode, entry.sha) for path, entry in entries.items()}, list(links), target)
+            if not waiting:
+                return found
+        return {}
+
     def file_digests(
         self, token: str, repository: Repository, sha: str, root: str, files: Mapping[str, str],
     ) -> FileDigests:
@@ -665,13 +731,15 @@ class GitHubAPI:
         That is every file in `root` and in the folders of its local modules, any other file whose name
         is written in the Terraform files, and every file below a folder whose name is written there
         (`source = "../scripts"`). `gitsource.file_digests` is the same for a local repository.
-        Only the names and Git object names are read, never the contents. The commit's tree is read already.
+        Only the names and Git object names are read, and where links point to, never the contents of
+        a file. The commit's tree is read already.
         """
         directory = posixpath.normpath(root)
         folders = {posixpath.dirname(name) or "." for name in files} | {"."}
         texts = "\n".join(files.values())
         tree = self._tree(token, repository, sha)
         found: dict[str, str] = {}
+        links: dict[str, str] = {}
         for entry in tree.tree:
             if entry.type == "tree":
                 continue
@@ -684,8 +752,13 @@ class GitHubAPI:
                     or any(part in texts for part in parents)):
                 continue
             found[relative] = LINK if entry.mode in {"120000", "160000"} else f"{entry.mode} {entry.sha}"
+            if entry.mode == "120000" and can_follow(relative):
+                links[entry.path] = relative
+        followed = self._followed(token, repository, tree, links)
+        found |= {links[path]: digest for path, (_, digest) in followed.items()}
         # `_tree` refuses a truncated answer already; a list that is not whole is never complete.
-        return FileDigests(found, outside=True, complete=not tree.truncated)
+        return FileDigests(found, outside=True, complete=not tree.truncated,
+                           targets={links[path]: target for path, (target, _) in followed.items()})
 
     def snapshot(
         self,

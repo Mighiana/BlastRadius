@@ -220,7 +220,7 @@ CASES = [
     ('own service principal', 'SAFE',
      B,
      pol('"s3:PutObject"', '{ Service = "logging.s3.amazonaws.com" }')),
-    ('cloudfront service', 'SAFE',
+    ('cloudfront service', 'REVIEW',   # every distribution, also of other AWS customers
      B,
      pol('"s3:GetObject"', '{ Service = "cloudfront.amazonaws.com" }')),
     ('deny removed', 'REVIEW',

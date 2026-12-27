@@ -15,22 +15,25 @@ import re
 import subprocess
 from bisect import bisect_left
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, lru_cache, partial
 from pathlib import Path
 from typing import Collection, Container, Iterable, List, Literal, Mapping, Optional, Sequence, overload
 
 from blastradius.brand import NAME
+from blastradius.parser.file_use import MAX_READ_BYTES, Beside, files_beside
+from blastradius.parser.code_only import same_code
 from blastradius.parser.file_names import configuration_path, ignored, is_document
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, InputLimitError, check_text_depth
-from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, resolve_link, tree_folders
+from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, linked_files, resolve_link, tree_folders
 from blastradius.parser.local_modules import called_folders, stored_path
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.other_files import MAY_HAVE_MOVED, MOVED_MESSAGE
 from blastradius.parser.program import same_providers
-from blastradius.parser.script_files import LINK, FileDigests
+from blastradius.parser.script_files import LINK, MAX_FOLLOWED, FileDigests, can_follow, without
 from blastradius.parser.variable_files import TERRAFORM, all_modules_read, reads_files
 
 GIT_TIMEOUT_SECONDS = 30
+MAX_COMPARED = 100   # changed Terraform files of other folders whose code is compared
 
 
 class GitAnalysisError(Exception):
@@ -376,10 +379,11 @@ def _blocks(value: object) -> List[dict]:
     return [item for item in (value if isinstance(value, list) else [value]) if isinstance(item, dict)]
 
 
-def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] = (), documents: bool = False) -> str:
+def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] = (), documents: bool = False,
+                unused: Container[str] = ()) -> str:
     """A digest of everything under `directory` and `modules` at `ref` except the files that the analysis reads itself.
 
-    `documents` leaves documents out too.
+    `documents` leaves documents out too, and `unused` holds files that nothing uses.
 
     Those are the `.tf` files directly in these folders, and variable files where `variable_file_paths` finds them.
     """
@@ -387,7 +391,7 @@ def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] =
     entries = [
         entry for entry in _run(repo, args).split("\0")
         if entry and not _analyzed(entry.partition("\t")[2], entry[:6], directory, modules)
-        and not (documents and is_document(entry.partition("\t")[2], entry[:6]))
+        and not (documents and is_document(entry.partition("\t")[2], entry[:6])) and entry.partition("\t")[2] not in unused
         and not (entry.startswith("100") and harmless_lock(entry.partition("\t")[2], posixpath.normpath(directory), False))
     ]
     lock = posixpath.normpath(posixpath.join(directory, ".terraform.lock.hcl"))
@@ -401,21 +405,39 @@ def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] =
     return hashlib.sha256("\0".join(sorted(entries)).encode()).hexdigest()
 
 
+def _whole_tree(repo: Path, sha: str) -> dict[str, tuple[str, str]]:
+    """The mode and the Git name of every file, link and submodule of a commit, by its path from the top of `repo`."""
+    entries: dict[str, tuple[str, str]] = {}
+    for entry in _run(repo, ["ls-tree", "-rz", sha]).split("\0"):
+        details, _, path = entry.partition("\t")
+        if path:
+            mode, _, name = details.split(" ", 2)
+            entries[path] = mode, name
+    return entries
+
+
 def file_digests(repo: Path, sha: str, directory: str) -> FileDigests:
     """Every file of the repository at `sha` by its path relative to `directory`, with its Git object name.
 
-    A link or a submodule counts as a link: what it points to is not followed.
+    A link is as what it leads to in the repository (`linked_files`), and a submodule as its commit. Any other link counts as
+    a link: what it holds is not known.
     """
     whole = not _run(repo, ["rev-parse", "--show-prefix"]).strip()
-    digests: dict[str, str] = {}
-    for entry in _run(repo, ["ls-tree", "-rz", sha]).split("\0"):
-        details, _, path = entry.partition("\t")
-        if not path:
-            continue
-        mode, _, name = details.split(" ", 2)
-        relative = path if directory == "." else posixpath.relpath(path, directory)
-        digests[relative] = LINK if mode in ("120000", "160000") else f"{mode} {name}"
-    return FileDigests(digests, outside=whole)
+    entries = _whole_tree(repo, sha)
+    names = {path: path if directory == "." else posixpath.relpath(path, directory) for path in entries}
+    links = [path for path, (mode, _) in entries.items() if mode == "120000" and can_follow(names[path])]
+    followed = linked_files(entries, links[:MAX_FOLLOWED], lambda name: _link_text(repo, name))
+    digests = {names[path]: followed[path][1] if path in followed else LINK if mode == "120000"
+               else f"{LINK} commit {name}" if mode == "160000" else f"{mode} {name}" for path, (mode, name) in entries.items()}
+    return FileDigests(digests, outside=whole, targets={names[path]: target for path, (target, _) in followed.items()})
+
+
+@lru_cache(maxsize=2 * MAX_FOLLOWED)
+def _link_text(repo: Path, name: str) -> Optional[bytes]:
+    """Where a link points to, by its Git name, which never gets another text."""
+    if int(_run(repo, ["cat-file", "-s", name])) > MAX_LINK_BYTES:
+        return None
+    return _run(repo, ["cat-file", "blob", name], binary=True)
 
 
 def _lock_text(repo: Path, sha: str, directory: str, digests: FileDigests) -> Optional[str]:
@@ -503,13 +525,21 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
         texts = {path: same.get(path) or _run(top, ["show", f"{sha}:{path}"]) for path in calling}
         same = {path: text for path, text in texts.items() if path not in terraform}
         sides.append(texts)
-    return gives_values(sides, directory, terraform, all_links)
+    found = gives_values(sides, directory, terraform, all_links)
+    if not found or len(terraform) > MAX_COMPARED or not terraform.isdisjoint(all_links):
+        return found
+    # A file in which only comments or its layout changed gives the values that it gave before.
+    trees = [_whole_tree(top, sha) for sha in (base_sha, head_sha)]
+    same_text = {path for path in terraform if all(path in tree for tree in trees)
+                 and same_code(*(_run(top, ["cat-file", "blob", tree[path][1]]) for tree in trees))}
+    return gives_values(sides, directory, terraform, all_links, same_text)
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
                            head_modules: Collection[str], documents: bool, remote: bool = False, lock: bool = False,
-                           whole: bool = False) -> bool:
-    """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out.
+                           whole: bool = False, unused: Container[str] = ()) -> bool:
+    """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out, and
+    `unused` holds files that the code certainly does not use.
 
     `lock` says that the provider lock file of `directory` changed only as `same_providers` allows; that of another
     folder is not used here. With `remote` a variable file that Terraform does not load by itself is not enough: see `calls_remote_module`.
@@ -529,7 +559,7 @@ def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: 
     fields = _run(top, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", base_sha, head_sha]).split("\0")
     return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
                and not (remote and passed_by_name(path, root))
-               or documents and is_document(path, mode)
+               or documents and is_document(path, mode) or path in unused
                or whole and mode.startswith("100") and path.endswith(".tf")
                and (posixpath.dirname(path) or ".") not in {root, *sides[0], *sides[1]}
                or mode.startswith("100") and harmless_lock(path, root, lock)
@@ -598,6 +628,7 @@ _COMMENT = re.compile(r"""^[ \t]*(?:#|//)(?:(?![$%]\{)[^\n])*$|(?<=[ \t])(?:#|//
 _ASKS_A_SERVICE = re.compile(
     r'(?:^|\*/)[ \t]*data[ \t]*"?(?:http|(?:azuread|azurerm|cloudflare|cloudinit|datadog|dns|fastly|github|gitlab|google|'
     r'kubernetes|newrelic|okta|onepassword|opsgenie|pagerduty|tfe|vault)_\w+)"?(?=[ \t]+"?[\w-]+"?[ \t]*\{)', re.MULTILINE)
+_EXTERNAL = re.compile(r'(?:^|\*/)[ \t]*data[ \t]*"?external"?(?=[ \t]+"?[\w-]+"?[ \t]*\{)', re.MULTILINE)
 # `template` gets a text; `filename` is an old setting that reads a file itself.
 _TEMPLATE = re.compile(r'^[ \t]*data[ \t]*"?template_file"?(?=[ \t]+"?[\w-]+"?[ \t]*\{(?:(?!\bfilename\b|^\})[\s\S])*^\})', re.MULTILINE)
 # `fileset(folder, "*.json")` lists no Terraform file, and `"rules/${name}.json"` is none.
@@ -701,7 +732,8 @@ def _has_safe_literal_suffix(arg: str) -> bool:
     return ".tf" not in suffix.casefold() and not suffix.casefold().endswith(".hcl")
 
 
-def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, str]], documents: bool = True) -> bool:
+def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, str]], documents: bool = True,
+                           programs: bool = False) -> bool:
     """Whether Terraform certainly uses no Terraform file as data and, with `documents`, no document.
 
     Every file that the code (`texts`) reads must have its name written there, and that name must
@@ -712,6 +744,7 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
     file; one with the name of a document (`AGENTS.md`) is fine when the code names no document,
     and a `.tf` link is already read as Terraform.
     Terraform code in `docs/` can use its texts.
+    `programs` says that the programs of `data "external"` read no Terraform file (`programs_read_none`).
     """
     entries = list(entries)
     # A submodule holds files of another repository. When it changed, `only_read_files_differ` says so.
@@ -727,6 +760,8 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
         if not documents:
             text = _ASKS_A_SERVICE.sub("", _LISTS_OTHERS.sub("", _COMMENT.sub("", text)))
             text = _TEMPLATE.sub("", text)
+            if programs:
+                text = _EXTERNAL.sub("", text)
         reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
         if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(_REMOTE_STATE.sub("", text)) or md_links and _A_DOCUMENT.search(text):
             return False
@@ -750,6 +785,12 @@ def _searched(top: Path, sha: str, pattern: str) -> list[str]:
     """The files at `sha` that contain `pattern`."""
     found = _run(top, ["grep", "-l", "-z", "-i", "--full-name", "-E", "-e", pattern, sha]).split("\0")
     return [entry.partition(":")[2] for entry in found if entry]
+
+
+def _texts(repo: Path, tree: Mapping[str, tuple[str, str]], paths: Collection[str]) -> dict[str, str]:
+    """The texts of files by their path. One that is too large is left out."""
+    return {path: _run(repo, ["cat-file", "blob", tree[path][1]]) for path in paths
+            if int(_run(repo, ["cat-file", "-s", tree[path][1]])) <= MAX_READ_BYTES}
 
 
 @dataclass
@@ -873,21 +914,26 @@ def prepare_comparison(
     base_modules, head_modules = ({posixpath.dirname(path) or "." for path in read} for read in (base_read, head_read))
     top = Path(_run(repository, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
     inside = _run(repository, ["rev-parse", "--show-prefix"]).rstrip("\n")
-    changed = {posixpath.relpath(posixpath.dirname(path) or ".", inside or ".") for path in _run(top, [
-        "diff-tree", "-r", "-z", "--name-only", "--no-renames", base_sha, head_sha]).split("\0") if path.endswith(".tf")}
+    trees = [_whole_tree(top, sha) for sha in (base_sha, head_sha)]
+    changed = {posixpath.relpath(posixpath.dirname(path) or ".", inside or ".") for path in trees[0].keys() | trees[1].keys()
+               if path.endswith(".tf") and trees[0].get(path) != trees[1].get(path)}
+    code = [{**{path: content.decode("utf-8", "replace") for path, content in read.items()},
+             **{posixpath.normpath(posixpath.join(directory, name)): (side / name).read_text(encoding="utf-8", errors="replace")
+                for name in names if (side / name).is_file()}}
+            for read, side, names in ((base_read, before_dir, base_files), (head_read, after_dir, head_files))]
     # A `.tf.json` file is not read, and it can call any folder.
-    whole = not any([*before_dir.glob("*.tf.json"), *after_dir.glob("*.tf.json")]) and all(other_code_unused({
-        **{path: content.decode("utf-8", "replace") for path, content in read.items()},
-        **{posixpath.normpath(posixpath.join(directory, name)): (side / name).read_text(encoding="utf-8", errors="replace")
-           for name in names if (side / name).is_file()}}, directory, changed)
-        for read, side, names in ((base_read, before_dir, base_files), (head_read, after_dir, head_files)))
+    all_read = not any([*before_dir.glob("*.tf.json"), *after_dir.glob("*.tf.json")])
     modules = base_modules | head_modules
     texts = [path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file()]
-    entries = [(entry.partition("\t")[2], entry[:6]) for sha in (base_sha, head_sha)
-               for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0") if entry]
+    entries = [(path, mode) for tree in trees for path, (mode, _) in tree.items()]
     documents = reads_other_files_only(texts, entries)
     changed_by = values_file(repository, base_sha, head_sha, directory)
     base_digests, head_digests = (file_digests(repository, sha, directory) for sha in (base_sha, head_sha))
+    beside = Beside() if inside or not all_read else files_beside(
+        code, directory, trees, (base_digests, head_digests), [partial(_texts, repository, tree) for tree in trees])
+    whole = all_read and (beside.no_code_read and all(map(all_modules_read, code))
+                          or all(other_code_unused(files, directory, changed) for files in code))
+    base_digests, head_digests = (without(digests, beside.unused, directory) for digests in (base_digests, head_digests))
     base_lock, head_lock = _lock_text(repository, base_sha, directory, base_digests), _lock_text(repository, head_sha, directory, head_digests)
     return GitComparison(
         repo=repository,
@@ -900,16 +946,18 @@ def prepare_comparison(
         after_dir=after_dir,
         base_files=base_files,
         head_files=head_files,
-        other_files_changed=(other_files(repository, base_sha, directory, modules, documents)
-                             != other_files(repository, head_sha, directory, modules, documents)),
+        other_files_changed=(other_files(repository, base_sha, directory, modules, documents, beside.unused)
+                             != other_files(repository, head_sha, directory, modules, documents, beside.unused)),
         values_can_differ=bool(changed_by),
         values_file=changed_by,
         base_lock=base_lock,
         head_lock=head_lock,
-        same_files=not (base_diagnostics or head_diagnostics) and reads_other_files_only(
-            texts, entries, documents=False) and only_read_files_differ(
+        same_files=not (base_diagnostics or head_diagnostics) and not beside.link_used and (
+            beside.no_code_read or reads_other_files_only(texts, [
+                entry for entry in entries if entry[0] not in beside.harmless_links], documents=False, programs=beside.programs)
+        ) and only_read_files_differ(
             repository, base_sha, head_sha, directory, base_modules, head_modules, documents,
-            calls_remote_module(texts), same_providers(base_lock, head_lock), whole),
+            calls_remote_module(texts), same_providers(base_lock, head_lock), whole, beside.unused),
         base_digests=base_digests,
         head_digests=head_digests,
         base_diagnostics=base_diagnostics,

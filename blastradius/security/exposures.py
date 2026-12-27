@@ -62,7 +62,10 @@ PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST) + tuple(
 )
 
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
-_SENSITIVE_PORTS = (*_DATABASE_PORTS, 2375, 2376, 6379, 9200, 11211, 27017)
+# The ports of AWS Security Hub control EC2.19, "ports with high risk", without 22 and 3389, which have a finding of their own.
+_HIGH_RISK_PORTS = (20, 21, 23, 25, 110, 135, 143, 445, 1433, 1434, 3000, 3306, 4333, 5000, 5432, 5500, 5601, 8080, 8088, 8888, 9200, 9300)
+# Beside them: Docker, NetBIOS and NFS file shares, VNC and WinRM remote control, Redis, Memcached and MongoDB.
+_SENSITIVE_PORTS = tuple(sorted({*_DATABASE_PORTS, *_HIGH_RISK_PORTS, 139, 2049, 2375, 2376, 5900, 5985, 5986, 6379, 11211, 27017}))
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
 _ATTACHMENT_TYPES = (
     "aws_iam_role_policy_attachment", "aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment",

@@ -2186,6 +2186,31 @@ def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged,
         assert api.values_can_differ(TOKEN, repository, BASE, HEAD, root) is expected
 
 
+_READS = 'resource "aws_iam_policy" "p" {\n  policy = %s\n}\n'
+
+
+@pytest.mark.parametrize("policy, changed, unused", [
+    ('file("${path.module}/policy.json")', {"live/prod/policy.json", "app/code.py", "live/prod/notes.txt"}, {"app/code.py", "live/prod/notes.txt"}),
+    ('file("${path.module}/${var.name}.json")', {"live/prod/policy.json", "live/prod/notes.txt"}, {"live/prod/notes.txt"}),
+    ('file(var.name)', {"live/prod/policy.json", "app/code.py"}, set()),
+    ('templatefile("${path.module}/list.tftpl", {})', {"live/prod/policy.json", "app/code.py"}, set()),
+    ('jsonencode({})', {"live/prod/policy.json", "app/code.py"}, {"live/prod/policy.json", "app/code.py"}),
+], ids=["by-name", "by-ending", "any-file", "a-template-that-reads", "no-file"])
+def test_which_changed_files_the_code_can_use(settings, policy, changed, unused):
+    """`file_use.files_beside` with the files of a repository on GitHub; the rules are tested in test_file_use.py."""
+    provider = Provider()
+    code = (_READS % policy + 'variable "name" {}\n').encode()
+    same = {"live/prod/main.tf": code, "live/prod/list.tftpl": b'${file("live/prod/policy.json")}'}
+    sides = {BASE: {**same, **dict.fromkeys(changed, b"a")}, HEAD: {**same, **dict.fromkeys(changed, b"b")}}
+    repository = Repository.model_validate(provider.repository)
+    files = {"main.tf": code.decode()}
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        digests = [api.file_digests(TOKEN, repository, sha, "live/prod", files) for sha in (BASE, HEAD)]
+        beside = api.files_beside(TOKEN, repository, BASE, HEAD, "live/prod", files, files, digests)
+        assert set(beside.unused) & changed == unused
+        assert api.only_read_files_differ(TOKEN, repository, BASE, HEAD, "live/prod", files, files, False, beside) is (unused == changed)
+
+
 def _many(count, **more):
     return {**{f"m{n}/main.tf": b"x = %d" % n for n in range(count)}, **{k.replace("__", "/") + ".tf": v for k, v in more.items()}}
 

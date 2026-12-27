@@ -243,7 +243,7 @@ def test_public_port_without_attachment(tmp_path, port):
     before, after = change("security_group", rule, PRIVATE, PUBLIC)
     diff = _hcl_diff(tmp_path, before, after)
     assert diff.new_ingress_facts
-    assert decide(diff).decision is (Decision.REVIEW if port == 5432 else Decision.SAFE)
+    assert decide(diff).decision is (Decision.REVIEW if port in (5432, 8080) else Decision.SAFE)
     instance = resource("instance", "vpc_security_group_ids = [aws_security_group.x.id]")
     assert (
         decide(_hcl_diff(tmp_path, before + instance, after + instance)).decision is Decision.REVIEW

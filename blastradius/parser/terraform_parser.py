@@ -28,6 +28,7 @@ from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, NETWORK_
 from blastradius.parser.file_names import configuration_files
 from blastradius.parser.other_files import folder_lock, shown
 from blastradius.parser.ingress_rules import RULE_TYPES
+from blastradius.parser.code_only import code_only
 from blastradius.parser.local_modules import NOT_READ, expand, module_files, module_path, with_locals
 from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
@@ -194,7 +195,7 @@ def _module_file_blocks(directory: Path, folders: set[str]) -> dict[str, Block]:
         texts, unreadable = {"": ""}, True
     return {
         f"{MODULE_FILES} {name}": Block(
-            f"{MODULE_FILES} {name}", "other", "module_files", name, hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(),
+            f"{MODULE_FILES} {name}", "other", "module_files", name, hashlib.sha256(code_only(text).encode("utf-8", "surrogatepass")).hexdigest(),
             frozenset(), False, False, duplicate=unreadable, body="")
         for name, text in texts.items()}
 

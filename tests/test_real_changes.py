@@ -185,7 +185,8 @@ def test_a_lock_file_below_the_folder_is_not_used(tmp_path):
 
 
 def test_a_changed_policy_file_is_named_beside_another_edit(tmp_path):
-    main = OPEN_WHEN % "true" + 'resource "aws_iam_policy" "p" {\n  name   = "p"\n  policy = file("policy.json")\n}\n'
+    main = OPEN_WHEN % "true" + 'resource "aws_iam_policy" "p" {\n  name   = "p"\n  policy = file("policy.json")\n}\n' + (
+        'variable "n" {}\nlocals {\n  notes = file("../${var.n}.txt")\n}\n')
     text = '{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "%s", "Resource": "*"}]}'
     before = {"infra/main.tf": main, "infra/policy.json": text % "s3:GetObject", "notes.txt": "1"}
     after = {"infra/main.tf": main.replace('name     = "l"', 'name     = "l2"'), "infra/policy.json": text % "*", "notes.txt": "2"}
@@ -208,7 +209,7 @@ def test_the_rest_is_not_called_harmless_when_the_code_may_read_it(tmp_path, pat
     text = out.getvalue().replace("\\", "")
     assert "REVIEW REQUIRED" in text
     if path == "infra/README.md":   # nothing says that the program reads it
-        assert "The other edits in the files that were read need no review" in text
+        assert "The other edits in this change need no review" in text
     else:
         assert path.removeprefix("infra/") + ": changed, and the Terraform code may use this file" in text
 

@@ -16,11 +16,12 @@ from blastradius.brand import NAME
 from blastradius.graph.inherited import TAGS_READ, edited_settings, places_to_look
 from blastradius.graph.topics import FILES, ORDER, SETUP, topic_of
 from blastradius.parser.blocks import Block
+from blastradius.parser.local_modules import inside
 from blastradius.parser.program import SECRET
 from blastradius.parser.traced import changed_sources, reached
 
-NEW, REMOVED, CHANGED, READ, FILE, VALUES, TWICE, USED, UNREAD = (
-    "new", "removed", "changed", "reads", "file", "values", "twice", "used", "unread")
+NEW, REMOVED, CHANGED, READ, FILE, VALUES, TWICE, USED, UNREAD, HIDDEN = (
+    "new", "removed", "changed", "reads", "file", "values", "twice", "used", "unread", "hidden")
 MAX_PLACES = 200
 IN_HEADLINE = 3
 # Settings whose old and new value may be shown: they name a version or a number of copies, never a secret.
@@ -36,7 +37,7 @@ _NO_PROVIDER = re.compile(r"(?:random|time|null|terraform|local|tls|archive|temp
 @dataclass(frozen=True)
 class Place:
     address: str
-    change: str                      # new, removed, changed, reads (it uses a setting that changed), file, values, twice, used or unread
+    change: str                      # new, removed, changed, reads (it uses a setting that changed), file, values, twice, used, unread or hidden
     settings: tuple[str, ...] = ()
     detail: str = ""                 # `5.1.0 -> 5.2.0`, only for one setting
     through: tuple[str, ...] = ()    # the variables and locals that changed
@@ -54,6 +55,8 @@ class Place:
             return "changed, and the Terraform code may use this file"
         if self.change == UNREAD:
             return "changed, in a module that is not read"
+        if self.change == HIDDEN:
+            return f"what is in this module can no longer be compared: {self.detail}"
         if self.change == VALUES and posixpath.basename(self.address) == ".terraform-version":
             return "changed, and chooses the Terraform version"
         if self.change == VALUES:
@@ -123,6 +126,14 @@ def _value(value: Any) -> Optional[str]:
     return found[1] if found else None
 
 
+def _holds(value: Any, text: str) -> bool:
+    if isinstance(value, dict):
+        return any(_holds(item, text) for item in value.values())
+    if isinstance(value, list):
+        return any(_holds(item, text) for item in value)
+    return isinstance(value, str) and re.search(rf"(?<![\w.:]){re.escape(text)}(?![\w.])", value) is not None
+
+
 def _detail(old: Optional[Block], new: Optional[Block], settings: tuple[str, ...]) -> str:
     if old is None or new is None or not isinstance(old.body, dict) or not isinstance(new.body, dict):
         return ""
@@ -131,6 +142,9 @@ def _detail(old: Optional[Block], new: Optional[Block], settings: tuple[str, ...
         was, now = _value(old.body.get(name)), _value(new.body.get(name))
         if name in _SHOWN and was and now and was != now and not SECRET.search(was + now):
             return f"{was} -> {now}"
+        opened = [cidr for cidr in ("0.0.0.0/0", "::/0") if _holds(new.body.get(name), cidr) and not _holds(old.body.get(name), cidr)]
+        if opened:
+            return f"now holds {opened[0]}, the whole internet"
     return ""
 
 
@@ -201,6 +215,14 @@ def edited_places(before: Mapping[str, Block], after: Mapping[str, Block], names
         found.append(Place(names.get(address, _name(block)), USED if old and new else NEW if new else REMOVED, settings,
                            _detail(old, new, settings), (), provider, block.source_file, topic=topic_of(block, _about(block, settings, old, new), provider)))
     return sorted(_once(_without_echoes(found, after)), key=lambda place: (place.rank, place.address))
+
+
+def without_unread(places: Iterable[Place], unread: Mapping[str, str]) -> list[Place]:
+    """One place for a module that only the old files let us read, instead of one for each part that seems to be gone."""
+    listed = list(places)
+    gone = {module for place in listed if place.change == REMOVED and (module := inside(place.address, unread))}
+    return [place for place in listed if place.address not in gone and inside(place.address, gone) is None] + [
+        Place(module, HIDDEN, detail=unread[module], topic=SETUP) for module in sorted(gone)]
 
 
 def file_places(changed: Iterable[str], change: str = FILE) -> list[Place]:

@@ -12,17 +12,17 @@ import posixpath
 import re
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Callable, Any, Dict, List, Mapping, Optional, Tuple
+from typing import Callable, Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import INTERNET_ID, node_of, sensitive_node_id
 from blastradius.graph.inherited import JUDGED_WHEN_NEW, inherited_without_services, mark_inherited
-from blastradius.graph.places import UNREAD, VALUES, Place, edited_places, file_places, find_places
+from blastradius.graph.places import UNREAD, VALUES, Place, edited_places, file_places, find_places, without_unread
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
-from blastradius.parser.local_modules import local_folder
+from blastradius.parser.local_modules import inside, local_folder, modules_not_read
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Relationship, Risk
 from blastradius.parser.program import aws_provider_major
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, switch, with_instance_inputs
@@ -35,6 +35,7 @@ from blastradius.parser.script_files import FileDigests, changed_names, command_
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
 from blastradius.security.ingress_facts import NewPublicIngress, new_public_ingress
+from blastradius.security.service_access import wider_service_access
 from blastradius.security.exposures import (
     ALL_REMOVED,
     PUBLIC_S3_POLICY,
@@ -347,7 +348,7 @@ _PROTECTED = {
 
 _LOSS_NOTES = {
     "aws_sqs_queue": "Waiting messages in this queue are lost.",
-    "aws_ecr_repository": "Container images in this repository are lost (with force_delete, even when it is not empty).",
+    "aws_ecr_repository": "Container images in this repository are lost if force_delete = true; without it, deleting a repository that holds images fails.",
     "aws_kms_key": "Data encrypted with this key can no longer be decrypted.",
     "aws_kms_replica_key": "Data encrypted with this key can no longer be decrypted.",
     "aws_kms_replica_external_key": "Data encrypted with this key can no longer be decrypted.",
@@ -871,6 +872,26 @@ def _removed(address: str, what: str, instance_title: str = "", *, resource_type
     return finding
 
 
+def _as_configured(finding: ExposureFinding, was: Optional[Block], now: Optional[Block], settings: Iterable[str] = ()) -> ExposureFinding:
+    """The finding, corrected where a setting keeps Terraform from deleting anything.
+
+    `now` is the block that stays; None: it left the configuration, and with it its prevent_destroy.
+    """
+    if _has_prevent_destroy(now):
+        cause = f" Caused by: {', '.join(settings)}." if settings else ""
+        needs = "may need" if " may be " in finding.title else "needs"
+        return replace(finding, title=f"{finding.resource}: prevent_destroy stops this change", severity=Risk.MEDIUM,
+                       detail=f"The change {needs} Terraform to delete this resource or a copy of it. With prevent_destroy = true the plan then fails, so nothing is deleted.{cause}",
+                       current="The plan fails", fix="Revert the setting, or move the data first and then remove prevent_destroy on purpose.")
+    body = was.body if was and isinstance(was.body, dict) else {}
+    # Terraform deletes with the settings of the state, which are those from before the change.
+    if was and was.type == "aws_cloudwatch_log_group" and switch(body.get("skip_destroy")) is True:
+        return replace(finding, severity=Risk.MEDIUM, detail="skip_destroy = true keeps this log group and its logs in AWS, but Terraform no longer manages it."
+                       + (" It creates a new, empty log group." if now else ""),
+                       current="Kept in AWS, not managed", fix="Confirm that this is intended. Nothing deletes the old logs any more, except their retention time.")
+    return finding
+
+
 def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: set[str],
                       gaps: List[Diagnostic]) -> List[ExposureFinding]:
     """Resources that left the configuration; an absent resource is not a safe one."""
@@ -879,7 +900,10 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
         return []
     if any(d.code == "UNSUPPORTED_HCL_JSON" for d in after.diagnostics):
         return []  # resources may have moved into a .tf.json file that is not read
-    findings = [all_removed_finding(len(old))] if not new else []
+    unread = modules_not_read(after.diagnostics)
+    # What was in a module that can no longer be read is not gone for that reason.
+    old = {address: kind for address, kind in old.items() if inside(address, unread) is None}
+    findings = [all_removed_finding(len(old))] if old and not new else []
     renamed = _renames(before, after)
     sensitive = _sensitive_buckets(before) | set(before.graph.graph.get("sensitive_buckets", ()))
     left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
@@ -904,7 +928,8 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
             what = "bucket"
         now = renamed.get(address, address)
         if now not in new:
-            findings.append(_removed(address, what, resource_type=resource_type, unmarked_bucket=unmarked_bucket))
+            findings.append(_as_configured(_removed(address, what, resource_type=resource_type, unmarked_bucket=unmarked_bucket),
+                                           left.get(short.get(address, address)), None))
             continue
         if now in replacements:
             findings.append(_replacement(now, what, replacements[now], resource_type=resource_type,
@@ -929,9 +954,9 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
         if (forced or maybe) and all(keys is None or keys for keys in (prior, proposed)):
             finding = _replacement(now, what, forced + maybe, resource_type=resource_type,
                                    unmarked_bucket=unmarked_bucket, uncertain=bool(maybe) and not forced)
-            findings.append(replace(finding, detail=f"{finding.detail} {lost}.") if lost else finding)
+            findings.append(_as_configured(replace(finding, detail=f"{finding.detail} {lost}.") if lost else finding, was, current, forced + maybe))
         elif lost:
-            findings.append(_removed(address, what, lost, resource_type=resource_type, unmarked_bucket=unmarked_bucket))
+            findings.append(_as_configured(_removed(address, what, lost, resource_type=resource_type, unmarked_bucket=unmarked_bucket), was, current))
         elif unknown:
             gaps.append(review_note(now, unknown))
         elif unresolved:
@@ -967,11 +992,11 @@ def _removal_findings(before: AnalysisResult, after: AnalysisResult, sources: se
             causes = forced + maybe
             if key_swap and not causes:
                 causes = ["count/for_each"]
-            findings.append(_server_replacement(
+            findings.append(_as_configured(_server_replacement(
                 now, causes, before_body=was.body if isinstance(was.body, dict) else {},
                 create_before_destroy=_is_create_before_destroy(current),
                 uncertain_version=bool(maybe) and not forced and not key_swap,
-            ))
+            ), was, current, causes))
     return findings
 
 
@@ -1004,6 +1029,7 @@ def _weakened_findings(before: AnalysisResult, after: AnalysisResult) -> List[Ex
         now = renamed.get(target, target)
         if now in present and set(denies) - set(new_denies.get(now, ())):
             findings.append(deny_removed_finding(now))
+    findings.extend(wider_service_access(before.graph.graph.get("service_grants", {}), after.graph.graph.get("service_grants", {}), renamed))
     old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
     if _managed(before):
         old_targets = provider_targets(old_blocks)
@@ -1380,8 +1406,10 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
             continue
         address = names.get(source, source)
         new_block = right.get(address)
+        real = before_aliases.get(source, source)
+        if new_block is None and inside(real, modules_not_read(after.diagnostics)):
+            continue
         if new_block is None or not _has_prevent_destroy(new_block):
-            real = before_aliases.get(source, source)
             notes.append(weaker_note(real, [_NO_PREVENT_DESTROY]))
     for address, block in sorted(right.items()):
         if block.type != "import":
@@ -1650,21 +1678,25 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         if old_files is not None and new_files is not None:
             unread = _changed_in_unread_modules(before, after, old_files.digests, new_files.digests)
             diff.places += file_places(unread, UNREAD)
+            if any(f"/{values_file}".endswith("/" + path.lstrip("./")) for path in unread):
+                values_file = ""   # it is named already
             if same_files is False:
                 named, diff.files_not_read = _changed_beside(before, after, old_files.digests, new_files.digests)
-                diff.places += file_places(path for path in named if path not in unread and path != values_file)
+                # A changed link or submodule has its whole path in `values_file`.
+                named = [values_file if values_file.endswith(f"/{path}") else path for path in named if path not in unread]
+                diff.places += file_places(path for path in named if same_values or path != values_file)
         if not same_values and values_file:
             diff.places += file_places([values_file], VALUES)
         others: list[str] = []   # changed files that the code may use
         if same_files is False and (same_values or not values_file) and old_files is not None and new_files is not None:
             others = _not_read(before, after, old_files.digests, new_files.digests)
-            if values_file and not others:   # a changed link or submodule, which has no digest
+            if values_file and all(f"/{values_file}".endswith(f"/{path}") for path in others):   # a changed link or submodule
                 others = [values_file]
         if not diff.places and not all(path.endswith(".tf") for path in others):
             diff.places = file_places(others)
         if not diff.places and old_blocks is not None and new_blocks is not None:
             diff.places = edited_places(old_blocks, new_blocks, full_names)
-        diff.places = diff.places or file_places(others)
+        diff.places = without_unread(diff.places or file_places(others), modules_not_read(after.diagnostics))
         diff.places.sort(key=lambda place: (place.rank, place.address))
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(

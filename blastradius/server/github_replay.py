@@ -144,6 +144,8 @@ def same_terraform(inputs):
 
 def no_other_file(inputs):
     """No other file differs that Terraform can use. A document counts when the code names one or computes a file name."""
+    if inputs.same_files:
+        return True
     if not inputs.file_digests_complete:
         return False
     old, new = inputs.before_file_digests, inputs.after_file_digests

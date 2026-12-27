@@ -118,14 +118,16 @@ def all_modules_read(files: Mapping[str, str]) -> bool:
         for path, text in files.items() for source in _LOCAL_SOURCE.findall(text))
 
 
-def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str], links: Collection[str] = ()) -> str:
+def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str], links: Collection[str] = (),
+                 same: Collection[str] = ()) -> str:
     """The first of the `changed` Terraform files that can give `directory` other values, or "".
 
     A folder that calls `directory` as a module chooses its variables. It can take them from its own
     callers and from the results of the modules that it calls. Every changed file counts when these files are not
     plain: when they can read a Terraform file as a text, or when a `source` or a link was not followed.
     `sides` holds the text of the Terraform files outside `directory` by their path, before and after the change; for
-    a link, the path that it leads to. `links` holds the paths of all links in the repository.
+    a link, the path that it leads to. `links` holds the paths of all links in the repository, and `same` the changed files
+    whose code is the same: only their text differs.
     """
     def inside_a_link(folder: str) -> bool:
         steps = folder.split("/")
@@ -173,7 +175,7 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
         linked.update(*(followed.get(folder, ()) for folder in reached))
         if any(unsure(text) for path, text in texts.items() if (posixpath.dirname(path) or ".") in reached):
             return min(changed, default="")
-    return min((path for path in changed if (posixpath.dirname(path) or ".") in givers or path in linked), default="")
+    return min((path for path in changed if path not in same and ((posixpath.dirname(path) or ".") in givers or path in linked)), default="")
 
 
 def variable_file_paths(directory: Path) -> list[Path]:

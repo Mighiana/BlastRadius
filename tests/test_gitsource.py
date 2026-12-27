@@ -327,7 +327,7 @@ def modules(tmp_path):
 
 @pytest.mark.parametrize(("name", "text", "other_changed", "safe"), [
     ("modules/net/main.tf", MODULE.replace('name = "g"', 'name = "g"\n  tags = { Name = "x" }'), False, True),
-    ("modules/net/policy.json", '{"a": 1}', True, False),
+    ("modules/net/policy.json", '{"a": 1}', False, True),   # no code reads it
     ("modules/other/main.tf", MODULE.replace('"g"', '"h"'), False, True),
 ])
 def test_modules_beside_the_folder_are_compared(modules, tmp_path, name, text, other_changed, safe):
@@ -351,14 +351,18 @@ POLICY = 'resource "aws_iot_policy" "p" {\n  name = "p"\n  policy = file("${path
     ("policy.json", "README.md", "new", True),
     ("policy.json", "docs/how.md", "new", True),
     ("policy.json", "live/prod/README.md", "new", True),
-    ("policy.json", "app/code.py", "new", False),   # a file that the policy could use for all we know
+    ("policy.json", "app/code.py", "new", True),    # only the policy is read, by its name
+    ("${var.name}.json", "app/code.py", "new", True),
+    ("${var.name}", "app/code.py", "new", False),   # any file can be meant
+    ("${var.name}.json", "app/data.json", "new", False),
     ("policy.json", "live/prod/policy.json", "[]", False),
     ("policy.md", "live/prod/policy.md", "[]", False),
-    ("policy.md", "README.md", "new", False),       # this project uses documents
+    ("policy.md", "README.md", "new", True),
+    ("${var.name}.md", "README.md", "new", False),
 ])
 def test_a_change_outside_the_terraform_files(modules, policy, changed, text, safe):
     root, commit = modules
-    for name in {"README.md", "docs/how.md", "live/prod/README.md", "app/code.py", f"live/prod/{policy}"}:
+    for name in {"README.md", "docs/how.md", "live/prod/README.md", "app/code.py", "app/data.json", f"live/prod/{policy}"}:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text("old")
     commit("live/prod/main.tf", POLICY % policy)
@@ -667,13 +671,13 @@ def test_a_module_in_a_folder_below_the_project_that_another_module_calls():
 
 
 def test_the_proof_is_fast():
-    start = time.monotonic()
+    start = time.process_time()   # not the clock: a busy machine must not fail this
     for text in ("\n", " ", "/*", "data /*", "*/ data ", 'x = "./', "file ", 'file("a', "path . ", ".a", '"${path.module}/a'):
         gitsource.reads_other_files_only([text * (1_000_000 // len(text))], [])
     for text in ("module source = ", "source (", "source=/*", "source = # a\n", "((", 'file("a/${b}'):
         gitsource.other_code_unused({"a.tf": "module " + text * (1_000_000 // len(text))})
         gives_values([{"a/a.tf": 'module "m" { source = "../b" }' + text * (1_000_000 // len(text))}], "b", [])
-    assert time.monotonic() - start < 10
+    assert time.process_time() - start < 10
 
 
 def test_a_module_that_can_be_read_on_one_side_only(modules, tmp_path):

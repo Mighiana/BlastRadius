@@ -101,9 +101,9 @@ def test_a_version_outside_what_was_read_gives_nothing():
     assert harmless_input(RDS, f"{first[0] - 1}.9.9", "instance_class") is None
 
 
-@pytest.mark.parametrize("version", ["~> 6.0", ">= 6.1.0", ">= 6.1.0, < 7.0.0", "6.1", "6", "6.1.0-rc1", "6.1.0 ", " 6.1.x",
+@pytest.mark.parametrize("version", ["~> 6.0", ">= 6.1.0", ">= 6.1.0, < 7.0.0", "6.1", "6", "6.1.0-rc1", " 6.1.x",
                                      "", None, 6, "${var.v}", "!= 6.1.0", "6.1.0, 6.2.0",
-                                     "06.1.0", "6.01.0", "6.1.00", "v06.1.0", " 6.1.0", "6.1.0\n", "\t6.1.0", "=6.1.0 ",
+                                     "06.1.0", "6.01.0", "6.1.00", "v06.1.0", "6.1.0\n", "\t6.1.0",
                                      "6. 1.0", "6.1.0.0", "V6.1.0", "vv6.1.0", "v 6.1.0", "==6.1.0", "= = 6.1.0",
                                      '"6.1.0"', "6.1.0+build", "٦.1.0", "6.١.0", "6.1.0\x00"],
                          ids=lambda v: repr(v))
@@ -112,7 +112,8 @@ def test_only_one_exact_released_version_counts(version):
     assert harmless_input(RDS, version, "instance_class") is None
 
 
-@pytest.mark.parametrize("version", ["6.1.0", "=6.1.0", "= 6.1.0", "=  6.1.0", "v6.1.0", "= v6.1.0", "=v6.1.0"])
+@pytest.mark.parametrize("version", ["6.1.0", "=6.1.0", "= 6.1.0", "=  6.1.0", "v6.1.0", "= v6.1.0", "=v6.1.0",
+                                     " 6.1.0 ", "6.1.0 ", " = 6.1.0"])
 def test_the_ways_to_write_one_version_that_pinned_module_also_reads(version):
     from blastradius.parser.blocks import pinned_module
     assert (6, 1, 0) in READ[RDS]

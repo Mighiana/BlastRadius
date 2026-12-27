@@ -24,7 +24,8 @@ from blastradius.server.db import Database
 from blastradius.server.failures import FailureCode
 from blastradius.parser.other_files import LOCK, MAY_HAVE_MOVED, MOVED_MESSAGE, linked_lock, unread_lock
 from blastradius.parser.program import same_providers
-from blastradius.parser.script_files import changed_only
+from blastradius.parser.file_use import Beside
+from blastradius.parser.script_files import changed_only, without
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
 from blastradius.server.github_replay import Replays
@@ -707,11 +708,13 @@ class GitHubService:
                     raise
                 after = {"main.tf": ""}   # the whole folder is removed
         locks = _lock_texts(api, token, repository, (base, head), root)
-        same_files = not (before_diags or after_diags) and api.only_read_files_differ(
-            token, repository, base, head, root, before, after, same_providers(*locks))
-        # Only the files that differ are sent: the names of the others are not needed.
-        old_files, new_files = changed_only(api.file_digests(token, repository, base, root, before),
-                                            api.file_digests(token, repository, head, root, after))
+        digests = [api.file_digests(token, repository, base, root, before), api.file_digests(token, repository, head, root, after)]
+        unclear = before_diags or after_diags
+        beside = Beside() if unclear else api.files_beside(token, repository, base, head, root, before, after, digests)
+        same_files = not unclear and api.only_read_files_differ(
+            token, repository, base, head, root, before, after, same_providers(*locks), beside)
+        # Only the files that differ are sent, and that the code may use: the names of the others are not needed.
+        old_files, new_files = changed_only(without(digests[0], beside.unused, root), without(digests[1], beside.unused, root))
         has_values = any(word in text for files in (before, after) for text in files.values() for word in ("variable", "module"))
         # Without values only a link or a submodule needs a name here: it has no digest.
         values_file = (api.values_file(token, repository, base, head, root, blobs) if has_values

@@ -3,12 +3,12 @@
 **Find your question.** A shorter overview is in [AWS public access](aws-services.md).
 
 - **Start here:** [supported resources](#supported-resources), [explicit exclusions](#explicit-exclusions)
-- **Public access:** [public ranges](#public-ranges), [direct exposure checks](#direct-exposure-checks), [S3 bucket policies](#s3-bucket-policies), [KMS key and SNS topic policies](#kms-key-and-sns-topic-policies), [SQS, Secrets Manager and ECR policies](#sqs-secrets-manager-and-ecr-policies), [IAM role trust](#iam-role-trust), [more access to sensitive data](#more-access-to-sensitive-data), [permissions the graph does not follow](#permissions-the-graph-does-not-follow), [access that only becomes narrower](#access-that-only-becomes-narrower)
+- **Public access:** [public ranges](#public-ranges), [direct exposure checks](#direct-exposure-checks), [S3 bucket policies](#s3-bucket-policies), [KMS key and SNS topic policies](#kms-key-and-sns-topic-policies), [SQS, Secrets Manager and ECR policies](#sqs-secrets-manager-and-ecr-policies), [IAM role trust](#iam-role-trust), [more access for an AWS service](#more-access-for-an-aws-service), [more access to sensitive data](#more-access-to-sensitive-data), [permissions the graph does not follow](#permissions-the-graph-does-not-follow), [access that only becomes narrower](#access-that-only-becomes-narrower)
 - **Data that is deleted or less protected:** [data loss checks](#data-loss-checks), [data protection on resources that stay](#data-protection-on-resources-that-stay), [protection settings that get weaker](#protection-settings-that-get-weaker), [removed sensitive tags](#removed-sensitive-tags), [commands and removed protections](#commands-and-removed-protections), [empty input and removed resources](#empty-input-and-removed-resources)
 - **How your files are read:** [files beside the `.tf` files](#files-beside-the-tf-files), [IAM policy source forms](#iam-policy-source-forms), [local modules in source files](#local-modules-in-source-files), [locals](#locals), [variable defaults](#variable-defaults), [tags that mark a bucket as sensitive](#tags-that-mark-a-bucket-as-sensitive), [tags of the provider](#tags-of-the-provider), [numbers as text, defaults and modules without a version](#numbers-as-text-defaults-and-modules-without-a-version)
 - **Saved plans:** [modules, `count` and `for_each` in plans](#modules-count-and-for_each-in-plans), [defaults in plans of applied infrastructure](#defaults-in-plans-of-applied-infrastructure), [new resources in plans](#new-resources-in-plans), [digests in a reduced plan](#digests-in-a-reduced-plan)
 - **What a review asks you to look at:** [the places to look at](#the-places-to-look-at)
-- **Why something needs no review:** [changes that cannot affect what is reachable](#changes-that-cannot-affect-what-is-reachable), [unchanged parts outside coverage (inherited)](#unchanged-parts-outside-coverage-inherited), [inert (non-blocking) types](#inert-non-blocking-types), [new versions of a program or of the AWS provider](#new-versions-of-a-program-or-of-the-aws-provider), [who reads a changed tag key](#who-reads-a-changed-tag-key)
+- **Why something needs no review:** [edits that mean nothing to Terraform](#edits-that-mean-nothing-to-terraform), [changes that cannot affect what is reachable](#changes-that-cannot-affect-what-is-reachable), [unchanged parts outside coverage (inherited)](#unchanged-parts-outside-coverage-inherited), [inert (non-blocking) types](#inert-non-blocking-types), [new versions of a program or of the AWS provider](#new-versions-of-a-program-or-of-the-aws-provider), [who reads a changed tag key](#who-reads-a-changed-tag-key)
 - **For developers:** [input adapters](#input-adapters), [fixed analysis budgets](#fixed-analysis-budgets), [additive Python contracts](#additive-python-contracts), [JSON and SARIF contracts](#json-and-sarif-contracts), [public network ranges](#public-network-ranges), [verification and integration boundary](#verification-and-integration-boundary)
 
 ## Input adapters
@@ -131,7 +131,8 @@ A call is **not** read, and the result needs review (`UNEXPANDED_MODULE`), when:
 * the code uses the module as a whole (`module.web`) or an output that does not exist
 * the project has more than 200 module calls, or becomes too large
 
-The diagnostic names the reason. The other modules are still read. When the files of a module that is not read
+The diagnostic names the reason. The other modules are still read. When only the change makes a module unreadable,
+the review says that its content can no longer be compared; it does not call the parts removed. When the files of a module that is not read
 change, the review names each of those files. Directory input reads modules inside the given folder only.
 Git input and the GitHub App also read modules elsewhere in the same repository.
 A generated fix is offered for files in the root folder only.
@@ -227,7 +228,7 @@ not graph nodes, so most of these resource types stay listed as outside path cov
 | Public repository policy | Pull, push or delete images, delete a repository or change its policy | REVIEW |
 | Full administrator permissions | `Action *` on `Resource *` in IAM policies or `aws_iam_policy_document`, or an attached `AdministratorAccess` | REVIEW |
 | SSH/RDP open to the internet | inline ingress, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | REVIEW; BLOCK with `block_public_admin_ports` |
-| Sensitive port open to the internet | The same three ingress forms allow everyone on TCP or UDP port 1433, 1521, 2375, 2376, 3306, 5432, 5439, 6379, 9200, 11211 or 27017, including ranges and unattached groups | REVIEW |
+| Sensitive port open to the internet | The same three ingress forms allow everyone on TCP or UDP to one of the ports of AWS Security Hub control EC2.19 (20, 21, 23, 25, 110, 135, 143, 445, 1433, 1434, 3000, 3306, 4333, 5000, 5432, 5500, 5601, 8080, 8088, 8888, 9200, 9300) or to 139, 1521, 2049, 2375, 2376, 5439, 5900, 5985, 5986, 6379, 11211 or 27017, including ranges and unattached groups | REVIEW |
 | Existing resource gains internet access | Enable public IPs, make a load balancer public, point a default route at an internet gateway, or attach an Elastic IP | REVIEW |
 
 SSH, RDP and all-port rules keep their administrative finding. A database already
@@ -565,8 +566,15 @@ condition value in a policy document gives unknown, never "no relevant action".
 A public trust finding is identified by its principals and condition values too,
 so removing a condition from a trust that already counted as public is new.
 
-Not covered: removing `aws:SourceArn` or `aws:SourceAccount` from a **service**
-principal's trust is not reported, because a service principal counts as your own.
+### More access for an AWS service
+
+An AWS service such as `events.amazonaws.com` counts as your own, so that it is let in is no finding. It works for every
+AWS customer, though. When a policy that was there before lets the same service do more, the finding `weaker_protection`
+(medium, REVIEW) says so: a condition such as `aws:SourceArn` or `aws:SourceAccount` was removed or got another or a wider
+value, an action was added, or (S3) more of the bucket can be used. This holds for role trust and for S3, KMS, SNS, SQS,
+Secrets Manager and ECR policies. A statement that newly lets in `cloudfront.amazonaws.com` on a bucket or a key without such
+a condition is reported too, because every CloudFront distribution then counts. Another service that is let in for the first
+time gives no finding, with or without a condition.
 
 Each finding is identified by the role and by the exact principals and
 condition values of its statement, so a wider grant to a party that was already
@@ -779,6 +787,14 @@ Disk and Redshift encryption can depend on defaults outside the files. Removing 
 or switching encryption off where it was omitted, then needs review. Switching it on does not. An unchanged expression
 needs review only if its inputs can have changed. A reduced plan keeps the review
 decision for each affected setting and leaves its values out.
+
+### Edits that mean nothing to Terraform
+
+These count as no change at all, also beside parts that are not read: a comment or an empty line, spaces
+around the first `=` of a line, the `description` of a variable, and the order of `actions`, `resources`,
+`identifiers` and condition `values` in a policy (`data "aws_iam_policy_document"` or `jsonencode` that is written
+out). A new or removed variable counts as nothing when its name is nowhere else in the code, no variable file sets
+it and it has no `validation`. The order of whole statements still counts.
 
 ### Changes that cannot affect what is reachable
 
@@ -1056,10 +1072,15 @@ The same is true for a data file that only a calling module reads
 256 KB ([limits](github.md)). When it cannot read them all, it keeps REVIEW. With `--before`/`--after` folders and uploads,
 only the given files are seen.
 
-With `--repo`, nothing is inherited when any file under the Terraform folder other than its
-own `.tf` and `.tfvars` files differs between the two commits (a policy document, an
-archive, a file in a subfolder). A document does not count when Terraform certainly does not read it.
-Documents are `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE.md`,
+With `--repo` and in the GitHub App, nothing is inherited when another file differs that the code can use (a policy
+document, an archive, a file in a subfolder). To know that, we look for every way in which the code names a file: a
+name, an ending (`"rules/${name}.json"`) or a folder, written out, in a variable default or a `.tfvars` file, in a local, or in a
+YAML or JSON file that the code decodes; the names in a template that it fills in; and the folder of an archive or a
+command. A changed file with none of these names does not count. When one name can be anything (`file(var.name)`, a name put
+together by a function such as `join`), or a template or program that is used reads files itself, every changed file counts.
+A Terraform folder with a `.tf.json` file also makes every file count.
+
+A document does not count when Terraform certainly does not read it. Documents are `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE.md`,
 `CODE_OF_CONDUCT.md`, `SUPPORT.md`, `AGENTS.md` and `CLAUDE.md` in any folder, and every `.md` file in the
 top folders `docs/` and `.github/`. Any other `.md` file can be data and counts.
 With `--before`/`--after` folders and uploads
