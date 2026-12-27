@@ -712,9 +712,10 @@ class GitHubService:
         # Only the files that differ are sent: the names of the others are not needed.
         old_files, new_files = changed_only(api.file_digests(token, repository, base, root, before),
                                             api.file_digests(token, repository, head, root, after))
-        values_file = (api.values_file(token, repository, base, head, root, blobs)
-                       if any(word in text for files in (before, after)
-                              for text in files.values() for word in ("variable", "module")) else "")
+        has_values = any(word in text for files in (before, after) for text in files.values() for word in ("variable", "module"))
+        # Without values only a link or a submodule needs a name here: it has no digest.
+        values_file = (api.values_file(token, repository, base, head, root, blobs) if has_values
+                       else api.changed_link(token, repository, base, head))
         inputs = AnalysisInput(
             project_id=project_id,
             before_files=before,
@@ -731,7 +732,7 @@ class GitHubService:
             locks_read=True,
             before_diagnostics=before_diags,
             after_diagnostics=after_diags,
-            values_can_differ=bool(values_file),
+            values_can_differ=has_values and bool(values_file),
             values_file=values_file[:1024],
         )
         if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:

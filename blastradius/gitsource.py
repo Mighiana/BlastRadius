@@ -613,14 +613,46 @@ def _names_no_terraform(argument: str, folders: Container[str]) -> bool:
     return bool(found) and found[1] not in folders
 
 
-def other_code_unused(files: Mapping[str, str]) -> bool:
+# Every text between two quotes. Quotes inside `${...}` would hide the end of a name, so each quote starts one.
+_BETWEEN_QUOTES = re.compile(r'(?="([^"\n]*)")')
+_THE_SOURCE = re.compile(r'\bsource\s*=\s*"[^"\n]*"')
+_FROM_A_PLACE = re.compile(r"\$\{\s*path\.(?:module|root|(cwd))\s*\}/")
+
+
+def names_a_folder(files: Mapping[str, str], root: str, folders: Iterable[str]) -> bool:
+    """Whether a text in this code can be the path of one of these `folders`, or of a folder that holds one.
+
+    A module gets a folder as `"src"` or `"../lambda.v2"`, and packs what is in it. The name can start at the file, at the
+    analyzed folder `root` or, with `path.cwd`, at the top. Where a part of it is computed, the part that is written counts.
+    """
+    above = {"/".join(steps[:n]) for steps in (folder.split("/") for folder in folders) for n in range(1, len(steps) + 1)} - {"."}
+    endings = {"/".join(steps[n:]) for steps in (path.split("/") for path in above) for n in range(len(steps))}
+    if not above:
+        return False
+    for path, text in files.items():
+        for name in set(_BETWEEN_QUOTES.findall(_THE_SOURCE.sub("", text))):
+            place = _FROM_A_PLACE.match(name)
+            name = name[place.end():] if place else name
+            bases = [posixpath.dirname(path), root, *([""] if place and place[1] else [])]
+            start, computed, _ = name.partition("${")
+            written = start.rpartition("/")[0] if computed else name
+            if re.search(r"\w", written) and any(posixpath.normpath(posixpath.join(base, written)) in above for base in bases):
+                return True
+            _, computed, end = name.rpartition("}")
+            if computed and end.startswith("/") and re.search(r"\w", end) and re.sub(r"^(?:\.\./)+", "", posixpath.normpath(end.lstrip("/"))) in endings:
+                return True
+    return False
+
+
+def other_code_unused(files: Mapping[str, str], root: str = ".", changed: Iterable[str] = ()) -> bool:
     """Whether a `.tf` file of another folder is certainly no part of this code (`files`: texts by their path in the repository).
 
     Every local module must be here. This comes on top of `reads_other_files_only`, which trusts a folder name
     in `file("rules/${name}")`: a name with `../` in it leaves that folder. Nothing may be given a whole folder:
-    `archive_file` packs the `.tf` files in it too.
+    `archive_file` packs the `.tf` files in it too. `changed` holds the folders of the files in question.
     """
-    return all_modules_read(files) and not any(
+    others = set(changed) - {posixpath.dirname(path) or "." for path in files}
+    return all_modules_read(files) and not names_a_folder(files, posixpath.normpath(root), others) and not any(
         reads_files(text) or any(not _A_DOT.match(found[0]) for found in _A_FOLDER.finditer(text)) or len(_FOLDER.findall(text)) != len(_IN_A_NAME.findall(text))
         or any(_IN_A_FOLDER.fullmatch(read[1]) for pattern in (_READS_INTERP, _READS_INTERP_TEMPLATE) for read in pattern.finditer(text))
         for text in files.values())
@@ -814,14 +846,17 @@ def prepare_comparison(
         head_diagnostics.append(Diagnostic(MAY_HAVE_MOVED, MOVED_MESSAGE))
     base_read, head_read = (_module_files(repository, sha, directory) for sha in (base_sha, head_sha))
     base_modules, head_modules = ({posixpath.dirname(path) or "." for path in read} for read in (base_read, head_read))
+    top = Path(_run(repository, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
+    inside = _run(repository, ["rev-parse", "--show-prefix"]).rstrip("\n")
+    changed = {posixpath.relpath(posixpath.dirname(path) or ".", inside or ".") for path in _run(top, [
+        "diff-tree", "-r", "-z", "--name-only", "--no-renames", base_sha, head_sha]).split("\0") if path.endswith(".tf")}
     # A `.tf.json` file is not read, and it can call any folder.
     whole = not any([*before_dir.glob("*.tf.json"), *after_dir.glob("*.tf.json")]) and all(other_code_unused({
         **{path: content.decode("utf-8", "replace") for path, content in read.items()},
         **{posixpath.normpath(posixpath.join(directory, name)): (side / name).read_text(encoding="utf-8", errors="replace")
-           for name in names if (side / name).is_file()}})
+           for name in names if (side / name).is_file()}}, directory, changed)
         for read, side, names in ((base_read, before_dir, base_files), (head_read, after_dir, head_files)))
     modules = base_modules | head_modules
-    top = Path(_run(repository, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
     texts = [path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file()]
     entries = [(entry.partition("\t")[2], entry[:6]) for sha in (base_sha, head_sha)
                for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0") if entry]

@@ -41,7 +41,7 @@ const START: Guide[] = [
     <CodeBlock code={branches} label="branch command" />
     <p>Your working folder is not touched. Prefer clicking? <Link className="inline-link" to="/dashboard">Open a workspace</Link> and upload the files from before and after the change.</p></> },
   { id: 'replay', title: 'Your past changes', body: <>
-    <p>See what the check would have said about changes that you already merged. If your repository is connected in a workspace, open GitHub there, choose the project and press “Check them now”. It checks the last five and also works on a phone.</p>
+    <p>See what the check would have said about changes that you already merged. If your repository is connected in a workspace, open GitHub there, choose the project and press “Check them now”. It looks at the last 15 and checks up to five that changed Terraform. It also works on a phone.</p>
     <p>For the last 50 changes, run this on your main branch, after the installation above:</p>
     <CodeBlock code={replay} label="replay command" />
     <p>The report shows first what would have been blocked, and whether that risk is still there. It reads your Git history on your machine, sends nothing and changes nothing.</p>
@@ -128,7 +128,7 @@ const REFERENCE: Guide[] = [
     <p>Not covered: provider replacements decided only at apply time, snapshots outside Terraform, and retention or deletes inside the data itself. A saved plan shows what Terraform really replaces.</p>
     <External href={doc('coverage.md')}>Which services</External></> },
   { id: 'limits', title: 'Known limits', body: <>
-    <ul><li>Modules from the internet are not read. Local modules (<code>./modules/web</code>) are read, also several copies when <code>count</code> or <code>for_each</code> is written out. Copies of a single resource are not told apart.</li><li>Values from outside the files are unknown. If they matter, the answer is REVIEW REQUIRED.</li><li>Routes, network ACLs and account-wide rules are not part of a path, so a path can look open that your network still blocks.</li><li>It reads code, not your live account.</li><li>A path shows how your configuration connects. It is not proof that someone can use it.</li><li>This is a beta. Use it next to your normal review, not instead of it.</li></ul>
+    <ul><li>Modules from the internet are not read. Local modules (<code>./modules/web</code>) are read. With <code>count</code> or <code>for_each</code> they are read when it is written out, has at most 50 copies, and the module calls no other module. Copies of a single resource are not told apart.</li><li>Values from outside the files are unknown. If they matter, the answer is REVIEW REQUIRED.</li><li>Routes, network ACLs and account-wide rules are not part of a path, so a path can look open that your network still blocks.</li><li>It reads code, not your live account.</li><li>A path shows how your configuration connects. It is not proof that someone can use it.</li><li>This is a beta. Use it next to your normal review, not instead of it.</li></ul>
     <External href={doc('limitations.md')}>All limits</External></> },
   { id: 'privacy', title: 'Where your data goes', body: <>
     <table className="exit-codes"><thead><tr><th scope="col">You use</th><th scope="col">Your Terraform</th></tr></thead><tbody>
