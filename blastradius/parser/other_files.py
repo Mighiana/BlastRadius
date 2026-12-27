@@ -26,6 +26,9 @@ MAX_NAMED = 256   # files that are listed when a change is too large to list all
 TERRAGRUNT = ("terragrunt.hcl", "terragrunt.hcl.json")
 OPENTOFU_FILE = "OPENTOFU_FILE"
 TERRAGRUNT_FILE = "TERRAGRUNT_FILE"
+MAY_HAVE_MOVED = "TERRAFORM_MAY_HAVE_MOVED"
+MOVED_MESSAGE = ("This folder had no Terraform files before, and the change also edits or removes Terraform files of another "
+                 "folder. Parts may have moved from there. Everything here counts as new, so what a part lost on the way is not shown.")
 PROVIDER_LOCK_CHANGED = "PROVIDER_LOCK_CHANGED"
 PROVIDER_SOURCE_CHANGED = "PROVIDER_SOURCE_CHANGED"
 _PROVIDER = re.compile(r'provider\s+"([^"\\$%]+)"\s*\{')

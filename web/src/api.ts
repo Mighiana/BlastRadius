@@ -29,6 +29,8 @@ export const reportSchema = z.object({
   nothing_to_analyze: z.boolean().optional(),
   new_findings: z.array(z.object({ kind: z.string(), severity: z.string(), resource: z.string(), title: z.string() })).optional(),
   new_public_ingress: z.array(z.object({ group: z.string(), outcome: z.string(), summary: z.string() })).optional(),
+  // Absent from results saved before the places were named.
+  places_to_look: z.array(z.object({ address: z.string(), text: z.string(), source_file: z.string().optional() })).optional(),
   headline: z.string(), verdict: z.string(), score, before: snapshot, after: snapshot,
   new_attack_paths: z.array(path), removed_attack_paths: z.array(path),
   new_critical_paths: z.array(path), removed_critical_paths: z.array(path),

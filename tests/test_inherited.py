@@ -134,8 +134,13 @@ def test_an_unreadable_policy_is_inherited_beside_a_new_size_but_not_beside_a_ne
 def test_terraform_settings_split_over_two_blocks(tmp_path):
     settings = '\nterraform {\n  required_version = ">= 1.5"\n}\nterraform {\n  backend "s3" {}\n}\n'
     assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + settings) is Decision.SAFE
-    changed = settings.replace("1.5", "1.6")
-    assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + changed) is Decision.REVIEW
+    assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + settings.replace("1.5", "1.6")) is Decision.SAFE
+    assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + settings.replace('"s3"', '"local"')) is Decision.REVIEW
+
+
+def test_a_removed_output_and_a_newer_terraform(tmp_path):
+    old = '\noutput "name" {\n  value = "x"\n}\nterraform {\n  required_version = ">= 1.5"\n}\n'
+    assert _decision(tmp_path, SAFE + LB + old, _retag(SAFE) + LB + '\nterraform {\n  required_version = ">= 1.9"\n}\n') is Decision.SAFE
 
 
 @pytest.mark.parametrize("name", ["override.tf", "backend_override.tf"])
@@ -200,12 +205,11 @@ def test_nothing_changed_in_the_whole_repository(tmp_path, name):
 
 @pytest.mark.parametrize("name", sorted({*NAMES_A_FILE, "unpinned", "http", "external", "provisioner"}))
 def test_a_file_that_did_not_change(tmp_path, name):
-    """Beside a harmless change a file of the repository is the same as before. A web page or a module can differ."""
+    """Beside a harmless change a file of the repository is the same as before. A web page, a program or a module can
+    give another answer tomorrow, but not because of a change that it gets nothing from."""
     extra = MODULE % ("terraform-aws-modules/vpc/aws", "") if name == "unpinned" else READS_OUTSIDE[name]
     size = SAFE.replace("t3.micro", "t3.small")
-    # A module without a version loads the same with or without a change that cannot reach it.
-    expected = Decision.SAFE if name in {*NAMES_A_FILE, "unpinned"} else Decision.REVIEW
-    assert _decision(tmp_path, SAFE + extra, size + extra, same_files=True) is expected
+    assert _decision(tmp_path, SAFE + extra, size + extra, same_files=True) is Decision.SAFE
     assert _decision(tmp_path, SAFE + extra, size + extra) is Decision.REVIEW
 
 
@@ -380,7 +384,8 @@ STILL_REVIEW = {
     "swapped": (SAFE + LB + LB.replace('"front"', '"back"').replace("true", "false"),
                 SAFE + LB.replace("true", "false") + LB.replace('"front"', '"back"')),
     "block-added": (SAFE + LB, _retag(SAFE) + LB + '\ndata "aws_region" "now" {}\n'),
-    "block-removed": (SAFE + LB + '\noutput "name" {\n  value = "x"\n}\n', _retag(SAFE) + LB),
+    "output-edited": (SAFE + LB + '\noutput "name" {\n  value = "x"\n}\n', _retag(SAFE) + LB + '\noutput "name" {\n  value = "y"\n}\n'),
+    "data-removed": (SAFE + LB + '\ndata "aws_region" "now" {}\n', _retag(SAFE) + LB),
     "lb-edited": (SAFE + LB, SAFE + LB.replace("true", "false")),
     "lb-retagged-by-reference": (SAFE + LB, SAFE.replace(NAME, "Name = aws_lb.front.name") + LB),
     "controller-tag": (SAFE + LB, SAFE.replace(NAME, NAME + '\n    "kubernetes.io/cluster/main" = "owned"') + LB),
@@ -398,8 +403,8 @@ STILL_REVIEW = {
     "unpinned-module": (SAFE + MODULE % ("terraform-aws-modules/vpc/aws", ""),
                         _retag(SAFE) + MODULE % ("terraform-aws-modules/vpc/aws", "")),
     "module-version": (SAFE + PINNED, _retag(SAFE) + PINNED.replace("5.1.0", "5.2.0")),
-    "terraform-block": (SAFE + LB + '\nterraform {\n  required_version = ">= 1.5"\n}\n',
-                        _retag(SAFE) + LB + '\nterraform {\n  required_version = ">= 1.6"\n}\n'),
+    "terraform-block": (SAFE + LB + '\nterraform {\n  backend "s3" {\n    bucket = "a"\n  }\n}\n',
+                        _retag(SAFE) + LB + '\nterraform {\n  backend "s3" {\n    bucket = "b"\n  }\n}\n'),
 }
 
 
@@ -469,3 +474,17 @@ def test_the_switch_only_relaxes_neutral_changes(tmp_path, gap, first, second):
     if off is Decision.BLOCK:
         assert on is Decision.BLOCK
     assert json.dumps(json_payload(diff, decide(diff))["analysis_complete"]) == json.dumps(diff.complete)
+
+
+@pytest.mark.parametrize("name", ["http", "external", "provisioner", "module"])
+def test_an_answer_that_is_asked_with_the_edited_part_can_differ(tmp_path, name):
+    key = 'resource "aws_kms_key" "k" {\n  description = "%s"\n}\n'
+    asks = {
+        "http": 'data "http" "f" {\n  url = "https://example.com/${aws_kms_key.k.id}"\n}\n' + QUEUE % "data.http.f.response_body",
+        "external": 'data "external" "f" {\n  program = ["p", aws_kms_key.k.id]\n}\n' + QUEUE % "data.external.f.result.policy",
+        "provisioner": '\nresource "aws_lb" "front" {\n  name = aws_kms_key.k.id\n  provisioner "local-exec" {\n    command = "run"\n  }\n}\n',
+        "module": 'module "m" {\n  source = "git::https://example.com/m.git?ref=main"\n  key = aws_kms_key.k.id\n}\n',
+    }[name]
+    assert _decision(tmp_path, SAFE + key % "a" + asks, SAFE + key % "b" + asks, same_files=True) is Decision.REVIEW
+    alone = asks.replace("aws_kms_key.k.id", '"x"').replace("${\"x\"}", "x")
+    assert _decision(tmp_path, SAFE + key % "a" + alone, SAFE + key % "b" + alone, same_files=True) is Decision.SAFE

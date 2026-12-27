@@ -15,14 +15,16 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Collection, Iterable, List, Literal, Optional, Sequence, overload
+from typing import Collection, Container, Iterable, List, Literal, Optional, Sequence, overload
 
 from blastradius.brand import NAME
-from blastradius.parser.file_names import configuration_path, ignored
+from blastradius.parser.file_names import configuration_path, ignored, is_document
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, InputLimitError, check_text_depth
 from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, resolve_link, tree_folders
 from blastradius.parser.local_modules import called_folders, stored_path
 from blastradius.parser.models import Diagnostic
+from blastradius.parser.other_files import MAY_HAVE_MOVED, MOVED_MESSAGE
+from blastradius.parser.program import same_providers
 from blastradius.parser.script_files import LINK, FileDigests
 
 GIT_TIMEOUT_SECONDS = 30
@@ -387,6 +389,7 @@ def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] =
         entry for entry in _run(repo, args).split("\0")
         if entry and not _analyzed(entry.partition("\t")[2], entry[:6], directory, modules)
         and not (documents and is_document(entry.partition("\t")[2], entry[:6]))
+        and not (entry.startswith("100") and harmless_lock(entry.partition("\t")[2], posixpath.normpath(directory), False))
     ]
     lock = posixpath.normpath(posixpath.join(directory, ".terraform.lock.hcl"))
     for number, entry in enumerate(entries):
@@ -394,7 +397,7 @@ def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] =
         if path == lock and about.startswith("100"):
             from blastradius.parser.program import locked_versions
 
-            # A newer AWS provider within one major version is no change to what is analyzed.
+            # A newer provider is no change to what is analyzed. For AWS only within one major version.
             entries[number] = f"{locked_versions(_run(repo, ['cat-file', 'blob', about.split()[2]])) or about}\t{path}"
     return hashlib.sha256("\0".join(sorted(entries)).encode()).hexdigest()
 
@@ -496,10 +499,11 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
-                           head_modules: Collection[str], documents: bool, remote: bool = False) -> bool:
+                           head_modules: Collection[str], documents: bool, remote: bool = False, lock: bool = False) -> bool:
     """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out.
 
-    With `remote` a variable file that Terraform does not load by itself is not enough: see `calls_remote_module`.
+    `lock` says that the provider lock file of `directory` changed only as `same_providers` allows; that of another
+    folder is not used here. With `remote` a variable file that Terraform does not load by itself is not enough: see `calls_remote_module`.
 
     A module folder can be read on one side only, for example because a link was added to it.
     """
@@ -514,21 +518,20 @@ def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: 
     return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
                and not (remote and passed_by_name(path, root))
                or documents and is_document(path, mode)
+               or mode.startswith("100") and harmless_lock(path, root, lock)
                for details, path in zip(fields[::2], fields[1::2])
                for mode, modules in zip(details.lstrip(":").split(" ")[:2], sides))
 
 
-_DOCUMENTS = frozenset({"readme.md", "changelog.md", "contributing.md", "security.md", "license.md", "code_of_conduct.md",
-                        "support.md", "agents.md", "claude.md"})
+def _changes_other_terraform(repo: Path, base_sha: str, head_sha: str) -> bool:
+    """Whether a Terraform file that the base commit has, in any folder, is changed, moved or gone."""
+    top = Path(_run(repo, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
+    fields = _run(top, ["diff-tree", "-r", "-z", "--no-renames", base_sha, head_sha]).split("\0")
+    return any(path.endswith((".tf", ".tf.json")) and not details.startswith(":000000") for details, path in zip(fields[::2], fields[1::2]))
 
 
-def is_document(path: str, mode: str) -> bool:
-    """A text for people, by its usual name or place. Any other `.md` file can be data for a program or a module.
-
-    It counts as a file like any other unless `reads_other_files_only` holds.
-    """
-    return (path.endswith(".md") and mode.startswith("100")
-            and (path.startswith(("docs/", ".github/")) or posixpath.basename(path).lower() in _DOCUMENTS))
+def harmless_lock(path: str, directory: str, same: bool) -> bool:
+    return posixpath.basename(path) == ".terraform.lock.hcl" and (same or posixpath.dirname(path) != directory.removeprefix("."))
 
 
 # The source of a module that is not in this repository. `hashicorp/aws` is a provider.
@@ -552,12 +555,12 @@ _READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|md5|sha\w+)?
 _NAME = r'(?:\$\{\s*path\.(?:module|root|cwd)\s*\}/)?[^"$%\\]*\.\w+"'
 _READS_ONE = re.compile(rf'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*"{_NAME}\s*\)')
 _READS_TEMPLATE = re.compile(rf'\btemplatefile\s*\(\s*"{_NAME}\s*,')
-_READS_INTERP = re.compile(r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*("[^"\r\n]*")\s*\)')
+_READS_INTERP = re.compile(r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*("[^"\r\n]*")\s*,?\s*\)')
 _READS_INTERP_TEMPLATE = re.compile(r'\btemplatefile\s*\(\s*("[^"\r\n]*")\s*,')
 _FOLDER = re.compile(r"\bpath\s*\.\s*(?:module|root|cwd)\b")
 _IN_A_NAME = re.compile(r'"\$\{\s*path\.(?:module|root|cwd)\s*\}/[^"$%\\]*\.\w+"')
-# A Terraform file that is named in the code, and functions of a provider.
-_CODE_AS_DATA = re.compile(r'\.tf(?:vars)?(?:\.json)?["/\\]|provider::', re.IGNORECASE)
+# A Terraform file or a lock file that is named in the code, and functions of a provider.
+_CODE_AS_DATA = re.compile(r'\.tf(?:vars)?(?:\.json)?["/\\]|\.lock\.hcl\b|provider::', re.IGNORECASE)
 _A_DOCUMENT = re.compile(r'\.md\b|"(?:docs|\.github)(?:/[^"]*)?"', re.IGNORECASE)
 # `"./policies"`, but not `source = "./module"` or `"./policy.json"`.
 _A_FOLDER = re.compile(r'(?<!source)(?<!source")(?<!\s)\s*[=:,(\[]\s*"\.{1,2}(?:/(?![^"]*\.\w+")[^"]*)?"')
@@ -572,6 +575,29 @@ _OTHER_TYPE = (r'[ \t]*(?:/\*|(?:"|(?<=[ \t])(?=\w))'
                r'(?!(?:aws|awscc|random|tls|time|null)_|terraform_data\b|archive_file\b))')
 _OTHER_DATA = re.compile(rf"(?:^|\*/)[ \t]*data{_OTHER_TYPE}", re.MULTILINE)
 _CAN_READ = re.compile(rf"(?:^|\*/)[ \t]*(?:provisioner\b|resource{_OTHER_TYPE})", re.MULTILINE)
+
+
+# Words of a comment can look like a file that is read. Text with `${` can belong to a template instead.
+_COMMENT = re.compile(r"""^[ \t]*(?:#|//)(?:(?![$%]\{)[^\n])*$|(?<=[ \t])(?:#|//)[^\n"$%]*$""", re.MULTILINE)
+# Data sources that ask a service: they get no file of the repository. `external` runs a program, which can read any.
+_ASKS_A_SERVICE = re.compile(
+    r'(?:^|\*/)[ \t]*data[ \t]*"?(?:http|(?:azuread|azurerm|cloudflare|cloudinit|datadog|dns|fastly|github|gitlab|google|'
+    r'kubernetes|newrelic|okta|onepassword|opsgenie|pagerduty|tfe|vault)_\w+)"?(?=[ \t]+"?[\w-]+"?[ \t]*\{)', re.MULTILINE)
+# `template` gets a text; `filename` is an old setting that reads a file itself.
+_TEMPLATE = re.compile(r'^[ \t]*data[ \t]*"?template_file"?(?=[ \t]+"?[\w-]+"?[ \t]*\{(?:(?!\bfilename\b|^\})[\s\S])*^\})', re.MULTILINE)
+# `fileset(folder, "*.json")` lists no Terraform file, and `"rules/${name}.json"` is none.
+_LISTS_OTHERS = re.compile(r'\bfileset\s*\(\s*[^(),\n]*,\s*"[^"${}\\\n]*\.(?!tf|hcl)\w+"\s*\)', re.IGNORECASE)
+_OTHER_ENDING = re.compile(r'"[^"\\\n]*\}[^"\\${}%*?\n]*\.(?!tf|hcl)\w+"', re.IGNORECASE)
+_IN_A_FOLDER = re.compile(r'"(?:[^"\\\n]*/)?([\w-][\w.-]*)/\$\{[^"{}\n]*\}"')
+
+
+def _names_no_terraform(argument: str, folders: Container[str]) -> bool:
+    """Whether a quoted path with a changing part is certainly no Terraform file: by its ending, or by a
+    folder whose name no folder with Terraform files has."""
+    if _OTHER_ENDING.fullmatch(argument):
+        return ".tf" not in argument.casefold()
+    found = _IN_A_FOLDER.fullmatch(argument)
+    return bool(found) and found[1] not in folders
 
 
 def _has_safe_literal_suffix(arg: str) -> bool:
@@ -589,7 +615,7 @@ def _has_safe_literal_suffix(arg: str) -> bool:
         return False
     if any(ch in suffix for ch in ("$", "%", "{", "}", '"', "*", "?", "\r", "\n")):
         return False
-    return ".tf" not in suffix.casefold()
+    return ".tf" not in suffix.casefold() and not suffix.casefold().endswith(".hcl")
 
 
 def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, str]], documents: bool = True) -> bool:
@@ -605,24 +631,30 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
     Terraform code in `docs/` can use its texts.
     """
     entries = list(entries)
-    links = [(path, mode) for path, mode in entries if not mode.startswith("100")]
+    # A submodule holds files of another repository. When it changed, `only_read_files_differ` says so.
+    links = [(path, mode) for path, mode in entries if not mode.startswith("100") and (documents or mode != "160000")]
+    folders = {part for path, _ in entries if ".tf" in posixpath.basename(path).casefold() or path.endswith(".terraform.lock.hcl")
+               for part in posixpath.dirname(path).split("/")}
     if any(mode != "120000" or not path.lower().endswith((".md", ".tf")) for path, mode in links) or documents and any(
             path.startswith("docs/") and path.lower().endswith((".tf", ".tf.json")) for path, _ in entries):
         return False
     md_links = any(path.lower().endswith(".md") for path, _ in links)
 
     def certain(text: str) -> bool:
+        if not documents:
+            text = _ASKS_A_SERVICE.sub("", _LISTS_OTHERS.sub("", _COMMENT.sub("", text)))
+            text = _TEMPLATE.sub("", text)
         reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
         if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(_REMOTE_STATE.sub("", text)) or md_links and _A_DOCUMENT.search(text):
             return False
         if not documents:
             safe_reads = sum(
                 1 for match in _READS_INTERP.finditer(text)
-                if _READS_ONE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1])
+                if _READS_ONE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1]) or _names_no_terraform(match[1], folders)
             )
             safe_templates = sum(
                 1 for match in _READS_INTERP_TEMPLATE.finditer(text)
-                if _READS_TEMPLATE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1])
+                if _READS_TEMPLATE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1]) or _names_no_terraform(match[1], folders)
             )
             return reads == safe_reads + safe_templates
         return reads == named and len(_FOLDER.findall(text)) == len(_IN_A_NAME.findall(text)) and not any(
@@ -747,16 +779,13 @@ def prepare_comparison(
         raise NoTerraformFiles(
             f"No .tf files in '{directory}' at either {base_ref} or {head_ref}"
         )
-    if not base_files:
-        raise NoTerraformFiles(
-            f"No .tf files in '{directory}' at base ref {base_ref} - "
-            f"{NAME} needs a baseline to compare against"
-        )
-    if not head_files:
-        raise NoTerraformFiles(
-            f"All .tf files in '{directory}' were removed in {head_ref} - nothing to analyze"
-        )
+    # A new folder, or one that is removed: the other side is an empty configuration.
+    for side, files, others in ((before_dir, base_files, head_files), (after_dir, head_files, base_files)):
+        if not files:
+            (side / others[0]).write_bytes(b"")
 
+    if not base_files and _changes_other_terraform(repository, base_sha, head_sha):
+        head_diagnostics.append(Diagnostic(MAY_HAVE_MOVED, MOVED_MESSAGE))
     base_modules, head_modules = (module_folders(repository, sha, directory) for sha in (base_sha, head_sha))
     modules = base_modules | head_modules
     top = Path(_run(repository, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
@@ -766,6 +795,7 @@ def prepare_comparison(
     documents = reads_other_files_only(texts, entries)
     changed_by = values_file(repository, base_sha, head_sha, directory)
     base_digests, head_digests = (file_digests(repository, sha, directory) for sha in (base_sha, head_sha))
+    base_lock, head_lock = _lock_text(repository, base_sha, directory, base_digests), _lock_text(repository, head_sha, directory, head_digests)
     return GitComparison(
         repo=repository,
         base_ref=base_ref,
@@ -781,12 +811,12 @@ def prepare_comparison(
                              != other_files(repository, head_sha, directory, modules, documents)),
         values_can_differ=bool(changed_by),
         values_file=changed_by,
-        base_lock=_lock_text(repository, base_sha, directory, base_digests),
-        head_lock=_lock_text(repository, head_sha, directory, head_digests),
+        base_lock=base_lock,
+        head_lock=head_lock,
         same_files=not (base_diagnostics or head_diagnostics) and reads_other_files_only(
             texts, entries, documents=False) and only_read_files_differ(
             repository, base_sha, head_sha, directory, base_modules, head_modules, documents,
-            calls_remote_module(texts)),
+            calls_remote_module(texts), same_providers(base_lock, head_lock)),
         base_digests=base_digests,
         head_digests=head_digests,
         base_diagnostics=base_diagnostics,

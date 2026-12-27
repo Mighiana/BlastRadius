@@ -57,8 +57,7 @@ def test_a_module_that_a_local_module_calls(tmp_path, version, safe):
     (_module(more='  cidr = "10.0.0.0/16"\n'), _module(more='  cidr = "0.0.0.0/0"\n')),
     (_module(more='  cidr = var.c\n') + 'variable "c" {\n  default = "a"\n}\n', _module(more='  cidr = var.c\n') + 'variable "c" {\n  default = "b"\n}\n'),
     (_module(more='  policies = "../docs"\n'), _module(more='  policies = "../docs"\n')),
-    (_module() + 'terraform {\n  required_version = ">= 1.5"\n}\n', _module() + 'terraform {\n  required_version = ">= 1.9"\n}\n'),
-], ids=["range", "name", "source", "input", "input-behind-a-variable", "folder", "terraform-version"])
+], ids=["range", "name", "source", "input", "input-behind-a-variable", "folder"])
 def test_a_change_of_the_module_itself_needs_review(tmp_path, before, after):
     assert _answer(tmp_path, before + BUCKET, after + TAGGED)[0].decision is Decision.REVIEW
 

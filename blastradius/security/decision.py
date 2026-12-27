@@ -21,7 +21,10 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, List, Optional
 
+from blastradius.parser.file_names import is_document
 from blastradius.parser.models import Risk, NodeType, TerraformResource
+from blastradius.parser.other_files import LOCK
+from blastradius.graph.places import summary as places_summary
 from blastradius.policy import Policy
 from blastradius.security.exposures import (
     WEAKER_PROTECTION,
@@ -116,13 +119,15 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
+def _newly_reachable(diff: "GraphDiff") -> List[str]:
+    if diff.newly_exposed:
+        return [f"{_some(sorted(diff.newly_exposed))} can now be reached from the internet"]
+    return [f"{_plural(len(diff.new_attack_paths), 'new attack path')} found"] if diff.new_attack_paths else []
+
+
 def _what_got_worse(diff: "GraphDiff") -> str:
     """The facts behind a review that no single finding names."""
-    facts = []
-    if diff.newly_exposed:
-        facts.append(f"{_some(sorted(diff.newly_exposed))} can now be reached from the internet")
-    elif diff.new_attack_paths:
-        facts.append(f"{_plural(len(diff.new_attack_paths), 'new attack path')} found")
+    facts = _newly_reachable(diff)
     before = {str(row["finding"]): row["count"] for row in diff.before.score_breakdown}
     worse = [str(row["finding"]) for row in diff.after.score_breakdown
              if int(str(row["count"])) > int(str(before.get(str(row["finding"]), 0)))]
@@ -229,6 +234,22 @@ def _inherited_parts(diff: GraphDiff) -> str:
         (d.resource or d.message.rsplit(": ", 1)[-1] if d.code != "UNEXPANDED_MODULE" else "module calls")
         + f" [{d.code}]" for d in diff.inherited_diagnostics))
     return ", ".join(parts[:10]) + (f" and {len(parts) - 10} more." if len(parts) > 10 else ".")
+
+
+def _rest_of_the_change(diff: GraphDiff) -> str:
+    """The other edits follow the list of harmless edits. A gap that belongs to no resource can concern any of them."""
+    before = set(diff.before.diagnostics)
+    unplaced = any(d.blocks_analysis and not d.inherited and not d.resource and d not in before
+                   and d.code not in ("UNSUPPORTED_RESOURCE", "UNEXPANDED_MODULE") for d in diff.after.diagnostics)
+    beside = [path for path in diff.files_not_read if path not in {place.address for place in diff.places}
+              and not path.endswith((".tf", LOCK)) and not is_document(path, "100644")]
+    if beside:
+        shown = ", ".join(beside[:3]) + (f" and {len(beside) - 3} more" if len(beside) > 3 else "")
+        return f" The code may also use a changed file that was not read: {shown}."
+    if unplaced:
+        return " More is listed below."
+    # A program or a file name from a variable could also use a document, a lock file or code of another folder.
+    return f" The other edits {'in the files that were read' if diff.files_not_read else 'in this change'} need no review."
 
 
 def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDecision:
@@ -382,10 +403,14 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
                     "Check that the right files were supplied.")
     elif not covered:
         decision = Decision.REVIEW
+        reachable = "; ".join(_newly_reachable(diff))
+        named = named or reachable
         headline = (
-            f"{named}. Other parts could not be fully analyzed; manual review is required." if named
+            f"{named}. " + (places_summary(diff.places) if diff.places else
+                             "Other parts could not be fully analyzed; manual review is required.") if named
             else "Your policy asks for a review, because parts that were already there were not checked" + _inherited_names(diff)
             if diff.inherited_only
+            else places_summary(diff.places) + _rest_of_the_change(diff) if diff.places
             else "Parts of this change could not be checked automatically. Review the items below."
         )
     elif findings:

@@ -27,6 +27,7 @@ from blastradius.brand import NAME
 from blastradius.policy import Policy, PolicyError, discover_policy, load_policy_file
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.diff_engine import GraphDiff
+from blastradius.graph.places import place_payloads
 from blastradius.parser.inputs import parse_input
 from blastradius.parser.limits import InputLimitError
 from blastradius.parser.coverage import safe_source
@@ -178,6 +179,7 @@ def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
         "newly_exposed": diff.newly_exposed,
         "newly_reachable_sensitive": diff.newly_reachable_sensitive,
         "nothing_to_analyze": diff.nothing_to_analyze,
+        "places_to_look": place_payloads(diff.places),
         "new_findings": finding_payloads(diff),
         "new_public_ingress": ingress_payloads(diff, decision.policy),
         "network_policy": (decision.policy or Policy()).network_limits(),

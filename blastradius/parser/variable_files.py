@@ -35,7 +35,8 @@ _LOCAL_SOURCE = re.compile(r'\bsource"?\s*[=:]\s*"(\.{1,2}(?:/[^"]*)?)"')
 # These choose how Terraform runs, and do not have to mention it.
 _RUNS_TERRAFORM = frozenset({"atlantis.yaml", "atlantis.yml", ".terraform-version", ".opentofu-version", ".terraformrc", "terraform.rc", ".tofurc"})
 _DATA = (".yaml", ".yml", ".json", ".toml")
-MENTIONS_VALUES = "TF_VAR_|TF_CLI_ARGS|TF_WORKSPACE|tfvars|terraform|terragrunt|tofu|-var|init.*-upgrade"
+# A limit, because the search takes minutes in a large file that is one line.
+MENTIONS_VALUES = "TF_VAR_|TF_CLI_ARGS|TF_WORKSPACE|tfvars|terraform|terragrunt|tofu|-var|init.{0,200}-upgrade"
 
 
 def _hash(value: Any) -> str:

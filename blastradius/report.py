@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.security.remediation import guidance
 from blastradius.brand import NAME
+from blastradius.graph.places import IN_HEADLINE
 from blastradius.security.decision import (
     INHERITED_NOTE, LIMITS_NOTE, STRICT_NOTE, Decision, DeploymentDecision, decide, named_findings,
 )
@@ -115,6 +116,8 @@ def _terraform_text(directory: Path) -> str:
 
 
 MAX_COVERAGE_LINES = 25
+MAX_EARLIER = 12
+MAX_PLACE_LINES = 10
 
 
 def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
@@ -130,6 +133,8 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
     gaps: list[str] = []
     notes: list[str] = []
     unchanged: dict[str, None] = {}
+    earlier: dict[str, None] = {}
+    edited = {place.address for place in diff.places}
     types: dict[tuple[str, str, bool], list[str]] = {}
     invalid_ingress_resources = {
         (item.resource, item in sides[0], item in sides[1])
@@ -147,6 +152,10 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
         if item.inherited:
             unchanged[_safe_markdown(kind if by_type else item.resource or item.message)] = None
             continue
+        if diff.places and in_before and in_after and item.blocks_analysis and item.resource not in edited:
+            # What the change edits is named as a place to look at. This was not read before the change either.
+            earlier[_safe_markdown(kind if by_type else item.resource or item.message)] = None
+            continue
         if by_type:
             types.setdefault((side, about, item.blocks_analysis), []).append(_safe_markdown(kind))
             continue
@@ -156,9 +165,20 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
         (gaps if item.blocks_analysis else notes).append(line)
     for (side, about, blocks), kinds in types.items():
         (gaps if blocks else notes).append(f"- {side}{_safe_markdown(about)}: {', '.join(kinds)} [UNSUPPORTED_RESOURCE]")
+    if earlier:
+        names = list(earlier)
+        notes.insert(0, f"- There before this change and not read: {', '.join(names[:MAX_EARLIER])}"
+                     + (f" and {len(names) - MAX_EARLIER} more" if len(names) > MAX_EARLIER else ""))
     if unchanged:
         notes.insert(0, "- (inherited) Already there and not checked: " + ", ".join(unchanged))
     return state, gaps, notes
+
+
+def place_lines(diff: "GraphDiff") -> list[str]:
+    """The places that the headline has no room for."""
+    rest = diff.places[IN_HEADLINE:]
+    more = len(rest) - MAX_PLACE_LINES
+    return [*map(str, rest[:MAX_PLACE_LINES]), *([f"{more} more; see the JSON report"] if more > 0 else [])]
 
 
 def _limited(lines: list[str]) -> list[str]:
@@ -334,6 +354,9 @@ def build_report(
             lines.append(f"      {finding.detail}")
         lines.append("")
 
+    if places := place_lines(diff):
+        lines.extend(["Also look at:", *(f"  {place}" for place in places), ""])
+
     paths = diff.new_critical_paths or diff.new_attack_paths
     if paths:
         lines.append("Attack path:")
@@ -394,6 +417,8 @@ def build_pr_comment(diff, decision=None, before_dir=None, after_dir=None, fix=N
         if len(findings) > 10:
             lines.append(f'- {len(findings) - 10} more; see artifacts.')
         lines.append('')
+    if places := place_lines(diff):
+        lines.extend(['**Also look at:**', *(f'- {_safe_markdown(place)}' for place in places), ''])
     if paths:
         lines.append('**Attack path:**')
         for path in paths[:3]:

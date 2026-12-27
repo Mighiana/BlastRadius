@@ -11,12 +11,16 @@ import re
 import unicodedata
 from typing import Any
 
+from blastradius.graph.places import IN_HEADLINE
+from blastradius.parser.local_modules import NOT_READ
 from blastradius.report import _safe_markdown
 from blastradius.security.decision import Decision
 
 MAX_PATHS = 3
 MAX_STEPS = 10
 MAX_ITEMS = 3
+MAX_PLACES = 10
+MAX_HEADLINE = 700
 MAX_CHANGED_LINES = 6
 MAX_LINE = 200
 SECRET = re.compile(
@@ -38,8 +42,8 @@ def _code(value: object) -> str:
     return f"`{_plain(value).replace('`', 'ˋ') or '?'}`"
 
 
-def _sentence(value: object) -> str:
-    text = _safe_markdown(_plain(value, 300)).replace("~", "\\~")
+def _sentence(value: object, limit: int = 300) -> str:
+    text = _safe_markdown(_plain(value, limit)).replace("~", "\\~")
     return text.replace("://", ":\u200b//").replace("www.", "www\u200b.")
 
 
@@ -98,11 +102,15 @@ def _changed_lines(result: dict[str, Any], root: str) -> list[str]:
     return [f"**Changed:** {_code(f'{names[0]}:{place}')}", "", f"{fence}diff", *lines, fence]
 
 
+def _same_gap(item: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(item.get(key) for key in ("code", "message", "resource", "attribute"))
+
+
 def evidence(result: dict[str, Any], title: str, root: str = ".") -> str:
     """Path, reason and changed lines in Markdown; empty when the stored result has none."""
     blocks: list[list[str]] = []
     if result.get("decision") == title and result.get("headline"):
-        blocks.append([_sentence(MINIMUM.sub("is below the minimum of this workspace", str(result["headline"])))])
+        blocks.append([_sentence(MINIMUM.sub("is below the minimum of this workspace", str(result["headline"])), MAX_HEADLINE)])
     if title == Decision.SAFE.value:
         return "\n\n".join("\n".join(block) for block in blocks)
     critical = _rows(result, "new_critical_paths")
@@ -117,8 +125,17 @@ def evidence(result: dict[str, Any], title: str, root: str = ".") -> str:
     if findings:
         blocks.append(["**New exposures**", "", *(f"- {_sentence(item.get('title'))}" for item in findings[:MAX_ITEMS]),
                        *_more(len(findings), MAX_ITEMS)])
+    places = _rows(result, "places_to_look")
+    if rest := places[IN_HEADLINE:]:   # the headline names the first ones
+        blocks.append(["**Also look at**", "", *(f"- {_code(item.get('address'))}: {_sentence(item.get('text'))}" for item in rest[:MAX_PLACES]),
+                       *_more(len(rest), MAX_PLACES)])
     gaps = [item for item in _rows(result, "diagnostics")
             if item.get("blocks_analysis") is True and item.get("inherited") is not True]
+    if places:   # what was not read before the change either says nothing about it
+        earlier = {_same_gap(item) for item in gaps if item.get("phase") == "before"}
+        edited = {item.get("address") for item in places}
+        gaps = [item for item in gaps if _same_gap(item) not in earlier or item.get("resource") in edited
+                or not item.get("resource") and item.get("source_file") and item.get("code") != NOT_READ]   # a whole file: it can hold anything
     reasons = list(dict.fromkeys(
         f"- {_code(item['resource']) + ': ' if item.get('resource') else ''}{_sentence(item.get('message'))}"
         for item in gaps

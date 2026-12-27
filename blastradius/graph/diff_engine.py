@@ -18,6 +18,7 @@ from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import INTERNET_ID, node_of, sensitive_node_id
 from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
+from blastradius.graph.places import UNREAD, VALUES, Place, edited_places, file_places, find_places
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
@@ -29,7 +30,7 @@ from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
 from blastradius.parser.protection import (
     CHANGED_SETTING, SETTINGS, WEAKER_SETTING, explained, label, number, review_note, values, weaker, weaker_note, without_certain,
 )
-from blastradius.parser.other_files import beside_diagnostics, lock_diagnostics, shown
+from blastradius.parser.other_files import LOCK, beside_diagnostics, lock_diagnostics, shown
 from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
@@ -100,6 +101,11 @@ class GraphDiff:
 
     # Named single-resource exposures that this change introduced.
     new_findings: List[ExposureFinding] = field(default_factory=list)
+
+    # The edited parts that nothing here settled. Not a danger, but what a person still has to look at.
+    places: List[Place] = field(default_factory=list)
+    # Other changed files that were not read, when the code reads files.
+    files_not_read: List[str] = field(default_factory=list)
 
     verdict: Verdict = Verdict.UNCHANGED
     summary: str = ""
@@ -1421,6 +1427,30 @@ def _module_folders(side: AnalysisResult) -> set[str]:
     return folders | {folder for folder in calls if folder}
 
 
+def _changed_in_unread_modules(before: AnalysisResult, after: AnalysisResult, was: Mapping[str, str], now: Mapping[str, str]) -> set[str]:
+    """Changed files of a local module whose folder is not part of the input, for example beside a `.tf.json` file."""
+    read = {posixpath.dirname(block.source_file) or "." for side in (before, after)
+            for block in (side.graph.graph.get("blocks") or {}).values() if block.source_file}
+    folders = (_module_folders(before) | _module_folders(after)) - read
+    return {path for path in was.keys() | now.keys()
+            if was.get(path) != now.get(path) and posixpath.dirname(path) in folders and not path.endswith((".md", LOCK))}
+
+
+def _changed_beside(before: AnalysisResult, after: AnalysisResult, was: Mapping[str, str], now: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """Changed files that the code reads by name, and all others that were not read, when the code reads files at all."""
+    readers = [block for side in (before, after) for block in (side.graph.graph.get("blocks") or {}).values() if block.outside]
+    if not readers:
+        return [], []
+    text = json.dumps([block.body for block in readers], default=str)
+    read = {posixpath.dirname(block.source_file) or "." for side in (before, after)
+            for block in (side.graph.graph.get("blocks") or {}).values() if block.source_file}
+    changed = sorted(path for path in was.keys() | now.keys()
+                     if was.get(path) != now.get(path) and posixpath.basename(path) not in (".", ".."))
+    named = [path for path in changed if posixpath.basename(path) in text]
+    return named, [path for path in changed if path not in named
+                   and not (path.endswith(".tf") and (posixpath.dirname(path) or ".") in read)]
+
+
 def _block_names(side: AnalysisResult) -> set[str]:
     aliases = side.graph.graph.get("aliases") or {}
     return {aliases.get(address, address) for address in side.graph.graph.get("blocks") or {}}
@@ -1588,6 +1618,23 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
 
     if same_values:
         _settle_unchanged_trust(diff)
+    if not diff.complete and not diff.change_complete:
+        old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
+        full_names = {short: real for real, short in _short_names(before, after).items()}
+        diff.places = find_places(old_blocks, new_blocks, full_names)
+        if old_files is not None and new_files is not None:
+            unread = _changed_in_unread_modules(before, after, old_files.digests, new_files.digests)
+            diff.places += file_places(unread, UNREAD)
+            if same_files is False:
+                named, diff.files_not_read = _changed_beside(before, after, old_files.digests, new_files.digests)
+                diff.places += file_places(path for path in named if path not in unread and path != values_file)
+        if not same_values and values_file:
+            diff.places += file_places([values_file], VALUES)
+        elif not diff.places and same_files is False and old_files is not None and new_files is not None:
+            was, now = old_files.digests, new_files.digests
+            diff.places = file_places(path for path in {*was, *now} if was.get(path) != now.get(path) and not path.endswith(".tf"))
+        if not diff.places and old_blocks is not None and new_blocks is not None:
+            diff.places = edited_places(old_blocks, new_blocks, full_names)
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(
         diff.new_attack_paths,

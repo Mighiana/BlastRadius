@@ -72,8 +72,16 @@ def test_cause1_p09_literal_suffix_allows_non_tf_files():
     [
         ("var_suffix", 'locals { x = file("${local.dir}/${var.name}") }', [("main.tf", "100644")]),
         ("var_ext_suffix", 'locals { x = file("${local.dir}/foo${var.ext}") }', [("main.tf", "100644")]),
-        ("parent_traversal", 'locals { x = file("${local.dir}/../app.yml") }', [("main.tf", "100644")]),
-        ("fileset_call", 'locals { x = fileset("${local.dir}", "*.yml") }', [("main.tf", "100644")]),
+        ("fileset_everything", 'locals { x = fileset("${local.dir}", "*") }', [("main.tf", "100644")]),
+        ("fileset_terraform", 'locals { x = fileset("${local.dir}", "*.TF") }', [("main.tf", "100644")]),
+        ("fileset_pattern", 'locals { x = fileset("${local.dir}", "*.${var.ext}") }', [("main.tf", "100644")]),
+        ("fileset_choice", 'locals { x = fileset("${local.dir}", "*.{json,tf}") }', [("main.tf", "100644")]),
+        ("folder_with_terraform", 'locals { x = file("${path.module}/env/${var.name}") }', [("env/main.tf", "100644")]),
+        ("ending_tf", 'locals { x = file("${var.name}.tf") }', [("main.tf", "100644")]),
+        ("comment_in_a_template", 'locals { x = "# ${file(var.name)}" }', [("main.tf", "100644")]),
+        ("comment_line_in_a_template", 'locals {\n x = <<EOF\n # ${file(var.name)}\nEOF\n}', [("main.tf", "100644")]),
+        ("after_a_hash", 'locals { x = "a # b ${file(var.name)}" }', [("main.tf", "100644")]),
+        ("unknown_data", 'data "sops_file" "s" { source_file = var.name }', [("main.tf", "100644")]),
         ("templatefile_folder", 'locals { x = templatefile("${local.dir}/", {}) }', [("main.tf", "100644")]),
         ("tf_tpl_suffix", 'locals { x = file("${local.dir}/x.tf.tpl") }', [("main.tf", "100644")]),
         ("tf_uppercase", 'locals { x = file("${local.dir}/MAIN.TF") }', [("main.tf", "100644")]),
@@ -84,13 +92,28 @@ def test_cause1_p09_literal_suffix_allows_non_tf_files():
             'locals { x = file("${local.dir}/app.yml") }',
             [("main.tf", "100644"), ("dir/app.yml", "120000")],
         ),
-        ("data_external", 'data "external" "pkg" { program = ["sh", "run.sh"] }', [("main.tf", "100644")]),
+        ("data_external_runs_a_program", 'data "external" "pkg" { program = ["sh", "run.sh"] }', [("main.tf", "100644")]),
+        ("data_external_names_terraform", 'data "external" "pkg" { program = ["cat", "main.tf"] }', [("main.tf", "100644")]),
         ("filemd5_var", 'locals { x = filemd5(var.seed_zip_path) }', [("main.tf", "100644")]),
     ],
     ids=lambda x: x if isinstance(x, str) and " " not in x and "{" not in x else "",
 )
 def test_cause1_p09_dangerous_neighbors_stay_false(label, tf, entries):
     assert gitsource.reads_other_files_only([tf], entries, documents=False) is False
+
+
+@pytest.mark.parametrize("tf", [
+    'locals { x = file("${local.dir}/../app.yml") }',
+    'locals { x = fileset("${local.dir}", "*.yml") }',
+    'locals { x = [for f in fileset("../rules", "**/*.json") : jsondecode(file("../rules/${f}"))] }',
+    'locals { x = file("policies/${var.name}.json") }',
+    'data "http" "ip" { url = "https://example.com" }',
+    '# the state file (see the notes)\nlocals { x = 1 } # written to a file (daily)',
+])
+def test_reads_that_cannot_be_a_terraform_file(tf):
+    entries = [("infra/main.tf", "100644"), ("rules/a.json", "100644"), ("tools", "160000")]
+    assert gitsource.reads_other_files_only([tf], entries, documents=False) is True
+    assert gitsource.reads_other_files_only([tf], entries) is False
 
 
 # ---------------------------------------------------------------------------
@@ -657,7 +680,8 @@ def test_disconnected_dangerous_neighbor_var_into_module_stays_review(tmp_path: 
     assert decision.decision == Decision.REVIEW
 
 
-def test_disconnected_dangerous_neighbor_reverse_depends_on_module_stays_review(tmp_path: Path):
+def test_a_new_log_group_after_a_module(tmp_path: Path):
+    """The module gets nothing from it, so it answers the same with and without the change."""
     base = '''
     module "ext" {
       source = "git::https://example.com/mod.git?ref=main"
@@ -670,7 +694,7 @@ def test_disconnected_dangerous_neighbor_reverse_depends_on_module_stays_review(
     }
     '''
     _, decision = _compare_dirs_same_files(tmp_path, base, after, same_files=True)
-    assert decision.decision == Decision.REVIEW
+    assert decision.decision == Decision.SAFE
 
 
 def test_disconnected_dangerous_neighbor_var_into_provider_stays_review(tmp_path: Path):
@@ -685,7 +709,7 @@ def test_disconnected_dangerous_neighbor_var_into_provider_stays_review(tmp_path
     assert decision.decision == Decision.REVIEW
 
 
-def test_disconnected_dangerous_neighbor_resource_into_output_stays_review(tmp_path: Path):
+def test_a_harmless_edit_beside_a_module_on_a_branch(tmp_path: Path):
     base = '''
     module "ext" {
       source = "git::https://example.com/mod.git?ref=main"
@@ -694,7 +718,7 @@ def test_disconnected_dangerous_neighbor_resource_into_output_stays_review(tmp_p
     output "k" { value = aws_kms_key.cmk.arn }
     '''
     _, decision = _compare_dirs_same_files(tmp_path, base, base.replace('"old"', '"new"'), same_files=True)
-    assert decision.decision == Decision.REVIEW
+    assert decision.decision == Decision.SAFE
 
 
 def test_disconnected_dangerous_neighbor_var_beside_everything_local_stays_review(tmp_path: Path):

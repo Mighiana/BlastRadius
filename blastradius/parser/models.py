@@ -127,6 +127,8 @@ class ParsedConfig:
     blocks: Optional[dict[str, Any]] = None
     # {variable: the variable files that set it}, "*" for files that cannot be read as variables.
     variable_files: dict[str, list[str]] = field(default_factory=dict)
+    # The folders of the local modules that were not put in place.
+    unread_folders: set[str] = field(default_factory=set)
     # {address: fingerprint} of blocks that make Terraform run a command or program.
     commands: dict[str, str] = field(default_factory=dict)
     # {address: digest} of resources whose settings are not evaluated (parser.tracked).

@@ -3,7 +3,7 @@
 
 **Decision: ⚠ REVIEW REQUIRED**
 
-Parts of this change could not be checked automatically. Review the items below.
+Look at one place before merging: module.outside\_model: is new. The other edits in this change need no review.
 
 **Security score:** 100 → 100 (only for what could be checked)
 

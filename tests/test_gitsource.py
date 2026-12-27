@@ -139,9 +139,11 @@ def test_terraform_files_removed_in_candidate(repo, tmp_path):
     _git(repo, "commit", "-qm", "remove terraform")
     _git(repo, "checkout", "-q", "main")
 
-    with pytest.raises(gitsource.NoTerraformFiles) as error:
-        gitsource.prepare_comparison(repo, "main", "delete-infra", tmp_path / "work")
-    assert "removed" in str(error.value)
+    removed = gitsource.prepare_comparison(repo, "main", "delete-infra", tmp_path / "work")
+    texts = [[path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.tf"))] for folder in (removed.before_dir, removed.after_dir)]
+    assert "".join(texts[0]).strip() and texts[1] == [""]   # the project is compared with nothing
+    added = gitsource.prepare_comparison(repo, "delete-infra", "main", tmp_path / "other")
+    assert [path.read_text(encoding="utf-8") for path in added.before_dir.glob("*.tf")] == [""]
 
 
 def test_terraform_files_added_in_candidate(repo, tmp_path):
@@ -530,10 +532,14 @@ def test_a_variable_file_that_somebody_names(path, named):
     ('x = file("AGENTS.md")', "AGENTS.md", "120000", False),    # it can lead to a Terraform file
     ("", "policy.json", "120000", False),
     ('folder = "docs"', "AGENTS.md", "120000", False),
-    ("", "notes.md", "160000", False),                          # a submodule
 ])
 def test_links_and_submodules(documents, text, path, mode, proven):
     assert gitsource.reads_other_files_only([text], [(path, mode)], documents) is proven
+
+
+def test_a_submodule_holds_no_terraform_file_of_this_repository():
+    assert gitsource.reads_other_files_only([""], [("tools", "160000")], documents=False)
+    assert not gitsource.reads_other_files_only([""], [("tools", "160000")])
 
 
 def test_terraform_code_beside_the_documents():
@@ -630,14 +636,14 @@ data "terraform_remote_state" "vpc" {{
     assert gitsource.reads_other_files_only([text], [("main.tf", "100644")], documents=False) is False
 
 
-def test_remote_state_s3_beside_external_data_stays_uncertain():
+def test_remote_state_s3_beside_a_file_of_another_provider_stays_uncertain():
     text = '''
 data "terraform_remote_state" "vpc" {
   backend = "s3"
   config  = { bucket = "tf-state" }
 }
-data "external" "script" {
-  program = ["python3", "read.py"]
+data "sops_file" "script" {
+  source_file = var.name
 }
 '''
     assert gitsource.reads_other_files_only([text], [("main.tf", "100644")], documents=False) is False
@@ -661,3 +667,13 @@ def test_module_instances_in_git_and_folders(tmp_path):
         assert run([*args, "--format", "json"], out) == 1
         assert json.loads(out.getvalue())["decision"].startswith("BLOCK")
         assert 'module.network["checkout"].aws_security_group.web' in str(json.loads(out.getvalue()))
+
+
+def test_upgrade_later_on_the_line_of_init(repo):
+    from blastradius.parser.variable_files import MENTIONS_VALUES
+
+    assert ".*" not in MENTIONS_VALUES
+    (repo / "deploy").write_text("INIT " + "x" * 150 + " -UPGRADE\n")
+    _git(repo, "add", "deploy")
+    _git(repo, "commit", "-qm", "upgrade")
+    assert gitsource.values_file(repo, "HEAD^", "HEAD", "infra") == "deploy"

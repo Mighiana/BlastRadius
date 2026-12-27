@@ -19,7 +19,7 @@ import secrets
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Optional
+from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
 
 from blastradius.parser.file_names import configuration_files
 from blastradius.parser.limits import MAX_DEPTH, MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, read_bounded
@@ -114,14 +114,18 @@ def local_folder(source: Any, folder: str) -> Optional[str]:
     return posixpath.normpath(posixpath.join(folder, found[1])) if found else None
 
 
-def called_folders(root: str, read: Callable[[str], Mapping[str, str]]) -> dict[str, dict[str, str]]:
+def called_folders(root: str, read: Callable[[str], Mapping[str, str]], only: Optional[Iterable[str]] = None) -> dict[str, dict[str, str]]:
     """`{folder: {file name: text}}` of the local modules that `root` calls, and that those call.
 
     `read` gives the `.tf` files of a folder, none when there is no such folder. The texts are only
     searched for `source = "./..."`, so a folder can be listed that no call uses. That does no harm.
+    With `only`, the folders to start with instead of `root`.
     """
     found: dict[str, dict[str, str]] = {}
     pending = [(root, read(root))]
+    if only is not None:
+        found = {folder: dict(read(folder)) for folder in sorted(set(only) - {root})}
+        pending = list(found.items())
     while pending:
         folder, files = pending.pop(0)
         for text in files.values():
@@ -141,8 +145,8 @@ def stored_path(name: str) -> str:
     return "/".join([*([ABOVE, str(ups)] if ups else []), *steps[ups:]])
 
 
-def module_files(root: Path) -> dict[str, Path]:
-    """The `.tf` files of the local modules that the configuration in `root` calls, by their name."""
+def module_files(root: Path, only: Optional[Iterable[str]] = None) -> dict[str, Path]:
+    """The `.tf` files of the local modules that the configuration in `root` calls, by their name; see `called_folders`."""
     paths: dict[str, Path] = {}
 
     def read(folder: str) -> dict[str, str]:
@@ -154,7 +158,7 @@ def module_files(root: Path) -> dict[str, Path]:
             paths.update({f"{folder}/{file.name}": file for file in files})
         return {file.name: read_bounded(file).removeprefix("\ufeff") for file in files}
 
-    called_folders(".", read)
+    called_folders(".", read, only)
     return dict(sorted(paths.items()))
 
 
@@ -173,10 +177,10 @@ def module_path(root: Path, folder: str) -> Optional[Path]:
     return path if path.is_dir() else None
 
 
-def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[str, str], list[Diagnostic]]:
-    """The documents with local modules put in place, `{alias: real address}`, and what was not read."""
+def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[str, str], list[Diagnostic], set[str]]:
+    """The documents with local modules put in place, `{alias: real address}`, what was not read, and the folders of that."""
     if not any(document.get("module") for _, document in documents):
-        return documents, {}, []
+        return documents, {}, [], set()
     reasons: dict[tuple[str, ...], str] = {}
     root = _Module(".", (), documents)
     calls = [0]
@@ -187,7 +191,7 @@ def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[
         try:
             writer = _Writer(root)
             flat = writer.documents()
-            return flat, writer.aliases, _diagnostics(root, reasons)
+            return flat, writer.aliases, *_not_read(root, reasons)
         except _NotExact as error:
             # Leave out the one call that does not work, or all of them when it is not known which.
             path = error.args[1] if len(error.args) > 1 and attempts < MAX_ATTEMPTS else ()
@@ -204,7 +208,7 @@ def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[
                 reasons.update({(name,): error.args[0] for name in root.children.keys() | root.instances.keys() if "[" not in name})
                 root.children.clear()
                 root.instances.clear()
-    return documents, {}, _diagnostics(root, reasons)
+    return documents, {}, *_not_read(root, reasons)
 
 
 def with_locals(documents: list[Document]) -> list[Document]:
@@ -370,16 +374,21 @@ def _child(module: _Module, name: str, body: dict, load: Load, calls: list[int])
     return child
 
 
-def _diagnostics(root: _Module, reasons: dict[tuple[str, ...], str]) -> list[Diagnostic]:
+def _not_read(root: _Module, reasons: dict[tuple[str, ...], str]) -> tuple[list[Diagnostic], set[str]]:
     files: dict[tuple[str, ...], str] = {}
+    folders: set[str] = set()
     pending = [root]
     while pending:
         module = pending.pop()
-        files.update({(*module.path, name): file for file, name, _ in _entries(module.documents, "module")})
+        for file, name, body in _entries(module.documents, "module"):
+            files[(*module.path, name)] = file
+            folder = local_folder(body.get("source"), module.folder) if isinstance(body, dict) else None
+            if folder and (*module.path, name) in reasons:
+                folders.add(folder)
         pending.extend(module.children.values())
     return [Diagnostic(NOT_READ, f"The content of {'.'.join(f'module.{name}' for name in path)} was not read: {reason}.",
                        source_file=files[path])
-            for path, reason in sorted(reasons.items()) if path in files]
+            for path, reason in sorted(reasons.items()) if path in files], folders
 
 
 class _Writer:

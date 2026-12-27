@@ -18,7 +18,7 @@ from typing import TypeVar
 import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
-from blastradius.gitsource import calls_remote_module, is_document, passed_by_name, reads_other_files_only
+from blastradius.gitsource import calls_remote_module, harmless_lock, is_document, passed_by_name, reads_other_files_only
 from blastradius.parser.file_names import configuration_path
 from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, resolve_link, tree_folders
 from blastradius.parser.local_modules import called_folders
@@ -489,7 +489,7 @@ class GitHubAPI:
 
     def only_read_files_differ(
         self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str,
-        base_files: Mapping[str, str], head_files: Mapping[str, str],
+        base_files: Mapping[str, str], head_files: Mapping[str, str], lock: bool = False,
     ) -> bool:
         """Whether `snapshot` returned every file that differs, apart from documents that Terraform does not use."""
         trees = [{(entry.path, entry.sha, entry.mode) for entry in self._tree(token, repository, sha).tree if entry.type != "tree"}
@@ -502,7 +502,8 @@ class GitHubAPI:
         for tree, other, files in ((trees[0], trees[1], base_files), (trees[1], trees[0], head_files)):
             read = {posixpath.normpath(posixpath.join(root, name)) for name in files}
             if not all(path in read and not (remote and passed_by_name(path, posixpath.normpath(root)))
-                       or documents and is_document(path, mode) for path, _, mode in tree - other):
+                       or documents and is_document(path, mode)
+                       or mode.startswith("100") and harmless_lock(path, posixpath.normpath(root), lock) for path, _, mode in tree - other):
                 return False
         return True
 

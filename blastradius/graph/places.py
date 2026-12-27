@@ -1,0 +1,214 @@
+"""Where to look: the edited parts of a change that this tool did not settle by itself.
+
+A project has many parts that cannot be read, and naming all of them helps nobody. The places come
+from the rules that decide whether a change is neutral (`graph/inherited.py`), so the list and the
+decision cannot disagree. A place is not a danger: it says what a person still has to look at.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from dataclasses import asdict, dataclass, replace
+from typing import Any, Iterable, Mapping, Optional
+
+from blastradius.brand import NAME
+from blastradius.graph.inherited import TAGS_READ, edited_settings, places_to_look
+from blastradius.parser.blocks import Block
+from blastradius.parser.program import SECRET
+from blastradius.parser.traced import changed_sources, reached
+
+NEW, REMOVED, CHANGED, READ, FILE, VALUES, TWICE, USED, UNREAD = (
+    "new", "removed", "changed", "reads", "file", "values", "twice", "used", "unread")
+MAX_PLACES = 200
+IN_HEADLINE = 3
+# Settings whose old and new value may be shown: they name a version or a number of copies, never a secret.
+_SHOWN = frozenset({"version", "source", "engine_version", "count", "instance_count"})
+_PLAIN = re.compile(r'"?([\w.:/=?<>~, -]{1,80})"?')
+_ACCESS = re.compile(r"aws_(?:iam|vpc_security|security_group|s3_bucket(?:_policy|_acl|_public_access_block)?\.|kms_key|lambda_permission|"
+                     r"network_acl|route\b|lb_listener|db_instance|rds_cluster|secretsmanager_secret_policy|sns_topic_policy|sqs_queue_policy)")
+# The settings of a local module get a name with a number that nobody has written.
+_INSIDE = re.compile(r"\b(local|var|output|data\.\w+|\w+)\.m_[0-9a-f]{32}\b")
+_AWS = re.compile(r"aws_|awscc_")
+_MODULE_STEP = re.compile(r"\bmodule\.[\w-]+(?:\[[^\]]*\])?\.")
+_NO_PROVIDER = re.compile(r"(?:random|time|null|terraform|local|tls|archive|template|external|http)_")
+
+
+@dataclass(frozen=True)
+class Place:
+    address: str
+    change: str                      # new, removed, changed, reads (it uses a setting that changed), file, values, twice, used or unread
+    settings: tuple[str, ...] = ()
+    detail: str = ""                 # `5.1.0 -> 5.2.0`, only for one setting
+    through: tuple[str, ...] = ()    # the variables and locals that changed
+    provider: str = ""               # the service when it is not AWS
+    source_file: str = ""
+    copies: int = 1                  # in how many copies of a local module it changed the same way
+
+    @property
+    def text(self) -> str:
+        """What changed there, in a few words."""
+        if self.address == TAGS_READ:
+            return "a changed tag is read somewhere in the project"
+        if self.change == FILE:
+            return "changed, and the Terraform code may use this file"
+        if self.change == UNREAD:
+            return "changed, in a module that is not read"
+        if self.change == VALUES:
+            return "changed, and can give the variables other values" if not self.address.endswith(".tf") else (
+                "changed, and uses this folder as a module")
+        settings = ", ".join(self.settings[:4]) + (f" and {len(self.settings) - 4} more" if len(self.settings) > 4 else "")
+        words = {NEW: "is new", REMOVED: "was removed", READ: "uses something that changed",
+                 TWICE: "is defined more than once"}.get(self.change) or (
+            f"{settings} {self.detail}" if self.detail and len(self.settings) == 1 else f"{settings} changed" if settings else "changed")
+        if self.change == USED:
+            words += ", and something that is not read may use it"
+        if self.through:
+            words += " through " + ", ".join(self.through[:2])
+        return words + (f", also in {self.copies - 1} more cop{'y' if self.copies == 2 else 'ies'} of the module" if self.copies > 1 else "")
+
+    @property
+    def rank(self) -> int:
+        """What decides about access in AWS comes first."""
+        return 3 if self.provider else 0 if _ACCESS.search(self.address) else 2 if self.change in (FILE, VALUES) or "aws_" not in self.address else 1
+
+    def __str__(self) -> str:
+        return f"{self.address}: {self.text}"
+
+
+def _name(block: Block) -> str:
+    """The address, or a short name for a block that has none."""
+    if block.kind != "other":
+        return _INSIDE.sub(lambda m: "a value inside a module" if m[1] in ("local", "var") else m[1] + " in a module", block.address)
+    body = block.body
+    if block.type == "module_files":
+        return re.sub(r"\A(?:\.\./)+", "", posixpath.normpath(block.source_file)) if block.source_file else "the files of the local modules"
+    if isinstance(body, dict):
+        if block.type.startswith("module_") and isinstance(body.get("of"), str):
+            section = block.type.removeprefix("module_")
+            inner = body.get(section)
+            name = str(next(iter(inner))).strip('"') if section == "output" and isinstance(inner, dict) and len(inner) == 1 else ""
+            return f"{body['of'].strip('.')} {section} {name}".strip()
+        if block.type == "import" and body.get("to"):
+            return "import of " + re.sub(r"[${}\"]", "", str(body["to"]))[:120]
+        if len(body) == 1:
+            return f"{block.type}.{str(next(iter(body)))}".replace('"', "")
+    return block.type
+
+
+def _other_settings(old: Block, new: Block) -> set[str]:
+    """What differs in an output, by the names of its settings."""
+    sides = []
+    for block in (old, new):
+        body = block.body.get("output", block.body) if isinstance(block.body, dict) else {}
+        inner = next(iter(body.values()), None) if isinstance(body, dict) and len(body) == 1 else None
+        sides.append(inner if isinstance(inner, dict) else {})
+    return {name for name in sides[0].keys() | sides[1].keys() if sides[0].get(name) != sides[1].get(name)}
+
+
+def _provider(kind: str) -> str:
+    return "" if "_" not in kind or _AWS.match(kind) or _NO_PROVIDER.match(kind) else kind.split("_", 1)[0]
+
+
+def _value(value: Any) -> Optional[str]:
+    found = _PLAIN.fullmatch(str(value)) if isinstance(value, (str, int, float)) and not isinstance(value, bool) else None
+    return found[1] if found else None
+
+
+def _detail(old: Optional[Block], new: Optional[Block], settings: tuple[str, ...]) -> str:
+    if old is None or new is None or not isinstance(old.body, dict) or not isinstance(new.body, dict):
+        return ""
+    if len(settings) == 1:
+        name = settings[0]
+        was, now = _value(old.body.get(name)), _value(new.body.get(name))
+        if name in _SHOWN and was and now and was != now and not SECRET.search(was + now):
+            return f"{was} -> {now}"
+    return ""
+
+
+def find_places(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
+                names: Mapping[str, str] = {}) -> list[Place]:
+    """The places of a change of Terraform files. `names` gives the full address of a resource in a local module."""
+    if before is None or after is None:
+        return []
+    found = places_to_look(before, after)
+    sources = changed_sources(before, after)
+    places: dict[tuple[str, str], Place] = {}
+    # An output has no address of its own here: a new text of it is another block with the same name.
+    replaced = {_name(block): block for address, block in before.items() if address not in after and block.kind == "other"}
+    for address in sorted(found):
+        old, new = before.get(address), after.get(address)
+        block = new or old
+        if block is None:
+            places[(address, "")] = Place(address, CHANGED)
+            continue
+        earlier = replaced.get(_name(block)) if old is None and block.kind == "other" else None
+        settings = tuple(sorted(_other_settings(earlier, block) if earlier else found[address]))
+        same = old is not None and new is not None and old.fingerprint == new.fingerprint and old.overrides == new.overrides
+        through = tuple(sorted({_INSIDE.sub("a value inside a module", s) for s in sources if reached(block.body, {s})})) if new is not None and old is not None and same else ()
+        change = CHANGED if earlier else NEW if old is None else REMOVED if new is None else READ if same and not through else CHANGED
+        name = names.get(address, _name(block))
+        if block.type == "module_files" and block.source_file:
+            change = UNREAD
+        elif old is not None and new is not None and old.duplicate and new.duplicate and not found[address]:
+            change = TWICE
+        places[(name, change)] = Place(
+            name, change, settings if change == CHANGED else (), _detail(old, new, settings), through,
+            _provider(block.type) if block.kind in ("resource", "data") else "", block.source_file)
+    return sorted(_once(_without_echoes(places.values(), after)), key=lambda place: (place.rank, place.address))
+
+
+def _without_echoes(places: Iterable[Place], after: Mapping[str, Block]) -> list[Place]:
+    """Without what another place says already: an import of a listed resource, and a new local that a listed part uses."""
+    listed = list(places)
+    names = {place.address for place in listed}
+    used = {name for place in listed for name in (after[place.address].references if place.address in after else ())}
+    return [place for place in listed if not (
+        place.change == NEW and (place.address.removeprefix("import of ") in names - {place.address}
+                                 or place.address.startswith("local.") and place.address in used))]
+
+
+def _once(places: Iterable[Place]) -> list[Place]:
+    """One place for the same edit in every copy of a local module."""
+    found: dict[tuple, Place] = {}
+    for place in places:
+        inner = _MODULE_STEP.sub("", place.address)
+        copied = inner != place.address and bool(place.source_file) and "/" in place.source_file
+        key = (inner if copied else place.address, replace(place, address="", copies=1))
+        found[key] = replace(found[key], copies=found[key].copies + 1) if key in found else place
+    return list(found.values())
+
+
+def edited_places(before: Mapping[str, Block], after: Mapping[str, Block], names: Mapping[str, str] = {}) -> list[Place]:
+    """Every edited part, for a change that is harmless by itself but beside something that is not read."""
+    found = []
+    for address in sorted(before.keys() | after.keys()):
+        old, new = before.get(address), after.get(address)
+        block = new or old
+        if block is None or old is not None and new is not None and old.fingerprint == new.fingerprint and old.overrides == new.overrides:
+            continue
+        settings = tuple(sorted(edited_settings(old, new))) if old and new else ()
+        found.append(Place(names.get(address, _name(block)), USED if old and new else NEW if new else REMOVED, settings,
+                           _detail(old, new, settings), (), _provider(block.type) if block.kind == "resource" else "", block.source_file))
+    return sorted(_once(_without_echoes(found, after)), key=lambda place: (place.rank, place.address))
+
+
+def file_places(changed: Iterable[str], change: str = FILE) -> list[Place]:
+    """Files that are not read here and that the code may use."""
+    return [Place(path, change, source_file=path) for path in sorted(changed)[:MAX_PLACES]]
+
+
+def place_payloads(places: list[Place]) -> list[dict]:
+    """For JSON output."""
+    return [{**asdict(place), "settings": list(place.settings), "through": list(place.through), "text": place.text}
+            for place in places[:MAX_PLACES]]
+
+
+def summary(places: list[Place], limit: int = IN_HEADLINE) -> str:
+    """One or two sentences for the headline."""
+    others = list(dict.fromkeys(place.provider for place in places if place.provider))
+    shown = "; ".join(map(str, places[:limit])) + (f"; and {len(places) - limit} more" if len(places) > limit else "")
+    if others and all(place.provider for place in places):
+        return (f"Nothing that {NAME} checks in AWS changes here. It does not check {', '.join(others)}, "
+                f"so look at {'this place' if len(places) == 1 else 'these places'} yourself: {shown}.")
+    return f"Look at {'one place' if len(places) == 1 else f'{len(places)} places'} before merging: {shown}."
