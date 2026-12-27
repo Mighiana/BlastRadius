@@ -3,24 +3,28 @@ from collections.abc import Collection, Iterable
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from blastradius.server.failures import FailureCode
 from blastradius.server.models import (
     Analysis,
     AuditEvent,
+    GitHubRun,
     Invitation,
     Membership,
     Organization,
     Project,
     Usage,
 )
-from blastradius.server.plans import entitlements
+from blastradius.server.plans import CHECKS_PER_CHANGE, entitlements
+
+QUOTA_EXCEEDED = "analysis_quota_exceeded"
 
 
-def period() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m")
+def period(at: float | None = None) -> str:
+    """The UTC month of a time, or the current one."""
+    return datetime.fromtimestamp(time.time() if at is None else at, timezone.utc).strftime("%Y-%m")
 
 
 def resets_at(current_period: str) -> float:
@@ -87,12 +91,12 @@ def grouped_counts(db: Session, organization_ids: Collection[str]) -> dict[str, 
     return result
 
 
-def quota(db: Session, org: Organization, kind: str) -> None:
+def quota(db: Session, org: Organization, kind: str, month: str | None = None) -> None:
     limits = entitlements(org).limits
     if kind == "analyses_per_month":
-        usage = usage_row(db, org)
+        usage = usage_row(db, org, month)
         if usage.analyses >= limits[kind]:
-            raise HTTPException(402, "analysis_quota_exceeded")
+            raise HTTPException(402, QUOTA_EXCEEDED)
         usage.analyses += 1
     else:
         current = counts(db, org)
@@ -101,6 +105,25 @@ def quota(db: Session, org: Organization, kind: str) -> None:
             count += current["pending_invitations"]
         if count >= limits[kind]:
             raise HTTPException(402, f"{kind}_quota_exceeded")
+
+
+def already_counted(db: Session, run: GitHubRun) -> bool:
+    """Was the pull request of `run` counted in the month of `run`, so that this check costs nothing?
+
+    Call with the workspace locked. The time of a run is the time of its reservation, also after
+    its result was deleted. A run that was refused for the quota did not count. Its error says so.
+    """
+    year, month = (int(part) for part in period(run.created_at).split("-"))
+    checks = db.scalar(
+        select(func.count()).where(
+            GitHubRun.connection_id == run.connection_id,
+            GitHubRun.pull_number == run.pull_number,
+            GitHubRun.id != run.id,
+            GitHubRun.created_at >= datetime(year, month, 1, tzinfo=timezone.utc).timestamp(),
+            or_(GitHubRun.error.is_(None), GitHubRun.error != QUOTA_EXCEEDED),
+        )
+    )
+    return bool(checks and checks % CHECKS_PER_CHANGE)
 
 
 # The service failed, not the submitted input. Timeouts and worker crashes stay
@@ -134,8 +157,8 @@ def refund_interrupted(db: Session, job: Analysis) -> None:
     )
 
 
-def usage_row(db: Session, org: Organization) -> Usage:
-    current_period = period()
+def usage_row(db: Session, org: Organization, month: str | None = None) -> Usage:
+    current_period = month or period()
     used = db.get(Usage, (org.id, current_period))
     if used is None:
         used = Usage(organization_id=org.id, period=current_period, analyses=0, exports=0)

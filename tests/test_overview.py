@@ -69,11 +69,11 @@ def test_counts_window_and_latest_check(app, client, workspace):  # noqa: F811
         (3, {"decision": Decision.BLOCK, "critical_paths_added": 1}),
         (4, {"status": "failed", "error": "invalid_input"}),
         (5, {"status": "queued"}),
-        (400, {"decision": Decision.BLOCK, "critical_paths_added": 9}),  # past retention
+        (31 * 24, {"decision": Decision.BLOCK, "critical_paths_added": 9}),  # past retention
     ]
     ids = [add(app, organization, project_id, user, created_at=now - age * 3600, **extra) for age, extra in values]
-    body = overview(client, organization).json()
-    assert body["days"] == 7  # the free plan keeps seven days, so 30 cannot be shown
+    body = overview(client, organization, 90).json()
+    assert body["days"] == 30  # the free plan keeps 30 days, so 90 cannot be shown
     assert body["totals"] == {
         "checks": 5, "blocked": 1, "review": 1, "safe": 1, "failed": 1, "running": 1,
         "paths_added": 1, "paths_removed": 2, "verified_fixes": 0}

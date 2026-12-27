@@ -3,24 +3,31 @@
 Payments are unavailable. There is no checkout, customer portal, payment webhook,
 card collection, subscription activation, or payment SDK. Old payment endpoints
 are removed. `BR_STRIPE_*` variables are ignored. No environment flag enables
-payments. Pro and Team prices are proposed; these plans cannot be purchased.
+payments. Starter and Team prices are proposed; these plans cannot be purchased.
 
 `blastradius/server/plans.py` is the source of truth. `GET /api/plans` returns its
-public catalog, limits, proposed pricing, assignment method and feature flags.
+public catalog, names, limits, proposed pricing, assignment method and feature flags.
+The plan with the name Starter has the code `pro`: the code is stored in workspaces and is
+older than the name. The API and `assign-plan` use the code, people see the name.
 `/api/me` embeds each workspace's effective usage, limits and features, including
 operator-configured Enterprise overrides.
 
-| Plan | Monthly USD | Active projects/repositories | Analyses / UTC month | History | Members including pending invitations |
-|---|---:|---:|---:|---:|---:|
-| Free | 0 | 1 | 75 | 7 days | 1 |
-| Pro | 19 proposed | 5 | 500 | 90 days | 1 |
-| Team | 99 proposed | 25 | 5000 | 365 days | 25 |
-| Enterprise | Contact; no fixed price | Configurable | Configurable | Configurable | Configurable |
+| Plan | Code | USD a month | USD a year | Active projects/repositories | Changes / UTC month | History | Members including pending invitations |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Free | `free` | 0 | 0 | 1 | 75 | 30 days | 3 |
+| Starter | `pro` | 29 proposed | 290 proposed | 5 | 500 | 90 days | 5 |
+| Team | `team` | 99 proposed | 990 proposed | 25 | 5000 | 365 days | 25 |
+| Enterprise | `enterprise` | Contact; no fixed price | Contact | Configurable | Configurable | Configurable | Configurable |
+
+A year costs ten months. The pricing page also announces an offer: when sales start, the first
+10 teams get Team for $49 instead of $99 a month in their first year and give honest feedback. Nothing in the
+code applies it, because there are no payments; it has to be set up together with them.
 
 Enterprise defaults use Team limits until explicitly configured by an operator.
 Every new workspace starts on Free. All plans support JSON and Markdown reports.
-Pro adds project policy editing and SARIF. Team adds invitations, role management,
-organization default policy and manager audit visibility. Enterprise includes the
+All plans have invitations and role management, up to their number of members. Starter adds
+project policy editing and SARIF. Team adds the organization default policy and manager audit
+visibility. Enterprise includes the
 implemented Team features with configurable limits. Priority queues, payments,
 SAML and unimplemented services are explicitly unavailable.
 
@@ -30,7 +37,7 @@ a request to provide card details. A workspace owner can inspect plan identity;
 even an owner cannot change the plan over HTTP. Only an operator with database
 access can run [beta administration](operations.md#beta-administration).
 
-The operator can also give single workspaces more checks a month, without access to the
+The operator can also give single workspaces more changes a month, without access to the
 database: `BR_MORE_CHECKS=<workspace id>=100`, several separated by commas. The id is written in
 lower case, the number is 1 to 999999. It counts from the next
 start of the service. It changes nothing else, and a number below the plan's has no
@@ -38,13 +45,30 @@ effect. The service does not start with a value that it cannot read.
 
 ## Metering
 
-Submitted analyses reserve monthly quota before enqueue, under an organization
+The limit counts changes, not checks:
+
+* A pull request counts once a UTC month, at its first check. Its later checks in that month
+  cost nothing, however often it is updated. When the limit is reached, pull requests that
+  already counted this month are still checked until they would count once more, and new
+  ones are refused.
+* A pull request with more than 20 checks in a month counts once more for each further 20
+  (`CHECKS_PER_CHANGE` in `plans.py`), so one pull request cannot use the service without end.
+* An upload counts each time.
+* A pull request that was refused for the limit did not count, so its next check is refused too.
+  Deleting a result does not make its pull request count again.
+
+`already_counted` in `blastradius/server/quotas.py` decides this from the stored GitHub runs. The
+time of a run is the time of its reservation: a check that the service interrupted keeps it in
+the same month, and gets a new time and is counted again when it runs in a later month. In
+the API the counter keeps its old name `analyses`.
+
+Quota is reserved before enqueue, under an organization
 row lock on PostgreSQL or `BEGIN IMMEDIATE` on SQLite. A full queue or rejected
 request consumes no quota. Accepted jobs count even when they later fail, time
 out, or are deleted. One exception: when the service itself stops an uploaded
 check (`server_restarted`, `service_lease_lost`) or cannot start it
 (`dispatch_failed`), the check is returned to the month it was charged in.
-Interrupted GitHub checks rerun without a second charge instead. UTC calendar months reset naturally with a new usage row.
+Interrupted GitHub checks rerun without a second charge in the same month instead. UTC calendar months reset naturally with a new usage row.
 There is no overage billing.
 
 `GET /api/organizations/{id}/usage` (any member) also returns what is left and
@@ -54,8 +78,8 @@ when the month ends:
 {
   "period": "2026-12",
   "analyses": 20,
-  "limits": {"projects": 1, "analyses_per_month": 75, "retention_days": 7, "members": 1},
-  "remaining": {"analyses_per_month": 55, "projects": 0, "members": 0},
+  "limits": {"projects": 1, "analyses_per_month": 75, "retention_days": 30, "members": 3},
+  "remaining": {"analyses_per_month": 55, "projects": 0, "members": 2},
   "resets_at": 1798761600.0
 }
 ```
@@ -90,8 +114,8 @@ the monthly export counter; ordinary analysis reads and `format=web` do not.
 Downloads are counted requests, not unique viewers.
 
 Downgrades do not remove projects or members, reset usage, or rewrite completed
-policy snapshots. Existing roles still authorize access; adding invitations and
-changing roles require Team entitlements. Excess active projects can be archived
+policy snapshots. Existing members keep their roles and access; invitations need a
+free seat. Excess active projects can be archived
 or deleted. New reservations stop at the lower limit. Advanced policies remain
 stored but only apply to new jobs while entitled. SARIF gates apply to all
 persisted report endpoints, including nested SARIF inside JSON. Public synthetic

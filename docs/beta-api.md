@@ -231,16 +231,16 @@ views and never copy their content into telemetry, URLs, or logs.
     "monthly_price_usd": 0,
     "price_status": "free",
     "assignment": "signup",
-    "limits": {"projects":1,"analyses_per_month":75,"retention_days":7,"members":1},
-    "features": {"advanced_policy":false,"sarif":false,"team":false,"organization_policy":false,"audit":false,"json":true,"markdown":true,"payments":false,"priority_queue":false,"saml":false},
+    "limits": {"projects":1,"analyses_per_month":75,"retention_days":30,"members":3},
+    "features": {"advanced_policy":false,"sarif":false,"team":true,"organization_policy":false,"audit":false,"json":true,"markdown":true,"payments":false,"priority_queue":false,"saml":false},
     "configurable": false
   }]
 }
 ```
 
-The actual array includes Free, Pro, Team, and Enterprise. Project/monthly-analysis/
-history limits remain Free 1/75/7, Pro 5/500/90, Team 25/5000/365. Enterprise
-customization and beta plan assignments remain trusted-CLI operations. Pro/Team
+The actual array includes Free, Starter (code `pro`), Team, and Enterprise. Project/monthly-analysis/
+history limits are Free 1/75/30, Starter 5/500/90, Team 25/5000/365. Enterprise
+customization and beta plan assignments remain trusted-CLI operations. Starter/Team
 prices remain proposed; ordinary users cannot self-upgrade or activate billing.
 
 Each successful inspection writes existing `AuditEvent` action

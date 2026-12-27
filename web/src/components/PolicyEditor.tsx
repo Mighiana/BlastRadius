@@ -59,7 +59,7 @@ export function PolicyEditor({ organization, projectId, onChange }: { organizati
   const editable = canManage(organization.role) && entitled;
   return <section className="panel"><h2>{projectId ? 'Project' : 'Workspace'} policy</h2>
     <p>These rules decide what is blocked. Only owners and admins can change them. Rules of a project replace the rules of the workspace. Older results keep the rules they were made with.</p>
-    {!entitled && <p className="notice">{projectId ? 'Your own rules for a project need the Pro, Team or Enterprise plan.' : 'Your own rules for a workspace need the Team or Enterprise plan.'} You can read the rules here, but not change them.</p>}
+    {!entitled && <p className="notice">{projectId ? 'Your own rules for a project need the Starter, Team or Enterprise plan.' : 'Your own rules for a workspace need the Team or Enterprise plan.'} You can read the rules here, but not change them.</p>}
     {!canManage(organization.role) && <p className="notice">Your role can read these rules, but not change them.</p>}
     <ErrorNotice error={policy.error} retry={policy.reload} />{policy.loading && <Loading>Loading policy…</Loading>}
     {policy.data && <><p className="tag">Stored version {policy.data.version}{policy.data.effective ? ` · Effective: ${policy.data.effective.source} v${policy.data.effective.version}` : ''}</p>

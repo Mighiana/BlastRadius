@@ -539,8 +539,8 @@ Scratch cleans automatically after each finished worker and at service recovery;
 alert on leftovers rather than racing a worker with a blanket `rm -rf`.
 Run cleanup with one scheduler instance and a nonoverlap lock. If a batch removes
 100, schedule further bounded batches within a fixed operator time budget; stop
-at zero rather than an unbounded tight loop. Free/Pro/Team retention defaults are
-7/90/365 days and Enterprise is configured through the plan policy. Review holds
+at zero rather than an unbounded tight loop. Free/Starter/Team retention defaults are
+30/90/365 days and Enterprise is configured through the plan policy. Review holds
 and plan changes before enabling the schedule. Keep `BR_ADMIN_ENABLED=true`
 confined to that job; never set it globally for the serving app.
 Commercial records expire after 90 days independently of plan history.

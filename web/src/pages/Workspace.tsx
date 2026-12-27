@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ArrowRight, FolderPlus, RefreshCw, Trash2 } from 'lucide-react';
 import { canAnalyze, canManage, historySchema, jobError, jobSchema, jobStatus, mutate, projectSchema, request, type Job, type Organization } from '../api';
 import { useAction, useResource } from '../hooks';
+import { planName } from '../plans';
 import { useOrganization, useSession } from '../session';
 import { AnalysisForm, FIRST_PROJECT } from '../components/AnalysisForm';
 import { CheckComparison } from '../components/CheckComparison';
@@ -226,8 +227,8 @@ function WorkspaceContent() {
       <div className="project-list">{selection.choices.map(item => <button key={item.id} aria-pressed={item.id === project?.id} onClick={() => selectProject(item.id)}>{item.name}{item.archived_at ? ' · archived' : ''}<ArrowRight size={15} aria-hidden="true" /></button>)}</div>
       {projects.data?.projects.length === 0 && <p>{selection.page ? 'No projects on this page. Go back to the previous page.' : canManage(org?.role) ? 'No projects yet. Your first check creates one, or name one here.' : 'No projects yet. An owner or admin can create one.'}</p>}
       <ProjectPagination selection={selection} />
-      {canManage(org?.role) && org && <form className="project-form" onSubmit={event => { void createProject(event); }}><label>Project name<input placeholder="e.g. payments-production" required maxLength={100} value={projectName} onChange={event => setProjectName(event.target.value)} /></label><button className="button secondary" disabled={busy || makingProject || org.usage.projects >= org.usage.limits.projects}><FolderPlus size={16} aria-hidden="true" />Create project</button>{org.usage.projects >= org.usage.limits.projects && <p className="notice">Your {org.plan} plan allows {org.usage.limits.projects} {org.usage.limits.projects === 1 ? 'project' : 'projects'}. Archive a project or <Link to="/beta">request early access</Link> for more.</p>}</form>}
-      {org && <div className="workspace-usage"><p><strong>{org.usage.analyses} / {org.usage.limits.analyses_per_month}</strong> checks this month</p><progress max={org.usage.limits.analyses_per_month} value={org.usage.analyses} aria-label="Checks used this month" /><small>{org.plan} plan · results kept {org.usage.limits.retention_days} days</small><Link to={`/billing?organization=${encodeURIComponent(org.id)}`}>View usage<ArrowRight size={14} aria-hidden="true" /></Link></div>}
+      {canManage(org?.role) && org && <form className="project-form" onSubmit={event => { void createProject(event); }}><label>Project name<input placeholder="e.g. payments-production" required maxLength={100} value={projectName} onChange={event => setProjectName(event.target.value)} /></label><button className="button secondary" disabled={busy || makingProject || org.usage.projects >= org.usage.limits.projects}><FolderPlus size={16} aria-hidden="true" />Create project</button>{org.usage.projects >= org.usage.limits.projects && <p className="notice">Your {planName(org.plan)} plan allows {org.usage.limits.projects} {org.usage.limits.projects === 1 ? 'project' : 'projects'}. Archive a project or <Link to="/beta">request early access</Link> for more.</p>}</form>}
+      {org && <div className="workspace-usage"><p><strong>{org.usage.analyses} / {org.usage.limits.analyses_per_month}</strong> changes this month</p><progress max={org.usage.limits.analyses_per_month} value={org.usage.analyses} aria-label="Changes used this month" /><small>{planName(org.plan)} plan · results kept {org.usage.limits.retention_days} days</small><Link to={`/billing?organization=${encodeURIComponent(org.id)}`}>View usage<ArrowRight size={14} aria-hidden="true" /></Link></div>}
       <details className="workspace-create" open={!org}><summary>{org ? 'Create another workspace' : 'Create a workspace'}</summary>{workspaceLimitReached ? <p className="muted">You already own the maximum of five workspaces. Select an existing workspace above.</p> : <form className="inline-form" onSubmit={event => { void createOrganization(event); }}><label>Workspace name<input required maxLength={100} value={organizationName} onChange={e => setOrganizationName(e.target.value)} /></label><button className="button secondary" disabled={busy || makingProject}>Create workspace</button></form>}</details>
     </aside>
       <div className="workspace-main">
@@ -273,7 +274,7 @@ function WorkspaceContent() {
   </>;
 }
 export function UsageSummary({ organization }: { organization: Organization }) {
-  return <div className="usage-meter"><div><strong>{organization.usage.analyses} / {organization.usage.limits.analyses_per_month}</strong><span>checks this month</span></div><progress max={organization.usage.limits.analyses_per_month} value={organization.usage.analyses} aria-label="Monthly analysis usage" /><small>Resets monthly in UTC. Accepted jobs count even if they fail.</small></div>;
+  return <div className="usage-meter"><div><strong>{organization.usage.analyses} / {organization.usage.limits.analyses_per_month}</strong><span>changes this month</span></div><progress max={organization.usage.limits.analyses_per_month} value={organization.usage.analyses} aria-label="Changes used this month" /><small>A pull request counts once a month, an upload each time.</small></div>;
 }
 export default function Workspace() {
   const { pathname } = useLocation();

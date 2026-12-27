@@ -73,7 +73,7 @@ def test_usage_reports_remaining_quota_and_reset_time(backend_client):
     assign_plan(app.state.db, org_id, "enterprise", limits(projects=1, analyses_per_month=1))
     assign_plan(app.state.db, org_id, "free")
     remaining = client.get(f"/api/organizations/{org_id}/usage").json()["remaining"]
-    assert remaining["members"] == 0 and min(remaining.values()) == 0
+    assert remaining["members"] == 1 and min(remaining.values()) == 0
 
 
 def test_a_new_month_starts_at_zero_and_keeps_the_old_month(backend_client, monkeypatch):

@@ -11,7 +11,7 @@ checks retain their original scope.
 - `GET /api/plans` is the only pricing/limits source. Payments are always false.
 - `/api/me` uses `owner|admin|developer|viewer` and embeds effective workspace
   usage/features. Organization policy is Team/Enterprise; project policy and
-  saved SARIF are Pro/Team/Enterprise. All saved reads enforce current retention.
+  saved SARIF are Starter/Team/Enterprise. All saved reads enforce current retention.
 - History accepts `status`, `decision`, `input_type=hcl|plan|github`, candidate
   `branch`, epoch `since/until`, `limit/offset` and returns `total`.
 - Invitation fragments contain 43-character one-time tokens; acceptance POSTs

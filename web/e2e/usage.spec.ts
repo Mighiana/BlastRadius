@@ -24,11 +24,11 @@ test('usage page shows what is left, the reset date and the plan history on a ph
   await assignPlan(org.id, 'pro');
   await assignPlan(org.id, 'free');
   await page.goto('/billing');
-  await expect(page.getByText(/75 checks left this month\. Resets 1 \w+ \d{4} \(UTC\)\. You have reached your free plan limits \(1 project, 1 member\)/)).toBeVisible();
+  await expect(page.getByText(/75 changes left this month\. Resets 1 \w+ \d{4} \(UTC\)\. You can still add 0 projects and 2 members/)).toBeVisible();
   const plans = page.getByRole('table', { name: 'Plan changes' });
   await expect(plans.getByRole('row')).toHaveCount(3);
-  await expect(plans.getByRole('row').nth(1)).toContainText('pro');
-  await expect(plans.getByRole('row').nth(1)).toContainText('free');
+  await expect(plans.getByRole('row').nth(1)).toContainText('Starter');
+  await expect(plans.getByRole('row').nth(1)).toContainText('Free');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('usage-phone.png'), fullPage: true });
 });

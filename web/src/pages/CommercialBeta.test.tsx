@@ -22,7 +22,7 @@ const feedback = { id: 'feedback', analysis_id: 'analysis', project_id: 'project
 const operator: Session = { ...account, capabilities: { platform_admin: true } };
 const events = { retention_days: 90, max_records: 100000, counts: Object.fromEntries(eventNames.map(name => [name, 0])), active_workspaces: 0 };
 const catalog = { payments_enabled: false, mode: 'commercial_beta', plans: [
-  { code: 'pro', monthly_price_usd: 19, price_status: 'proposed', assignment: 'operator_beta', configurable: false, limits: organization.usage.limits, features: organization.usage.features },
+  { code: 'pro', name: 'Starter', monthly_price_usd: 29, yearly_price_usd: 290, price_status: 'proposed', assignment: 'operator_beta', configurable: false, limits: organization.usage.limits, features: organization.usage.features },
 ] };
 function json(body: unknown, status = 200) { return new Response(JSON.stringify(body), { status }); }
 function mount(children: ReactNode, path = '/beta') {
@@ -142,8 +142,8 @@ describe('beta-interest contract and privacy', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => json(url === '/api/me' ? session : catalog)));
     mount(<Pricing />);
     expect(await screen.findByRole('link', { name: 'Request early access' })).toHaveAttribute('href', '/beta');
-    expect(screen.getByText('$19')).toBeVisible();
-    expect(screen.getByText('a month, proposed price')).toBeVisible();
+    expect(screen.getByText('$29')).toBeVisible();
+    expect(screen.getByText('or $290 a year')).toBeVisible();
     expect(screen.getByText(/They need no account/)).toBeVisible();
     await userEvent.click(screen.getByText('When can I buy a paid plan?'));
     expect(screen.getByText(/payments are switched off/)).toBeVisible();
@@ -274,7 +274,7 @@ describe('platform operator access and bounded inspection', () => {
     expect(await screen.findByText('Active workspaces')).toBeVisible();
     expect(screen.getByText(/not a durable accounting ledger/)).toBeVisible();
     await userEvent.selectOptions(screen.getByLabelText('Operator view'), 'plans');
-    expect(await screen.findByRole('heading', { name: 'pro' })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Starter (pro)' })).toBeVisible();
     expect(screen.queryByRole('button', { name: /Next records/ })).not.toBeInTheDocument();
     await userEvent.selectOptions(screen.getByLabelText('Operator view'), 'feedback');
     expect(await screen.findByText(privateText)).toBeVisible();

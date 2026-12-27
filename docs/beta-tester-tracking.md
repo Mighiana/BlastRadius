@@ -12,7 +12,7 @@ One row per tester, filled in by the operator after the first week; the last col
 
 ## Operator checklist per tester
 
-- Grant Pro entitlement for the beta (1 repository and 7-day retention on Free are too small for a real team).
+- Grant the Starter plan (`assign-plan <workspace> pro`) when the tester has more than one repository; Free has one.
 - Confirm invited e-mail on the OIDC allowlist.
 - Send [beta-welcome.md](beta-welcome.md).
 - After week 1 fill the row and ask the eleven questions in [beta-feedback-form.md](beta-feedback-form.md).

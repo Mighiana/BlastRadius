@@ -304,13 +304,14 @@ describe('team management', () => {
     expect(screen.queryByLabelText('One-time invitation link')).not.toBeInTheDocument();
     expect(localStorage.length + sessionStorage.length).toBe(0);
   });
-  it('keeps Free member visibility but gates invitation and role creation', async () => {
-    mockApi(account, url => url.endsWith('/members') ? { members } : { invitations: [] });
+  it('shows members but no invitations or roles where the plan has none', async () => {
+    const without = { ...organization, usage: { ...organization.usage, features: { ...organization.usage.features, team: false } } };
+    mockApi({ ...account, organizations: [without] }, url => url.endsWith('/members') ? { members } : { invitations: [] });
     mount(<Team />, '/team');
     expect(await screen.findByText('Reader')).toBeInTheDocument();
     expect(screen.queryByLabelText('Role for Reader')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Invite email')).not.toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: 'Request early access' })[0]).toHaveAttribute('href', '/beta');
+    expect(screen.getAllByRole('link', { name: 'Usage and plans' })[0]).toHaveAttribute('href', '/billing');
   });
   it('shows only Workspace unavailable on /settings and /team for an unknown workspace', async () => {
     mockApi(account, () => ({}));

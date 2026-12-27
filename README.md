@@ -51,7 +51,7 @@ no login. Use the exact configured browser origin. See
 [getting started](docs/getting-started.md) for uploads, plan assignment and checks.
 
 Production identity requires [OIDC configuration](docs/auth.md).
-**Payments are unavailable.** Pro/Team prices are proposals; operators can grant
+**Payments are unavailable.** Starter/Team prices are proposals; operators can grant
 beta entitlements with an audited local CLI. There is no checkout, payment SDK,
 payment webhook, card collection or subscription activation.
 See [plans](docs/billing.md) and [future billing](docs/billing-future.md).

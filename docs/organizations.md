@@ -12,8 +12,8 @@ them; mutations must use the API values.
 | Edit workspace name | Yes | Yes | No | No |
 | Edit entitled policies | Yes | Yes | No | No |
 | List team/invitations, revoke invitations/remove nonowners | Yes | Yes | No | No |
-| Invite or change nonowner roles (Team+) | Yes | Yes | No | No |
-| Grant/manage owner role (Team+ for role changes) | Yes | No | No | No |
+| Invite or change nonowner roles | Yes | Yes | No | No |
+| Grant/manage owner role | Yes | No | No | No |
 | Read plan identity/billing placeholder | Yes | No | No | No |
 | Delete workspace | Yes | No | No | No |
 | Assign beta plan | Operator CLI only | No | No | No |
@@ -23,7 +23,8 @@ member before demoting the old owner. Role/quota mutations serialize through the
 workspace lock. Membership is checked on every request; removal revokes access
 without waiting for session expiration. A foreign tenant ID returns 404.
 
-Invitations require Team/Enterprise and reserve a seat for seven days. The
+Invitations are part of every plan, up to its number of members (Free 3, Starter 5, Team 25),
+and reserve a seat for seven days. The
 creator receives a copyable link once and manually delivers it; there is no
 email provider integration. Store only SHA-256 of a 32-byte cryptographic random
 token. Subsequent list/audit reads never reveal it. A link can be revoked and

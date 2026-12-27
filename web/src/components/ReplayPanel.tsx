@@ -110,7 +110,7 @@ export function ReplayPanel({ projectId, role }: { projectId: string; role?: Rol
   const again = !!replay && replay.status !== 'none';
   if (replay && !again && !canAnalyze(role)) return null;
   return <section className="panel" aria-labelledby="replay-title"><h2 id="replay-title">Check your last merged changes</h2>
-    <p>See what {brand.name} would have said about your last merged pull requests, up to five that changed Terraform. This uses none of your monthly checks and writes nothing to GitHub.</p>
+    <p>See what {brand.name} would have said about your last merged pull requests, up to five that changed Terraform. This uses none of your monthly changes and writes nothing to GitHub.</p>
     <ErrorNotice error={error} retry={() => setRound(n => n + 1)} /><ErrorNotice error={action.error} />
     {!replay && !error && <Loading>Looking for an earlier result…</Loading>}
     {working && <Loading>{replay?.status === 'waiting' ? 'Waiting until the checks of open pull requests are done…' : `Checked ${done} of ${replay?.rows.length || 5}…`}</Loading>}

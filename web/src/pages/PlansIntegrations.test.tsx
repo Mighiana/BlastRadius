@@ -12,8 +12,8 @@ import Trust from './Trust';
 import Guide from './Guide';
 
 const catalog = { payments_enabled: false, mode: 'commercial_beta', plans: [
-  { code: 'free', monthly_price_usd: 0, price_status: 'free', assignment: 'signup', configurable: false, limits: organization.usage.limits, features: organization.usage.features },
-  ...(['pro', 'team', 'enterprise'] as const).map(code => ({ code, monthly_price_usd: code === 'pro' ? 19 : code === 'team' ? 99 : null, price_status: 'proposed', assignment: 'operator_beta', configurable: code === 'enterprise', limits: { ...organization.usage.limits, analyses_per_month: 777, retention_days: 123 }, features: { ...organization.usage.features, sarif: true } })),
+  { code: 'free', name: 'Free', monthly_price_usd: 0, yearly_price_usd: null, price_status: 'free', assignment: 'signup', configurable: false, limits: organization.usage.limits, features: organization.usage.features },
+  ...(['pro', 'team', 'enterprise'] as const).map(code => ({ code, name: { pro: 'Starter', team: 'Team', enterprise: 'Enterprise' }[code], monthly_price_usd: { pro: 29, team: 99, enterprise: null }[code], yearly_price_usd: { pro: 290, team: 990, enterprise: null }[code], price_status: 'proposed', assignment: 'operator_beta', configurable: code === 'enterprise', limits: { ...organization.usage.limits, analyses_per_month: 777, retention_days: 123 }, features: { ...organization.usage.features, sarif: true } })),
 ] };
 function mount(children: ReactNode) {
   return render(<MemoryRouter><SessionProvider>{children}</SessionProvider></MemoryRouter>);
@@ -23,7 +23,7 @@ describe('API-backed plans and retention', () => {
     const fetcher = vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? session : catalog)));
     vi.stubGlobal('fetch', fetcher);
     mount(<Pricing />);
-    await screen.findByText('enterprise', { exact: true });
+    await screen.findByRole('heading', { name: 'Enterprise' });
     expect(screen.getAllByText('777')).toHaveLength(2);
     expect(screen.getAllByText('123 days')).toHaveLength(2);
     // Enterprise: the price and all four limits, never a number that is not agreed yet.
@@ -33,6 +33,11 @@ describe('API-backed plans and retention', () => {
     expect(screen.queryByRole('button', { name: /checkout|upgrade|subscribe/i })).not.toBeInTheDocument();
     expect(screen.getByText(/cannot be bought yet/)).toBeInTheDocument();
     expect(screen.queryByText('Your own rules for each project')).not.toBeInTheDocument();
+    const starter = within(screen.getByRole('article', { name: 'Starter' }));
+    expect(starter.getByText('$29')).toBeInTheDocument();
+    expect(starter.getByText('or $290 a year')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'The first 10 teams pay $49' })).toBeInTheDocument();
+    expect(screen.getByText(/One pull request counts once a month/)).toBeInTheDocument();
     expect(fetcher.mock.calls.every(([url]) => url === '/api/me' || url === '/api/plans')).toBe(true);
   });
   it('shows plans before sign-in on /billing when signed out and uses accurate Free wording', async () => {
@@ -40,8 +45,8 @@ describe('API-backed plans and retention', () => {
     mount(<Billing />);
     expect(await screen.findByRole('heading', { name: 'Plans and pricing' })).toBeInTheDocument();
     expect(screen.getByText(/Paid plans are proposed prices and cannot be bought yet/)).toBeInTheDocument();
-    expect(await screen.findByText('Same analysis engine and default checks as every other plan.')).toBeInTheDocument();
-    const freeHeading = screen.getByRole('heading', { name: 'free' });
+    expect(await screen.findByText('The same analysis as every other plan')).toBeInTheDocument();
+    const freeHeading = screen.getByRole('heading', { name: 'Free' });
     const signInHeading = screen.getByRole('heading', { name: 'Sign in to your workspace' });
     expect(freeHeading.compareDocumentPosition(signInHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -57,7 +62,7 @@ describe('API-backed plans and retention', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? account : url === '/api/plans' ? catalog : { ...organization.usage, analyses: 12, exports: 4, limits: { ...organization.usage.limits, retention_days: 17 } }))));
     mount(<Billing />);
     expect(await screen.findByText('17 days')).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Monthly analysis usage' })).toHaveAttribute('value', '12');
+    expect(screen.getByRole('progressbar', { name: 'Changes used this month' })).toHaveAttribute('value', '12');
     expect(screen.getByText(/Payments are switched off/)).toBeInTheDocument();
   });
   it('shows no Get started button on the Free card for a paid workspace', async () => {
@@ -65,10 +70,10 @@ describe('API-backed plans and retention', () => {
     const proAccount = { ...account, organizations: [proOrg] };
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/me' ? proAccount : url === '/api/plans' ? catalog : proOrg.usage))));
     mount(<Billing />);
-    const freeCard = (await screen.findByRole('heading', { name: 'free' })).closest('article')!;
+    const freeCard = (await screen.findByRole('heading', { name: 'Free' })).closest('article')!;
     expect(within(freeCard).queryByRole('link', { name: /Get started/ })).not.toBeInTheDocument();
     expect(within(freeCard).queryByRole('button')).not.toBeInTheDocument();
-    const proCard = screen.getByRole('heading', { name: 'pro' }).closest('article')!;
+    const proCard = screen.getByRole('heading', { name: 'Starter' }).closest('article')!;
     expect(within(proCard).getByRole('button', { name: 'Current plan' })).toBeDisabled();
   });
 });

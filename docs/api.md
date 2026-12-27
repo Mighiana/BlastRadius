@@ -68,7 +68,7 @@ except built website files with a content hash in their name, which browsers may
 ## Catalog, workspaces, usage and invitations
 
 * `GET /api/plans` (public): `{payments_enabled:false,mode:"commercial_beta",plans}`.
-  Each plan has `code`, `monthly_price_usd`, `price_status`, `assignment`, `limits`,
+  Each plan has `code`, `name`, `monthly_price_usd`, `yearly_price_usd`, `price_status`, `assignment`, `limits`,
   `features` and `configurable`. See [plans](billing.md).
 * `POST /api/organizations {name}` → 201 `{id,name,role:"owner",plan:"free"}`.
   Maximum five owned workspaces per user. Names are trimmed, nonempty, ≤100 chars,
@@ -165,7 +165,7 @@ field is accepted from analysis input.
 error, decision, scores/risk, critical paths added/removed, policy_snapshot,
 normalized_version and `result`. Result remains engine JSON schema 1 (decision,
 graph, paths, score, evidence, diagnostics, remediation and reports). Free
-workspace result JSON omits nested SARIF; Pro+ includes it. Legacy records retain
+workspace result JSON omits nested SARIF; Starter and above include it. Legacy records retain
 their JSON with null new summaries/snapshot/version; no evidence is fabricated.
 Succeeded means the analysis ran, **not** that the gate passed.
 

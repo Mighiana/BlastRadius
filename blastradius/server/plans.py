@@ -13,8 +13,11 @@ Feature = Literal["advanced_policy", "sarif", "team", "organization_policy", "au
 
 @dataclass(frozen=True)
 class Plan:
+    # The code is stored in the database and never changes; people read the name.
     code: str
+    name: str
     monthly_price_usd: int | None
+    yearly_price_usd: int | None
     projects: int
     analyses_per_month: int
     retention_days: int
@@ -50,11 +53,14 @@ class Plan:
         }
 
 
+# A pull request counts once a month. A very long one counts once more for each further 20 checks.
+CHECKS_PER_CHANGE = 20
+
 PLANS = {
-    "free": Plan("free", 0, 1, 75, 7, 1),
-    "pro": Plan("pro", 19, 5, 500, 90, 1, advanced_policy=True, sarif=True),
-    "team": Plan("team", 99, 25, 5000, 365, 25, True, True, True, True, True),
-    "enterprise": Plan("enterprise", None, 25, 5000, 365, 25, True, True, True, True, True),
+    "free": Plan("free", "Free", 0, None, 1, 75, 30, 3, team=True),
+    "pro": Plan("pro", "Starter", 29, 290, 5, 500, 90, 5, advanced_policy=True, sarif=True, team=True),
+    "team": Plan("team", "Team", 99, 990, 25, 5000, 365, 25, True, True, True, True, True),
+    "enterprise": Plan("enterprise", "Enterprise", None, None, 25, 5000, 365, 25, True, True, True, True, True),
 }
 
 
@@ -99,7 +105,9 @@ def catalog() -> dict:
         "plans": [
             {
                 "code": plan.code,
+                "name": plan.name,
                 "monthly_price_usd": plan.monthly_price_usd,
+                "yearly_price_usd": plan.yearly_price_usd,
                 "price_status": "free" if plan.code == "free" else "proposed",
                 "assignment": "signup" if plan.code == "free" else "operator_beta",
                 "limits": plan.limits,

@@ -17,7 +17,7 @@ Open **GitHub** in your workspace, choose the project and press **Check them now
 
 * It looks at up to 15 pull requests that were merged last into the default branch and checks the first five that changed Terraform of the project, with the project's rules of today. The page says how many others it left out. They are found among the 100 closed pull requests that were updated last.
 * It compares what the merge changed on the branch: also after a squash, and after a rebase of up to 30 commits whose messages stayed the same. Another rebase is shown as not checked and does not take the place of one of the five.
-* It uses no monthly check, writes nothing to GitHub and gives way to the checks of open pull requests. A workspace can start it once an hour.
+* It does not count for the monthly limit, writes nothing to GitHub and gives way to the checks of open pull requests. A workspace can start it once an hour.
 * The result stays for about an hour, in the memory of the server only. An update of the service removes it earlier. The limits for size are those of a normal check.
 
 For more changes, use the workflow or the command line. The operator can switch this off with `BR_REPLAY=false`.

@@ -1,7 +1,7 @@
 # Trusted workspace policies
 
 Policies change the gate decision, never the attack graph, path search or score.
-Only owner/admin can edit; Pro+ supports project policy, Team+ supports an
+Only owner/admin can edit; Starter and above support project policy, Team and above support an
 organization default. The API rejects unknown fields and unsupported rules:
 
 ```json
@@ -27,7 +27,7 @@ organization default. The API rejects unknown fields and unsupported rules:
 finished analysis with REVIEW gives the check the result `neutral`, which GitHub accepts
 where branch protection requires the check. The comment still says REVIEW REQUIRED and names
 this rule. These always fail the check: BLOCK, an analysis that could not run (for example when
-the monthly checks are used up) and one that found nothing to analyze. The rule belongs to the
+the monthly limit is reached) and one that found nothing to analyze. The rule belongs to the
 App: a `blastradius.yml` file does not accept it, and the command line has `--fail-on-review`.
 
 `trust` is optional. Accounts are quoted 12-digit strings and organizations are

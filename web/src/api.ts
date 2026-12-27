@@ -149,7 +149,7 @@ export const demoFilesSchema = z.object({
 export const plansSchema = z.object({
   payments_enabled: z.literal(false), mode: z.literal('commercial_beta'),
   plans: z.array(z.object({
-    code: z.string(), monthly_price_usd: z.number().nullable(), price_status: z.string(),
+    code: z.string(), name: z.string(), monthly_price_usd: z.number().nullable(), yearly_price_usd: z.number().nullable(), price_status: z.string(),
     assignment: z.enum(['signup', 'operator_beta']), limits: limitsSchema, features: featuresSchema, configurable: z.boolean(),
   })),
 });
@@ -230,7 +230,7 @@ export type AnalysisInput = {
 } & ({ before_files: Record<string, string>; after_files: Record<string, string> } | { plan: Record<string, unknown> });
 
 const errorMessages: Record<string, string> = {
-  analysis_quota_exceeded: 'This workspace has used all checks of its plan for this month. The count resets on the first day of next month (UTC); see Usage and plans.',
+  analysis_quota_exceeded: 'This workspace has used all changes of its plan for this month. The count resets on the first day of next month (UTC); see Usage and plans.',
   projects_quota_exceeded: 'This workspace has reached the project limit of its plan. Archive or delete a project, or see Usage and plans.',
   members_quota_exceeded: 'This workspace has no free seat. Members and pending invitations share the seat limit: revoke an unused invitation, remove a member, or see Usage and plans.',
   platform_admin_required: 'Platform operator access is required. Workspace roles do not grant this access.',
@@ -248,10 +248,10 @@ const errorMessages: Record<string, string> = {
   invitation_needs_verified_email: 'An account that signs in with GitHub has no verified email, so it cannot accept an invitation. Sign out, sign in with Google or the other sign-in of this site using the email the invitation was sent to, then open the invitation link again.',
   invitation_unavailable: 'This invitation is unavailable. Sign in with the verified email it was sent to, or ask a workspace manager for a new link.',
   last_owner: 'The last owner cannot be removed or demoted. Promote another member first.',
-  sarif_not_entitled: 'SARIF export of a saved report needs the Pro, Team or Enterprise plan. Public demo exports remain available.',
-  advanced_policy_not_entitled: 'Your own rules for a project need the Pro, Team or Enterprise plan.',
-  organization_policy_not_entitled: 'Workspace policies require Team or Enterprise.',
-  team_not_entitled: 'Invitations and role changes require Team or Enterprise.',
+  sarif_not_entitled: 'SARIF export of a saved report needs the Starter, Team or Enterprise plan. Public demo exports remain available.',
+  advanced_policy_not_entitled: 'Your own rules for a project need the Starter, Team or Enterprise plan.',
+  organization_policy_not_entitled: 'Your own rules for a workspace need the Team or Enterprise plan.',
+  team_not_entitled: 'Invitations and role changes are not part of the plan of this workspace.',
   audit_not_entitled: 'The activity log needs the Team or Enterprise plan.',
   project_archived: 'Restore this project before starting a new analysis.',
   github_not_configured: 'The operator has not configured GitHub App credentials. Uploads and public demos remain available.',

@@ -319,7 +319,7 @@ def test_feedback_idor_expiration_csrf_and_terminal_gate(backend_client):
     assert client.put(path, json={"useful": "yes"}).status_code == 422
     assert client.put(path, json={"useful": True, "message": "a" * 1001}).status_code == 422
     with app.state.db.session(write=True) as session:
-        session.get(Analysis, analysis_id).created_at = time.time() - 8 * 86400
+        session.get(Analysis, analysis_id).created_at = time.time() - 31 * 86400
     assert client.get(path).status_code == 404
     assert client.put(path, json={"useful": False}).status_code == 404
     missing = f"/api/analyses/{uuid.uuid4()}/feedback"
@@ -745,7 +745,7 @@ def test_cli_inspection_and_cleanup_are_bounded(operator_client, monkeypatch, ca
     with pytest.raises(SystemExit):
         admin_main(["cleanup-commercial", "--limit", "1001"])
     limits = client.get("/api/admin/plans").json()
-    expected = {"free": (1, 75, 7), "pro": (5, 500, 90), "team": (25, 5000, 365)}
+    expected = {"free": (1, 75, 30), "pro": (5, 500, 90), "team": (25, 5000, 365)}
     for plan in limits["plans"]:
         if plan["code"] in expected:
             assert (

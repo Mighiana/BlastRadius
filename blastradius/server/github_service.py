@@ -8,7 +8,6 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import datetime, timezone
 from enum import StrEnum
 
 from fastapi import HTTPException
@@ -49,7 +48,7 @@ from blastradius.server.models import (
 )
 from blastradius.server.observability import log_event
 from blastradius.server.persistence import audit, effective_policy
-from blastradius.server.quotas import lock_org, period, quota
+from blastradius.server.quotas import QUOTA_EXCEEDED, already_counted, lock_org, period, quota
 from blastradius.server.schemas import AnalysisInput
 
 LOGGER = logging.getLogger(__name__)
@@ -208,17 +207,7 @@ class GitHubService:
                     or analysis.status in (AnalysisStatus.QUEUED, AnalysisStatus.RUNNING)
                     or (analysis.status == AnalysisStatus.FAILED and analysis.error == FailureCode.SERVER_RESTARTED)
                 ):
-                    run.analysis_id = None
-                    analysis_period = (
-                        datetime.fromtimestamp(analysis.created_at, timezone.utc).strftime("%Y-%m")
-                        if analysis is not None
-                        else period()
-                    )
-                    run.error = (
-                        FailureCode.SERVER_RESTARTED
-                        if analysis_period == period()
-                        else "server_restarted_rebill"
-                    )
+                    run.analysis_id, run.error = None, FailureCode.SERVER_RESTARTED
                 else:
                     run.status, run.error = RunStatus.READY, FailureCode.SERVER_RESTARTED
 
@@ -771,6 +760,7 @@ class GitHubService:
             ).hexdigest()
             with self.db.session(write=True) as session:
                 org = lock_org(session, project.organization_id)
+                now = time.time()
                 run = session.get(GitHubRun, run_id)
                 if run and run.status in (RunStatus.PUBLISHED, RunStatus.EXPIRED):
                     return
@@ -785,14 +775,18 @@ class GitHubService:
                         head_ref=pull.head.ref,
                         head_repository_id=pull.head.repo.id,
                         status=RunStatus.PENDING,
+                        created_at=now,
                     )
                     session.add(run)
                 if run.status == RunStatus.PENDING and run.analysis_id is None:
-                    if run.error != FailureCode.SERVER_RESTARTED:
-                        try:
-                            quota(session, org, "analyses_per_month")
-                        except HTTPException:
-                            run.status, run.error = RunStatus.READY, "analysis_quota_exceeded"
+                    # A run that the service interrupted has its place already, until the month ends.
+                    if run.error != FailureCode.SERVER_RESTARTED or period(run.created_at) != period(now):
+                        run.created_at = now   # the time of the reservation, see already_counted
+                        if not already_counted(session, run):
+                            try:
+                                quota(session, org, "analyses_per_month", period(now))
+                            except HTTPException:
+                                run.status, run.error = RunStatus.READY, QUOTA_EXCEEDED
                     if run.status == RunStatus.PENDING:
                         job = Analysis(
                             project_id=project.id,
@@ -851,7 +845,8 @@ class GitHubService:
                 with self.db.session(write=True) as session:
                     run = session.get(GitHubRun, run_id)
                     if run:
-                        run.error = exc.code
+                        if run.error != QUOTA_EXCEEDED:   # it says that this run did not count
+                            run.error = exc.code
                         if exc.code == "github_analysis_expired":
                             run.status = RunStatus.EXPIRED
                 if attempt or not (exc.retryable or exc.uncertain):

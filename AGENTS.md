@@ -98,7 +98,11 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
 * `python -m blastradius.cli replay --repo PATH` (`blastradius/replay.py`) runs the Git check on merged
   changes. It reads local Git objects only. A file that cannot be parsed while looking for folders must
   never stop the check of another folder. Guide: `docs/replay.md`, workflow: `docs/github-replay.yml`.
-* `BR_MORE_CHECKS=<workspace id>=100` sets the limit of one workspace to 100 checks a month, if its plan
+* Plans are in `blastradius/server/plans.py`. Starter has the code `pro`. The monthly limit counts changes: a
+  pull request once a month, again after 20 checks (`already_counted` in `server/quotas.py`), an upload each time.
+  A GitHub run that was refused for the limit keeps `analysis_quota_exceeded` as its error: that is how it is
+  known that it did not count.
+* `BR_MORE_CHECKS=<workspace id>=100` sets the limit of one workspace to 100 changes a month, if its plan
   has fewer. Deleting stored checks
   gives none back. A value that cannot be read stops the start of the service.
 

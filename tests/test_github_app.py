@@ -213,7 +213,7 @@ class Provider:
             return httpx.Response(200, json=self.closed[page - 1], headers=headers)
         if path.startswith(f"{prefix}/pulls/") and path in self.details:
             return httpx.Response(200, json=self.details[path])
-        if path == f"{prefix}/pulls/1":
+        if path == f"{prefix}/pulls/{self.pull['number']}":
             self.pull_reads += 1
             pull = copy.deepcopy(self.pull)
             if self.stale_at_pull and self.pull_reads >= self.stale_at_pull:
@@ -271,7 +271,7 @@ class Provider:
             check = next(c for c in self.checks if str(c["id"]) == path.rsplit("/", 1)[1])
             check.update(body)
             return httpx.Response(200, json=check)
-        if path == f"{prefix}/issues/1/comments":
+        if path == f"{prefix}/issues/{self.pull['number']}/comments":
             if method == "GET":
                 return httpx.Response(200, json=[] if self.hidden_comment else self.comments)
             comment = {
@@ -780,10 +780,115 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
     assert not any("/git/" in path for _, path in provider.requests)
 
 
+def push(harness, number, commit):
+    """A new commit on pull request `number`, checked and published."""
+    app, _, provider, _, _ = harness
+    sha = f"{commit:040x}"
+    provider.pull["number"], provider.pull["head"]["sha"] = number, sha
+    provider.files[sha] = provider.files[HEAD]
+    send(harness, delivery=f"delivery-{number}-{commit}")
+    drain(app)
+
+
+def counted(harness, value=None):
+    app, _, _, project, _ = harness
+    with app.state.db.session(write=True) as session:
+        row = session.get(Usage, (project["organization_id"], period()))
+        if value is not None:
+            row.analyses = value
+        return row.analyses
+
+
+def runs(harness):
+    with harness[0].state.db.session() as session:
+        return [
+            (run.pull_number, run.analysis_id is not None, run.error)
+            for run in session.scalars(select(GitHubRun).order_by(GitHubRun.created_at))
+        ]
+
+
+def test_a_pull_request_counts_once_a_month_however_often_it_is_updated(harness):
+    for commit in (1, 2, 3):
+        push(harness, 1, commit)
+    assert counted(harness) == 1 and runs(harness) == [(1, True, None)] * 3
+    push(harness, 2, 4)
+    assert counted(harness) == 2
+    push(harness, 1, 5)
+    assert counted(harness) == 2 and len(runs(harness)) == 5
+
+
+def test_at_the_limit_only_new_pull_requests_are_refused(harness):
+    push(harness, 1, 1)
+    counted(harness, PLANS["free"].analyses_per_month)
+    push(harness, 2, 2)
+    push(harness, 1, 3)
+    push(harness, 2, 4)   # a refused run did not count, so the next one is refused too
+    assert runs(harness) == [
+        (1, True, None), (2, False, "analysis_quota_exceeded"),
+        (1, True, None), (2, False, "analysis_quota_exceeded"),
+    ]
+    assert counted(harness) == PLANS["free"].analyses_per_month
+
+
+def test_a_refused_run_stays_refused_when_github_does_not_take_its_result(harness):
+    push(harness, 1, 1)
+    counted(harness, PLANS["free"].analyses_per_month)
+    harness[2].denied_prefix = "/repos/acme/infra/commits"
+    push(harness, 2, 2)
+    harness[2].denied_prefix = ""
+    push(harness, 2, 3)
+    assert [run for run in runs(harness) if run[0] == 2] == [(2, False, "analysis_quota_exceeded")] * 2
+
+
+def test_a_pull_request_counts_again_in_a_new_month(harness):
+    # The time of the reservation counts. The analysis can be a moment later, in the next month.
+    push(harness, 1, 1)
+    with harness[0].state.db.session(write=True) as session:
+        session.scalar(select(GitHubRun)).created_at -= 40 * 86400
+    push(harness, 1, 2)
+    assert counted(harness) == 2
+    push(harness, 1, 3)
+    assert counted(harness) == 2
+
+
+def test_a_deleted_result_does_not_count_its_pull_request_again(harness):
+    push(harness, 1, 1)
+    app, client, _, _, _ = harness
+    with app.state.db.session() as session:
+        analysis_id = session.scalar(select(GitHubRun.analysis_id))
+    assert client.delete(f"/api/analyses/{analysis_id}").status_code == 204
+    assert runs(harness) == [(1, False, None)]
+    push(harness, 1, 2)
+    assert counted(harness) == 1
+
+
+def test_a_very_long_pull_request_counts_once_more_for_each_further_twenty_checks(harness):
+    def earlier(first, last):   # checks that were published before
+        with harness[0].state.db.session(write=True) as session:
+            run = session.scalar(select(GitHubRun))
+            values = {name: getattr(run, name) for name in (
+                "connection_id", "pull_number", "base_sha", "head_repository_id", "base_ref", "head_ref", "status")}
+            session.add_all(GitHubRun(id=f"earlier-{n}", head_sha=f"{n:040x}", **values) for n in range(first, last + 1))
+
+    push(harness, 1, 1)
+    earlier(2, 19)
+    push(harness, 1, 20)
+    assert counted(harness) == 1
+    push(harness, 1, 21)
+    assert counted(harness) == 2
+    earlier(22, 40)
+    counted(harness, PLANS["free"].analyses_per_month)
+    push(harness, 1, 41)
+    assert runs(harness)[-1] == (1, False, "analysis_quota_exceeded")
+    counted(harness, 2)
+    push(harness, 1, 42)
+    assert runs(harness)[-1] == (1, True, None) and counted(harness) == 3
+
+
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        ("analysis_quota_exceeded", "New checks are possible again on the first day of next month (UTC). See [Usage and plans]("),
+        ("analysis_quota_exceeded", "the first day of next month (UTC) to check this pull request. See [Usage and plans]("),
         ("github_no_terraform", "This change has no `.tf` file in the top folder of the repository. If your"),
         ("unknown_failure", "The check could not be finished. Push a new commit to try again."),
         ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
@@ -1173,8 +1278,8 @@ def test_retention_prevents_late_publication_and_run_visibility(harness):
     run = run_record(app)
     writes = len(provider.writes)
     with app.state.db.session(write=True) as session:
-        session.get(Analysis, run.analysis_id).created_at = time.time() - 8 * 86400
-        session.get(GitHubRun, run.id).created_at = time.time() - 8 * 86400
+        session.get(Analysis, run.analysis_id).created_at = time.time() - 31 * 86400
+        session.get(GitHubRun, run.id).created_at = time.time() - 31 * 86400
     with app.state.github.api_factory() as api:
         with pytest.raises(GitHubError, match="github_analysis_expired"):
             publish(api, app.state.db, run.id, app.state.settings)
@@ -1519,9 +1624,11 @@ def test_service_stopping_keeps_inflight_delivery_queued(harness, monkeypatch):
         assert (delivery.status, delivery.error) == ("pending", "server_restarted")
 
 
-@pytest.mark.parametrize("previous_period", [False, True])
-def test_stopped_snapshot_resumes_with_a_fresh_analysis(harness, monkeypatch, previous_period, foreground_dispatch):
-    app, _, provider, project, _ = harness
+@pytest.mark.parametrize(("previous_period", "restarts"), [(False, 1), (False, 2), (True, 1), (True, 2)])
+def test_stopped_snapshot_resumes_with_a_fresh_analysis(
+    harness, monkeypatch, previous_period, restarts, foreground_dispatch
+):
+    app, app_client, provider, project, _ = harness
     factory = app.state.github.api_factory
     with app.state.db.session(write=True) as session:
         org = session.scalar(select(Organization))
@@ -1555,15 +1662,16 @@ def test_stopped_snapshot_resumes_with_a_fresh_analysis(harness, monkeypatch, pr
         delivery = session.get(GitHubDelivery, "delivery-1")
         usage = session.get(Usage, (project["organization_id"], period()))
         if previous_period:
-            analysis.created_at = (
+            run.created_at = analysis.created_at = (
                 datetime.now(timezone.utc).replace(day=1) - timedelta(days=1)
             ).timestamp()
         assert (delivery.status, analysis.status, run.status) == ("queued", "running", "pending")
         assert usage.analyses == 1
         assert not provider.writes
 
-    app.state.jobs.recover()
-    app.state.github.recover()
+    for _ in range(restarts):   # the second one comes before the check could run again
+        app.state.jobs.recover()
+        app.state.github.recover()
     app.state.jobs.stopping.clear()
     monkeypatch.setattr(app.state.github, "api_factory", factory)
     assert app.state.github.dispatch_pending() == 1
@@ -1577,7 +1685,17 @@ def test_stopped_snapshot_resumes_with_a_fresh_analysis(harness, monkeypatch, pr
         assert session.get(Usage, (project["organization_id"], period())).analyses == (
             2 if previous_period else 1
         )
+        analysis_id = analysis.id
     assert len(provider.checks) == len(provider.comments) == 1
+
+    # The plan is used up now. The pull request counted this month, also without its result.
+    assert app_client.delete(f"/api/analyses/{analysis_id}").status_code == 204
+    provider.pull["head"]["sha"] = "c" * 40
+    provider.files["c" * 40] = provider.files[HEAD]
+    send(harness, delivery="delivery-2")
+    drain(app)
+    assert runs(harness)[-1] == (1, True, None)
+    assert counted(harness) == (2 if previous_period else 1)
 
 
 def test_failed_submission_requeues_delivery(harness, monkeypatch):
@@ -1981,7 +2099,7 @@ def test_expired_run_with_deleted_analysis_cannot_publish(harness):
     run = run_record(app)
     with app.state.db.session(write=True) as session:
         session.delete(session.get(Analysis, run.analysis_id))
-        session.get(GitHubRun, run.id).created_at = time.time() - 8 * 86400
+        session.get(GitHubRun, run.id).created_at = time.time() - 31 * 86400
     provider.writes.clear()
     with app.state.github.api_factory() as api:
         with pytest.raises(GitHubError, match="github_analysis_expired"):
@@ -2530,7 +2648,7 @@ def test_a_missed_delivery_is_asked_for_again_and_runs_once(harness, redelivery_
     drain(app)
     with app.state.db.session() as session:
         assert session.scalar(select(func.count()).select_from(GitHubRun)) == 2
-        assert session.get(Usage, (project["organization_id"], period())).analyses == 2
+        assert session.get(Usage, (project["organization_id"], period())).analyses == 1
 
     provider.delivery_pages[0].insert(0, provider.attempt("lost-1", 202, 1, redelivery=True))
     provider.requests.clear()
