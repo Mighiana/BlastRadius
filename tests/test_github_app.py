@@ -840,17 +840,15 @@ def test_a_refused_run_stays_refused_when_github_does_not_take_its_result(harnes
     assert [run for run in runs(harness) if run[0] == 2] == [(2, False, "analysis_quota_exceeded")] * 2
 
 
-@pytest.mark.parametrize(("checked_last_month", "total"), [(True, 2), (False, 1)])
-def test_a_pull_request_counts_again_in_a_new_month(harness, checked_last_month, total):
-    # The other case: it came last month, was interrupted, and was checked and counted this month.
+def test_a_pull_request_counts_again_in_a_new_month(harness):
+    # The time of the reservation counts. The analysis can be a moment later, in the next month.
     push(harness, 1, 1)
     with harness[0].state.db.session(write=True) as session:
-        first = session.scalar(select(GitHubRun))
-        first.created_at -= 40 * 86400
-        if checked_last_month:
-            session.get(Analysis, first.analysis_id).created_at -= 40 * 86400
+        session.scalar(select(GitHubRun)).created_at -= 40 * 86400
     push(harness, 1, 2)
-    assert counted(harness) == total
+    assert counted(harness) == 2
+    push(harness, 1, 3)
+    assert counted(harness) == 2
 
 
 def test_a_deleted_result_does_not_count_its_pull_request_again(harness):
@@ -864,13 +862,27 @@ def test_a_deleted_result_does_not_count_its_pull_request_again(harness):
     assert counted(harness) == 1
 
 
-def test_a_very_long_pull_request_counts_once_more_for_each_further_twenty_checks(harness, monkeypatch):
-    monkeypatch.setattr("blastradius.server.quotas.CHECKS_PER_CHANGE", 3)
-    totals = []
-    for commit in range(1, 8):
-        push(harness, 1, commit)
-        totals.append(counted(harness))
-    assert totals == [1, 1, 1, 2, 2, 2, 3]
+def test_a_very_long_pull_request_counts_once_more_for_each_further_twenty_checks(harness):
+    def earlier(first, last):   # checks that were published before
+        with harness[0].state.db.session(write=True) as session:
+            run = session.scalar(select(GitHubRun))
+            values = {name: getattr(run, name) for name in (
+                "connection_id", "pull_number", "base_sha", "head_repository_id", "base_ref", "head_ref", "status")}
+            session.add_all(GitHubRun(id=f"earlier-{n}", head_sha=f"{n:040x}", **values) for n in range(first, last + 1))
+
+    push(harness, 1, 1)
+    earlier(2, 19)
+    push(harness, 1, 20)
+    assert counted(harness) == 1
+    push(harness, 1, 21)
+    assert counted(harness) == 2
+    earlier(22, 40)
+    counted(harness, PLANS["free"].analyses_per_month)
+    push(harness, 1, 41)
+    assert runs(harness)[-1] == (1, False, "analysis_quota_exceeded")
+    counted(harness, 2)
+    push(harness, 1, 42)
+    assert runs(harness)[-1] == (1, True, None) and counted(harness) == 3
 
 
 @pytest.mark.parametrize(
@@ -1612,9 +1624,11 @@ def test_service_stopping_keeps_inflight_delivery_queued(harness, monkeypatch):
         assert (delivery.status, delivery.error) == ("pending", "server_restarted")
 
 
-@pytest.mark.parametrize("previous_period", [False, True])
-def test_stopped_snapshot_resumes_with_a_fresh_analysis(harness, monkeypatch, previous_period, foreground_dispatch):
-    app, _, provider, project, _ = harness
+@pytest.mark.parametrize(("previous_period", "restarts"), [(False, 1), (False, 2), (True, 1), (True, 2)])
+def test_stopped_snapshot_resumes_with_a_fresh_analysis(
+    harness, monkeypatch, previous_period, restarts, foreground_dispatch
+):
+    app, app_client, provider, project, _ = harness
     factory = app.state.github.api_factory
     with app.state.db.session(write=True) as session:
         org = session.scalar(select(Organization))
@@ -1648,15 +1662,16 @@ def test_stopped_snapshot_resumes_with_a_fresh_analysis(harness, monkeypatch, pr
         delivery = session.get(GitHubDelivery, "delivery-1")
         usage = session.get(Usage, (project["organization_id"], period()))
         if previous_period:
-            analysis.created_at = (
+            run.created_at = analysis.created_at = (
                 datetime.now(timezone.utc).replace(day=1) - timedelta(days=1)
             ).timestamp()
         assert (delivery.status, analysis.status, run.status) == ("queued", "running", "pending")
         assert usage.analyses == 1
         assert not provider.writes
 
-    app.state.jobs.recover()
-    app.state.github.recover()
+    for _ in range(restarts):   # the second one comes before the check could run again
+        app.state.jobs.recover()
+        app.state.github.recover()
     app.state.jobs.stopping.clear()
     monkeypatch.setattr(app.state.github, "api_factory", factory)
     assert app.state.github.dispatch_pending() == 1
@@ -1670,7 +1685,17 @@ def test_stopped_snapshot_resumes_with_a_fresh_analysis(harness, monkeypatch, pr
         assert session.get(Usage, (project["organization_id"], period())).analyses == (
             2 if previous_period else 1
         )
+        analysis_id = analysis.id
     assert len(provider.checks) == len(provider.comments) == 1
+
+    # The plan is used up now. The pull request counted this month, also without its result.
+    assert app_client.delete(f"/api/analyses/{analysis_id}").status_code == 204
+    provider.pull["head"]["sha"] = "c" * 40
+    provider.files["c" * 40] = provider.files[HEAD]
+    send(harness, delivery="delivery-2")
+    drain(app)
+    assert runs(harness)[-1] == (1, True, None)
+    assert counted(harness) == (2 if previous_period else 1)
 
 
 def test_failed_submission_requeues_delivery(harness, monkeypatch):

@@ -22,8 +22,9 @@ from blastradius.server.plans import CHECKS_PER_CHANGE, entitlements
 QUOTA_EXCEEDED = "analysis_quota_exceeded"
 
 
-def period() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m")
+def period(at: float | None = None) -> str:
+    """The UTC month of a time, or the current one."""
+    return datetime.fromtimestamp(time.time() if at is None else at, timezone.utc).strftime("%Y-%m")
 
 
 def resets_at(current_period: str) -> float:
@@ -90,10 +91,10 @@ def grouped_counts(db: Session, organization_ids: Collection[str]) -> dict[str, 
     return result
 
 
-def quota(db: Session, org: Organization, kind: str) -> None:
+def quota(db: Session, org: Organization, kind: str, month: str | None = None) -> None:
     limits = entitlements(org).limits
     if kind == "analyses_per_month":
-        usage = usage_row(db, org)
+        usage = usage_row(db, org, month)
         if usage.analyses >= limits[kind]:
             raise HTTPException(402, QUOTA_EXCEEDED)
         usage.analyses += 1
@@ -107,23 +108,18 @@ def quota(db: Session, org: Organization, kind: str) -> None:
 
 
 def already_counted(db: Session, run: GitHubRun) -> bool:
-    """Was this pull request counted this month, so that its next check costs nothing?
+    """Was the pull request of `run` counted in the month of `run`, so that this check costs nothing?
 
-    Call with the workspace locked. A run that was refused for the quota did not count. It
-    is told apart by its error, because deleting a result also takes `analysis_id` away.
+    Call with the workspace locked. The time of a run is the time of its reservation, also after
+    its result was deleted. A run that was refused for the quota did not count. Its error says so.
     """
-    year, month = (int(part) for part in period().split("-"))
+    year, month = (int(part) for part in period(run.created_at).split("-"))
     checks = db.scalar(
-        select(func.count())
-        .select_from(GitHubRun)
-        .outerjoin(Analysis, Analysis.id == GitHubRun.analysis_id)
-        .where(
+        select(func.count()).where(
             GitHubRun.connection_id == run.connection_id,
             GitHubRun.pull_number == run.pull_number,
             GitHubRun.id != run.id,
-            # A check from the end of last month that ran again this month was counted again.
-            func.coalesce(Analysis.created_at, GitHubRun.created_at)
-            >= datetime(year, month, 1, tzinfo=timezone.utc).timestamp(),
+            GitHubRun.created_at >= datetime(year, month, 1, tzinfo=timezone.utc).timestamp(),
             or_(GitHubRun.error.is_(None), GitHubRun.error != QUOTA_EXCEEDED),
         )
     )
@@ -161,8 +157,8 @@ def refund_interrupted(db: Session, job: Analysis) -> None:
     )
 
 
-def usage_row(db: Session, org: Organization) -> Usage:
-    current_period = period()
+def usage_row(db: Session, org: Organization, month: str | None = None) -> Usage:
+    current_period = month or period()
     used = db.get(Usage, (org.id, current_period))
     if used is None:
         used = Usage(organization_id=org.id, period=current_period, analyses=0, exports=0)

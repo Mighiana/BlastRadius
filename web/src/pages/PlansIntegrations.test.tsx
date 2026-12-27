@@ -36,7 +36,7 @@ describe('API-backed plans and retention', () => {
     const starter = within(screen.getByRole('article', { name: 'Starter' }));
     expect(starter.getByText('$29')).toBeInTheDocument();
     expect(starter.getByText('or $290 a year')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'The first 10 teams pay half' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'The first 10 teams pay $49' })).toBeInTheDocument();
     expect(screen.getByText(/One pull request counts once a month/)).toBeInTheDocument();
     expect(fetcher.mock.calls.every(([url]) => url === '/api/me' || url === '/api/plans')).toBe(true);
   });

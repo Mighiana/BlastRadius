@@ -12,8 +12,8 @@ them; mutations must use the API values.
 | Edit workspace name | Yes | Yes | No | No |
 | Edit entitled policies | Yes | Yes | No | No |
 | List team/invitations, revoke invitations/remove nonowners | Yes | Yes | No | No |
-| Invite or change nonowner roles (Team+) | Yes | Yes | No | No |
-| Grant/manage owner role (Team+ for role changes) | Yes | No | No | No |
+| Invite or change nonowner roles | Yes | Yes | No | No |
+| Grant/manage owner role | Yes | No | No | No |
 | Read plan identity/billing placeholder | Yes | No | No | No |
 | Delete workspace | Yes | No | No | No |
 | Assign beta plan | Operator CLI only | No | No | No |

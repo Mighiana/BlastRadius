@@ -12,11 +12,11 @@ def test_the_website_uses_the_plan_names_of_the_server():
     assert dict(re.findall(r"(\w+): '(\w+)'", source)) == {code: plan.name for code, plan in PLANS.items()}
 
 
-def test_the_pricing_page_states_the_counting_and_the_half_price_of_the_server():
+def test_the_pricing_page_states_the_counting_and_the_team_price_of_the_server():
     page = (ROOT / "web/src/pages/Billing.tsx").read_text(encoding="utf-8")
     assert f"more than {CHECKS_PER_CHANGE} checks in a month, counts once more for each further {CHECKS_PER_CHANGE}." in page
-    price = PLANS["team"].monthly_price_usd
-    assert price and f"The first 10 teams pay half</h2><p>When sales start, the first 10 teams get Team for ${price // 2} " in page
+    assert f"counts once a month for up to {CHECKS_PER_CHANGE} checks" in page
+    assert f"get Team for $49 instead of ${PLANS['team'].monthly_price_usd} a month in their first year." in page
 
 
 def test_a_year_costs_ten_months():

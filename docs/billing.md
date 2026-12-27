@@ -20,7 +20,7 @@ operator-configured Enterprise overrides.
 | Enterprise | `enterprise` | Contact; no fixed price | Contact | Configurable | Configurable | Configurable | Configurable |
 
 A year costs ten months. The pricing page also announces an offer: when sales start, the first
-10 teams get Team for $49 a month in their first year and give honest feedback. Nothing in the
+10 teams get Team for $49 instead of $99 a month in their first year and give honest feedback. Nothing in the
 code applies it, because there are no payments; it has to be set up together with them.
 
 Enterprise defaults use Team limits until explicitly configured by an operator.
@@ -49,14 +49,17 @@ The limit counts changes, not checks:
 
 * A pull request counts once a UTC month, at its first check. Its later checks in that month
   cost nothing, however often it is updated. When the limit is reached, pull requests that
-  already counted this month are still checked, and new ones are refused.
+  already counted this month are still checked until they would count once more, and new
+  ones are refused.
 * A pull request with more than 20 checks in a month counts once more for each further 20
   (`CHECKS_PER_CHANGE` in `plans.py`), so one pull request cannot use the service without end.
 * An upload counts each time.
 * A pull request that was refused for the limit did not count, so its next check is refused too.
   Deleting a result does not make its pull request count again.
 
-`already_counted` in `blastradius/server/quotas.py` decides this from the stored GitHub runs. In
+`already_counted` in `blastradius/server/quotas.py` decides this from the stored GitHub runs. The
+time of a run is the time of its reservation: a check that the service interrupted keeps it in
+the same month, and gets a new time and is counted again when it runs in a later month. In
 the API the counter keeps its old name `analyses`.
 
 Quota is reserved before enqueue, under an organization
@@ -111,8 +114,8 @@ the monthly export counter; ordinary analysis reads and `format=web` do not.
 Downloads are counted requests, not unique viewers.
 
 Downgrades do not remove projects or members, reset usage, or rewrite completed
-policy snapshots. Existing roles still authorize access; adding invitations and
-changing roles require Team entitlements. Excess active projects can be archived
+policy snapshots. Existing members keep their roles and access; invitations need a
+free seat. Excess active projects can be archived
 or deleted. New reservations stop at the lower limit. Advanced policies remain
 stored but only apply to new jobs while entitled. SARIF gates apply to all
 persisted report endpoints, including nested SARIF inside JSON. Public synthetic
