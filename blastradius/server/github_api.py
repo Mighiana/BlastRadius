@@ -137,6 +137,7 @@ class GitHubAPI:
         )
         self._trees: dict[tuple[str, int, str], Tree] = {}
         self.remaining = 160
+        self.rate_limited = False
         self.deadline = time.monotonic() + 90
 
     def __enter__(self) -> GitHubAPI:
@@ -607,7 +608,7 @@ class GitHubAPI:
             if len(groups) > min(MAX_GROUPS, self.remaining - KEPT_REQUESTS):
                 return None
             for group in groups:
-                if time.monotonic() >= self.deadline:
+                if self.rate_limited or time.monotonic() >= self.deadline:
                     return None
                 found |= self._group(token, repository, group)
         rest = [sha for sha in sizes if sha not in found]
@@ -637,10 +638,13 @@ class GitHubAPI:
         except GitHubError as exc:
             if exc.code == "service_stopping":
                 raise
+            self.rate_limited |= exc.rate_limited
             log_event(LOGGER, logging.WARNING, "github.group_not_read", error=exc.code)
             return {}
         found: dict[str, bytes] = {}
         data = answer.get("data") if isinstance(answer, dict) else None
+        errors = answer.get("errors") if isinstance(answer, dict) else None
+        self.rate_limited |= isinstance(errors, list) and any(isinstance(e, dict) and e.get("type") == "RATE_LIMITED" for e in errors)
         files = data.get("repository") if isinstance(data, dict) else None
         if not isinstance(files, dict):
             return found

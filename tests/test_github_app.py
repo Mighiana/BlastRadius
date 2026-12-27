@@ -2216,9 +2216,11 @@ def test_a_large_repository_is_read_in_groups(settings):
     lambda files: [],
 ], ids=["error", "missing", "not-whole", "shape"])
 def test_files_that_a_group_does_not_give_are_not_known(settings, group_answer):
-    before = _many(60)
+    before = _many(160)
     found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}}, group_answer=group_answer)
-    assert found == "m7/main.tf" and provider.groups and not provider.single
+    assert found == "m7/main.tf" and not provider.single
+    limited = isinstance(group_answer({}), dict) and "errors" in group_answer({})
+    assert len(provider.groups) == (1 if limited else 2)   # after a limit the next question would get the same answer
 
 
 def test_a_few_files_that_a_group_does_not_give_are_read_one_by_one(settings):
@@ -2714,6 +2716,24 @@ def test_project_replay_follows_a_rebase(harness):
     # Those that cannot be told do not take the place of one that can.
     assert [row["status"] for row in rows] == ["unchecked"] * 7 + ["checked"]
     assert rows[-1]["decision"] == "BLOCK CHANGE" and "rebased" in rows[0]["reason"]
+
+
+def test_project_replay_stops_when_a_group_of_files_meets_the_limit(harness, monkeypatch):
+    _, client, provider, project, _ = harness
+    provider.closed = [[landed(provider, 3, "3" * 40), landed(provider, 2, "2" * 40)]]
+    asked = []
+
+    def limited(self, *args):
+        asked.append(args)
+        self.rate_limited = True
+        return "x.tf"
+    monkeypatch.setattr(GitHubAPI, "values_file", limited)
+    monkeypatch.setattr(GitHubAPI, "changed_link", limited, raising=False)
+    provider.files = {sha: text + b'variable "x" {}\n' for sha, text in provider.files.items()}
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    record = replay_result(harness)
+    assert record["status"] == "stopped" and len(asked) == 1
+    assert [row["status"] for row in record["rows"]] == ["waiting", "waiting"]
 
 
 def test_project_replay_stops_at_the_limit_of_github(harness, monkeypatch):

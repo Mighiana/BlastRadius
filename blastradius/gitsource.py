@@ -13,7 +13,9 @@ import json
 import posixpath
 import re
 import subprocess
+from bisect import bisect_left
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Collection, Container, Iterable, List, Literal, Mapping, Optional, Sequence, overload
 
@@ -616,6 +618,7 @@ def _names_no_terraform(argument: str, folders: Container[str]) -> bool:
 # Every text between two quotes. Quotes inside `${...}` would hide the end of a name, so each quote starts one.
 _BETWEEN_QUOTES = re.compile(r'(?="([^"\n]*)")')
 _THE_SOURCE = re.compile(r'\bsource\s*=\s*"[^"\n]*"')
+_FORMATTED = re.compile(r"%[a-z]")   # `format("lambda-%s", name)`
 _FROM_A_PLACE = re.compile(r"\$\{\s*path\.(?:module|root|(cwd))\s*\}/")
 
 
@@ -623,24 +626,46 @@ def names_a_folder(files: Mapping[str, str], root: str, folders: Iterable[str]) 
     """Whether a text in this code can be the path of one of these `folders`, or of a folder that holds one.
 
     A module gets a folder as `"src"` or `"../lambda.v2"`, and packs what is in it. The name can start at the file, at the
-    analyzed folder `root` or, with `path.cwd`, at the top. Where a part of it is computed, the part that is written counts.
+    analyzed folder `root` or, with `path.cwd`, at the top. Where a part of it is computed, the part that is written counts:
+    how the path begins, and how it ends.
     """
     above = {"/".join(steps[:n]) for steps in (folder.split("/") for folder in folders) for n in range(1, len(steps) + 1)} - {"."}
     endings = {"/".join(steps[n:]) for steps in (path.split("/") for path in above) for n in range(len(steps))}
     if not above:
         return False
+    ordered = sorted(above)
+
+    def begins(written: str) -> bool:
+        place = bisect_left(ordered, written)
+        return ordered[place:place + 1] != [] and ordered[place].startswith(written)
+
+    @cache
+    def inside(base: str) -> set[str]:
+        """How the paths of the folders in `base` can end after a computed part of a name there."""
+        below = above if base == "." else {path[len(base) + 1:] for path in above if path.startswith(base + "/")}
+        return {path[n:] for path in below for n in range(1, len(path.partition("/")[0]))}
+
     for path, text in files.items():
         for name in set(_BETWEEN_QUOTES.findall(_THE_SOURCE.sub("", text))):
             place = _FROM_A_PLACE.match(name)
-            name = name[place.end():] if place else name
+            name = _FORMATTED.sub("${}", name[place.end():] if place else name)
             bases = [posixpath.dirname(path), root, *([""] if place and place[1] else [])]
             start, computed, _ = name.partition("${")
-            written = start.rpartition("/")[0] if computed else name
-            if re.search(r"\w", written) and any(posixpath.normpath(posixpath.join(base, written)) in above for base in bases):
-                return True
+            if not computed and "}" in name:   # the end of `"${lookup(var.m, "a")}-lambda"`
+                start = ""
+            starts = re.search(r"\w", start)
+            if starts:
+                written = [posixpath.normpath(posixpath.join(base, start)) for base in bases]
+                if any(map(begins if computed else above.__contains__, written)):
+                    return True
             _, computed, end = name.rpartition("}")
-            if computed and end.startswith("/") and re.search(r"\w", end) and re.sub(r"^(?:\.\./)+", "", posixpath.normpath(end.lstrip("/"))) in endings:
-                return True
+            if computed and re.search(r"\w", end):
+                end = posixpath.normpath(end)
+                if end.startswith("/"):
+                    if re.sub(r"^/(?:\.\./)*", "", end) in endings:
+                        return True
+                elif not starts and any(end in inside(posixpath.normpath(posixpath.join(base, start.rpartition("/")[0]))) for base in bases):
+                    return True
     return False
 
 

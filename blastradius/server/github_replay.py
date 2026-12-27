@@ -281,6 +281,8 @@ class Replays:
                         base = parent(api, token, repo, row)
                         inputs = service.inputs(api, token, repo, project, root, base, row["commit"],
                                                 repo.default_branch, row["commit"], blobs)
+                        if api.rate_limited:   # a group of files was not read for this reason
+                            raise GitHubError("github_rate_limited", rate_limited=True)
                     same = same_terraform(inputs)
                     answer = None if same and no_other_file(inputs) else analyze(inputs)
                     # A script that Terraform runs can matter while the Terraform is the same: then the row stays.

@@ -610,8 +610,16 @@ def test_a_changed_submodule_is_named(repo):
     ('source_path = "${var.base}/net"', "modules/net", True),
     ('source_path = "${lookup(var.m, "a")}/../net"', "modules/net", True),
     ('source_path = "jobs/${each.key}"', "live/prod/jobs/a", True),
+    ('source_path = "lambda-${each.key}"', "live/prod/lambda-a", True),
+    ('source_path = "../${each.key}-lambda/src"', "live/a-lambda/src", True),
+    ('source_path = "${each.key}-lambda/src"', "live/prod/a-lambda/src", True),
+    ('source_path = "${lookup(var.m, "a")}-lambda"', "live/prod/a-lambda", True),
+    ('source_path = format("lambda-%s", var.x)', "live/prod/lambda-a", True),
+    ('source_path = format("%s/lambda", var.x)', "live/prod/a/lambda", True),
     ('tags = { Name = "net" }', "modules/net", False),
-    ('name = "${var.name}-net"', "modules/net", False),
+    ('name = "${var.name}-net"', "modules/my-net", False),
+    ('name = "net-${var.name}"', "modules/net-a", False),
+    ('name = "${var.name}"', "live/prod/src", False),
     ('module "n" {\n  source = "../../modules"\n}', "modules/net", False),   # Terraform uses this folder alone
     ('x = "net"', ".", False),
 ])
