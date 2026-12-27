@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -167,9 +167,9 @@ describe('workspace roles and polling', () => {
       expect(posts[10 - n]).toBe(posts[n - 1]);
     }
   }, 15000);
-  it('leaves the cursor in the form of a person who writes the next check', async () => {
+  it.each(['writes the next check', 'removed the file again', 'sent it with Enter'])('leaves the cursor only with a person who writes: %s', async (what) => {
     const user = userEvent.setup();
-    let release: () => void = () => undefined;
+    let release: (() => void) | undefined;
     vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
       if (url === '/api/analyses/job') await new Promise<void>(resolve => { release = resolve; });
       const body = url === '/api/me' ? { ...viewer, organizations: [{ ...viewer.organizations[0]!, role: 'owner' }] }
@@ -182,11 +182,15 @@ describe('workspace roles and polling', () => {
     await user.click(await screen.findByRole('button', { name: 'Load an example' }));
     const after = screen.getByLabelText('After (your change) HCL');
     await waitFor(() => expect(after).toBeVisible());
-    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    if (what === 'sent it with Enter') await user.type(screen.getByLabelText('Before label'), '{Enter}');
+    else await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(release).toBeDefined());   // the result is open and asks for its state
     await waitFor(() => expect(after).toBeEnabled());
-    await user.type(after, 'x');
-    release();
+    if (what !== 'sent it with Enter') await user.type(after, 'x');
+    if (what === 'removed the file again') fireEvent.click(screen.getByRole('button', { name: 'Remove main.tf from After (your change)' }));
+    release!();
     expect(await screen.findByText(/Queued — waiting/)).toBeVisible();
+    if (what !== 'writes the next check') { await waitFor(() => expect(screen.getByLabelText('Selected analysis')).toHaveFocus()); return; }
     await user.keyboard('y');
     expect(after).toHaveDisplayValue('resource "a" "c" {}xy');
   });

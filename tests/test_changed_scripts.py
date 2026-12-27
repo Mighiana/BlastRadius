@@ -288,7 +288,7 @@ def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, cha
     ("terraform version", "terraform/vars.json"), ("python -m pip --version", "python/demo.py"), ("cd app && cd ../lib && ./run", "app/run"),
     ("cd app && ls x && cd ../lib && ./deploy", "deploy"), ("kubectl get pods -n build", "build/x"),
     ("psql -c 'select * from x'", "app/x.sql"), ("aws ec2 describe-instances --query 'Reservations[*].Instances[*].Id'", "app/x.py"),
-    ("grep -E 'app/.*' log", "app/x.py"), ("echo hello *", "app/x.py"),
+    ("grep -E 'app/.*' log", "app/x.py"), ("echo hello *", "app/x.py"), ("ls ..", "app/x.py"),
     ("sqlite3 db 'select * from x'", "app/x.py"), ("curl -s 'https://e.org/a[1-3]/*'", "app/x.py"), ("jq '.items[0].name' /tmp/x", "items.py"),
     ("aws logs tail /aws/lambda/x --filter-pattern '?ERROR ?WARN'", "app/x.py"), ("rm -rf /tmp/*", "app/x.py"), ("curl https://example.org/x?y=1", "app/x.py"), ("expr 6 / 3", "app/x.py"),
     ("cd app && ./run", "run"), ("sleep 5; echo app", "app/x.py"), ("jq . x.json", "app/x.py"),

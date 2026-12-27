@@ -36,15 +36,16 @@ function JobView({ id, onComplete, sendAgain, onDeleted }: { id: string; onCompl
   const resultRef = useRef<HTMLElement>(null);
   const status = job?.status;
   // Who went to a field after this check was opened already works on the next one: the page stays there.
-  const writing = useRef(false);
+  const chosen = useRef<EventTarget | null>(null);
   useEffect(() => {
-    writing.current = false;
-    const follow = (event: FocusEvent) => { writing.current = event.type === 'focusin' && (event.target as Element).matches('input, textarea, select'); };
-    document.addEventListener('focusin', follow); document.addEventListener('focusout', follow);
-    return () => { document.removeEventListener('focusin', follow); document.removeEventListener('focusout', follow); };
+    chosen.current = null;
+    const follow = (event: FocusEvent) => { chosen.current = event.target; };
+    document.addEventListener('focusin', follow);
+    return () => { document.removeEventListener('focusin', follow); };
   }, [id]);
   useEffect(() => {
-    if (!status || writing.current) return;
+    const active = document.activeElement;
+    if (!status || active && active === chosen.current && active.matches('input, textarea, select')) return;
     resultRef.current?.focus({ preventScroll: true });
     resultRef.current?.scrollIntoView({ block: 'start' });
   }, [status]);

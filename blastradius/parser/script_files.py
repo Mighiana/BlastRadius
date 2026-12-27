@@ -380,8 +380,8 @@ class _Reader:
                 other = option in _NAMES_NO_FILE and program in _ELSEWHERE
                 goes = option == "-chdir"   # `terraform -chdir=app apply`
                 option = ""
-                if word == "." and (number == first or program in ("jq", "yq")):
-                    continue   # `. ./env.sh` and `jq .`
+                if word == "." and (number == first or program in ("jq", "yq")) or word in (".", "..") and named_only:
+                    continue   # `. ./env.sh`, `jq .` and `ls ..`
                 if module and here and _PLAIN.fullmatch(word):   # `python -m app.main`
                     word = word.replace(".", "/")
                     yield Reads(words=frozenset(posixpath.normpath(posixpath.join(start, end)) for start in starts for end in (word, word + ".py")))

@@ -160,7 +160,10 @@ def _read_elsewhere(address: str, name: str, blocks: Mapping[str, Block]) -> boo
         if user == address:
             continue
         settings = {key: value for key, value in block.body.items() if key != "depends_on"} if isinstance(block.body, dict) else block.body
-        if other.search(text := json.dumps(settings, default=str)) or block.kind == "data" and short in text:   # a data source can read it back
+        text = json.dumps(settings, default=str)
+        # A data source can read it back: by its name here, or by one that comes from elsewhere (`arn = local.arn`).
+        back = block.kind == "data" and (short in text or block.type == short.split(".")[0] and re.search(r"(?<![\w.-])(?:var|local|module|each)\.", text))
+        if back or other.search(text):
             return True
     return False
 
