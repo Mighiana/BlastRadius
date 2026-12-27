@@ -17,7 +17,7 @@ from typing import Callable, Any, Dict, List, Mapping, Optional, Tuple
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import INTERNET_ID, node_of, sensitive_node_id
-from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
+from blastradius.graph.inherited import JUDGED_WHEN_NEW, inherited_without_services, mark_inherited
 from blastradius.graph.places import UNREAD, VALUES, Place, edited_places, file_places, find_places
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
@@ -109,6 +109,20 @@ class GraphDiff:
 
     verdict: Verdict = Verdict.UNCHANGED
     summary: str = ""
+
+    # Preserve the comparison context for policy previews of the same analysis.
+    _can_inherit: bool = False
+    _same_files: Optional[bool] = None
+
+    def inherited_after_delegation(self, services: tuple[str, ...]) -> Optional[list[Diagnostic]]:
+        if (not self._can_inherit or self.files_not_read
+                or self.before.paths_truncated or self.after.paths_truncated
+                or not self.places or any(p.provider not in services for p in self.places)):
+            return None
+        return inherited_without_services(
+            self.before.graph.graph.get("blocks"), self.after.graph.graph.get("blocks"),
+            self.before.diagnostics, self.after.diagnostics, _short_names(self.before, self.after),
+            services, self._same_files)
 
     # --- convenience for the UI -------------------------------------------
     @property
@@ -1618,6 +1632,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
 
     if same_values:
         _settle_unchanged_trust(diff)
+    diff._can_inherit = inherit and same_commands
+    diff._same_files = same_files
     if not diff.complete and not diff.change_complete:
         old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
         full_names = {short: real for real, short in _short_names(before, after).items()}

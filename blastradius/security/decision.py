@@ -21,8 +21,9 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, List, Optional
 
+from blastradius.brand import NAME
 from blastradius.parser.file_names import is_document
-from blastradius.parser.models import Risk, NodeType, TerraformResource
+from blastradius.parser.models import Diagnostic, Risk, NodeType, TerraformResource
 from blastradius.parser.other_files import LOCK
 from blastradius.graph.places import summary as places_summary
 from blastradius.policy import Policy
@@ -229,10 +230,10 @@ def _inherited_names(diff: GraphDiff) -> str:
     return f": {shown}." if shown else "."
 
 
-def _inherited_parts(diff: GraphDiff) -> str:
+def _inherited_parts(gaps: list[Diagnostic]) -> str:
     parts = list(dict.fromkeys(
         (d.resource or d.message.rsplit(": ", 1)[-1] if d.code != "UNEXPANDED_MODULE" else "module calls")
-        + f" [{d.code}]" for d in diff.inherited_diagnostics))
+        + f" [{d.code}]" for d in gaps))
     return ", ".join(parts[:10]) + (f" and {len(parts) - 10} more." if len(parts) > 10 else ".")
 
 
@@ -384,8 +385,18 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         notes.append("Sensitive-exposure blocking disabled by explicit policy; findings remain visible")
     notes.extend(violations)
     covered = diff.complete or (diff.change_complete and not policy.strict_coverage)
-    if diff.inherited_only:
-        notes.append(INHERITED_NOTE + " " + _inherited_parts(diff) + (
+    inherited = None
+    if (not covered and bool(policy.reviewed_elsewhere) and not policy.strict_coverage
+            and not (violations or findings or diff.new_findings or review_ranges or new_paths
+                     or new_sensitive or new_exposed or diff.score_delta < 0 or diff.nothing_to_analyze)):
+        inherited = diff.inherited_after_delegation(policy.reviewed_elsewhere)
+    delegated = inherited is not None
+    if delegated:
+        services = ", ".join(sorted({p.provider for p in diff.places}))
+        notes.append(f"Policy reviewed_elsewhere.services assigns review of {services} elsewhere."
+                     + (" " + INHERITED_NOTE + " " + _inherited_parts(inherited) if inherited else ""))
+    elif diff.inherited_only:
+        notes.append(INHERITED_NOTE + " " + _inherited_parts(diff.inherited_diagnostics) + (
             " " + STRICT_NOTE if policy.strict_coverage else ""))
     elif not diff.complete:
         notes.append("Some parts were not checked; review them before merging.")
@@ -401,6 +412,13 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
         decision = Decision.REVIEW
         headline = ("Nothing to analyze: neither side contains a Terraform resource or module call. "
                     "Check that the right files were supplied.")
+    elif delegated:
+        decision = Decision.SAFE
+        parts = ", ".join(p.address for p in diff.places[:3])
+        if len(diff.places) > 3:
+            parts += f" and {len(diff.places) - 3} more"
+        headline = (f"{NAME} found no AWS change requiring review within its coverage. "
+                    f"The policy says {services} changes are reviewed elsewhere ({parts}).")
     elif not covered:
         decision = Decision.REVIEW
         reachable = "; ".join(_newly_reachable(diff))

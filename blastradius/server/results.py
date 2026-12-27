@@ -64,6 +64,7 @@ class Result(BaseModel):
     decision: str
     passed: bool
     headline: str
+    policy_notes: list[str] = Field(default_factory=list)
     verdict: str
     score: Score
     before: Snapshot

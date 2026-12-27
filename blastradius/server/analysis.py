@@ -212,6 +212,7 @@ def analyze_input(
         "decision": decision.decision.value,
         "passed": decision.passed,
         "headline": decision.headline,
+        **({"policy_notes": decision.policy_notes} if policy.reviewed_elsewhere else {}),
         "verdict": diff.verdict.value,
         "score": {
             "before": before.score,
