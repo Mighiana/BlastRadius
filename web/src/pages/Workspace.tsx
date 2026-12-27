@@ -26,6 +26,8 @@ function DeleteReport({ job, onDeleted }: { job: Job; onDeleted: (job: Job) => v
     <button className="button danger" disabled={busy} onClick={() => { void run(async () => { await mutate(`/api/analyses/${encodeURIComponent(job.id)}`, 'DELETE'); onDeleted(job); }); }}>Yes, delete it</button>
     <button className="button secondary" autoFocus disabled={busy} onClick={() => { setKept(true); setAsked(false); }}>Keep it</button></div></>;
 }
+/** How many of the checks sent from this page can start again by themselves. */
+const KEPT_CHECKS = 5;
 function JobView({ id, onComplete, sendAgain, onDeleted }: { id: string; onComplete: () => void; sendAgain: (id: string, signal: AbortSignal) => Promise<boolean>; onDeleted: (job: Job) => void }) {
   const { session } = useSession();
   const [job, setJob] = useState<Job | null>(null);
@@ -180,18 +182,19 @@ function WorkspaceContent() {
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not delete analysis.')); }
     finally { setBusy(false); }
   }
-  // The files of the last check, only in this page, so that a check that an update stopped can start again by itself.
-  const sent = useRef<{ id: string; body: string; again: boolean } | null>(null);
+  // The files of the last checks, only in this page, so that a check that an update stopped can start again by itself.
+  const sent = useRef(new Map<string, { body: string; again: boolean }>());
   function submitted(job: Job, body: string, again = false) {
-    sent.current = { id: job.id, body, again }; setDeletedIn('');
+    sent.current.set(job.id, { body, again }); setDeletedIn('');
+    for (const id of [...sent.current.keys()].slice(0, -KEPT_CHECKS)) sent.current.delete(id);
     setNotice(again ? 'The service was updated during your check, so we started the check again. It counts once.' : '');
     setParams({ organization: job.organization_id, project: job.project_id, analysis: job.id }); history.reload(); void refresh();
   }
   const latest = useRef(submitted);
   latest.current = submitted;
   const sendAgain = useCallback(async (id: string, signal: AbortSignal) => {
-    const last = sent.current;
-    if (!last || last.id !== id || last.again) return false;
+    const last = sent.current.get(id);
+    if (!last || last.again) return false;
     last.again = true;
     try {
       const job = await request('/api/analyses', jobSchema, { method: 'POST', body: last.body, signal });

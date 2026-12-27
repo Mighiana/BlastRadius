@@ -132,6 +132,38 @@ describe('workspace roles and polling', () => {
     expect(posts).toHaveLength(2);
     expect(posts[1]).toBe(posts[0]);
   });
+  it('starts each of two stopped checks again, the older one when it is opened', async () => {
+    const user = userEvent.setup();
+    const posts: string[] = [];
+    let updated = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/analyses') { posts.push(options?.body as string); return new Response(JSON.stringify({ ...queued, id: `job${posts.length}` }), { status: 201 }); }
+      const number = Number(/^\/api\/analyses\/job(\d)$/.exec(url)?.[1]);
+      if (number) return new Response(JSON.stringify({ ...queued, id: `job${number}`, ...(updated && number <= 2 ? { status: 'failed', error: 'server_restarted' } : {}) }));
+      const body = url === '/api/me' ? { ...viewer, organizations: [{ ...viewer.organizations[0]!, role: 'owner' }] }
+        : url.startsWith('/api/demo/') ? { scenario_id: 'public_ssh', title: 'Example', before_files: { 'main.tf': 'resource "a" "b" {}' }, after_files: { 'main.tf': 'resource "a" "c" {}' } }
+          : url.startsWith('/api/projects?') ? { projects: [project] } : url === '/api/projects/project' ? project
+            : { analyses: posts.length ? [{ ...queued, id: 'job1', base_label: 'first' }] : [], total: Math.min(posts.length, 1), limit: 50, offset: 0 };
+      return new Response(JSON.stringify(body));
+    }));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    await waitFor(() => expect(screen.getByLabelText('After (your change) HCL')).toBeVisible());
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    const after = screen.getByLabelText('After (your change) HCL');
+    await user.clear(after);
+    await user.type(after, 'locals');
+    await user.click(await screen.findByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    updated = true;
+    await waitFor(() => expect(posts).toHaveLength(3), { timeout: 3000 });
+    expect(posts[2]).toBe(posts[1]);
+    await user.click(await screen.findByRole('button', { name: /first →/ }));
+    await waitFor(() => expect(posts).toHaveLength(4), { timeout: 3000 });
+    expect(posts[3]).toBe(posts[0]);
+    expect(posts[0]).not.toBe(posts[1]);
+  });
   it('does not pull a person back who left while the check was sent again', async () => {
     const user = userEvent.setup();
     let release: () => void = () => undefined;
