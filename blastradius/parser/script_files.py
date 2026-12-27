@@ -37,6 +37,11 @@ _FILE_NAME = re.compile(r"\.(?:sh|bash|ps1|py|rb|pl|js|ya?ml|json|tpl|tmpl|tftpl
 # Settings of data sources of the local and template providers that name a file.
 _DATA_FILES = {"local_file": ("filename",), "local_sensitive_file": ("filename",),
                "template_file": ("filename",), "archive_file": ("source_file", "source_dir")}
+_ESCAPE = re.compile(r"(?<!\\)((?:\\\\)*)\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))")
+# Programs that take what they do from files in their folder, without naming them: `make deploy` reads the `Makefile`.
+_BUILDS = frozenset({
+    "make", "gmake", "just", "task", "npm", "npx", "yarn", "pnpm", "bun", "docker-compose", "mvn", "mvnw", "gradle", "gradlew", "cargo", "poetry",
+    "pipenv", "uv", "sam", "cdk", "serverless", "sls", "ansible-playbook", "helmfile", "skaffold", "bundle", "rake", "composer"})
 _ANALYZED = re.compile(r"\.(?:tf|tf\.json|tfvars|tfvars\.json)$|(?:^|/)\.terraform\.lock\.hcl$")
 _DOCUMENTS = frozenset({"readme.md", "changelog.md", "contributing.md", "security.md", "license.md",
                         "code_of_conduct.md", "agents.md", "claude.md"})
@@ -64,12 +69,32 @@ class Reads:
     # Command texts with the folders that their paths are relative to: a changed file whose path is a
     # part of one (`./my scripts/x.sh`, `bash run_cmd`) counts as read.
     texts: frozenset[tuple[str, str, str]] = frozenset()
+    folders: frozenset[str] = frozenset()   # a command works with a whole folder (`make -C ..`, `docker build .`)
+    anywhere: bool = False                  # the name that is not known is certainly that of a file, in any folder
 
     def __or__(self, other: "Reads") -> "Reads":
-        return Reads(self.names | other.names, self.unknown or other.unknown, self.texts | other.texts)
+        return Reads(self.names | other.names, self.unknown or other.unknown, self.texts | other.texts, self.folders | other.folders,
+                     self.anywhere or other.anywhere)
 
     def __bool__(self) -> bool:
-        return bool(self.names) or self.unknown
+        return bool(self.names or self.folders) or self.unknown
+
+
+def unescaped(text: str) -> str:
+    """`run\\u002esh` is `run.sh`."""
+    return _ESCAPE.sub(lambda found: found[1] + chr(min(int(found[2] or found[3], 16), 0x10FFFF)), text)
+
+
+def _around(folder: str) -> bool:
+    """`.`, `..` or `../..`: the Terraform folder itself or one that holds it."""
+    return set(folder.split("/")) <= {".", ".."}
+
+
+def _holds(folder: str, path: str) -> bool:
+    """Whether a file is in a folder, both from the analyzed folder."""
+    if _around(folder):
+        return path.split("/").count("..") <= folder.split("/").count("..")
+    return path.startswith(folder + "/")
 
 
 def can_follow(path: str) -> bool:
@@ -176,6 +201,7 @@ class _Reader:
         base = ""
         parts: list[str] = []
         position = 0
+        text = unescaped(text)
         for piece in _PIECE.finditer(text):
             parts.append(text[position:piece.start()])
             position = piece.end()
@@ -218,7 +244,7 @@ class _Reader:
                 unknown = True
             else:
                 names.add(found)
-        return Reads(frozenset(names), unknown)
+        return Reads(frozenset(names), unknown, anywhere=unknown)
 
     def value(self, value: Any, folder: str) -> Reads:
         """What a setting reads, also through the locals, variables and data sources behind it."""
@@ -238,7 +264,8 @@ class _Reader:
                 if block.kind == "variable":
                     if block.overrides:
                         # A variable file gives it a value: what is read depends on that value.
-                        found |= Reads(unknown=bool(_CALL.search(str(body)) or self.calls(str(block.overrides), here)))
+                        reads = bool(_CALL.search(str(body)) or self.calls(str(block.overrides), here))
+                        found |= Reads(unknown=reads, anywhere=reads)
                     body = body.get("default") if isinstance(body, dict) else None
                 found |= self.value(body, here)
                 if block.kind == "data" and isinstance(body, dict):
@@ -252,7 +279,7 @@ class _Reader:
         found = Reads()
         for text in _texts(value):
             name = self.name(_unquote(text.strip()), folder) if text.strip() else None
-            found |= Reads(frozenset({name}), False) if name else Reads(unknown=True)
+            found |= Reads(frozenset({name}), False) if name else Reads(unknown=True, anywhere=True)
             found |= self.value(text, folder)
         return found
 
@@ -265,6 +292,10 @@ class _Reader:
             found |= Reads(texts=frozenset({(re.sub(r"\$\{\s*path\.(?:root|cwd)\s*\}", ".", written), base, folder)}))
             for word in _unquote(text.strip()).split():
                 word = word.strip("'\";&|()<>`")
+                if posixpath.basename(word) in _BUILDS:
+                    found |= Reads(folders=frozenset({base}))
+                if word == ".." or word == "." and not re.search(r"\b[jy]q\b", text):   # `jq .` is no folder
+                    word += "/"
                 if not word or "=" in word.split("${")[0] and not word.startswith(("./", "../")):
                     continue
                 looks = word.startswith(("./", "../", "${path.")) or bool(_FILE_NAME.search(word))
@@ -274,7 +305,9 @@ class _Reader:
                     continue
                 name = self.name(word, folder)
                 if name is None:
-                    found |= Reads(unknown=True)
+                    found |= Reads(unknown=True, anywhere=looks)   # else it can be any text: `--region ${var.region}`
+                elif _around(name):
+                    found |= Reads(folders=frozenset({posixpath.normpath(posixpath.join(base, name))}))
                 elif name.startswith("/"):
                     found |= Reads(frozenset({name}))
                 else:
@@ -340,7 +373,7 @@ def _commands(reader: _Reader, folder: str, command: Any, working_dir: Any) -> R
     if isinstance(working_dir, str):
         named = reader.name(_unquote(working_dir), folder)
         if named is None:
-            return reader.command(command, folder, ".") | Reads(unknown=True)
+            return reader.command(command, folder, ".") | Reads(unknown=True, anywhere=True)
         base = named
     return reader.command(command, folder, base)
 
@@ -404,17 +437,20 @@ def _counted(path: str) -> bool:
 
 
 def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigests],
-                  new: Optional[FileDigests]) -> tuple[list[str], list[str]]:
-    """The files that `reads` names and that differ, and the names of those that could not be seen.
+                  new: Optional[FileDigests]) -> tuple[list[str], list[str], list[str]]:
+    """The files that `reads` names and that differ, those that it can read, and the names of those that could not be seen.
 
-    A name that is not complete counts as every file in the analyzed folder and in the folders of its
-    local modules (`folders`), apart from the Terraform files, which are analyzed, and documents.
+    The name of a file that is not complete can be every file of the repository. Without a repository, and for a part of a
+    command that can be anything, it is every file in the analyzed folder and in the folders of its local modules (`folders`).
+    Terraform files, which are analyzed, and documents never count.
+    The callers leave out the files that the code certainly does not use (`file_use.files_beside`).
     A changed file whose path is a part of a command text counts as read too.
     """
     unknown = "a file whose name is set outside the Terraform files"
     if old is None or new is None:
-        return [], sorted(reads.names) + ([unknown] if reads.unknown else [])
+        return [], [], sorted(reads.names) + ([unknown] if reads.unknown else [])
     changed: list[str] = []
+    possible: list[str] = []
     unseen: list[str] = []
     complete = old.complete and new.complete
     for name in sorted(reads.names):
@@ -431,12 +467,16 @@ def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigest
                  if differs(old.digests.get(path), new.digests.get(path)) and _counted(path)]
     if reads.unknown:
         if not complete:
-            changed.append("files of the Terraform folder")
+            possible.append("files of the Terraform folder")
         roots = {posixpath.normpath(folder) for folder in folders} | {"."}
-        changed += [path for path in differing
-                    if any(_under(path, root) and not (root == "." and path.startswith("..")) for root in roots)]
+        possible += [path for path in differing if reads.anywhere and old.outside and new.outside or any(
+            _under(path, root) and not (root == "." and path.startswith("..")) for root in roots)]
+    if reads.folders:
+        if not complete:
+            possible.append("files in the folder of a command")
+        possible += [path for path in differing if any(_holds(folder, path) for folder in reads.folders)]
     if reads.texts:
         if not complete:
             changed.append("files that a command names")
         changed += [path for path in differing if _named_in(path, reads.texts)]
-    return list(dict.fromkeys(changed)), unseen
+    return list(dict.fromkeys(changed)), [path for path in dict.fromkeys(possible) if path not in changed], unseen

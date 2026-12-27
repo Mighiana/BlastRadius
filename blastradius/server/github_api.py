@@ -728,9 +728,9 @@ class GitHubAPI:
     ) -> FileDigests:
         """The files that a start script or a command of `files` can read, by their path relative to `root`.
 
-        That is every file in `root` and in the folders of its local modules, any other file whose name
-        is written in the Terraform files, and every file below a folder whose name is written there
-        (`source = "../scripts"`). `gitsource.file_digests` is the same for a local repository.
+        That is every file of the repository, because the code can put a name together. `gitsource.file_digests` is the same for a
+        local repository. Links are followed in `root`, in the folders of its local modules, and where the name of the link
+        or of its folder is written in the Terraform files. Any other link counts as the text that it is.
         Only the names and Git object names are read, and where links point to, never the contents of
         a file. The commit's tree is read already.
         """
@@ -746,13 +746,11 @@ class GitHubAPI:
             relative = posixpath.relpath(entry.path, directory)
             name = posixpath.basename(entry.path)
             parents = [part for part in relative.split("/")[:-1] if part not in (".", "..")]
-            if not (any(folder == "." and not relative.startswith("..") or relative.startswith(f"{folder}/")
-                        for folder in folders)
-                    or name in texts or posixpath.splitext(name)[0] in texts
-                    or any(part in texts for part in parents)):
-                continue
-            found[relative] = LINK if entry.mode in {"120000", "160000"} else f"{entry.mode} {entry.sha}"
-            if entry.mode == "120000" and can_follow(relative):
+            links_here = entry.mode in {"120000", "160000"} and (
+                any(folder == "." and not relative.startswith("..") or relative.startswith(f"{folder}/") for folder in folders)
+                or name in texts or posixpath.splitext(name)[0] in texts or any(part in texts for part in parents))
+            found[relative] = LINK if links_here else f"{entry.mode} {entry.sha}"
+            if links_here and entry.mode == "120000" and can_follow(relative):
                 links[entry.path] = relative
         followed = self._followed(token, repository, tree, links)
         found |= {links[path]: digest for path, (_, digest) in followed.items()}

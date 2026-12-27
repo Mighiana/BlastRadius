@@ -101,7 +101,8 @@ def test_what_a_service_may_do_now(tmp_path, before, after, asked):
     ({"ArnLike": {"aws:SourceArn": "*"}}, "is no longer limited by aws:SourceArn"),
     ({"ArnLikeIfExists": BY_ARN["ArnLike"]}, "is no longer limited by aws:SourceArn"),
     ({"StringEquals": {"aws:SourceAccount": "111122223333"}}, "is no longer limited by aws:SourceArn"),
-], ids=["another", "a-wildcard", "one-more", "everything", "if-exists", "another-key"])
+    ({"ArnEquals": {"aws:SourceArn": "*"}}, "is no longer limited by aws:SourceArn"),
+], ids=["another", "a-wildcard", "one-more", "everything", "if-exists", "another-key", "everything-with-equals"])
 def test_a_changed_condition_is_not_called_removed(tmp_path, condition, title):
     diff = _diff(tmp_path, _config("aws_sns_topic", _allow("sns:Publish", condition=BY_ARN)),
                  _config("aws_sns_topic", _allow("sns:Publish", condition=condition)))
@@ -161,3 +162,9 @@ def test_a_policy_that_could_not_be_read_before(tmp_path):
     before = 'resource "aws_sns_topic" "x" {\n  policy = file("p.json")\n}\n'
     diff = _diff(tmp_path, before, _config("aws_sns_topic", _allow("sns:Publish")))
     assert _titles(diff) == ["aws_sns_topic.x: the AWS service events.amazonaws.com is let in without a condition"]
+
+
+def test_a_star_in_string_equals_is_only_a_character(tmp_path):
+    was, now = ({"StringEquals": {"aws:SourceAccount": value}} for value in ("111122223333", "*"))
+    diff = _diff(tmp_path, _config("aws_sns_topic", _allow("sns:Publish", condition=was)), _config("aws_sns_topic", _allow("sns:Publish", condition=now)))
+    assert _titles(diff) == ["aws_sns_topic.x: the AWS service events.amazonaws.com is limited by another value of aws:SourceAccount"]

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -71,6 +72,8 @@ def _run(repo: Path, args: Sequence[str], binary: bool = False) -> str | bytes:
         completed = subprocess.run(
             ["git", "--no-pager", *args],
             cwd=str(repo),
+            # Settings that give the path patterns of a search another meaning.
+            env={name: value for name, value in os.environ.items() if not name.endswith("_PATHSPECS")},
             capture_output=True,
             timeout=GIT_TIMEOUT_SECONDS,
             check=False,

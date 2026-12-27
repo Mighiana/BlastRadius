@@ -211,7 +211,10 @@ def test_a_change_of_other_files(tmp_path, change, base, links, same):
     ('file("${var.a}.tf")', False),
     ('[for n in ["main.tf"] : file(n)]', False),
     ('"${templatefile(var.a, {})}${file("t.tpl")}"', False),   # `t.tpl` can be that template, and it reads a file
-], ids=range(12))
+    ('filesha256(join(".", ["main", "tf"]))', False),
+    ('[for f in [join(".", ["main", "tf"])] : filesha256(f)]', False),
+    ('filesha256("${path.module}/main.${lower("TF")}")', False),
+], ids=range(15))
 def test_a_name_that_a_person_gives_is_not_a_terraform_file(tmp_path, value, same):
     """`file(var.certificate)`: any file can be meant, but a `.tf` file holds no value for anybody."""
     code = CODE % value
@@ -346,6 +349,9 @@ POLICIES = {
     "heredoc": 'policy = <<EOF\n{"Statement": [{"Effect": "Allow", "Action": [%s], "Resource": "arn:aws:sqs:eu-west-1:${var.a}:q"}]}\nEOF\n',
     "computed": 'policy = jsonencode({ Statement = concat([{ Effect = "Allow", Action = [%s], Resource = var.b }], var.c) })\n',
     "indexed": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s][0], Resource = var.b }] })\n',
+    "taken-in-a-loop": 'policy = jsonencode({ Statement = [for s in [{ Action = [%s] }] : { Effect = "Allow", Action = s.Action[0], Resource = var.b }] })\n',
+    "taken": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = { Action = [%s] }.Action[0], Resource = var.b }] })\n',
+    "taken-by-a-function": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = values({ Action = [%s] })[0][0], Resource = var.b }] })\n',
     "not-a-policy": 'name = jsonencode({ Action = [%s], Resource = var.b })\n',
 }
 
@@ -357,8 +363,11 @@ POLICIES = {
     ("computed", '"sqs:A", "sqs:B", "sqs:*"', False),
     ("computed", '"sqs:B", var.d', False),
     ("indexed", '"sqs:B", "sqs:A"', False),
+    ("taken-in-a-loop", '"sqs:B", "sqs:A"', False),
+    ("taken", '"sqs:B", "sqs:A"', False),
+    ("taken-by-a-function", '"sqs:B", "sqs:A"', False),
     ("not-a-policy", '"sqs:B", "sqs:A"', False),
-], ids=["heredoc", "computed", "other-heredoc", "one-more", "a-variable", "indexed", "not-a-policy"])
+], ids=["heredoc", "computed", "other-heredoc", "one-more", "a-variable", "indexed", "taken-in-a-loop", "taken", "taken-by-a-function", "not-a-policy"])
 def test_the_order_of_actions_in_the_text_of_a_policy(policy, now, same):
     was, now = (POLICIES[policy] % actions for actions in ('"sqs:A", "sqs:B"', now))
     name, was = was.split(" = ", 1)
@@ -374,3 +383,23 @@ def test_a_changed_script_is_searched_by_its_name(tmp_path, name):
     assert _compared(tmp_path, {name: "terraform apply -var a=2"}, {**code, name: "terraform apply -var a=1"}).values_can_differ
     (tmp_path / "again").mkdir()
     assert not _compared(tmp_path / "again", {name: "echo 2"}, {**code, name: "echo 1"}).values_can_differ
+
+
+@pytest.mark.parametrize("value", [
+    'file("${path.module}//x.json")', 'file("${ var.a }.json")', 'file("${path.module}/${ var.a }.json")', 'file("x${1 + 1}.json")',
+    'file("${path.module}/x${ var.a }")', 'file("x\\u002ejson")', 'file("./y/../x.json")',
+])
+def test_other_ways_to_write_the_name_of_a_file(tmp_path, value):
+    name = "infra/x2.json" if "1 + 1" in value else "infra/x.json"
+    assert _compared(tmp_path, {name: "2"}, {MAIN: CODE % value, name: "1"}).same_files is False
+
+
+def test_settings_of_git_do_not_change_the_search(tmp_path, monkeypatch):
+    """`GIT_LITERAL_PATHSPECS` gives the names in a search another meaning."""
+    code = {MAIN: 'variable "a" {}\n', "live/main.tf": 'module "m" {\n  source = "../infra"\n  a = 1\n}\n', "x.sh": "terraform apply -var a=1"}
+    for number, (setting, change) in enumerate([
+            ("GIT_NOGLOB_PATHSPECS", {"live/main.tf": code["live/main.tf"].replace("1", "2")}), ("GIT_LITERAL_PATHSPECS", {"x.sh": "terraform apply -var a=2"})]):
+        monkeypatch.setenv(setting, "1")
+        (tmp_path / str(number)).mkdir()
+        assert _compared(tmp_path / str(number), change, code).values_can_differ
+        monkeypatch.delenv(setting)

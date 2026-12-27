@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, Collection, Container, Iterable, Mapping, Optional
 
-from blastradius.parser.script_files import FileDigests
+from blastradius.parser.script_files import FileDigests, unescaped
 from blastradius.parser.variable_files import all_modules_read
 
 MAX_PROGRAMS = 8               # programs of one change whose text is read
@@ -43,7 +43,6 @@ _ANY_PLACE = re.compile(rf"(?<![\w.-]){_PLACE}")
 _QUOTED = re.compile(r'(?="([^"\n]*)")')   # quotes inside `${...}` would hide the end of a text, so each quote starts one
 _THIS_FOLDER = re.compile(r'(?:[=\[]|\b(?:abspath|dirname|fileset|pathexpand)\s*\()\s*"\."')   # and not `split(".", name)`
 _COMPUTED = re.compile(r"\$\{[^{}]*\}|%\{[^{}]*\}|%[-+ #0]*(?:\[\d+\])?\d*(?:\.\d+)?(?:\[\d+\])?[a-zA-Z]|[*?]")
-_ESCAPE = re.compile(r"(?<!\\)((?:\\\\)*)\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))")
 _READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|list|md5|sha\w+)?)\s*(?=[(#/])")   # `filelist`: see `listed`
 _NAMES_TERRAFORM = re.compile(r"\.(?:tf|tofu|tfvars|hcl)\b")
 _READS_A_TEXT = re.compile(r'\b(?:templatefile|file(?:base64\w*|exists|md5|sha\w+)?)\s*\(\s*"')
@@ -193,14 +192,29 @@ class _Values:
 
     files: Mapping[str, str]
     root: str
+    by_people: bool = False   # the variables of `root` count as known: only a person gives them a value
     seen: dict[tuple[str, str, str], bool] = field(default_factory=dict)
     ends: set[str] = field(default_factory=set)   # how paths end whose other parts are not known: with `../` they can be anywhere
 
     def known(self, expression: str, folder: str) -> bool:
         """Whether this value is one of the paths that `_add` finds in the texts of the code."""
         rest = _TEXT.sub("", expression)
-        return not _A_NAME.search(rest) and not _MAKES_A_TEXT.search(rest) and self._written(rest, folder) and all(
+        return all(self._looped(name[0], folder) for name in _A_NAME.finditer(rest)) and not _MAKES_A_TEXT.search(rest) and self._written(rest, folder) and all(
             self._clear(text, folder) for text in _TEXT.findall(expression))
+
+    def _looped(self, name: str, folder: str) -> bool:
+        """Whether a person gives every value of `f` in `[for f in var.files : file(f)]`. A list of files counts by its ending."""
+        if not self.by_people:
+            return False
+        key = "for", name, folder
+        if key not in self.seen:
+            self.seen[key] = False   # `for f in f`
+            loops = [found[1].strip() for path, text in self.files.items() if (posixpath.dirname(path) or ".") == folder
+                     for found in re.finditer(rf"\bfor\s+(?:\w+\s*,\s*)?{re.escape(name)}\s+in\s([^:\n]*):", text)]
+            self.seen[key] = bool(loops) and all(
+                (listed := _LISTS.fullmatch(loop)) is not None and _AN_ENDING.fullmatch(listed[2]) is not None
+                or self.known(loop, folder) for loop in loops)
+        return self.seen[key]
 
     def _written(self, expression: str, folder: str) -> bool:
         return all(found[1] is not None and self._named(found[1], found[2], folder) for found in _FROM_ELSEWHERE.finditer(expression))
@@ -223,7 +237,9 @@ class _Values:
 
     def _named(self, kind: str, name: str, folder: str) -> bool:
         """Every value that a local value, or a variable of a module, gets."""
-        if kind == "var" and folder == self.root or len(self.seen) > MAX_NAMES:
+        if kind == "var" and folder == self.root:
+            return self.by_people
+        if len(self.seen) > MAX_NAMES:
             return False
         key = kind, name, folder if kind == "local" else ""
         if key not in self.seen:
@@ -251,8 +267,8 @@ def _uses(files: Mapping[str, str], root: str, values_only: bool) -> _Uses:
     for path, text in files.items():
         text = _COMMENT.sub("", text).replace("$${", "").replace("%%{", "")
         text = _DESCRIPTION.sub(r'\1""', _ONLY_A_NAME.sub("a_name", _SOURCE.sub("", text)))
-        cleaned[path] = _ESCAPE.sub(lambda found: found[1] + chr(min(int(found[2] or found[3], 16), 0x10FFFF)), text)
-    values = _Values(cleaned, root)
+        cleaned[path] = unescaped(text)
+    values, from_people = _Values(cleaned, root), _Values(cleaned, root, by_people=True)
     joins = any(map(_JOINS.search, cleaned.values()))
     for path, text in cleaned.items():
         here = posixpath.dirname(path) or "."
@@ -287,12 +303,14 @@ def _uses(files: Mapping[str, str], root: str, values_only: bool) -> _Uses:
 
         text = _LISTS.sub(listed, text)
         for found in _READS.finditer(text):
-            uses.lists |= found[0].startswith(("fileset", "filelist"))
-            if text[found.end():found.end() + 1] != "(" or not values.known(_value_at(text, found.end() + 1), here):
-                if found[0].startswith(("fileset", "filelist")):   # all that is in a folder
+            lists = found[0].startswith(("fileset", "filelist"))
+            uses.lists |= lists
+            name = _value_at(text, found.end() + 1) if text[found.end():found.end() + 1] == "(" else ""
+            if not name or not values.known(name, here):
+                if lists or not name or not from_people.known(name, here):   # all that is in a folder, or a name that the code puts together
                     uses.everything = uses.everything or "a file name that is computed"
                 else:
-                    uses.given = uses.given or "a file name that is computed"
+                    uses.given = uses.given or "a file name that a variable gives"
         for found in _READS_A_TEXT.finditer(text):
             name = text[found.end():].partition('"')[0]
             if not _PLACE_IN_TEXT.match(name):
@@ -310,9 +328,9 @@ def _uses(files: Mapping[str, str], root: str, values_only: bool) -> _Uses:
                 else:   # the folder where Terraform runs is another one when this is a module of other code
                     uses.everything = uses.everything or f"path.{found[1]}"
         for quoted in set(_QUOTED.findall(text)):
+            quoted = re.sub(r"\$\{[^{}]*\}", _without_spaces, quoted)   # `"${ var.env }.json"` is one word
             words = [quoted] if not re.search(r"\s", quoted) else [
-                word for word in re.split(r"[\s'=;,|&<>()]+", re.sub(r"\$\{[^{}]*\}", _without_spaces, quoted))
-                if "/" in word or re.search(r"\w\.\w", word)]
+                word for word in re.split(r"[\s'=;,|&<>()]+", quoted) if "/" in word or re.search(r"[\w}]\.\w", word)]
             for word in words:
                 if joins and word.startswith("/"):
                     _by_name(uses, word)
@@ -321,7 +339,7 @@ def _uses(files: Mapping[str, str], root: str, values_only: bool) -> _Uses:
                     _add(uses, word, folders, None)
                     continue
                 # Also after something else: `--file=${path.module}/x`
-                name, place = word[inner[-1].end() + 1:], inner[-1][1]
+                name, place = word[inner[-1].end() + 1:].lstrip("/"), inner[-1][1]
                 if place in places:
                     _add(uses, name, folders, places[place])
                 if place != "module":

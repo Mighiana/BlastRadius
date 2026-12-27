@@ -2208,6 +2208,7 @@ def test_which_changed_files_the_code_can_use(settings, policy, changed, unused)
         digests = [api.file_digests(TOKEN, repository, sha, "live/prod", files) for sha in (BASE, HEAD)]
         beside = api.files_beside(TOKEN, repository, BASE, HEAD, "live/prod", files, files, digests)
         assert set(beside.unused) & changed == unused
+        assert {"../../app/code.py"} <= digests[0].digests.keys() or "app/code.py" not in changed   # its name is nowhere in the code
         assert api.only_read_files_differ(TOKEN, repository, BASE, HEAD, "live/prod", files, files, False, beside) is (unused == changed)
 
 

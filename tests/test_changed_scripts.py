@@ -251,10 +251,29 @@ def test_a_script_outside_the_folders_keeps_the_answer_with_a_note_in_every_form
     assert _NOTE in comment.read_text(encoding="utf-8").replace("\\", "")
 
 
-def test_a_name_that_is_not_known_is_not_every_file_of_the_repository(tmp_path):
+def test_a_start_script_with_a_name_that_is_not_known_can_be_any_changed_file(tmp_path):
     repo = _repository(tmp_path, *_OUTSIDE, outside=("a\n", "b\n"))
     args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
-    assert _json(args)["decision"] == SAFE
+    result = _json(args)
+    assert result["decision"] == REVIEW
+    assert result["new_findings"][0]["title"].startswith("aws_instance.web can have a different startup script: the file ../")
+
+
+@pytest.mark.parametrize("command, decision", [
+    ("aws s3 ls --region ${var.region}", SAFE),   # a variable that is no file
+    ("curl -s x | jq .", SAFE),
+    ("make -C .. deploy", REVIEW), ("cd .. && ./build", REVIEW), ("docker build -t x ${path.module}/..", REVIEW),
+    ("${var.region}/deploy.sh", REVIEW),
+])
+def test_a_command_that_works_with_a_folder(tmp_path, command, decision):
+    """`make` reads the `Makefile`, and nobody writes that name."""
+    main = 'variable "region" {}\nresource "null_resource" "n" {\n  provisioner "local-exec" {\n    command = "%s"\n  }\n}\n' % command
+    repo = _repository(tmp_path, main, {}, {}, outside=("a\n", "b\n"))
+    args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
+    result = _json(args)
+    assert result["decision"] == decision
+    if decision == REVIEW:
+        assert result["new_findings"][0]["title"].startswith("null_resource.n runs a command that can use a changed file: ../")
 
 
 def test_a_script_outside_the_terraform_folder_is_seen_in_git(tmp_path):

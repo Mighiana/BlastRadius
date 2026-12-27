@@ -1123,11 +1123,11 @@ def _script_file_findings(before: AnalysisResult, after: AnalysisResult,
 
     def check(address: str, old_block: Any, new_block: Any, server: bool) -> None:
         reads = (server_reads if server else command_reads)
-        names, unseen = changed_names(reads(old_block, old_blocks) | reads(new_block, new_blocks),
+        names, possible, unseen = changed_names(reads(old_block, old_blocks) | reads(new_block, new_blocks),
                                       folders, old_files, new_files)
         values = _changed_values(_script_parts(old_block, server), old_blocks, _script_parts(new_block, server), new_blocks)
-        if names or values:
-            findings.append((script_file_finding if server else command_file_finding)(address, names, values))
+        if names or values or possible:
+            findings.append((script_file_finding if server else command_file_finding)(address, names, values, possible))
         elif unseen:
             notes.append(Diagnostic(
                 SCRIPT_FILE_NOT_SEEN,

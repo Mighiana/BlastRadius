@@ -70,7 +70,8 @@ def _limits(old: Grant, new: Grant) -> list[str]:
 
 def _still_there(key: str, new: Grant) -> bool:
     """Whether a condition on `key` stays, with another value that still says something."""
-    return any(name == key and op in _NARROWING and now and not any(re.fullmatch(r"[*?]+", value) for value in now)
+    return any(name == key and op in _NARROWING and now
+               and (op == "stringequals" or not any(re.fullmatch(r"[*?]+", value) for value in now))   # there a `*` is only a character
                for op, name, now in new.conditions)
 
 

@@ -735,20 +735,24 @@ With `--before/--after` the files are compared on disk, inside the two folders o
 or a larger file, always counts as changed. So does a file or folder that cannot be read, or that
 disappears while the folder is listed; it matters only when a script or a command reads it. A file
 name that is not UTF-8 is shown with its bytes escaped (`caf\xe9.sh`). With `--repo` and in the GitHub App, Git's object names of the files are compared,
-so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too. The App lists the files
-of the Terraform folder and its local modules, every file whose name is written in the Terraform
-files, and every file below a folder whose name is written there (`source = "../scripts"`). A tree
+so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too. The App lists every file
+of the repository. It follows links in the Terraform folder and its local modules, and links whose name, or the name of
+whose folder, is written in the Terraform files; any other link counts as changed when it points to something else. A tree
 that GitHub returns truncated is not checked at all, never SAFE. Only the files that differ
 are kept, and links; when they do not fit (4096 entries or 256 KiB of names), none is kept and every
 script that is read from a file, and every command, counts as changed. The same holds for a folder
 with more than 4096 files.
 `path.module` is the module's own folder; in a module input it is also read as the root folder,
 because the value keeps the caller's text. When a name cannot be read completely (a variable
-without a default or one set by a `.tfvars` file), any changed file in the Terraform folder or
-in the folders of its local modules gives REVIEW, apart from Terraform files and documents such
-as `README.md`; files elsewhere in the repository do not.
+without a default, one set by a `.tfvars` file, or a name that a function puts together), any changed file gives
+REVIEW, apart from Terraform files, documents such as `README.md`, and files that the code certainly does not use. In
+two folders without a repository these are the files of the Terraform folder and of its local modules. The same
+is true for a command with a script that has such a name (`${var.dir}/deploy.sh`). Any other variable in a command (`--region ${var.region}`)
+can stand for a file of the Terraform folder and its local modules only.
+A command that works with a whole folder counts for every file in it: `cd ..`, `docker build .`, and programs such as `make`, `npm` or
+`cdk`, which read the files of their folder without naming them.
 
-Limit: what a script itself reads, calls or downloads is not followed. When `boot.sh` runs
+Limit: what a script itself reads, calls or downloads is not followed, nor is a file that a template reads with `file()`. When `boot.sh` runs
 `./helper.sh` and only `helper.sh` changes, the answer stays SAFE, and so does another `.sh` file that
 nothing names. The REVIEW message and the note say so.
 
@@ -793,7 +797,8 @@ decision for each affected setting and leaves its values out.
 These count as no change at all, also beside parts that are not read: a comment or an empty line, spaces
 around the first `=` of a line, the `description` of a variable, and the order of `actions`, `resources`,
 `identifiers` and condition `values` in a policy (`data "aws_iam_policy_document"` or `jsonencode` that is written
-out). In a policy with computed parts it is only the order in an `Action` list that is written out. A new or removed variable counts as nothing when its name is nowhere else in the code, no variable file sets
+out). In a policy with computed parts it is only the order in an `Action` list that is written out, and only when nothing in the
+policy can take one entry out of a list (a loop, `s.Action[0]`, a function other than `format`, `join`, `concat`, `merge` and the like). A new or removed variable counts as nothing when its name is nowhere else in the code, no variable file sets
 it and it has no `validation`. The order of whole statements still counts.
 
 ### Changes that cannot affect what is reachable

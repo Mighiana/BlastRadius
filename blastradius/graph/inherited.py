@@ -117,7 +117,16 @@ _IMAGE_RULES = "aws_ecr_lifecycle_policy"
 _WRITTEN_ACTIONS = re.compile(r"""(?<![\w.$-])"?((?:Not)?Action)"?\s*[=:]\s*\[((?:\s*"[\w:*?-]+"\s*,)*\s*"[\w:*?-]+"\s*,?)\s*\](?!\s*\[)""")
 
 
+# Code that can take one entry out of such a list: a loop, `s.Action[0]`, `s["Action"]`, or a function that is not known
+# to pass objects on as they are.
+_TAKES_AN_ENTRY = re.compile(
+    r"""\bfor\b|\.\s*(?:Not)?Action\b|\[\s*"?(?:Not)?Action\b"""
+    r"""|\b(?!(?:jsonencode|format|join|concat|merge|compact|distinct|flatten|tolist|toset|lower|upper|replace|coalesce)\s*\()[A-Za-z_]\w*\s*\(""")
+
+
 def _sorted_actions(policy: str) -> str:
+    if _TAKES_AN_ENTRY.search(policy):
+        return policy
     return _WRITTEN_ACTIONS.sub(lambda found: found[1] + ": " + " ".join(sorted(found[2].replace(",", " ").split())), policy)
 
 

@@ -145,14 +145,17 @@ def _opened(was: Any, now: Any) -> str:
         old, new = ([_ports(rule) for rule in _holding(value, cidr)] for value in (was, now))
         if len(new) > len(old):
             ports = sorted((Counter(new) - Counter(old)).keys() - {""}, key=lambda text: int(text.split("-")[0]))
-            return (f"now holds {cidr}, the whole internet" if not old else f"holds {cidr}, the whole internet, in one more place") + (
+            count = "one more place" if len(new) == len(old) + 1 else f"{len(new) - len(old)} more places"
+            return (f"now holds {cidr}, the whole internet" if not old else f"holds {cidr}, the whole internet, in {count}") + (
                 f" (port{'s' if len(ports) > 1 else ''} {', '.join(ports[:4])}{' and more' if len(ports) > 4 else ''})" if ports else "")
     return ""
 
 
 def _ports(rule: Mapping[Any, Any]) -> str:
     first, last = (str(rule.get(name, rule.get("port", ""))).strip('"') for name in ("from_port", "to_port"))
-    return "" if not (first.isdecimal() and last.isdecimal()) else first if first == last else f"{first}-{last}"
+    if not all(re.fullmatch(r"[0-9]{1,5}", port) for port in (first, last)):
+        return ""
+    return first if first == last else f"{first}-{last}"
 
 
 def _detail(old: Optional[Block], new: Optional[Block], settings: tuple[str, ...]) -> str:
@@ -250,7 +253,8 @@ def without_unread(places: Iterable[Place], unread: Mapping[str, str], after: Ma
     listed = list(places)
     gone = {module for place in listed if place.change == REMOVED and (module := inside(place.address, unread))}
     follows = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(gone))) + r")(?![\w-])") if gone else None
-    outputs = {_name(block) for block in after.values() if follows and block.type == "output" and follows.search(str(block.body))}
+    outputs = {_name(block) for block in after.values() if follows and block.type == "output" and isinstance(block.body, dict)
+               and any(isinstance(item, dict) and follows.search(str(item.get("value"))) for item in block.body.values())}
     return [place for place in listed if place.address not in gone and inside(place.address, gone) is None
             and not (place.address in outputs and place.settings == ("value",))] + [
         Place(module, HIDDEN, detail=unread[module], topic=SETUP) for module in sorted(gone)]
