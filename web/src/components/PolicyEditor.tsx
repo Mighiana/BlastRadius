@@ -12,6 +12,8 @@ const prefixFields = [
   ['block_public_ipv6_prefix', 'Block new public IPv6 ranges of this prefix or wider (16 to 128)', 16, 128, false],
   ['review_public_ipv6_prefix', 'Review new public IPv6 ranges of this prefix or wider (blank for no review)', 16, 128, true],
 ] as const;
+/** The lines of a text field. The last one may be empty while someone types. */
+const lines = (text: string) => text.split('\n').map(line => line.trim()).filter((line, index, all) => line || index === all.length - 1);
 const explicitPolicy: Policy = {
   version: 1, gate: { block_new_critical_paths: true, block_new_sensitive_exposure: true, block_public_admin_ports: true },
   allowed: { public_https: true }, thresholds: { minimum_security_score: null },
@@ -24,7 +26,10 @@ function PolicyForm({ url, initial, editable, reload }: { url: string; initial: 
   const action = useAction();
   function save(event: FormEvent) {
     event.preventDefault();
-    const body = policy.network ? { ...policy, network: { ...policy.network, trusted_cidrs: policy.network.trusted_cidrs.filter(Boolean) } } : policy;
+    const body = { ...policy };
+    if (policy.network) body.network = { ...policy.network, trusted_cidrs: policy.network.trusted_cidrs.filter(Boolean) };
+    const services = policy.reviewed_elsewhere?.services.filter(Boolean);
+    if (services?.length) body.reviewed_elsewhere = { services }; else delete body.reviewed_elsewhere;
     void action.run(async () => { await mutate(url, 'PUT', body); reload(); }, 'Policy saved.');
   }
   return <form className="settings-form" onSubmit={save}>
@@ -39,7 +44,8 @@ function PolicyForm({ url, initial, editable, reload }: { url: string; initial: 
       <label className="check-field"><input type="checkbox" checked={policy.allowed.public_https} onChange={e => setPolicy({ ...policy, allowed: { public_https: e.target.checked } })} />Allow public HTTPS (never exempts critical paths)</label>
       <label>Minimum security score (blank for no threshold)<input type="number" min={0} max={100} step={1} value={policy.thresholds.minimum_security_score ?? ''} onChange={e => setPolicy({ ...policy, thresholds: { minimum_security_score: e.target.value === '' ? null : Number(e.target.value) } })} /></label>
       {prefixFields.map(([key, label, min, max, optional]) => <label key={key}>{label}<input type="number" inputMode="numeric" min={min} max={max} step={1} required={!optional} value={network[key] === null || Number.isNaN(network[key]) ? '' : network[key]} onChange={e => setNetwork({ [key]: e.target.value === '' ? (optional ? null : Number.NaN) : Number(e.target.value) })} /></label>)}
-      <label>Trusted CIDR ranges, one per line (not counted towards review; never lowers a block)<textarea rows={3} spellCheck={false} value={network.trusted_cidrs.join('\n')} onChange={e => setNetwork({ trusted_cidrs: e.target.value.split('\n').map(line => line.trim()).filter((line, index, all) => line || index === all.length - 1) })} /></label>
+      <label>Trusted CIDR ranges, one per line (not counted towards review; never lowers a block)<textarea rows={3} spellCheck={false} value={network.trusted_cidrs.join('\n')} onChange={e => setNetwork({ trusted_cidrs: lines(e.target.value) })} /></label>
+      <label>Services that you review elsewhere, one per line, such as fastly or datadog (their own changes then need no review here; not for AWS)<textarea rows={3} spellCheck={false} autoCapitalize="none" value={policy.reviewed_elsewhere?.services.join('\n') ?? ''} onChange={e => setPolicy({ ...policy, reviewed_elsewhere: { services: lines(e.target.value) } })} /></label>
       {editable && <button className="button primary">Save policy</button>}
     </fieldset>
     <ErrorNotice error={action.error} />{action.notice && <p role="status">{action.notice}</p>}

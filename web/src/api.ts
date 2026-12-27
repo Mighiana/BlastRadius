@@ -107,6 +107,8 @@ export const policySchema = z.object({
   trust: z.object({
     own_accounts: z.array(z.string()), trusted_accounts: z.array(z.string()), trusted_organizations: z.array(z.string()),
   }).optional(),
+  // Absent when no service is named.
+  reviewed_elsewhere: z.object({ services: z.array(z.string()) }).optional(),
   // Absent in policies stored before network limits existed; the server then uses the defaults.
   network: z.object({
     block_public_ipv4_prefix: z.number().int().min(8).max(32), review_public_ipv4_prefix: z.number().int().min(8).max(32).nullable(),

@@ -111,6 +111,21 @@ describe('policy role and plan gates', () => {
       block_public_ipv4_prefix: 8, review_public_ipv4_prefix: null, block_public_ipv6_prefix: 16, review_public_ipv6_prefix: 47, trusted_cidrs: ['203.0.113.0/24', '198.51.100.0/24'],
     } }) })));
   });
+  it('names the services reviewed elsewhere, keeps them, and leaves the rule out when none is left', async () => {
+    const fetcher = mockApi(account, () => ({ policy: { ...policy, reviewed_elsewhere: { services: ['fastly'] } }, version: 3 }));
+    const sent = (rules: object) => waitFor(() => expect(fetcher).toHaveBeenCalledWith('/api/projects/project/policy',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify(rules) })));
+    render(<PolicyEditor organization={teamOrg} projectId="project" />);
+    const services = await screen.findByLabelText(/^Services that you review elsewhere/);
+    expect(services).toHaveValue('fastly');
+    await userEvent.type(services, '{Enter}datadog{Enter}');
+    await userEvent.click(screen.getByRole('button', { name: 'Save policy' }));
+    await sent({ ...policy, reviewed_elsewhere: { services: ['fastly', 'datadog'] } });
+    const again = await screen.findByLabelText(/^Services that you review elsewhere/);
+    await userEvent.clear(again);
+    await userEvent.click(screen.getByRole('button', { name: 'Save policy' }));
+    await sent(policy);
+  });
   it('does not submit an empty block limit', async () => {
     const fetcher = mockApi(account, () => ({ policy, version: 3 }));
     render(<PolicyEditor organization={teamOrg} projectId="project" />);

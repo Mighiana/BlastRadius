@@ -45,12 +45,15 @@ _SETTINGS = tuple((topic, re.compile(rf"(?:{names})")) for topic, names in (
 ))
 
 
+def _about(settings: Iterable[str]) -> set[str]:
+    return {topic for name in settings for topic, names in _SETTINGS if names.fullmatch(name)}
+
+
 def _aws(kind: str, settings: Iterable[str]) -> str:
     short = re.sub(r"\Aaws(?:cc)?_(?:ec2_)?", "", kind)
     found = {next((topic for topic, types in _TYPES if types.fullmatch(short)), AWS)}
     # Of a resource that is a policy itself, the type says what the policy is about.
-    found.update(topic for topic, names in _SETTINGS for name in settings
-                 if names.fullmatch(name) and not (name == "policy" and kind.endswith("_policy")))
+    found |= _about(name for name in settings if not (name == "policy" and kind.endswith("_policy")))
     return min(found, key=ORDER.index)
 
 
@@ -63,5 +66,6 @@ def topic_of(block: Block, settings: Iterable[str], provider: str) -> str:
                 else RUNS if block.type in ("null_resource", "terraform_data", "external") else SETUP)
     if block.kind == "module":
         source = block.body.get("source") if isinstance(block.body, dict) else None
-        return SETUP if local_folder(source, ".") is not None else MODULE
+        # What is passed to a module can say more than that the module is not read.
+        return min([SETUP if local_folder(source, ".") is not None else MODULE, *_about(settings)], key=ORDER.index)
     return FILES if block.type == "module_files" else SETUP
