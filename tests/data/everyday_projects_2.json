@@ -864,8 +864,7 @@
       1,
       "office = \"0.0.0.0/0\"\n"
      ]
-    },
-    "answer": "REVIEW"
+    }
    },
    {
     "what": "Limit outbound traffic to internal destinations.",

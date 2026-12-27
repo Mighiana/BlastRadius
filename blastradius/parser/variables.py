@@ -2,29 +2,34 @@
 
 Only `var.name` on its own or inside a plain quoted string or heredoc is replaced.
 Nothing is evaluated: a variable inside a function or operator stays unresolved.
-A default is an assumption, since a .tfvars file or -var flag can override it, so
+A `.tfvars` file that Terraform loads by itself replaces a default.
+Both are assumptions, since a -var flag or another file can override them, so
 every use in a security-relevant setting is recorded.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any, Callable, Optional
 
 from blastradius.parser.expression import ExpressionError, evaluate_expression
 from blastradius.parser.limits import InputLimitError
+from blastradius.parser.provider_tags import marks_data
 from blastradius.parser.traced import split_arguments
 
 _WHOLE = re.compile(r"\$\{\s*var\.([A-Za-z_][\w-]*)\s*\}")
 _EMBEDDED = re.compile(r"(?<!\$)\$\{\s*var\.([A-Za-z_][\w-]*)\s*\}")
 # Text that would change the structure of the string it is placed in.
 _UNSAFE_TEXT = re.compile(r'[\\"\r\n]|\$\{|%\{')
+_SECRET_VALUE = re.compile(r"secret|passw|pwd|token|credential|private[ _-]?key|(?:api|access)[_-]?key|connection_string|"
+                           r"(?:AKIA|ASIA)[A-Z0-9]{16}|gh[pousr]_|github_pat_|\bsk-|eyJ[\w-]+\.|://[^/\s]+:[^/\s]+@", re.I)
 # These decide whether a block exists at all, so a default must not hide one.
 _META_ARGUMENTS = ("count", "for_each", "dynamic")
 
 
-def variable_defaults(documents: list[dict]) -> dict[str, Any]:
+def variable_defaults(documents: list[dict], assignments: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Raw literal defaults by variable name; ambiguous or non-literal ones are left out."""
     defaults: dict[str, Any] = {}
     seen: set[str] = set()
@@ -37,20 +42,29 @@ def variable_defaults(documents: list[dict]) -> dict[str, Any]:
                 elif isinstance(body, dict):
                     # Object conversion can add optional defaults and discard undeclared keys.
                     default = body.get("default")
-                    if _is_literal(default) and not re.search(r"\bobject\s*\(", str(body.get("type"))):
+                    if assignments and name in assignments:
+                        default = assignments[name]
+                        if body.get("sensitive") or _SECRET_VALUE.search(name) or _SECRET_VALUE.search(str(_without_classes(default))):
+                            default = None
+                    if is_literal(default) and not re.search(r"\bobject\s*\(", str(body.get("type"))):
                         defaults[name] = default
                 seen.add(name)
     return defaults
 
 
-def _is_literal(value: Any) -> bool:
+def _without_classes(value: Any) -> Any:
+    """A tag such as `Classification = "secret"` says what kind of data it is. It is no secret itself."""
+    return {k: v for k, v in value.items() if not marks_data(k.strip('"'))} if isinstance(value, dict) else value
+
+
+def is_literal(value: Any) -> bool:
     if isinstance(value, str):
         return value.startswith(('"', "<<")) and "${" not in value and "%{" not in value
     if isinstance(value, list):
-        return all(map(_is_literal, value))
+        return all(map(is_literal, value))
     if isinstance(value, dict):
-        return all(_is_literal(v) for k, v in value.items() if not k.startswith("__"))
-    return isinstance(value, (bool, int, float))
+        return all("${" not in k and "%{" not in k and is_literal(v) for k, v in value.items())
+    return isinstance(value, (bool, int)) or isinstance(value, float) and math.isfinite(value)
 
 
 def apply_defaults(body: dict, defaults: dict[str, Any]) -> tuple[dict, dict[str, dict[str, str]]]:

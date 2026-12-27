@@ -25,13 +25,11 @@ KNOWN = {
     "p04-5": "a second AWS service may use a role: AWS services count as the owner's own",
     "p05-5": "a wider range inside the private network is not judged",
     "p20-4": "a wider range inside the private network is not judged",
-    "p19-2": "the new value comes from a .tfvars file, and the command line decides which file applies",
     "p08-2": "a policy with `each.value` could choose by tag",
     "p12-2": "a policy that is not read could choose by tag",
     "p13-1": "the tags of a backup plan are not on the list of harmless settings",
     "p19-3": "a policy with a condition changed",
-    "b-p14-4": "the new value comes from a .tfvars file, and the command line decides which file applies",
-    "b-p17-2": "the new value comes from a .tfvars file, and the command line decides which file applies",
+    "b-p17-2": "which rules exist comes from a .tfvars file, and the command line can choose another value",
     "b-p20-4": "only buckets have sensitive data in the model; the report names the queue that anyone can read",
     "b-p09-5": "when something runs is not on the list of harmless settings",
     "b-p10-2": "a module with for_each is not read",
@@ -67,5 +65,5 @@ def test_the_answer(tmp_path, name, files, edit):
 def test_every_other_answer_has_a_reason():
     assert {name for name, _, edit in CASES if "answer" in edit} == set(KNOWN)
     milder = {name for name, _, edit in CASES if ORDER.index(edit.get("answer", edit["expected"])) < ORDER.index(edit["expected"])}
-    assert milder == {"p04-5", "p05-5", "p20-4", "p19-2", "b-p14-4", "b-p20-4"}
+    assert milder == {"p04-5", "p05-5", "p20-4", "b-p20-4"}
     assert len(CASES) == 200

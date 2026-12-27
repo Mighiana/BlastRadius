@@ -1,8 +1,7 @@
 """Values that `.tfvars` files beside the configuration give to variables.
 
-The analysis keeps using the default of a variable: which file Terraform loads can
-depend on the command line. These values only tell whether a change touches what may
-override a default. They are kept as hashes, because variable files can hold secrets.
+Terraform loads some of these files by itself, so their values are used like defaults. Which other file
+applies depends on the command line: those are only compared, and kept as hashes because they can hold secrets.
 """
 
 from __future__ import annotations
@@ -20,6 +19,7 @@ import hcl2
 from blastradius.parser.blocks import names_a_file
 from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, InputLimitError, check_structure, check_text_depth
 from blastradius.parser.provider_tags import marks_data
+from blastradius.parser.values import unique_object
 
 SUFFIXES = (".tfvars", ".tfvars.json")
 _PARSER_KEYS = ("__comments__", "__inline_comments__", "__is_block__", "__start_line__", "__end_line__")   # not from the file
@@ -87,19 +87,35 @@ def variable_file_paths(directory: Path) -> list[Path]:
     return [path for path in found if not path.is_symlink() and path.is_file()]   # a link can lead outside
 
 
+def _hcl(text: str) -> dict[str, Any]:
+    # Serialization silently keeps the last duplicate attribute or object key.
+    tree = hcl2.parses_to_tree(text)
+    for node in tree.iter_subtrees():
+        if node.data == "block":
+            raise ValueError("unexpected block")
+        if node.data in ("body", "object"):
+            keys = (child.children[0] for child in node.children
+                    if getattr(child, "data", None) in ("attribute", "object_elem"))
+            unique_object([("".join(key.scan_values(lambda token: isinstance(token, str))).strip('"'), None)
+                           for key in keys])
+    return hcl2.serialize(hcl2.transform(tree, discard_comments=True))
+
+
 def _values(path: Path, raw: bytes) -> dict[str, Any]:
     try:
         text = raw.decode("utf-8")
         check_text_depth(text)
         if path.name.endswith(".json"):
-            values = json.loads(text)
+            values = json.loads(text.removeprefix("\ufeff"), object_pairs_hook=unique_object)
             if not isinstance(values, dict):
                 raise ValueError("not an object")
             # The same form as an HCL literal, so that it can be compared with a default.
             values = {name: _as_hcl(value) for name, value in values.items()}
         else:
-            values = {name: value for name, value in hcl2.loads(text.removeprefix("\ufeff")).items() if name not in _PARSER_KEYS}
+            values = {name: value for name, value in _hcl(text.removeprefix("\ufeff")).items() if name not in _PARSER_KEYS}
         check_structure(values)
+        if ANY_VARIABLE in values:
+            raise ValueError("not the name of a variable")
         return values
     except (Exception, RecursionError):   # not valid: any change to it counts for every variable
         return {ANY_VARIABLE: hashlib.sha256(raw).hexdigest()}
@@ -107,7 +123,7 @@ def _values(path: Path, raw: bytes) -> dict[str, Any]:
 
 def _as_hcl(value: Any) -> Any:
     if isinstance(value, str):
-        return f'"{value}"'
+        return json.dumps(value, ensure_ascii=False)
     if isinstance(value, list):
         return [_as_hcl(item) for item in value]
     if isinstance(value, dict):
@@ -125,11 +141,15 @@ def _precedence(name: str) -> int:
     return 0
 
 
+def loaded_automatically(name: str) -> bool:
+    return _precedence(name) > 0
+
+
 def variable_file_values(directory: Path, defaults: dict[str, Any],
-                         names: Optional[dict[str, list[str]]] = None) -> dict[str, dict[str, str]]:
+                         names: dict[str, list[str]], assignments: dict[str, Any]) -> dict[str, dict[str, str]]:
     """Compare automatic assignments in load order and explicit variable files separately.
 
-    `names` gets the files that set each variable, for the message.
+    `names` gets the files for the message. Only automatic files populate `assignments`.
     """
     result: dict[str, dict[str, str]] = {}
     automatic: dict[str, str] = {}
@@ -137,17 +157,24 @@ def variable_file_values(directory: Path, defaults: dict[str, Any],
     paths = (path.relative_to(directory).as_posix() for path in variable_file_paths(directory))
     for filename in sorted(paths, key=lambda name: (_precedence(name), name)):
         path = directory / filename
-        with path.open("rb") as handle:
-            raw = handle.read(MAX_INPUT_BYTES + 1)
+        try:
+            with path.open("rb") as handle:
+                raw = handle.read(MAX_INPUT_BYTES - total + 1)
+        except OSError:
+            names.setdefault(ANY_VARIABLE, []).append(filename)
+            result.setdefault(ANY_VARIABLE, {})[filename] = "unreadable"
+            continue
         total += len(raw)
         if total > MAX_INPUT_BYTES:
-            raise InputLimitError(f"Variable files exceed {MAX_INPUT_BYTES} bytes")
+            names.setdefault(ANY_VARIABLE, []).append(filename)
+            result.setdefault(ANY_VARIABLE, {})[filename] = "too large"
+            break
         for name, value in _values(path, raw).items():
-            if names is not None:
-                names.setdefault(name, []).append(filename)
+            names.setdefault(name, []).append(filename)
             digest = _digest(value)
             if _precedence(filename) and name != ANY_VARIABLE:
                 automatic[name] = digest
+                assignments[name] = value
             else:
                 result.setdefault(name, {})[filename] = digest
 

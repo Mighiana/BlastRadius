@@ -1,5 +1,6 @@
 """A change in a .tfvars file can change what a variable really is, so it is never ignored."""
 
+import re
 import subprocess
 
 import pytest
@@ -169,3 +170,129 @@ resource "aws_s3_bucket" "b" {}
 """
     new = 'resource "aws_security_group" "s" {}\nresource "aws_s3_bucket" "c" {}\n'
     assert _judge(tmp_path, {**files, "main.tf": text}, {**files, "main.tf": text + new}) is decision
+
+
+def _rdp(ranges):
+    from tests.conftest import ROOT
+
+    text = (ROOT / "examples/safe/main.tf").read_text(encoding="utf-8")
+    text = text.replace("= 22", "= 3389").replace('["10.0.0.0/24"]', 'var.office', 1)
+    return {"main.tf": 'variable "office" { type = list(string) }\n' + text,
+            "terraform.tfvars": f"office = {ranges}\n"}
+
+
+def test_automatic_rdp_input(tmp_path):
+    private = _rdp('["10.0.0.0/8"]')
+    public = _rdp('["0.0.0.0/0"]')
+    assert _judge(tmp_path / "open", private, public) is Decision.BLOCK
+    assert _judge(tmp_path / "close", public, private) is Decision.SAFE
+    assert _judge(tmp_path / "remove", private, {"main.tf": private["main.tf"]}) is Decision.REVIEW
+    assert _judge(tmp_path / "named", private, {**private, "prod.tfvars": public["terraform.tfvars"]}) is Decision.REVIEW
+    assert _judge(tmp_path / "last", private, {**private, "a.auto.tfvars": private["terraform.tfvars"],
+                  "z.auto.tfvars.json": '{"office":["0.0.0.0/0"]}'}) is Decision.BLOCK
+
+
+@pytest.mark.parametrize("filename, text", [
+    ("terraform.tfvars", OPEN + OPEN),
+    ("terraform.tfvars", 'cidr = { a = 1, "a" = 2 }'),
+    ("terraform.tfvars.json", '{"cidr":"one","cidr":"two"}'),
+    ("terraform.tfvars", 'cidr = '),
+])
+def test_invalid_even_when_unchanged(tmp_path, filename, text):
+    assert _judge(tmp_path, {filename: text}, {filename: text}) is Decision.REVIEW
+    assert any(d.code == "INVALID_VARIABLE_FILE" for d in parse_directory(tmp_path / "after").diagnostics)
+
+
+def test_sensitive_assignment(tmp_path):
+    text = CONFIG.replace('default = "10.0.0.0/8"', 'sensitive = true')
+    _write(tmp_path, {"main.tf": text, "terraform.tfvars": 'cidr = "never-print-this"'})
+    assert "never-print-this" not in repr(parse_directory(tmp_path))
+
+
+@pytest.mark.parametrize("argument, value", [("count", "0"), ("for_each", "{}")])
+def test_file_cannot_hide_instances(tmp_path, argument, value):
+    text = 'variable "instances" {}\nresource "aws_instance" "host" { %s = var.instances }' % argument
+    _write(tmp_path, {"main.tf": text, "terraform.tfvars": "instances = " + value})
+    assert parse_directory(tmp_path).resources[0].attributes[argument] == "var.instances"
+
+
+def test_narrower_input_also_reaches_unread_setting(tmp_path):
+    files = _rdp('["10.0.0.0/8"]')
+    files["main.tf"] += 'resource "aws_unknown" "other" { ranges = var.office }\n'
+    assert _judge(tmp_path, files, {**files, "terraform.tfvars": 'office = ["10.0.0.0/24"]'}) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("problem", ["too large", "unreadable"])
+def test_variable_file_read_failure(tmp_path, monkeypatch, problem):
+    from pathlib import Path
+
+    from blastradius.parser import variable_files
+    from blastradius.report import build_report
+
+    before, after = tmp_path / "before", tmp_path / "after"
+    _write(before, {})
+    _write(after, {"terraform.tfvars": OPEN})
+    if problem == "too large":
+        monkeypatch.setattr(variable_files, "MAX_INPUT_BYTES", len(OPEN) - 1)
+    else:
+        original = Path.open
+
+        def guarded(path, *args, **kwargs):
+            if path.name == "terraform.tfvars":
+                raise PermissionError("private details")
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", guarded)
+    diff = compare(*(analyze(build_graph(parse_directory(folder))) for folder in (before, after)))
+    assert decide(diff).decision is Decision.REVIEW
+    report = build_report(diff, before_dir=before, after_dir=after)
+    assert problem in report and "terraform.tfvars" in report and "private details" not in report
+
+
+@pytest.mark.parametrize("text", ['cidr = null', 'cidr = local.unknown', 'cidr = -1', 'cidr = "10.0.0.0/8"\nother = null'])
+def test_one_value_that_is_not_known_spoils_no_other(tmp_path, text):
+    """`null` and negative numbers are ordinary; only the variable itself stays open."""
+    files = {"terraform.tfvars": text, "env/prod.tfvars": "size = null\n"}
+    note = 'resource "aws_sqs_queue" "q" { visibility_timeout_seconds = %s }\n'
+    diff = _judge(tmp_path, {**files, "q.tf": note % 30}, {**files, "q.tf": note % 60})
+    assert diff is Decision.SAFE
+    config = parse_directory(tmp_path / "after")
+    assert not any(d.code == "INVALID_VARIABLE_FILE" for d in config.diagnostics)
+
+
+def test_a_broken_file_for_another_environment_counts_only_when_it_changes(tmp_path):
+    files = {"env/prod.tfvars": "size = \n"}
+    queue = 'resource "aws_sqs_queue" "q" { visibility_timeout_seconds = %s }\n'
+    assert _judge(tmp_path / "same", {**files, "q.tf": queue % 30}, {**files, "q.tf": queue % 60}) is Decision.SAFE
+    assert _judge(tmp_path / "other", files, {"env/prod.tfvars": "size = 1 +\n"}) is Decision.REVIEW
+
+
+def test_a_value_that_stays_unknown_is_not_replaced_by_the_default(tmp_path):
+    """The default would be the wrong value: the file sets another one."""
+    _write(tmp_path, {"main.tf": CONFIG, "terraform.tfvars": "cidr = null\n"})
+    assert "10.0.0.0/8" not in repr([r.attributes for r in parse_directory(tmp_path).resources])
+
+
+def test_text_in_json_reads_like_text_in_hcl(tmp_path):
+    import json
+
+    from blastradius.parser.variable_files import _values
+
+    policy = json.dumps({"Statement": [{"Sid": "a\\b"}]}) + "\n"
+    as_json = _values(tmp_path / "x.auto.tfvars.json", json.dumps({"policy": policy}).encode())
+    as_hcl = _values(tmp_path / "x.auto.tfvars", f"policy = {json.dumps(policy)}\n".encode())
+    assert as_json == as_hcl
+
+
+@pytest.mark.parametrize("tag", ['{ Classification = "secret" }', '{ DataClass = "confidential" }', '{ sensitive = "true" }'])
+def test_tags_that_mark_data_are_used(tmp_path, tag):
+    from tests.conftest import ROOT
+
+    text = (ROOT / "examples/safe/main.tf").read_text(encoding="utf-8")
+    text, count = re.subn(r'(resource "aws_s3_bucket" "customer_data" \{.*?)tags\s*=\s*\{.*?\}', r"\1tags = var.tags", text, count=1, flags=re.S)
+    assert count == 1
+    text = 'variable "tags" { type = map(string) }\n' + text
+    files = {"terraform.tfvars": f"tags = {tag}\n"}
+    opened = text.replace("10.0.0.0/24", "0.0.0.0/0", 1)
+    assert opened != text
+    assert _judge(tmp_path, {**files, "main.tf": text}, {**files, "main.tf": opened}) is Decision.BLOCK
