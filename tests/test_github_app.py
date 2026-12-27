@@ -2130,6 +2130,9 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
     ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'strcontains(file("../../stage/main.tf"), "x")')}, "stage/main.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'[for f in fileset("../../stage", "*") : file("../../stage/${f}")]')}, "stage/main.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../y.tf", "live/y.tf": b"../shared/z.tf"}, "shared/z.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf.json": b"../../shared/z.tf.json",
+                     "shared/z.tf.json": b'{"module": {"s": {"source": "./names"}}}'}, "live/prod/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "x.tf": b"x.tf"}, "stage/main.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../shared/z.tf"}, "shared/other.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": b"../../shared/z.tf"}, "live/prod/x.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": b"../../shared/z.tf", "shared/z.tf": _APP}, "live/prod/x.tf", b"a", b"b", True),
@@ -2141,7 +2144,7 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
                      "modules/app/sub/main.tf": b'module "x" {\n  source = "../../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
     ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
     ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
-], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "linked-json", "link-to-itself", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
         "caller-of-the-caller", "module-of-the-module", "module-below-the-module", "terragrunt", "yaml"])
 def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
     provider = Provider()

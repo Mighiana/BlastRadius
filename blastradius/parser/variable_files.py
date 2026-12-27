@@ -38,7 +38,7 @@ _LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"
 # `file("../stage/main.tf")` or `fileset("../stage", "*")`: Terraform files that are read as a text.
 _NAMES_TERRAFORM = re.compile(r'"[^"\n]*\.tf(?!\w)|\bfileset\s*\(')
 # What Git keeps of a link to a Terraform file: only the path.
-_A_LINK = re.compile(r'[^"{}=\n]+\.tf\n?')
+_A_LINK = re.compile(r'[^"{}=\n]+\.tf(?:\.json)?\n?')
 # These choose how Terraform runs, and do not have to mention it.
 _RUNS_TERRAFORM = frozenset({"atlantis.yaml", "atlantis.yml", ".terraform-version", ".opentofu-version", ".terraformrc", "terraform.rc", ".tofurc"})
 _DATA = (".yaml", ".yml", ".json", ".toml")
@@ -122,6 +122,8 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
             while len(seen) < 9 and _A_LINK.fullmatch(text):   # Terraform reads the other file as a part of this folder
                 seen.append(posixpath.normpath(posixpath.join(posixpath.dirname(seen[-1]), text.strip())))
                 text = side.get(seen[-1], "")
+            if _A_LINK.fullmatch(text):   # too many links
+                return min(changed, default="")
             texts[path] = text
             links.setdefault(posixpath.dirname(path) or ".", set()).update(seen[1:])
         calls: dict[str, set[str]] = {}
