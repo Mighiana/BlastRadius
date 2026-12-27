@@ -36,7 +36,8 @@ def judge(tmp_path, before, after):
     (POLICY % (READ, ALL, HOME), POLICY % (READ, ALL, ""), "may read more of aws_s3_bucket.data"),
     (POLICY % (READ, PLAIN, ""), POLICY % (READ, '"arn:aws:s3:::acme-data/*"', ""), "may read aws_s3_bucket.data"),
     (POLICY % (READ, PLAIN, ""), POLICY % (READ, '"arn:aws:s3:::acme-d*"', ""), "may read aws_s3_bucket.data"),
-], ids=["whole bucket", "another bucket", "new policy", "condition removed", "written name", "name pattern"])
+    (POLICY % (READ, ALL, ""), POLICY % (f'[{READ}, "s3:GetObjectVersion"]', ALL, ""), "may read more of aws_s3_bucket.data"),
+], ids=["whole bucket", "another bucket", "new policy", "condition removed", "written name", "name pattern", "older versions"])
 def test_more_access_needs_review(tmp_path, before, after, title):
     decision, titles = judge(tmp_path, BASE + before, BASE + after)
     assert decision is Decision.REVIEW and len(titles) == 1 and title in titles[0]
@@ -47,9 +48,9 @@ def test_more_access_needs_review(tmp_path, before, after, title):
     (POLICY % (READ, EXPORTS, ""), POLICY % (READ, PLAIN, "")),
     (POLICY % (READ, ALL, ""), POLICY % (READ, '"arn:aws:s3:::acme-data/*"', "")),
     (POLICY % ('"s3:*"', ALL, ""), POLICY % (READ, ALL, "")),
-    (POLICY % (READ, ALL, ""), POLICY % (f'[{READ}, "s3:GetObjectVersion"]', ALL, "")),
+    (POLICY % (f'[{READ}, "s3:GetObjectVersion"]', ALL, ""), POLICY % (f'["S3:getobjectversion", {READ}]', ALL, "")),
     (POLICY % (READ, PLAIN, ""), POLICY % (f'[{READ}, "s3:ListBucket"]', '["${aws_s3_bucket.plain.arn}", "${aws_s3_bucket.plain.arn}/*"]', "")),
-], ids=["fewer objects", "ordinary bucket", "same bucket", "fewer actions", "older versions", "list"])
+], ids=["fewer objects", "ordinary bucket", "same bucket", "fewer actions", "written another way", "list"])
 def test_the_same_or_less_access_is_fine(tmp_path, before, after):
     assert judge(tmp_path, BASE + before, BASE + after) == (Decision.SAFE, [])
 

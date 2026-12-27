@@ -528,3 +528,35 @@ def test_a_removed_link_leaves_the_main_table(check):
     main = {"aws_main_route_table_association.a": {"vpc_id": "aws_vpc.v.id", "route_table_id": "aws_route_table.private.id"}}
     network = {"aws_vpc.v": {"id": "vpc-1"}}
     check({**private, **network, **main}, {**private, **network}, Decision.REVIEW)
+
+
+REPEATED = """
+resource "aws_route_table" "t" {}
+resource "aws_subnet" "s" {
+  count = %s
+}
+resource "aws_route_table_association" "a" {
+  count          = %s
+  subnet_id      = aws_subnet.s[count.index].id
+  route_table_id = aws_route_table.t.id
+}
+"""
+
+
+@pytest.mark.parametrize("after,answer", [
+    (REPEATED % (2, 2), Decision.SAFE),
+    (REPEATED % (3, 3), Decision.SAFE),
+    (REPEATED % (2, 1), Decision.REVIEW),
+    (REPEATED.split('resource "aws_route_table_association"')[0] % 2, Decision.REVIEW),
+    ('resource "aws_route_table" "t" {}\n', Decision.SAFE),
+    (REPEATED.replace('"a"', '"b"') % (2, 2), Decision.SAFE),
+], ids=["same", "more of both", "fewer links", "no links", "subnets go too", "another name"])
+def test_repeated_links_to_a_private_table(tmp_path, after, answer):
+    assert decide(_hcl_diff(tmp_path, REPEATED % (2, 2), after)).decision is answer
+
+
+def test_another_main_association_for_the_same_table(check):
+    network = {"aws_vpc.v": {"id": "vpc-1"}, "aws_route_table.private": {"id": "rtb-2"}}
+    main = {"vpc_id": "aws_vpc.v.id", "route_table_id": "aws_route_table.private.id"}
+    first, second = ({**network, f"aws_main_route_table_association.{name}": main} for name in "ab")
+    check(first, second, Decision.SAFE)

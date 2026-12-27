@@ -24,7 +24,7 @@ from blastradius.parser.terraform_parser import (
     references,
 )
 from blastradius.parser.values import (
-    BROAD, broad_public_ranges, interval_size, named_resource, policy_references, public_intervals, subtract_intervals)
+    BROAD, broad_public_ranges, callers, interval_size, named_resource, policy_references, public_intervals, subtract_intervals)
 
 # CIDRs that mean "anyone on the internet".
 PUBLIC_CIDRS = {"0.0.0.0/0", "::/0"}
@@ -447,6 +447,7 @@ class PublicBucketFinding:
     terraform_resource: str
     risk: Risk = Risk.HIGH
     conditional: bool = False
+    families: frozenset[int] = frozenset({4, 6})   # the IP versions whose every address may read
 
 
 def bucket_public_access_block(
@@ -506,7 +507,8 @@ def public_bucket_findings(
             resources = [r for r in as_list(statement.get("Resource")) if isinstance(r, str)]
             if not bucket_resource_matches(resources, bucket, objects_only=True):
                 continue
-            if controls.get("restrict_public_buckets") and "Condition" not in statement:
+            limited, families = callers(statement)
+            if controls.get("restrict_public_buckets") and not limited:
                 continue
             findings.append(
                 PublicBucketFinding(
@@ -517,7 +519,8 @@ def public_bucket_findings(
                     evidence=f'"Principal": "*", "Action": {actions}',
                     terraform_resource=resource.address,
                     risk=Risk.CRITICAL,
-                    conditional="Condition" in statement,
+                    conditional=limited,
+                    families=families,
                 )
             )
 

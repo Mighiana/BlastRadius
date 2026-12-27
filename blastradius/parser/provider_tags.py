@@ -36,7 +36,7 @@ def _short(key: str) -> str:
 def marks_data(key: str) -> bool:
     """Whether a tag with this key can say that data is sensitive."""
     name = _short(key)
-    return name in _YES_KEYS or name in _CLASS_KEYS or "dataclass" in name
+    return name in _YES_KEYS or name in _CLASS_KEYS or "dataclass" in name or "dataclass" in key.lower()
 
 
 def says_sensitive(key: str, value: Any) -> bool:

@@ -14,7 +14,7 @@ YES = [
     ("Data Classification", "Highly Confidential"), ("acme:data_classification", "secret"), ("corp/classification", "sensitive"),
     ("Classification", "sensitive"), ("Classification", "Level 3 - Restricted"), ("Classification", "pci-dss"),
     ("Classification", "Confidential, not for partners"), ("SecurityClassification", "top secret"),
-    ("Sensitivity", "high"), ("DataSensitivity", "Critical"), ("Confidentiality", "high"),
+    ("DataClass:customer", "sensitive"), ("acme/dataclass/level", "pii"), ("Sensitivity", "high"), ("DataSensitivity", "Critical"), ("Confidentiality", "high"),
 ]
 NO = [
     ("Sensitive", "false"), ("Sensitive", "no"), ("ContainsPII", "unknown"), ("DataClass", "public"), ("Classification", "internal"),

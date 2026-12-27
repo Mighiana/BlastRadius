@@ -18,6 +18,7 @@ POLICY = '''resource "aws_s3_bucket_policy" "b" {
 }
 '''
 FROM = ', Condition = { IpAddress = { "aws:SourceIp" = %s } }'
+EVERY = ["0.0.0.0/0", "::/0"]
 OFFICE = FROM % '"192.0.2.0/24"'
 
 
@@ -30,9 +31,23 @@ def test_every_address_is_everyone(tmp_path, ranges):
 def test_the_same_access_written_in_two_ways(tmp_path):
     for side in "ab":
         (tmp_path / side).mkdir()
-    everyone, no_condition = BUCKET + POLICY % (FROM % '"0.0.0.0/0"'), BUCKET + POLICY % ""
+    everyone, no_condition = BUCKET + POLICY % (FROM % '["0.0.0.0/0", "::/0"]'), BUCKET + POLICY % ""
     assert decide(_hcl_diff(tmp_path / "a", everyone, no_condition)).decision is Decision.SAFE
     assert decide(_hcl_diff(tmp_path / "b", no_condition, everyone)).decision is Decision.SAFE
+
+
+@pytest.mark.parametrize("before,after,answer", [
+    ('"::/0"', '"0.0.0.0/0"', Decision.BLOCK), ('"0.0.0.0/0"', '["::/0", "0.0.0.0/0"]', Decision.BLOCK),
+    ('["::/0", "0.0.0.0/0"]', '"0.0.0.0/0"', Decision.REVIEW), ('"0.0.0.0/0"', '["0.0.0.0/1", "128.0.0.0/1"]', Decision.REVIEW),
+], ids=["another version", "both versions", "one version", "same"])
+def test_ip_versions(tmp_path, before, after, answer):
+    diff = _hcl_diff(tmp_path, BUCKET + POLICY % (FROM % before), BUCKET + POLICY % (FROM % after))
+    assert decide(diff).decision is answer and bool(diff.new_attack_paths) is (answer is Decision.BLOCK)
+
+
+def test_one_version_does_not_hide_the_other(tmp_path):
+    diff = _hcl_diff(tmp_path, BUCKET + POLICY % (FROM % '"::/0"'), BUCKET + POLICY % "")
+    assert decide(diff).decision is Decision.BLOCK
 
 
 def test_a_removed_condition(tmp_path):
@@ -59,15 +74,16 @@ def test_open_access_beside_limited_access(tmp_path):
 
 
 @pytest.mark.parametrize("effect,condition,left", [
-    ("Allow", {"IpAddress": {"aws:SourceIp": "0.0.0.0/0"}}, None),
-    ("Allow", {"IpAddress": {"AWS:sourceIP": ["::/0"]}}, None),
-    ("Allow", {"IpAddress": {"aws:SourceIp": "0.0.0.0/0", "aws:VpcSourceIp": "10.0.0.0/8"}}, {"IpAddress": {"aws:VpcSourceIp": "10.0.0.0/8"}}),
-    ("Allow", {"IpAddress": {"aws:SourceIp": "0.0.0.0/0"}, "Bool": {"aws:SecureTransport": "true"}}, {"Bool": {"aws:SecureTransport": "true"}}),
-    ("Allow", {"NotIpAddress": {"aws:SourceIp": "0.0.0.0/0"}}, {"NotIpAddress": {"aws:SourceIp": "0.0.0.0/0"}}),
+    ("Allow", {"IpAddress": {"aws:SourceIp": EVERY}}, None),
+    ("Allow", {"IpAddress": {"AWS:sourceIP": ["::/1", "8000::/1", "0.0.0.0/0"]}}, None),
+    ("Allow", {"IpAddress": {"aws:SourceIp": "0.0.0.0/0"}}, {"IpAddress": {"aws:SourceIp": "0.0.0.0/0"}}),
+    ("Allow", {"IpAddress": {"aws:SourceIp": EVERY, "aws:VpcSourceIp": "10.0.0.0/8"}}, {"IpAddress": {"aws:VpcSourceIp": "10.0.0.0/8"}}),
+    ("Allow", {"IpAddress": {"aws:SourceIp": EVERY}, "Bool": {"aws:SecureTransport": "true"}}, {"Bool": {"aws:SecureTransport": "true"}}),
+    ("Allow", {"NotIpAddress": {"aws:SourceIp": EVERY}}, {"NotIpAddress": {"aws:SourceIp": EVERY}}),
     ("Allow", {"IpAddress": {"aws:SourceIp": "0.0.0.0/1"}}, {"IpAddress": {"aws:SourceIp": "0.0.0.0/1"}}),
     ("Allow", {"IpAddress": {"aws:SourceIp": "${var.x}"}}, {"IpAddress": {"aws:SourceIp": "${var.x}"}}),
     ("Allow", {"IpAddress": {"aws:SourceIp": []}}, {"IpAddress": {"aws:SourceIp": []}}),
-    ("Deny", {"IpAddress": {"aws:SourceIp": "0.0.0.0/0"}}, {"IpAddress": {"aws:SourceIp": "0.0.0.0/0"}}),
+    ("Deny", {"IpAddress": {"aws:SourceIp": EVERY}}, {"IpAddress": {"aws:SourceIp": EVERY}}),
 ])
 @pytest.mark.parametrize("several", [False, True])
 def test_only_this_condition_goes(effect, condition, left, several):

@@ -251,8 +251,9 @@ needs REVIEW. A new subnet or VPC can start with a public table. Selecting a
 table without an internet gateway default or renaming an unchanged association
 with a `moved` block adds no finding, and neither does another association that gives
 the same subnet the same table, or one with no wider default route. Removing the association of a subnet or VPC that
-stays needs REVIEW, because the main route table then applies, unless its table already had such a route. Plans still use `UNREAD_SETTING_CHANGED`
-for removal of a main association or changes visible only as a settings digest.
+stays needs REVIEW, because the main route table then applies, unless its table already had such a route. In Terraform
+files this includes a changed `count` or `for_each` of the association when that of the subnet stays the same. Plans still use `UNREAD_SETTING_CHANGED`
+for changes of a main association that are visible only as a settings digest.
 
 Attaching an existing `aws_eip` via `instance` or `network_interface` needs REVIEW.
 A new `aws_eip` or `aws_eip_association` attached to an existing instance also
@@ -502,7 +503,7 @@ Everything else gives unknown: `...IfExists`, negated operators, `Null`,
 and `sts:ExternalId` on its own. `NotPrincipal`, `NotAction`,
 partial wildcards in a principal, SAML and other OIDC providers are unknown too.
 An Allow with `IpAddress` on `aws:SourceIp` that holds every IPv4 or every IPv6 address (`0.0.0.0/0`, `::/0`, or both
-halves) counts as an Allow without this condition, in every policy.
+halves) is open to anyone, in every policy. Letting in the other IP version too, or removing such a condition, is new access.
 Deny statements do not lower an Allow; `IAM_DENY_NOT_EVALUATED` is reported.
 
 Source forms: heredoc JSON, literal JSON, `jsonencode`, and
@@ -640,7 +641,7 @@ principal that could not be read gives `RESOURCE_POLICY_UNRESOLVED`.
 ### More access to sensitive data
 
 When a role, user, group or managed policy may newly read objects of a bucket that is marked as sensitive, or
-more of its objects than before (`exports/*` becomes `*`), the result is REVIEW, also when nothing on the
+more of its objects than before (`exports/*` becomes `*`, or `s3:GetObjectVersion` is added), the result is REVIEW, also when nothing on the
 internet can use the role. A bucket that is new in the same change does not count. Wider conditions count as more.
 Access to all storage (`Resource = "*"`) has its own finding.
 

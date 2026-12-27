@@ -176,8 +176,11 @@ def _edge_key(edge: GraphEdge) -> Tuple[str, str]:
     return edge.source, edge.target
 
 
-def _without_condition(edge: GraphEdge) -> bool:
-    return edge.relationship is Relationship.PUBLIC_ACCESS and edge.confidence != "conditional"
+def _everyone(edge: GraphEdge) -> set[int]:
+    """The IP versions from which everyone gets in: none when a condition limits it."""
+    if edge.relationship is not Relationship.PUBLIC_ACCESS or edge.confidence == "conditional":
+        return set()
+    return set(edge.metadata.get("only", (4, 6)))
 
 
 def _edges(result: AnalysisResult) -> Dict[Tuple[str, str], GraphEdge]:
@@ -1279,9 +1282,10 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
     # When every change of a plan is on the list of harmless ones, so are the settings that are not evaluated.
-    # Keep the generic check for removals and older plans with only a settings digest.
-    checked = {address for address, state in after.graph.graph.get("network", {}).items()
-               if types.get(address) == "aws_main_route_table_association" and state.table}
+    # Keep the generic check for older plans with only a settings digest.
+    checked = {renamed.get(address, address) if side is before else address for side in (before, after)
+               for address, state in side.graph.graph.get("network", {}).items()
+               if types.get(renamed.get(address, address)) == "aws_main_route_table_association" and state.table}
     changed = [] if _harmless_plan(before, after) else changed_settings(
         before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed, checked)
     left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
@@ -1486,9 +1490,10 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     # A resource that only got a new name was already reachable.
     renamed = _renames(before, after)
     # Public access that had a condition and no longer has one is new access for everyone.
-    opened = {target for source, target in after_edges if source == INTERNET_ID and _without_condition(after_edges[source, target])
-              and any(edge.confidence == "conditional" and edge.relationship is Relationship.PUBLIC_ACCESS
-                      and renamed.get(edge.target, edge.target) == target for edge in before_edges.values())}
+    let_in = {renamed.get(target, target): _everyone(edge) for (_, target), edge in before_edges.items()
+              if edge.relationship is Relationship.PUBLIC_ACCESS}
+    opened = {target for (source, target), edge in after_edges.items()
+              if source == INTERNET_ID and target in let_in and _everyone(edge) - let_in[target]}
     before_exposed = {renamed.get(name, name) for name in before.exposed_resources} - opened
     after_exposed = set(after.exposed_resources)
     diff.newly_exposed = sorted(after_exposed - before_exposed)

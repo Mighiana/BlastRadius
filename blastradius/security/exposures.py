@@ -580,8 +580,8 @@ def data_read_findings(before: Mapping[tuple[str, str], list], after: Mapping[tu
     for (who, bucket), grants in sorted(after.items()):
         had = old.get((who, bucket), [])
         if bucket not in stayed or all(
-                any(_includes(have, replace(grant, resources=(objects,))) for have in had)
-                for grant in grants for objects in grant.resources):
+                any(action in have.actions and _includes(have, replace(grant, resources=(objects,))) for have in had)
+                for grant in grants for objects in grant.resources for action in grant.actions):
             continue
         findings.append(ExposureFinding(
             kind=DATA_READ,

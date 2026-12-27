@@ -147,7 +147,9 @@ def object_reads(config: ParsedConfig, only_sensitive: bool) -> dict[tuple[str, 
         for policy in policies:
             for statement in policy_statements(parse_policy_document(policy.get("policy"))):
                 actions = [a for a in as_list(statement.get("Action")) if isinstance(a, str)]
-                if statement.get("Effect") != "Allow" or not rules.permits_object_read(actions):
+                reads = tuple(name for name in ("s3:getobject", "s3:getobjectversion")
+                              if any(rules.aws_pattern_matches(name, action.lower()) for action in actions))
+                if statement.get("Effect") != "Allow" or not reads:
                     continue
                 patterns = [r if isinstance(r, str) else str(r) for r in as_list(statement.get("Resource"))]
                 if only_sensitive and any(p.strip() in ("*", "arn:aws:s3:::*", "arn:aws:s3:::*/*") for p in patterns):
@@ -156,7 +158,7 @@ def object_reads(config: ParsedConfig, only_sensitive: bool) -> dict[tuple[str, 
                     objects = dict.fromkeys(o for p in patterns if (o := _objects(p, bucket)) is not None)
                     if objects:
                         found.setdefault((who, bucket.address), []).append(
-                            Grant(("holder",), ("s3:getobject",), tuple(objects), _limits(statement)))
+                            Grant(("holder",), reads, tuple(objects), _limits(statement)))
     return found
 
 
