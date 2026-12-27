@@ -118,7 +118,7 @@ def test_a_module_above_the_folder_is_named_by_its_own_path(tmp_path):
 
 
 def test_an_output_of_a_module_that_can_no_longer_be_read_is_not_called_removed(tmp_path):
-    out = 'output "group" {\n  value = module.sg.id\n}\noutput "other" {\n  description = "module.sg label"\n  value = "%s"\n}\n'
+    out = 'output "group" {\n  value = module.sg.id\n}\noutput "other" {\n  description = "module.sg label"\n  value = "module.sg label %s"\n}\n'
     before, after = CALL % "./m" + out % "a", CALL.replace("\n}", "\n  count = local.many\n}") % "./m" + out % "b"
     result = _report(tmp_path, {"main.tf": before, "m/main.tf": MODULE}, {"main.tf": after, "m/main.tf": MODULE})
     places = {place["address"]: place["text"] for place in result["places_to_look"]}

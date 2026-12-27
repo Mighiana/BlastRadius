@@ -42,6 +42,15 @@ _ESCAPE = re.compile(r"(?<!\\)((?:\\\\)*)\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}
 _BUILDS = frozenset({
     "make", "gmake", "just", "task", "npm", "npx", "yarn", "pnpm", "bun", "docker-compose", "mvn", "mvnw", "gradle", "gradlew", "cargo", "poetry",
     "pipenv", "uv", "sam", "cdk", "serverless", "sls", "ansible-playbook", "helmfile", "skaffold", "bundle", "rake", "composer"})
+# Programs that only name such a program: `echo make`, `apt-get install make`.
+_NAMES_ONLY = frozenset({"echo", "printf", "which", "type", "hash", "command", "rm", "mkdir", "touch", "ls", "test", "[", "apt", "apt-get", "yum",
+                         "dnf", "apk", "brew", "pip", "pip3"})
+_CONTAINERS = frozenset({"docker", "podman", "buildah", "nerdctl"})
+_NEXT_COMMAND = re.compile(r"&&|\|\||[;|&\n]|\$\((?!\()|`")
+_WRAPPERS = frozenset({"sudo", "env", "exec", "time", "nohup", "then", "do", "else", "if", "while", "until", "!", "{"})
+_RUNS = re.compile(r"\.|source|(?:ba|z|k|da)?sh|python[\d.]*|node|ruby|perl|php|pwsh|powershell(?:\.exe)?|deno|xargs")
+_NAMES_A_FILE = frozenset({"-f", "--file", "--filename", "--values", "--template-file", "-File"})
+_PLAIN = re.compile(r"(?:--?[\w-]+=)?[\w][\w.@+-]*(?:/[\w.@+-]+)*/?")
 _ANALYZED = re.compile(r"\.(?:tf|tf\.json|tfvars|tfvars\.json)$|(?:^|/)\.terraform\.lock\.hcl$")
 _DOCUMENTS = frozenset({"readme.md", "changelog.md", "contributing.md", "security.md", "license.md",
                         "code_of_conduct.md", "agents.md", "claude.md"})
@@ -70,14 +79,15 @@ class Reads:
     # part of one (`./my scripts/x.sh`, `bash run_cmd`) counts as read.
     texts: frozenset[tuple[str, str, str]] = frozenset()
     folders: frozenset[str] = frozenset()   # a command works with a whole folder (`make -C ..`, `docker build .`)
+    words: frozenset[str] = frozenset()     # words of a command that can be the name of a file or a folder
     anywhere: bool = False                  # the name that is not known is certainly that of a file, in any folder
 
     def __or__(self, other: "Reads") -> "Reads":
         return Reads(self.names | other.names, self.unknown or other.unknown, self.texts | other.texts, self.folders | other.folders,
-                     self.anywhere or other.anywhere)
+                     self.words | other.words, self.anywhere or other.anywhere)
 
     def __bool__(self) -> bool:
-        return bool(self.names or self.folders) or self.unknown
+        return bool(self.names or self.folders or self.words) or self.unknown
 
 
 def unescaped(text: str) -> str:
@@ -216,8 +226,10 @@ class _Reader:
                 return None
         parts.append(text[position:])
         written = "".join(parts)
-        if "%{" in written or "${" in written or not written.strip("/"):
+        if "%{" in written or "${" in written or not written.strip("/") and not base:
             return None
+        if not written.strip("/"):   # `"${path.module}"`
+            return base
         if base:
             name = posixpath.normpath(posixpath.join(base, written.lstrip("/")))
             if base != ".":   # a module's input keeps `path.module` as the caller wrote it: it can be the root
@@ -283,36 +295,76 @@ class _Reader:
             found |= self.value(text, folder)
         return found
 
-    def command(self, value: Any, folder: str, base: str) -> Reads:
-        """The files that a command names, such as `./boot.sh` or `${path.module}/deploy.py`."""
+    def command(self, value: Any, folder: str, base: str, here: bool = True) -> Reads:
+        """The files that a command names, such as `./boot.sh` or `${path.module}/deploy.py`.
+
+        `here` says that it runs beside the code, where it can use whole folders of the repository, and not on a server.
+        """
         found = Reads()
+        bases = [base]   # `cd app` changes what the paths after it mean
         for text in _texts(value):
             found |= self.value(text, folder)
+            quoted = text.strip().startswith('"')
+            text = _unquote(text.strip())
+            if quoted:
+                text = text.replace("\\n", "\n").replace("\\t", "\t").replace('\\"', '"')
+            for part in _NEXT_COMMAND.split(text):
+                words = [word.strip("'\";&|()<>`") for word in part.split()]
+                words = [word for word in words if word]
+                first = next((number for number, word in enumerate(words)
+                              if word not in _WRAPPERS and not word.startswith("-") and not re.match(r"\w+=", word)), len(words))
+                program = posixpath.basename(words[first]) if first < len(words) else ""
+                target = next((number for number in range(first + 1, len(words)) if not words[number].startswith("-")), -1)
+                if here and program in ("cd", "pushd") and target > 0:
+                    where = self.name(words[target], folder) if "$" not in words[target].replace("${", "") else None
+                    if where is None:
+                        found |= Reads(unknown=True, anywhere=True)
+                    elif not where.startswith("/") and words[target] != "-":
+                        bases.append(posixpath.normpath(where if "${" in words[target] else posixpath.join(bases[-1], where)))
+                        if bases[-1] not in (".", base, folder):   # it goes there to work with what is there
+                            found |= Reads(folders=frozenset({bases[-1]}))
+                    continue
+                named_only = program in _NAMES_ONLY and "|" not in text   # `echo make`
+                for number, word in enumerate(words):
+                    if here and not named_only and (posixpath.basename(word) in _BUILDS or word in ("compose", "bake") and program in _CONTAINERS):
+                        found |= Reads(folders=frozenset(bases))
+                    if word == "." and (number == first or program in ("jq", "yq")):
+                        continue   # `. ./env.sh` and `jq .`
+                    runs = number == first or number == target and bool(_RUNS.fullmatch(program)) or words[number - 1] in _NAMES_A_FILE
+                    for written in dict.fromkeys((word, word.replace("\\", "/"))):
+                        found |= self._word(written, folder, bases, runs, here)
             written = re.sub(r"\$\{\s*path\.module\s*\}", lambda _: folder, text)
-            found |= Reads(texts=frozenset({(re.sub(r"\$\{\s*path\.(?:root|cwd)\s*\}", ".", written), base, folder)}))
-            for word in _unquote(text.strip()).split():
-                word = word.strip("'\";&|()<>`")
-                if posixpath.basename(word) in _BUILDS:
-                    found |= Reads(folders=frozenset({base}))
-                if word == ".." or word == "." and not re.search(r"\b[jy]q\b", text):   # `jq .` is no folder
-                    word += "/"
-                if not word or "=" in word.split("${")[0] and not word.startswith(("./", "../")):
-                    continue
-                looks = word.startswith(("./", "../", "${path.")) or bool(_FILE_NAME.search(word))
-                if "${" in word and not looks and not re.match(r"\$\{\s*(?:var|local)\.", word):
-                    continue   # `${self.public_ip}`: not a file
-                if not looks and "${" not in word:
-                    continue
-                name = self.name(word, folder)
-                if name is None:
-                    found |= Reads(unknown=True, anywhere=looks)   # else it can be any text: `--region ${var.region}`
-                elif _around(name):
-                    found |= Reads(folders=frozenset({posixpath.normpath(posixpath.join(base, name))}))
-                elif name.startswith("/"):
-                    found |= Reads(frozenset({name}))
-                else:
-                    found |= Reads(frozenset({posixpath.normpath(posixpath.join(base, name)) if base != "." else name}))
+            written = re.sub(r"\$\{\s*path\.(?:root|cwd)\s*\}", ".", written)
+            found |= Reads(texts=frozenset((written, start, folder) for start in bases))
         return found
+
+    def _word(self, word: str, folder: str, bases: list[str], runs: bool, here: bool) -> Reads:
+        """What one word of a command can name. `runs` says that it is in the place of a script or a file."""
+        if word in (".", ".."):
+            word += "/"
+        elif here and _PLAIN.fullmatch(word):   # `docker build app`, `--prefix=app`: perhaps a folder
+            plain = word.rpartition("=")[2]
+            named = self._file(word, folder, bases) if _FILE_NAME.search(word) and "=" not in word else None
+            return Reads(words=frozenset(posixpath.normpath(posixpath.join(base, plain)) for base in bases if plain)) | (named or Reads())
+        if "=" in word.split("${")[0] and not word.startswith(("./", "../")):
+            return Reads()
+        looks = word.startswith(("./", "../", "${path.")) or bool(_FILE_NAME.search(word))
+        if not looks and not re.match(r"\$\{\s*(?:var|local)\.", word):
+            return Reads()   # `${self.public_ip}`: not a file
+        found = self._file(word, folder, bases)
+        # `bash ${var.dir}/deploy` runs a file. `--region ${var.region}` can be any text.
+        return Reads(unknown=True, anywhere=looks or runs) if found is None else found if here else replace(found, folders=frozenset())
+
+    def _file(self, word: str, folder: str, bases: list[str]) -> Optional[Reads]:
+        name = self.name(word, folder)
+        if name is None:
+            return None
+        if word.startswith("${path."):   # not from the folder of the command
+            bases = ["."]
+        if name.startswith("/"):
+            return Reads(frozenset({name}))
+        names = frozenset(posixpath.normpath(posixpath.join(base, name)) for base in bases)
+        return Reads(folders=names) if _around(name) or word.endswith("/") or re.fullmatch(r"\$\{\s*path\.\w+\s*\}", word) else Reads(names)
 
 
 def _texts(value: Any) -> Iterator[str]:
@@ -345,7 +397,9 @@ def command_reads(block: Optional[Block], blocks: Mapping[str, Block]) -> Reads:
     folder = _folder(block, ".")
     found = Reads()
     if block.kind == "data" and block.type == "external":
-        found |= _commands(reader, folder, [block.body.get("program"), block.body.get("query")],
+        program = block.body.get("program")
+        whole = " ".join(_unquote(text.strip()) for text in _texts(program))   # `["docker", "compose", "run"]` is one command
+        found |= _commands(reader, folder, [program, whole, block.body.get("query")],
                            block.body.get("working_dir"))
     else:
         # `triggers = { hash = filesha256("deploy.sh") }` runs the command again when that file changes.
@@ -360,7 +414,7 @@ def command_reads(block: Optional[Block], blocks: Mapping[str, Block]) -> Reads:
                                    settings.get("working_dir"))
             elif kind == "remote-exec":
                 found |= reader.path([settings.get("script"), settings.get("scripts")], folder)
-                found |= reader.command(settings.get("inline"), folder, ".")
+                found |= reader.command(settings.get("inline"), folder, ".", here=False)
             elif kind == "file":
                 found |= reader.path(settings.get("source"), folder)
             else:
@@ -379,7 +433,7 @@ def _commands(reader: _Reader, folder: str, command: Any, working_dir: Any) -> R
 
 
 def _under(path: str, name: str) -> bool:
-    return path == name or path.startswith(name.rstrip("/") + "/") or name == "."
+    return path == name or path.startswith(name.rstrip("/") + "/") or name == "." and not path.startswith("..")
 
 
 def differs(old: str | None, new: str | None) -> bool:
@@ -431,6 +485,12 @@ def _named_in(path: str, texts: Iterable[tuple[str, str, str]]) -> bool:
     return False
 
 
+def _ends(path: str) -> Iterator[int]:
+    """Where the names of a file and of each folder that holds it end."""
+    yield from (found.start() for found in re.finditer("/", path))
+    yield len(path)
+
+
 def _counted(path: str) -> bool:
     """Terraform files are analyzed, and documents are not run."""
     return not _ANALYZED.search(path) and posixpath.basename(path).lower() not in _DOCUMENTS
@@ -475,6 +535,8 @@ def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigest
         if not complete:
             possible.append("files in the folder of a command")
         possible += [path for path in differing if any(_holds(folder, path) for folder in reads.folders)]
+    if reads.words:
+        possible += [path for path in differing if any(path[:end] in reads.words for end in _ends(path))]
     if reads.texts:
         if not complete:
             changed.append("files that a command names")

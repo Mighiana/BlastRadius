@@ -186,6 +186,22 @@ def _value_at(text: str, start: int) -> str:
     return text[start:end + 1] if end + 1 >= len(text) else "each.value"   # too long
 
 
+def _list_at(text: str, start: int) -> Optional[str]:
+    """What a loop goes through: `var.files` in `for f in var.files : f`. None when its end is not clear."""
+    depth, position = 0, start
+    while position < min(len(text), start + 4000):
+        if quoted := _TEXT.match(text, position):
+            position = quoted.end()
+            continue
+        if text[position] == ":" and not depth:
+            return text[start:position].strip()
+        depth += (text[position] in "([{") - (text[position] in ")]}")
+        if depth < 0 or text[position] == "?":
+            return None
+        position += 1
+    return None
+
+
 @dataclass
 class _Values:
     """Which values of the code are written in it, in whole or in parts. The variables of `root` get theirs from outside."""
@@ -203,17 +219,21 @@ class _Values:
             self._clear(text, folder) for text in _TEXT.findall(expression))
 
     def _looped(self, name: str, folder: str) -> bool:
-        """Whether a person gives every value of `f` in `[for f in var.files : file(f)]`. A list of files counts by its ending."""
+        """Whether a person gives every value of `f` in `[for f in var.files : file(f)]`. A list of files counts by its ending.
+
+        Each loop with this name counts, because the text does not show which of them is meant.
+        """
         if not self.by_people:
             return False
         key = "for", name, folder
         if key not in self.seen:
             self.seen[key] = False   # `for f in f`
-            loops = [found[1].strip() for path, text in self.files.items() if (posixpath.dirname(path) or ".") == folder
-                     for found in re.finditer(rf"\bfor\s+(?:\w+\s*,\s*)?{re.escape(name)}\s+in\s([^:\n]*):", text)]
+            loops = [(found[1], _list_at(text, found.end())) for path, text in self.files.items() if (posixpath.dirname(path) or ".") == folder
+                     for found in re.finditer(rf"\bfor\s+(?:\w+\s*,\s*)?{re.escape(name)}\s*(,\s*\w+\s*)?\bin\b", text)]
             self.seen[key] = bool(loops) and all(
-                (listed := _LISTS.fullmatch(loop)) is not None and _AN_ENDING.fullmatch(listed[2]) is not None
-                or self.known(loop, folder) for loop in loops)
+                not first and loop is not None and (   # `for f, x in`: the number or the key
+                    (listed := _LISTS.fullmatch(loop)) is not None and _AN_ENDING.fullmatch(listed[2]) is not None
+                    or self.known(loop, folder)) for first, loop in loops)
         return self.seen[key]
 
     def _written(self, expression: str, folder: str) -> bool:
@@ -275,6 +295,8 @@ def _uses(files: Mapping[str, str], root: str, values_only: bool) -> _Uses:
         places = {"module": here, "root": root}
         if "provider::" in text:
             uses.everything = uses.everything or "a function of a provider"
+        if "templatestring" in text:
+            uses.everything = uses.everything or "a template in a text"   # it can call `file()`
         if not values_only:
             if re.search(r"^[ \t]*provisioner\b|\*/[ \t]*provisioner\b", text, re.MULTILINE):
                 uses.everything = uses.everything or "a command"

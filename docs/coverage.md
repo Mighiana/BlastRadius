@@ -737,7 +737,7 @@ disappears while the folder is listed; it matters only when a script or a comman
 name that is not UTF-8 is shown with its bytes escaped (`caf\xe9.sh`). With `--repo` and in the GitHub App, Git's object names of the files are compared,
 so a script outside the Terraform folder (`../scripts/boot.sh`) is seen too. The App lists every file
 of the repository. It follows links in the Terraform folder and its local modules, and links whose name, or the name of
-whose folder, is written in the Terraform files; any other link counts as changed when it points to something else. A tree
+whose folder, is written in the Terraform files; any other link counts as changed when it points to something else, and a submodule when it is another commit. A tree
 that GitHub returns truncated is not checked at all, never SAFE. Only the files that differ
 are kept, and links; when they do not fit (4096 entries or 256 KiB of names), none is kept and every
 script that is read from a file, and every command, counts as changed. The same holds for a folder
@@ -747,10 +747,11 @@ because the value keeps the caller's text. When a name cannot be read completely
 without a default, one set by a `.tfvars` file, or a name that a function puts together), any changed file gives
 REVIEW, apart from Terraform files, documents such as `README.md`, and files that the code certainly does not use. In
 two folders without a repository these are the files of the Terraform folder and of its local modules. The same
-is true for a command with a script that has such a name (`${var.dir}/deploy.sh`). Any other variable in a command (`--region ${var.region}`)
-can stand for a file of the Terraform folder and its local modules only.
-A command that works with a whole folder counts for every file in it: `cd ..`, `docker build .`, and programs such as `make`, `npm` or
-`cdk`, which read the files of their folder without naming them.
+is true for a command that runs or reads a file with such a name (`${var.dir}/deploy.sh`, `bash ${var.dir}/deploy`, `-f ${var.file}`). Any
+other variable in a command (`--region ${var.region}`) can stand for a file of the Terraform folder and its local modules only.
+A command on the computer that runs Terraform (`local-exec`, `data "external"`) that names a folder or works in one counts for every file in
+it: `cd ../app`, `docker build .`, `zip -r x.zip app`. So do programs such as `make`, `npm` or `cdk`, which read the files of their folder without
+naming them. The message then says that the command "can use" the file.
 
 Limit: what a script itself reads, calls or downloads is not followed, nor is a file that a template reads with `file()`. When `boot.sh` runs
 `./helper.sh` and only `helper.sh` changes, the answer stays SAFE, and so does another `.sh` file that
@@ -798,7 +799,8 @@ These count as no change at all, also beside parts that are not read: a comment 
 around the first `=` of a line, the `description` of a variable, and the order of `actions`, `resources`,
 `identifiers` and condition `values` in a policy (`data "aws_iam_policy_document"` or `jsonencode` that is written
 out). In a policy with computed parts it is only the order in an `Action` list that is written out, and only when nothing in the
-policy can take one entry out of a list (a loop, `s.Action[0]`, a function other than `format`, `join`, `concat`, `merge` and the like). A new or removed variable counts as nothing when its name is nowhere else in the code, no variable file sets
+policy can look into that list or compare it (a loop, `[0]`, `==`, or a function around it other than `jsonencode`, `merge`, `concat`, `flatten`, `tolist`
+and `toset`). A new or removed variable counts as nothing when its name is nowhere else in the code, no variable file sets
 it and it has no `validation`. The order of whole statements still counts.
 
 ### Changes that cannot affect what is reachable

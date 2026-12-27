@@ -245,6 +245,9 @@ def edited_places(before: Mapping[str, Block], after: Mapping[str, Block], names
     return sorted(_once(_without_echoes(found, after)), key=lambda place: (place.rank, place.address))
 
 
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+
 def without_unread(places: Iterable[Place], unread: Mapping[str, str], after: Mapping[str, Block] = {}) -> list[Place]:
     """One place for a module that only the old files let us read, instead of one for each part that seems to be gone.
 
@@ -254,7 +257,8 @@ def without_unread(places: Iterable[Place], unread: Mapping[str, str], after: Ma
     gone = {module for place in listed if place.change == REMOVED and (module := inside(place.address, unread))}
     follows = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(gone))) + r")(?![\w-])") if gone else None
     outputs = {_name(block) for block in after.values() if follows and block.type == "output" and isinstance(block.body, dict)
-               and any(isinstance(item, dict) and follows.search(str(item.get("value"))) for item in block.body.values())}
+               and any(isinstance(item, dict) and follows.search(_QUOTED.sub(  # `"module.sg label"` is only a text
+                   lambda text: text[0] if "${" in text[0] else '""', str(item.get("value")))) for item in block.body.values())}
     return [place for place in listed if place.address not in gone and inside(place.address, gone) is None
             and not (place.address in outputs and place.settings == ("value",))] + [
         Place(module, HIDDEN, detail=unread[module], topic=SETUP) for module in sorted(gone)]

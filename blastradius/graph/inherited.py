@@ -114,18 +114,23 @@ _IMAGE_RULES = "aws_ecr_lifecycle_policy"
 
 
 # `Action = ["s3:Get*", "s3:Put*"]` in the text of a policy, with only written actions in the list.
-_WRITTEN_ACTIONS = re.compile(r"""(?<![\w.$-])"?((?:Not)?Action)"?\s*[=:]\s*\[((?:\s*"[\w:*?-]+"\s*,)*\s*"[\w:*?-]+"\s*,?)\s*\](?!\s*\[)""")
-
-
-# Code that can take one entry out of such a list: a loop, `s.Action[0]`, `s["Action"]`, or a function that is not known
-# to pass objects on as they are.
-_TAKES_AN_ENTRY = re.compile(
-    r"""\bfor\b|\.\s*(?:Not)?Action\b|\[\s*"?(?:Not)?Action\b"""
-    r"""|\b(?!(?:jsonencode|format|join|concat|merge|compact|distinct|flatten|tolist|toset|lower|upper|replace|coalesce)\s*\()[A-Za-z_]\w*\s*\(""")
+_WRITTEN_ACTIONS = re.compile(r"""(?<![\w.$-])"?((?:Not)?Action)"?\s*[=:]\s*\[((?:\s*"[\w:*?-]+"\s*,)*\s*"[\w:*?-]+"\s*,?)\s*\]""")
+_LISTED = "\x00"   # stands for such a list
+# What has no list in it: a plain text, `${var.name}`, and what a function makes of such things.
+_WITHOUT_A_LIST = re.compile(r'"(?:[^"\\$%\x00]|\\.)*"|\$\{[^{}()"\x00]*\}|\b[A-Za-z_][\w:]*\s*\([^()\x00]*\)')
+# Code that can look into an object or list, or compare it. Functions that pass objects on as they are do not.
+_LOOKS_INTO = re.compile(r"""\bfor\b|[\]})\x00]\s*(?:[\[.?]|[!=]=)|[!=]=\s*[\[{(]"""
+                         r"""|\b(?!(?:jsonencode|merge|concat|flatten|tolist|toset)\s*\()[A-Za-z_][\w:]*\s*\(""")
 
 
 def _sorted_actions(policy: str) -> str:
-    if _TAKES_AN_ENTRY.search(policy):
+    """The text with each list of actions in order, when nothing in the text can tell the difference."""
+    rest = _WRITTEN_ACTIONS.sub(_LISTED, policy.replace(_LISTED, " "))
+    for _ in range(20):   # a function inside another one
+        rest, found = _WITHOUT_A_LIST.subn("x", rest)
+        if not found:
+            break
+    if _LOOKS_INTO.search(rest) or rest.count("jsonencode") > 1:
         return policy
     return _WRITTEN_ACTIONS.sub(lambda found: found[1] + ": " + " ".join(sorted(found[2].replace(",", " ").split())), policy)
 

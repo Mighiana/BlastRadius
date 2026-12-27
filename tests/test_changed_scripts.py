@@ -251,6 +251,29 @@ def test_a_script_outside_the_folders_keeps_the_answer_with_a_note_in_every_form
     assert _NOTE in comment.read_text(encoding="utf-8").replace("\\", "")
 
 
+@pytest.mark.parametrize("command, changed", [
+    ("docker build app", "app/Dockerfile"), ("docker build . && jq . result.json", "Dockerfile"), ("make deploy", "Makefile"),
+    ("npm --prefix=app run build", "app/package.json"), ("zip -r x.zip app", "app/deep/x.py"), ("cd app && ./deploy", "app/deploy"),
+    ("cd app/deep && ../run.sh", "app/run.sh"), ("cd app && ls\\nbash run", "app/run"), ("bash -c 'cd app; make'", "app/Makefile"),
+    (r"powershell app\\\\run.ps1", "app/run.ps1"), ("docker compose up", "docker-compose.yml"), ("sudo make", "Makefile"),
+    ("bash ${path.module}/run", "run"), ("zip -r x.zip ${path.module}", "app/x.py"),
+])
+@pytest.mark.parametrize("folder", [None, "${path.module}"])
+def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, changed, folder):
+    main = 'resource "null_resource" "n" {\n  provisioner "local-exec" {\n    command = "%s"\n%s  }\n}\n' % (
+        command, f'    working_dir = "{folder}"\n' if folder else "")
+    repo = _repository(tmp_path, main, {changed: "a", "other/notes.txt": "a"}, {changed: "b", "other/notes.txt": "a"})
+    args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
+    result = _json(args)
+    assert result["decision"] == REVIEW and changed in result["new_findings"][0]["title"]
+    _git(repo, "checkout", "-q", "base")   # the same command, with a change that it does not use
+    (repo / "other").mkdir()
+    (repo / "other/x.csv").write_text("1")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "change")
+    assert _json([*args[:4], "--head", "HEAD", *args[6:]])["decision"] == SAFE
+
+
 def test_a_start_script_with_a_name_that_is_not_known_can_be_any_changed_file(tmp_path):
     repo = _repository(tmp_path, *_OUTSIDE, outside=("a\n", "b\n"))
     args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
@@ -263,7 +286,9 @@ def test_a_start_script_with_a_name_that_is_not_known_can_be_any_changed_file(tm
     ("aws s3 ls --region ${var.region}", SAFE),   # a variable that is no file
     ("curl -s x | jq .", SAFE),
     ("make -C .. deploy", REVIEW), ("cd .. && ./build", REVIEW), ("docker build -t x ${path.module}/..", REVIEW),
-    ("${var.region}/deploy.sh", REVIEW),
+    ("${var.region}/deploy.sh", REVIEW), ("bash ${var.region}/deploy", REVIEW), ("${var.region}/deploy", REVIEW), ("cd ${var.region} && make", REVIEW),
+    ("jq . x.json && docker build ..", REVIEW), ("docker compose -f x.yml up", SAFE), ("echo make", SAFE), ("apt-get install -y make", SAFE),
+    ("make deploy", SAFE), (". ./env.sh", SAFE), ("cd ${path.module} && make", SAFE), ("tar czf /tmp/x.tgz ..", REVIEW), ("aws-vault exec x -- make -C ..", REVIEW),
 ])
 def test_a_command_that_works_with_a_folder(tmp_path, command, decision):
     """`make` reads the `Makefile`, and nobody writes that name."""

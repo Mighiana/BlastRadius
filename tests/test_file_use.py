@@ -212,9 +212,12 @@ def test_a_change_of_other_files(tmp_path, change, base, links, same):
     ('[for n in ["main.tf"] : file(n)]', False),
     ('"${templatefile(var.a, {})}${file("t.tpl")}"', False),   # `t.tpl` can be that template, and it reads a file
     ('filesha256(join(".", ["main", "tf"]))', False),
+    ('concat([for f in var.files : file(f)], [for f in [\n    join(".", ["main", "tf"])\n  ] : file(f)])', False),
+    ('concat([for f in var.files : file(f)], [for f, x in { (join(".", ["main", "tf"])) = 1 } : file(f)])', False),
+    ('concat([for f in var.files : file(f)], [for f in var.b ? ["x"] : [join(".", ["main", "tf"])] : file(f)])', False),
     ('[for f in [join(".", ["main", "tf"])] : filesha256(f)]', False),
     ('filesha256("${path.module}/main.${lower("TF")}")', False),
-], ids=range(15))
+], ids=range(18))
 def test_a_name_that_a_person_gives_is_not_a_terraform_file(tmp_path, value, same):
     """`file(var.certificate)`: any file can be meant, but a `.tf` file holds no value for anybody."""
     code = CODE % value
@@ -350,7 +353,14 @@ POLICIES = {
     "computed": 'policy = jsonencode({ Statement = concat([{ Effect = "Allow", Action = [%s], Resource = var.b }], var.c) })\n',
     "indexed": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s][0], Resource = var.b }] })\n',
     "taken-in-a-loop": 'policy = jsonencode({ Statement = [for s in [{ Action = [%s] }] : { Effect = "Allow", Action = s.Action[0], Resource = var.b }] })\n',
+    "old-index": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s].0, Resource = var.b }] })\n',
+    "compared": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s] == ["sqs:A", "sqs:B"] ? "sqs:A" : "*", Resource = var.b }] })\n',
     "taken": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = { Action = [%s] }.Action[0], Resource = var.b }] })\n',
+    "taken-by-a-key": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = { Action = [%s] }[var.k][0], Resource = var.b }] })\n',
+    "in-brackets": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = ({ Action = [%s] }).Action[0], Resource = var.b }] })\n',
+    "next-line": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = (\n{ Action = [%s] }\n["Action"][0]), Resource = var.b }] })\n',
+    "objects-compared": 'policy = jsonencode({ Statement = [{ Effect = { Action = [%s] } == var.d ? "Allow" : "Deny", Action = "*", Resource = var.b }] })\n',
+    "other-functions": 'policy = jsonencode({ Statement = concat([{ Effect = "Allow", Action = [%s], Resource = replace(lookup(var.b, "x"), "(a)", var.c[0].d) }], var.c == "x" ? [] : [merge(var.d, {})]) })\n',
     "taken-by-a-function": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = values({ Action = [%s] })[0][0], Resource = var.b }] })\n',
     "not-a-policy": 'name = jsonencode({ Action = [%s], Resource = var.b })\n',
 }
@@ -365,9 +375,17 @@ POLICIES = {
     ("indexed", '"sqs:B", "sqs:A"', False),
     ("taken-in-a-loop", '"sqs:B", "sqs:A"', False),
     ("taken", '"sqs:B", "sqs:A"', False),
+    ("old-index", '"sqs:B", "sqs:A"', False),
+    ("taken-by-a-key", '"sqs:B", "sqs:A"', False),
+    ("in-brackets", '"sqs:B", "sqs:A"', False),
+    ("next-line", '"sqs:B", "sqs:A"', False),
+    ("objects-compared", '"sqs:B", "sqs:A"', False),
+    ("other-functions", '"sqs:B", "sqs:A"', True),
+    ("compared", '"sqs:B", "sqs:A"', False),
     ("taken-by-a-function", '"sqs:B", "sqs:A"', False),
     ("not-a-policy", '"sqs:B", "sqs:A"', False),
-], ids=["heredoc", "computed", "other-heredoc", "one-more", "a-variable", "indexed", "taken-in-a-loop", "taken", "taken-by-a-function", "not-a-policy"])
+], ids=["heredoc", "computed", "other-heredoc", "one-more", "a-variable", "indexed", "taken-in-a-loop", "taken", "old-index", "taken-by-a-key", "in-brackets",
+        "next-line", "objects-compared", "other-functions", "compared", "taken-by-a-function", "not-a-policy"])
 def test_the_order_of_actions_in_the_text_of_a_policy(policy, now, same):
     was, now = (POLICIES[policy] % actions for actions in ('"sqs:A", "sqs:B"', now))
     name, was = was.split(" = ", 1)
@@ -386,7 +404,7 @@ def test_a_changed_script_is_searched_by_its_name(tmp_path, name):
 
 
 @pytest.mark.parametrize("value", [
-    'file("${path.module}//x.json")', 'file("${ var.a }.json")', 'file("${path.module}/${ var.a }.json")', 'file("x${1 + 1}.json")',
+    'templatestring("$${file(\\"${path.module}/x.json\\")}", {})', 'file("${path.module}//x.json")', 'file("${ var.a }.json")', 'file("${path.module}/${ var.a }.json")', 'file("x${1 + 1}.json")',
     'file("${path.module}/x${ var.a }")', 'file("x\\u002ejson")', 'file("./y/../x.json")',
 ])
 def test_other_ways_to_write_the_name_of_a_file(tmp_path, value):

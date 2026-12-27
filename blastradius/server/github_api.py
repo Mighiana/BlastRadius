@@ -746,11 +746,14 @@ class GitHubAPI:
             relative = posixpath.relpath(entry.path, directory)
             name = posixpath.basename(entry.path)
             parents = [part for part in relative.split("/")[:-1] if part not in (".", "..")]
-            links_here = entry.mode in {"120000", "160000"} and (
+            if entry.mode == "160000":   # a submodule, as its commit
+                found[relative] = f"{LINK} commit {entry.sha}"
+                continue
+            links_here = entry.mode == "120000" and (
                 any(folder == "." and not relative.startswith("..") or relative.startswith(f"{folder}/") for folder in folders)
                 or name in texts or posixpath.splitext(name)[0] in texts or any(part in texts for part in parents))
             found[relative] = LINK if links_here else f"{entry.mode} {entry.sha}"
-            if links_here and entry.mode == "120000" and can_follow(relative):
+            if links_here and can_follow(relative):
                 links[entry.path] = relative
         followed = self._followed(token, repository, tree, links)
         found |= {links[path]: digest for path, (_, digest) in followed.items()}
