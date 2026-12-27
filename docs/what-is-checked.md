@@ -22,14 +22,14 @@ answer. See [policy](policy.md).
 | Opens a new path from the internet to a bucket that is marked as sensitive | BLOCK |
 | Lets everyone read a bucket that is marked as sensitive | BLOCK |
 | Lets everyone read another bucket | REVIEW |
-| Lets anyone assume an IAM role | BLOCK |
+| Lets anyone with AWS credentials assume an IAM role | BLOCK |
 | Opens SSH to the whole internet, without a path to sensitive data | REVIEW |
 | Makes a database publicly accessible, and its port is open to everyone | BLOCK |
 | Makes a database publicly accessible, and no open port is known | REVIEW |
 | Gives full administrator access | REVIEW |
 | Switches off a protection, such as deletion protection of a database | REVIEW |
 | Deletes a database | REVIEW |
-| Changes a part that BlastRadius does not know | REVIEW |
+| Moves a load balancer, which BlastRadius does not model, to another subnet | REVIEW |
 
 A bucket is marked as sensitive by a tag that you write, for example `DataClassification = "confidential"`.
 BlastRadius never looks into the bucket. The tags are listed in [coverage](coverage.md#tags-that-mark-a-bucket-as-sensitive).
@@ -41,8 +41,8 @@ BlastRadius never looks into the bucket. The tags are listed in [coverage](cover
 - A value that is known only when Terraform runs is not guessed. A change needs a person when that value could matter for security.
 - A policy outside the input can still choose by a tag that you change, and BlastRadius cannot see that.
 - Many AWS resource types are not in the model. The report names them.
-- The code of your programs is not checked. A Lambda function that gets only new code is SAFE.
-- A changed script beside your Terraform files needs a person when Terraform runs it. What the script itself reads or downloads is not followed.
+- BlastRadius does not check what your programs do. In Terraform files, a change of only a Lambda function's code hash can be SAFE.
+- When two folders are compared, a changed script that Terraform runs needs a person. What the script itself reads or downloads is not followed.
 
 The full lists are in [coverage](coverage.md), [AWS services](aws-services.md) and
 [limitations](limitations.md).
@@ -55,9 +55,9 @@ The full lists are in [coverage](coverage.md), [AWS services](aws-services.md) a
 | REVIEW | A person should look at the named places before merging. | 0, or 1 with `--fail-on-review` |
 | BLOCK | The change breaks a rule and should not be merged as it is. | 1 |
 
-- SAFE is an answer about your change, not about the whole project.
-- Parts that were already there and could not be checked do not stop SAFE when your change cannot affect them. The report lists them.
-- When your change can affect such a part, the answer is REVIEW.
+- SAFE is an answer about your change, not about the whole project. An SSH port that was already open to everyone can still be open.
+- With the default rules, an old part that could not be checked does not stop SAFE when your change cannot affect it. The report lists it.
+- When your change could affect such a part, the answer is REVIEW, or BLOCK when the change also breaks a rule.
 - REVIEW does not mean that the change is wrong. It means that BlastRadius cannot say that it is harmless.
 - When BlastRadius cannot read the input at all, it gives no answer and the command ends with exit code 2.
 

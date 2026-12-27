@@ -71,7 +71,7 @@ CHANGES: dict[str, tuple[str, str, Decision, str]] = {
     "Lets everyone read a bucket that is marked as sensitive | BLOCK": (
         SENSITIVE, SENSITIVE + EVERYONE, Decision.BLOCK, "1 new path from the internet to data marked sensitive"),
     "Lets everyone read another bucket | REVIEW": (BUCKET, BUCKET + EVERYONE, Decision.REVIEW, '"newly_exposed": ["aws_s3_bucket.site"]'),
-    "Lets anyone assume an IAM role | BLOCK": (
+    "Lets anyone with AWS credentials assume an IAM role | BLOCK": (
         SERVICE, TRUST % '"*"', Decision.BLOCK, "aws_iam_role.worker can be assumed by anyone with AWS credentials"),
     "Opens SSH to the whole internet, without a path to sensitive data | REVIEW": (
         GROUP, OPEN, Decision.REVIEW, "SSH access is open to the whole internet on aws_security_group.desk"),
@@ -85,25 +85,25 @@ CHANGES: dict[str, tuple[str, str, Decision, str]] = {
         DATABASE, DATABASE.replace("deletion_protection = true", "deletion_protection = false"), Decision.REVIEW,
         "aws_db_instance.ledger: deletion protection is switched off"),
     "Deletes a database | REVIEW": (DATABASE + SERVER, SERVER, Decision.REVIEW, "aws_db_instance.ledger was removed"),
-    "Changes a part that BlastRadius does not know | REVIEW": (
+    "Moves a load balancer, which BlastRadius does not model, to another subnet | REVIEW": (
         PORTAL % "one", PORTAL % "two", Decision.REVIEW, "aws_lb.portal"),
     "A module from a registry is not downloaded. Most changed inputs of such a module need a person.": (
         MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW, "module.network"),
     "A value that is known only when Terraform runs is not guessed. A change needs a person when that value could matter for security.": (
         'variable "office" {}\n' + GROUP, 'variable "office" {}\n' + OPEN.replace('"0.0.0.0/0"', "var.office"),
-        Decision.REVIEW, "aws_security_group.desk"),
+        Decision.REVIEW, "INVALID_INGRESS"),
     "Many AWS resource types are not in the model. The report names them.": (SERVER, SERVER + OLD_GAP, Decision.REVIEW, "aws_lb"),
-    "The code of your programs is not checked. A Lambda function that gets only new code is SAFE.": (
-        FUNCTION % "one", FUNCTION % "two", Decision.SAFE, ""),
+    "BlastRadius does not check what your programs do. In Terraform files, a change of only a Lambda function's code hash can be SAFE.": (
+        FUNCTION % "one", FUNCTION % "two", Decision.SAFE, "PROGRAM_NOT_CHECKED"),
     "SAFE | BlastRadius found nothing in your change that needs a person under your rules. | 0": (
         SERVER, SERVER.replace("micro", "small"), Decision.SAFE, ""),
     "REVIEW | A person should look at the named places before merging. | 0, or 1 with `--fail-on-review`": (
         GROUP, OPEN, Decision.REVIEW, "aws_security_group.desk"),
-    "SAFE is an answer about your change, not about the whole project.": (
+    "SAFE is an answer about your change, not about the whole project. An SSH port that was already open to everyone can still be open.": (
         OPEN + SERVER, OPEN + SERVER.replace("micro", "small"), Decision.SAFE, ""),
-    "Parts that were already there and could not be checked do not stop SAFE when your change cannot affect them. The report lists them.": (
+    "With the default rules, an old part that could not be checked does not stop SAFE when your change cannot affect it. The report lists it.": (
         OLD_GAP + SERVER, OLD_GAP + SERVER.replace("micro", "small"), Decision.SAFE, "aws_lb"),
-    "When your change can affect such a part, the answer is REVIEW.": (OLD_GAP, OLD_GAP + SERVER, Decision.REVIEW, "aws_lb"),
+    "When your change could affect such a part, the answer is REVIEW, or BLOCK when the change also breaks a rule.": (OLD_GAP, OLD_GAP + SERVER, Decision.REVIEW, "aws_lb"),
     "REVIEW does not mean that the change is wrong. It means that BlastRadius cannot say that it is harmless.": (
         MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW, "module.network"),
     "The score alone does not tell you the answer. A change can keep the score 100 and still get REVIEW.": (
@@ -130,7 +130,7 @@ POINTERS = {
     "The same input always gives the same answer.": "tests/test_what_is_checked.py::test_the_same_input_gives_the_same_report",
     "A policy outside the input can still choose by a tag that you change, and BlastRadius cannot see that.":
         "tests/test_what_is_checked.py::test_a_changed_role_tag_is_safe_and_the_limit_is_written",
-    "A changed script beside your Terraform files needs a person when Terraform runs it. What the script itself reads or downloads is not followed.":
+    "When two folders are compared, a changed script that Terraform runs needs a person. What the script itself reads or downloads is not followed.":
         "tests/test_what_is_checked.py::test_a_changed_script_needs_a_person_and_the_limit_is_written",
     "When BlastRadius cannot read the input at all, it gives no answer and the command ends with exit code 2.":
         "tests/test_what_is_checked.py::test_unreadable_input_ends_with_exit_two",
@@ -176,8 +176,11 @@ def test_the_page_is_short() -> None:
 
 
 def test_every_link_leads_to_a_document() -> None:
-    links = re.findall(r"\]\(([^)#]+)", PAGE.read_text(encoding="utf-8"))
-    assert links and all((PAGE.parent / link).is_file() for link in links)
+    links = re.findall(r"\]\(([^)#]+)#?([^)]*)\)", PAGE.read_text(encoding="utf-8"))
+    assert links and any(part for _, part in links)
+    for link, part in links:
+        heads = re.findall(r"^#+ (.+)$", (PAGE.parent / link).read_text(encoding="utf-8"), re.MULTILINE)
+        assert not part or part in {re.sub(r"[^\w -]", "", head).lower().replace(" ", "-") for head in heads}
 
 
 def test_every_line_that_says_something_has_a_test() -> None:
@@ -201,13 +204,19 @@ def test_the_answer_on_the_page(quote: str, tmp_path: Path) -> None:
     assert code == (1 if decision is Decision.BLOCK else 0)
 
 
+def test_a_value_that_is_not_known_is_not_called_open(tmp_path: Path) -> None:
+    report = check(tmp_path, 'variable "office" {}\n' + GROUP, 'variable "office" {}\n' + OPEN.replace('"0.0.0.0/0"', "var.office"))[1]
+    assert report["new_findings"] == [] and report["new_public_ingress"] == []
+    assert ("INVALID_INGRESS", "aws_security_group.desk") in {(d["code"], d["resource"]) for d in report["coverage_diagnostics"]}
+
+
 def test_the_two_folders_give_what_the_function_gives(tmp_path: Path) -> None:
     for name, text in (("b", GROUP), ("a", OPEN)):
         (tmp_path / name).mkdir()
         (tmp_path / name / "main.tf").write_text(text, encoding="utf-8")
     before, after = (analyze(build_graph(parse_directory(tmp_path / name))) for name in "ba")
     diff = compare(before, after)
-    assert decide(diff, load_policy_data(None)).decision is Decision.REVIEW
+    assert decide(diff, load_policy_data(None)).decision.value == check(tmp_path, GROUP, OPEN)[1]["decision"] == Decision.REVIEW.value
 
 
 def test_the_example_of_the_repository_is_blocked_for_a_path_to_sensitive_data() -> None:
