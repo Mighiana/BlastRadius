@@ -60,3 +60,14 @@
   .first-steps li{grid-template-columns:20px minmax(0,1fr)}.first-steps .button{grid-column:2;justify-self:start}
   .comparison-sides{grid-template-columns:1fr}
 }
+
+/* the last merged pull requests */
+.replay-counts{display:flex;flex-wrap:wrap;gap:8px 24px}
+.replay-counts strong{font-size:1.4rem}
+.replay-list{margin:0 0 16px;padding:0;list-style:none;overflow-wrap:anywhere}
+.replay-list>li{padding:16px 0;border-top:1px solid var(--line)}
+.replay-list p{margin:6px 0 0;font-size:.9375rem}
+.replay-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.replay-list summary{min-height:44px;padding:10px 0;cursor:pointer;font-size:.9375rem;font-weight:600}
+.replay-list details{margin:0;padding:0;border:0}
+.replay-list details ul{margin:0;padding-left:18px;font-size:.9375rem;line-height:1.6}

@@ -235,6 +235,8 @@ const errorMessages: Record<string, string> = {
   members_quota_exceeded: 'This workspace has no free seat. Members and pending invitations share the seat limit: revoke an unused invitation, remove a member, or see Usage and plans.',
   platform_admin_required: 'Platform operator access is required. Workspace roles do not grant this access.',
   submission_storage_full: 'Submissions are temporarily unavailable. Contact your deployment operator through your established channel.',
+  replay_running: 'Merged changes are being checked for somebody else right now. Try again in a few minutes.',
+  replay_too_soon: 'The last merged changes were checked less than an hour ago. Try again later.',
   analysis_not_terminal: 'Wait for this analysis to finish before sending feedback.',
   feedback_expired: 'This feedback has expired and cannot be edited.',
   body_too_large: 'Upload is too large (limit: 1 MB total, 60 files per side). Remove extra files or use the CLI.',
