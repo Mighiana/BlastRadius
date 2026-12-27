@@ -245,7 +245,7 @@ for (const width of widths) {
       await contained(page);
       await workspaceNav.getByRole('link', { name: 'Usage' }).click();
       await expect(page.getByText('Payments are switched off', { exact: false })).toBeVisible();
-      await expect(page.getByRole('progressbar', { name: 'Monthly analysis usage' })).toHaveAttribute('value', '3');
+      await expect(page.getByRole('progressbar', { name: 'Changes used this month' })).toHaveAttribute('value', '3');
       await contained(page);
       if (width < 768) await page.getByRole('button', { name: 'Open navigation' }).click();
       await page.getByRole('button', { name: 'Sign out', exact: true }).click();

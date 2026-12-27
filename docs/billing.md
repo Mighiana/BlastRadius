@@ -68,7 +68,7 @@ request consumes no quota. Accepted jobs count even when they later fail, time
 out, or are deleted. One exception: when the service itself stops an uploaded
 check (`server_restarted`, `service_lease_lost`) or cannot start it
 (`dispatch_failed`), the check is returned to the month it was charged in.
-Interrupted GitHub checks rerun without a second charge instead. UTC calendar months reset naturally with a new usage row.
+Interrupted GitHub checks rerun without a second charge in the same month instead. UTC calendar months reset naturally with a new usage row.
 There is no overage billing.
 
 `GET /api/organizations/{id}/usage` (any member) also returns what is left and

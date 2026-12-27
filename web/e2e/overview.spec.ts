@@ -35,7 +35,7 @@ for (const width of [375, 1440]) test(`overview: first steps, real results and a
   });
   expect(ids).toEqual(['succeeded', 'succeeded']);
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect(page.getByRole('heading', { name: '2 checks in the last 7 days: 1 blocked' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '2 checks in the last 30 days: 1 blocked' })).toBeVisible();
   await expect(page.getByRole('row', { name: /payments/ })).toContainText('SAFE TO MERGE');
   expect(await contained()).toBe(true);
 
