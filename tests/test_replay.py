@@ -202,3 +202,25 @@ def test_last_counts_terraform_changes(repo):
     (change,) = replay(repo, "--last", "1")["changes"]
     assert change["subject"] == "values"
     assert change["roots"][0]["root"] == "infra"
+
+
+def test_the_report_shows_the_risks_first_and_stays_short(repo):
+    database = 'resource "aws_db_instance" "d" {\n  publicly_accessible = %s\n}\n'
+    balancer = "".join(f'resource "aws_lb" "l{n}" {{\n  internal = %s\n}}\n' for n in range(4))
+    write(repo, "app", SAFE + database % "false" + balancer % (("true",) * 4))
+    commit(repo, "start")
+    write(repo, "app", OPEN + database % "false" + balancer % (("true",) * 4))
+    commit(repo, "open the server")
+    write(repo, "app", SAFE + database % "true" + balancer % (("true",) * 4))
+    commit(repo, "open the database")
+    write(repo, "app", SAFE + database % "true" + balancer % (("false",) * 4))
+    commit(repo, "open the balancers")
+    data = replay(repo)
+    assert [c["decision"] for c in data["changes"]] == ["REVIEW REQUIRED", "REVIEW REQUIRED", "BLOCK CHANGE"]
+    assert {item["status"] for item in data["changes"][1]["roots"][0]["new_findings"]} == {"still there"}
+    text = replay(repo, fmt="summary")
+    order = [text.index(title) for title in ("Would have been blocked (1)", "open the server", "open the database")]
+    assert order == sorted(order) and "1 would have been blocked" in text and "(still there)" in text
+    assert max(map(len, text.splitlines())) < 500
+    table = replay(repo, fmt="markdown")
+    assert all(line.count(" | ") == 4 for line in table.splitlines() if " | " in line)

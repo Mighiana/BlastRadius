@@ -235,10 +235,10 @@ def _change(change, *, repo, tip, policy, only):
     if change["omitted_roots"]:
         decisions.add(UNCHECKED)
     change["decision"] = next(d for d in (BLOCK, REVIEW, UNCHECKED, SAFE) if d in decisions)
+    for result in results:
+        if "error" not in result and (result["decision"] == BLOCK or _items(result)):
+            _track(result, repo, tip, policy, change)
     if BLOCK in decisions:
-        for result in results:
-            if result["decision"] == BLOCK or ("error" not in result and _items(result)):
-                _track(result, repo, tip, policy, change)
         change["status"] = _status(r for r in results if r["decision"] == BLOCK)
     return change
 
@@ -263,71 +263,86 @@ def _summary(changes):
     )
 
 
+def _first(texts, limit=3):
+    """The first few, each cut to a readable length."""
+    texts = list(dict.fromkeys(texts))
+    shown = [text if len(text) <= 110 else text[:109] + "…" for text in texts[:limit]]
+    return "; ".join(shown) + (f"; and {len(texts) - limit} more" if len(texts) > limit else "")
+
+
+def _found(root):
+    """What to say about one root: its findings, or else the places to look at."""
+    items = _items(root)
+    if items:
+        return _first(
+            (item["title"] if "title" in item else " → ".join(item["nodes"])) + f" ({item['status']})"
+            for item in items
+        )
+    places = root["places_to_look"]
+    if places and root["decision"] == REVIEW:
+        return f"look at {len(places)} place{'s' * (len(places) != 1)}: " + _first(
+            (f"{place['address']}: {place['text']}" for place in places), 2
+        )
+    return root["headline"]
+
+
+def _sections(changes):
+    """The changes in the order in which a person wants to see them."""
+    risky = [c for c in changes if c["decision"] == REVIEW and any("error" not in r and _items(r) for r in c["roots"])]
+    return (
+        ("Would have been blocked", [c for c in changes if c["decision"] == BLOCK]),
+        ("New risks to look at", risky),
+        ("Other changes to look at", [c for c in changes if c["decision"] == REVIEW and c not in risky]),
+        ("Not checked", [c for c in changes if c["decision"] == UNCHECKED]),
+    )
+
+
+def _rows(change):
+    """Pairs of a folder and what was found there."""
+    rows = [("", change["error"])] if "error" in change else []
+    # The strictest folders first; one without a question is left out.
+    for wanted in (BLOCK, REVIEW, UNCHECKED):
+        rows.extend(
+            (r["root"], r["error"] if "error" in r else _found(r)) for r in change["roots"] if r["decision"] == wanted
+        )
+    if change["omitted_roots"]:
+        rows.append(("", f"Only five roots checked, {change['omitted_roots']} more omitted."))
+    return rows
+
+
 def _render(data, md):
     counts = data["summary"]
     lines = [
         ("# " if md else "") + "BlastRadius replay",
         "",
-        (
-            "Changes: {changes}. No review needed: {safe}. Review needed: {reviews} "
-            "({named_reviews} with named places to look at). Would have been blocked: {blocked}. "
-            "Could not be checked in full: {unchecked}."
-        ).format(**counts),
+        f"The last {counts['changes']} Terraform change{'s' * (counts['changes'] != 1)} up to {data['ref'][:10]}:",
         "",
-        "A block means the rules would have stopped the change. It may have been intended.",
+        f"- {counts['blocked']} would have been blocked",
+        f"- {counts['reviews']} would have asked for a look, {counts['named_reviews']} of them with the exact places",
+        f"- {counts['safe']} needed no review",
     ]
+    if counts["unchecked"]:
+        lines.append(f"- {counts['unchecked']} could not be checked in full")
+    lines.extend(["", "A block means the rules would have stopped the change. It may have been intended."])
     if data["shallow"]:
         lines.extend(["", SHALLOW])
 
     def clean(value):
         return _safe_markdown(_plain(value)) if md else _plain(value)
 
-    for c in data["changes"]:
-        errors = [c["error"]] if "error" in c else []
-        errors.extend(f"{r['root']}: {r['error']}" for r in c["roots"] if "error" in r)
-        if c["omitted_roots"]:
-            errors.append(f"Only five roots checked, {c['omitted_roots']} more omitted.")
-        for error in errors:
-            lines.append(f"- {c['sha'][:10]} {clean(error)}")
-
-    for decision, title in [
-        (BLOCK, "Would have been blocked"),
-        (REVIEW, "Reviews with named findings"),
-    ]:
-        rows = []
-        for c in data["changes"]:
-            if c["decision"] != decision:
-                continue
-            for r in c["roots"]:
-                if decision == BLOCK and "status" not in r:
-                    continue
-                if decision == REVIEW and not _named(r):
-                    continue
-                notes = [r["headline"]]   # it names the first places
-                for item in _items(r):
-                    label = item["title"] if "title" in item else " → ".join(item["nodes"])
-                    notes.append(label + (" (" + item["status"] + ")" if "status" in item else ""))
-                row = [
-                    c["sha"][:10],
-                    c["date"],
-                    c["subject"],
-                    r["root"],
-                    " ".join(notes),
-                    r.get("status", ""),
-                ]
-                if not md and not row[-1]:
-                    row.pop()
-                rows.append(" | ".join(map(clean, row)))
-        if rows:
-            lines.extend(["", ("## " if md else "") + title, ""])
+    for title, changes in _sections(data["changes"]):
+        if not changes:
+            continue
+        lines.extend(["", ("## " if md else "") + f"{title} ({len(changes)})", ""])
+        if md:
+            lines.extend(["Commit | Date | Change | Folder | What to look at", "--- | --- | --- | --- | ---"])
+        for c in changes:
+            about = [c["sha"][:10], c["date"], c["subject"]]
             if md:
-                lines.extend(
-                    [
-                        "Commit | Date | Subject | Root | Findings | At the selected ref",
-                        "--- | --- | --- | --- | --- | ---",
-                    ]
-                )
-            lines.extend(rows)
+                lines.extend(" | ".join(map(clean, [*about, *row])) for row in _rows(c))
+            else:
+                lines.append("  ".join(map(clean, about)))
+                lines.extend("    " + clean(f"{folder}: {text}" if folder else text) for folder, text in _rows(c))
     return "\n".join(lines)
 
 
