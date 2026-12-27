@@ -529,11 +529,3 @@ def test_a_key_of_several_resources_can_look_like_a_setting(tmp_path, reader, de
               'Resource = var.r }] })\n}\nvariable "r" {}\nlocals {\n  one = ' + reader + '\n}\n')
     was, now = (SAFE + LB + policy % actions for actions in ('"s3:GetObject", "s3:*"', '"s3:*", "s3:GetObject"'))
     assert _decision(tmp_path, was, now) is decision
-
-
-@pytest.mark.parametrize("reader, decision", [("aws_iam_policy.p.name", Decision.REVIEW), ('aws_iam_policy.p["name"].name', Decision.SAFE)])
-def test_a_key_of_several_resources_can_look_like_a_setting(tmp_path, reader, decision):
-    policy = ('resource "aws_iam_policy" "p" {\n  for_each = toset(["name"])\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s], '
-              'Resource = var.r }] })\n}\nvariable "r" {}\nlocals {\n  one = ' + reader + '\n}\n')
-    was, now = (SAFE + LB + policy % actions for actions in ('"s3:GetObject", "s3:*"', '"s3:*", "s3:GetObject"'))
-    assert _decision(tmp_path, was, now) is decision
