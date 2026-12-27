@@ -52,13 +52,15 @@ function Result({ replay }: { replay: Replay }) {
   const counts = ORDER.map(decision => [NAMES[decision], checked.filter(row => row.decision === decision).length] as const);
   const over = !active(replay);
   const folder = !replay.root || replay.root === '.' ? 'the top folder' : `the folder ${replay.root}`;
-  if (over && !replay.rows.length && replay.skipped) return <p>None of the last {replay.skipped} merged pull requests changed Terraform in {folder}. If your Terraform is in another folder, change “Terraform root” in Settings.</p>;
+  const newest = replay.all_inspected || !replay.branch ? null : <p className="muted">Only the 100 closed pull requests that were updated last were searched. A merged one can be missing here.</p>;
+  if (over && !replay.rows.length && replay.skipped) return <><p>{replay.skipped === 1 ? 'The one merged pull request that was found did not change' : `None of the ${replay.skipped} merged pull requests that were found changed`} Terraform in {folder}. If your Terraform is in another folder, change “Terraform root” in Settings.</p>{newest}</>;
   if (over && !replay.rows.length) return replay.status === 'finished'
-    ? <p>No merged pull request was found for the branch {replay.branch}{replay.all_inspected ? '.' : ' among the 100 closed ones that were updated last.'}</p> : null;
+    ? <><p>No merged pull request was found for the branch {replay.branch}.</p>{newest}</> : null;
   return <>
     {over && checked.length > 0 && <p className="replay-counts">{counts.map(([name, count]) => <span key={name}><strong>{count}</strong> {name}</span>)}{missed > 0 && <span><strong>{missed}</strong> not checked</span>}</p>}
     <ul className="replay-list">{replay.rows.map(row => <Change key={row.number} row={row} over={over} />)}</ul>
     {over && replay.skipped > 0 && <p className="muted">{replay.skipped} other merged pull request{replay.skipped === 1 ? '' : 's'} changed no Terraform there and {replay.skipped === 1 ? 'is' : 'are'} not listed.</p>}
+    {over && newest}
     {over && checked.length > 0 && <p className="muted">These are today’s rules on the pull requests as they were merged into {replay.branch}, in {folder}. A block may have been intended. SAFE means that no reason to stop was found in what {brand.name} covers. It is no proof that a change was secure.</p>}
   </>;
 }

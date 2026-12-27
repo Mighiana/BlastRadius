@@ -73,12 +73,19 @@ describe('the last merged changes', () => {
   it('says when nothing was merged', async () => {
     serve({ ...finished, rows: [], skipped: 0, all_inspected: false });
     render(<ReplayPanel projectId="p" role="owner" />);
-    expect(await screen.findByText(/No merged pull request was found for the branch main among the 100 closed ones that were updated last/)).toBeVisible();
+    expect(await screen.findByText('No merged pull request was found for the branch main.')).toBeVisible();
+    expect(screen.getByText(/Only the 100 closed pull requests that were updated last were searched/)).toBeVisible();
   });
   it('says which folder had no change', async () => {
     serve({ ...finished, rows: [], skipped: 15 });
     render(<ReplayPanel projectId="p" role="owner" />);
-    expect(await screen.findByText(/None of the last 15 merged pull requests changed Terraform in the folder infra/)).toBeVisible();
+    expect(await screen.findByText(/None of the 15 merged pull requests that were found changed Terraform in the folder infra/)).toBeVisible();
+    expect(screen.queryByText(/Only the 100 closed/)).not.toBeInTheDocument();
+  });
+  it.each([[[], 3], [[row], 0]])('says when a newer merge can be missing', async (rows, skipped) => {
+    serve({ ...finished, rows, skipped, all_inspected: false });
+    render(<ReplayPanel projectId="p" role="owner" />);
+    expect(await screen.findByText(/A merged one can be missing here/)).toBeVisible();
   });
   it('is not there when it is switched off, or for a viewer without a result', async () => {
     const first = serve(404);

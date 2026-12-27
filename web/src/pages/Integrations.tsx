@@ -56,7 +56,7 @@ function ProjectConnection({ project, org, available, selfService, installations
       <Step done={!!active} title="Choose a repository">{active ? `${connection.full_name} is connected to this project.` : 'Pick the repository from the list below.'}</Step>
       <Step done={published} title="Run the first check">{published && run ? `Pull request #${run.pull_number} was checked.` : active && run ? `Pull request #${run.pull_number} was received, but no result is published yet. See “Latest retained PR run” below.` : `Open a pull request that changes a Terraform file. ${brand.name} adds a check and a comment within a few minutes. To block risky merges, mark the “${brand.name}” check as required in the branch protection of the repository.`}</Step>
     </ol></section>
-  {active && !project.archived_at && <ReplayPanel projectId={project.id} role={org.role} />}
+  {active && !project.archived_at && <ReplayPanel key={project.id} projectId={project.id} role={org.role} />}
   <section className="panel"><div className="panel-heading"><h2>Project connection</h2><button className="button secondary" onClick={() => { status.reload(); checked.reload(); }}>Refresh connection</button></div>
     <ErrorNotice error={status.error} retry={status.reload} /><ErrorNotice error={action.error} />
     {status.loading && <Loading>Loading connection…</Loading>}{action.notice && <p role="status" className="notice ok">{action.notice}</p>}

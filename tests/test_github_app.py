@@ -2283,6 +2283,8 @@ def _with_modules(ranges, **files):
     (b'resource "archive_file" "p" {\n  source_dir = var.x\n}', {"stage/main.tf": b"new"}, False),
     (b'x = {\n  folder = "../stage"\n}', {"stage/main.tf": b"new"}, False),
     (b'x = split(".", replace(a, ".", "/"))', {"stage/main.tf": b"new"}, True),
+    (b'source_path = "src"', {"live/prod/src/main.tf": b"new"}, False),
+    (b'source_path = "src"', {"live/stage/main.tf": b"new"}, True),
     (b'x = "${path.module}/../stage"', {"stage/main.tf": b"new"}, False),
     (b'module "m" { source = local.net }', {"stage/main.tf": b"new"}, False),
     (b'module "m" { source = "../../modules/net" }', {"stage/main.tf": b"new"}, True),
@@ -2698,6 +2700,25 @@ def test_project_replay_follows_a_rebase(harness):
     assert rows[-1]["decision"] == "BLOCK CHANGE" and "rebased" in rows[0]["reason"]
 
 
+def test_project_replay_stops_at_the_limit_of_github(harness, monkeypatch):
+    from blastradius.server import github_replay
+
+    _, client, provider, project, _ = harness
+    provider.closed = [[landed(provider, 3, "3" * 40), landed(provider, 2, "2" * 40), landed(provider)]]
+    asked, parent = [], github_replay.parent
+
+    def limited(api, token, repo, row):
+        asked.append(row["number"])
+        if row["number"] == 2:
+            raise GitHubError("github_access_denied", rate_limited=True, status=403)
+        return parent(api, token, repo, row)
+    monkeypatch.setattr(github_replay, "parent", limited)
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    record = replay_result(harness)
+    assert record["status"] == "stopped" and "limits how many requests" in record["reason"]
+    assert [row["status"] for row in record["rows"]] == ["checked", "waiting", "waiting"] and asked == [3, 2]
+
+
 def test_what_counts_as_the_same_terraform():
     from blastradius.server.github_replay import no_other_file, same_terraform
     from blastradius.server.schemas import AnalysisInput
@@ -2709,7 +2730,10 @@ def test_what_counts_as_the_same_terraform():
     assert same_terraform(made(before_diagnostics=gap, after_diagnostics=gap))   # it was there before
     assert not same_terraform(made(after_diagnostics=gap))
     assert not same_terraform(made(before_lock="a"))
-    assert no_other_file(made(before_file_digests={"README.md": "1"}, after_file_digests={"README.md": "2"}))
+    changed = dict(before_file_digests={"README.md": "1"}, after_file_digests={"README.md": "2"})
+    assert no_other_file(made(**changed, before_files={"main.tf": 'x = file("notes.txt")'}))
+    # With a computed name nobody can say which document it is.
+    assert not no_other_file(made(**changed, before_files={"main.tf": 'x = file("${path.module}/${var.name}.md")'}))
     assert no_other_file(made(before_file_digests={"x.tofu": "1"}, after_file_digests={"x.tofu": "1"}))
     for path in ("notes.md", "run.sh", "main.tf.json"):
         assert not no_other_file(made(before_file_digests={path: "1"}, after_file_digests={path: "2"}))

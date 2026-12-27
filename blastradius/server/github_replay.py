@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import math
-import posixpath
 import re
 import threading
 import time
@@ -15,6 +14,7 @@ from urllib.parse import urlencode
 from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 
+from blastradius.gitsource import reads_other_files_only
 from blastradius.graph.topics import ORDER
 from blastradius.parser.script_files import differs
 from blastradius.server import jobs
@@ -143,12 +143,13 @@ def same_terraform(inputs):
 
 
 def no_other_file(inputs):
-    """No other file differs that Terraform can use. A document counts only when the code names it."""
+    """No other file differs that Terraform can use. A document counts when the code names one or computes a file name."""
+    if not inputs.file_digests_complete:
+        return False
     old, new = inputs.before_file_digests, inputs.after_file_digests
-    text = "\n".join(inputs.before_files.values())
-    return inputs.file_digests_complete and all(
-        path.endswith(".md") and posixpath.basename(path) not in text
-        for path in old.keys() | new.keys() if differs(old.get(path), new.get(path)))
+    changed = [path for path in old.keys() | new.keys() if differs(old.get(path), new.get(path))]
+    return not changed or all(path.endswith(".md") for path in changed) and reads_other_files_only(
+        inputs.before_files.values(), [(path, "100644") for path in changed])
 
 
 def outcome(response):
@@ -293,11 +294,12 @@ class Replays:
                 except Stopped:
                     raise
                 except GitHubError as exc:
+                    if exc.rate_limited:   # the next questions would get the same answer
+                        raise
                     if exc.code == "github_no_terraform":
                         record["skipped"] += 1
                         continue
-                    code = "github_rate_limited" if exc.rate_limited else exc.code
-                    row.update(status="unchecked", reason=reason(code, root, service.settings))
+                    row.update(status="unchecked", reason=reason(exc.code, root, service.settings))
                 except Exception as exc:
                     log_event(LOGGER, logging.ERROR, "replay.failed", project_id=project, error=type(exc).__name__)
                     row.update(status="unchecked", reason="This pull request could not be checked.")

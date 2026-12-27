@@ -41,7 +41,7 @@ const START: Guide[] = [
     <CodeBlock code={branches} label="branch command" />
     <p>Your working folder is not touched. Prefer clicking? <Link className="inline-link" to="/dashboard">Open a workspace</Link> and upload the files from before and after the change.</p></> },
   { id: 'replay', title: 'Your past changes', body: <>
-    <p>See what the check would have said about changes that you already merged. If your repository is connected in a workspace, open GitHub there, choose the project and press “Check them now”. It checks the last five and also works on a phone.</p>
+    <p>See what the check would have said about changes that you already merged. If your repository is connected in a workspace, open GitHub there, choose the project and press “Check them now”. It looks at the last 15 and checks up to five that changed Terraform. It also works on a phone.</p>
     <p>For the last 50 changes, run this on your main branch, after the installation above:</p>
     <CodeBlock code={replay} label="replay command" />
     <p>The report shows first what would have been blocked, and whether that risk is still there. It reads your Git history on your machine, sends nothing and changes nothing.</p>

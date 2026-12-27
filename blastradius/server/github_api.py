@@ -520,7 +520,10 @@ class GitHubAPI:
         documents, remote = reads_other_files_only(texts, entries), calls_remote_module(texts)
         sides = [{posixpath.normpath(posixpath.join(root, name)): text for name, text in files.items()} for files in (base_files, head_files)]
         folders = {posixpath.dirname(path) or "." for files in sides for path in files}
-        whole = all(map(other_code_unused, sides))
+        changed = {posixpath.dirname(path) or "." for path, _, _ in trees[0] ^ trees[1] if path.endswith(".tf")}
+        # A `.tf.json` file is not read, and it can call any folder.
+        whole = not any(path.endswith(".tf.json") and (posixpath.dirname(path) or ".") == posixpath.normpath(root) for path, _ in entries
+                        ) and all(other_code_unused(files, root, changed) for files in sides)
         for tree, other, files in ((trees[0], trees[1], base_files), (trees[1], trees[0], head_files)):
             read = {posixpath.normpath(posixpath.join(root, name)) for name in files}
             if not all(path in read and not (remote and passed_by_name(path, posixpath.normpath(root)))
@@ -598,6 +601,8 @@ class GitHubAPI:
             if len(groups) > min(MAX_GROUPS, self.remaining - KEPT_REQUESTS):
                 return None
             for group in groups:
+                if time.monotonic() >= self.deadline:
+                    return None
                 found |= self._group(token, repository, group)
         rest = [sha for sha in sizes if sha not in found]
         if len(rest) > MAX_CHECKED_FILES:
