@@ -102,8 +102,8 @@ def test_failed_report_write_is_not_a_pass(tmp_path):
 
 def test_every_workflow_copy_pins_the_same_analyzer():
     pins = {}
-    for name in ("docs/github-action.yml", "docs/github-action-plan.yml", "examples/github-action/blastradius-pr-check.yml",
-                 ".github/workflows/blastradius-hosted-test.yml"):
+    for name in ("docs/github-action.yml", "docs/github-action-plan.yml", "docs/github-replay.yml",
+                 "examples/github-action/blastradius-pr-check.yml", ".github/workflows/blastradius-hosted-test.yml"):
         line = next(x for x in (ROOT / name).read_text(encoding="utf-8").splitlines()
                     if x.strip().startswith("BLASTRADIUS_REVISION:"))
         pins[name] = re.search(r"\b[0-9a-f]{40}\b", line).group()
@@ -147,3 +147,19 @@ def test_only_the_analysis_decides_the_result_of_a_copied_workflow():
         upload = next(s for s in job["steps"] if s.get("name") == "Upload security reports")
         assert upload["continue-on-error"] is True, name
         assert job["outputs"]["exit_code"] == "${{ steps.analysis.outputs.exit_code }}", name
+
+
+def test_the_replay_workflow_only_reads_and_starts_by_hand():
+    data = yaml.safe_load((ROOT / "docs/github-replay.yml").read_text(encoding="utf-8"))
+    assert list(data[True]) == ["workflow_dispatch"] and data["permissions"] == {"contents": "read"}
+    (job,) = data["jobs"].values()
+    assert "permissions" not in job and "secrets." not in str(data) and "github.token" not in str(data)
+    checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout"))
+    assert checkout["with"]["fetch-depth"] == 0
+    assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}"
+    assert "vars." not in str(data)   # a repository may still name an older version that has no replay
+    steps = [s for s in job["steps"] if "run" in s]
+    assert all(s["working-directory"] == "${{ runner.temp }}" and "${{" not in s["run"] for s in steps)
+    assert '-I -m blastradius.cli replay' in steps[-1]["run"] and steps[-1]["env"] == {"LAST": "${{ inputs.last }}"}
+    assert '--last="$LAST"' in steps[-1]["run"] and 'cat replay.md >> "$GITHUB_STEP_SUMMARY"' in steps[-1]["run"]
+    assert job["steps"][-1]["with"]["path"].endswith("/replay.md")

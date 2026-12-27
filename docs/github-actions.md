@@ -4,7 +4,7 @@
 
 1. Copy [github-action.yml](github-action.yml) into the Terraform repository as
    `.github/workflows/blastradius.yml` on a reviewed base branch.
-2. Keep default analyzer SHA `1b82c993118817c68574513d454d14b2a4cd72ae`.
+2. Keep default analyzer SHA `b55cc5aa02e4eaff6ff8435dfe29080ca080242b`.
    A `BLASTRADIUS_REVISION` repository-variable override must be a reviewed full
    40-character SHA with working packaging. Do not use `main`, `latest` or `v1`.
    If you already have the workflow, see [Update the version](#update-the-version).
@@ -24,6 +24,11 @@ The original compatibility example remains at
 [`examples/github-action/blastradius-pr-check.yml`](../examples/github-action/blastradius-pr-check.yml).
 The onboarding copy adds explicit action SHA pins and seven-day artifact
 retention; both files pin the same analyzer revision.
+
+## See what it would have said before
+
+[github-replay.yml](github-replay.yml) checks the changes that you already merged. You start it by hand and it
+blocks nothing. See [Replay](replay.md#in-github-without-installing-anything).
 
 ## Update the version
 

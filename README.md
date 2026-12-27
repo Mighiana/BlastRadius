@@ -26,7 +26,8 @@ python -m blastradius.cli replay --repo /path/to/your/repository
 
 Run it on your main branch. It checks the last 50 Terraform changes of the branch and says which of them would
 have been stopped or sent to a review, and which findings are [still there](docs/replay.md). It runs on
-your computer, sends nothing and changes nothing.
+your computer, sends nothing and changes nothing. There is also a
+[GitHub workflow](docs/replay.md#in-github-without-installing-anything) that needs no installation.
 
 ## Quickstart
 
@@ -93,7 +94,7 @@ See the [CLI](docs/cli.md), [policy](docs/policy.md) and [report](docs/reports.m
 
 Copy the [reviewed consumer workflow](docs/github-action.yml) using
 [Actions onboarding](docs/github-actions.md). Its immutable analyzer
-pin is `1b82c993118817c68574513d454d14b2a4cd72ae`; it does not automatically
+pin is `b55cc5aa02e4eaff6ff8435dfe29080ca080242b`; it does not automatically
 adopt newer commits. If you copied the workflow with an older pin, update it:
 older revisions can miss public access split across ranges or separate rules, or
 set only in a `.tfvars` file. If you use

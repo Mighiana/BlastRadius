@@ -173,6 +173,7 @@ def test_compose_applies_nonroot_readonly_and_bounded_resources() -> None:
         ".github/workflows/release-images.yml",
         "docs/github-action.yml",
         "docs/github-action-plan.yml",
+        "docs/github-replay.yml",
     ],
 )
 def test_workflow_actions_are_immutable_and_credentials_not_persisted(name: str) -> None:
@@ -192,7 +193,7 @@ def test_onboarding_workflow_preserves_candidate_data_only_boundary() -> None:
     assert 'fetch --no-tags origin "refs/pull/$PR_NUMBER/head"' in text
     assert "-I -m blastradius.cli" in text
     assert "-I -m blastradius.github_pr" in text
-    assert "1b82c993118817c68574513d454d14b2a4cd72ae" in text
+    assert "b55cc5aa02e4eaff6ff8435dfe29080ca080242b" in text
     assert "working-directory: ${{ runner.temp }}" in text
     assert "git checkout" not in text
     assert "if: always()" in text

@@ -10,6 +10,7 @@ const doc = (file: string) => `${repository}/blob/main/docs/${file}`;
 const install = `git clone ${repository}\ncd BlastRadius\npython -m venv .venv\nsource .venv/bin/activate\npython -m pip install .`;
 const example = 'python -m blastradius.cli \\\n  --before examples/safe \\\n  --after examples/vulnerable \\\n  --format pr';
 const branches = 'python -m blastradius.cli \\\n  --repo /path/to/your/repository \\\n  --base main --head my-branch \\\n  --terraform-dir infra --format pr';
+const replay = 'python -m blastradius.cli replay \\\n  --repo /path/to/your/repository';
 const plan = 'terraform show -json your-plan.tfplan > plan.json\npython -m blastradius.cli --plan plan.json --format json';
 const mcpInstall = 'python -m venv .venv-mcp\n. .venv-mcp/bin/activate\npython -m pip install ".[mcp]"';
 const claude = 'claude mcp add --transport stdio blastradius -- \\\n  /opt/venv/bin/blastradius-mcp --root /work/project';
@@ -39,6 +40,12 @@ const START: Guide[] = [
     <p>You should see <Decision decision="BLOCK CHANGE" /> with the path from the internet to the customer data. Now compare two branches of your own repository:</p>
     <CodeBlock code={branches} label="branch command" />
     <p>Your working folder is not touched. Prefer clicking? <Link className="inline-link" to="/dashboard">Open a workspace</Link> and upload the files from before and after the change.</p></> },
+  { id: 'replay', title: 'Your past changes', body: <>
+    <p>See what the check would have said about the last 50 Terraform changes that you already merged. Run this on your main branch, after the installation above:</p>
+    <CodeBlock code={replay} label="replay command" />
+    <p>The report shows first what would have been blocked, and whether that risk is still there. It reads your Git history on your machine, sends nothing and changes nothing.</p>
+    <p>No Python at hand? Copy the workflow file into your repository as <code>.github/workflows/blastradius-replay.yml</code>. Then open Actions on GitHub, choose “BlastRadius replay” and “Run workflow”. In a public repository everybody can read the result, so use the command line there.</p>
+    <External href={doc('github-replay.yml')}>Workflow file</External> <External href={doc('replay.md')}>How to read the report</External></> },
   { id: 'actions', title: 'GitHub Actions', body: <>
     <p>Best choice for a first team setup. The check runs inside your own GitHub account.</p>
     <ol><li>Copy the workflow file into your repository as <code>.github/workflows/blastradius.yml</code> and merge it.</li>
