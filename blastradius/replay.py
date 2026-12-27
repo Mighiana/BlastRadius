@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import posixpath
+import re
 import sys
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -270,13 +271,21 @@ def _first(texts, limit=3):
     return "; ".join(shown) + (f"; and {len(texts) - limit} more" if len(texts) > limit else "")
 
 
+def _since(title, status):
+    """What became of a risk. One that is an event, such as a removal, is not "still there"."""
+    if re.search(r"\b(?:was|were) removed|is replaced|different startup script", title):
+        return " (undone since)" if status == GONE else ""
+    return f" ({status})"
+
+
 def _found(root):
     """What to say about one root: its findings, or else the places to look at."""
     items = _items(root)
     if items:
         return _first(
-            (item["title"] if "title" in item else " → ".join(item["nodes"])) + f" ({item['status']})"
+            f"{title}{_since(title, item['status'])}"
             for item in items
+            for title in [item["title"] if "title" in item else " → ".join(item["nodes"])]
         )
     places = root["places_to_look"]
     if places and root["decision"] == REVIEW:

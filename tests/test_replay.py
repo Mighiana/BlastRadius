@@ -224,3 +224,12 @@ def test_the_report_shows_the_risks_first_and_stays_short(repo):
     assert max(map(len, text.splitlines())) < 500
     table = replay(repo, fmt="markdown")
     assert all(line.count(" | ") == 4 for line in table.splitlines() if " | " in line)
+
+
+def test_a_removal_is_not_called_still_there(repo):
+    write(repo, "app", SAFE + 'resource "aws_sqs_queue" "q" {}\nresource "aws_efs_file_system" "f" {}\n')
+    commit(repo, "start")
+    write(repo, "app", SAFE + 'resource "aws_sqs_queue" "q" {}\n')
+    commit(repo, "remove the files")
+    text = replay(repo, fmt="summary")
+    assert "aws_efs_file_system.f was removed" in text and "still there" not in text
