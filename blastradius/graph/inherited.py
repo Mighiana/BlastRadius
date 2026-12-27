@@ -32,7 +32,7 @@ from blastradius.parser.harmless import (
 from blastradius.parser.labels import DOCUMENT, only_labels, renamed_statements
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
-from blastradius.parser.no_access import gives_no_access
+from blastradius.parser.no_access import gives_no_access, value_matters
 from blastradius.parser.plan_addresses import without_keys
 from blastradius.parser.program import described_output, harmless_output, new_program, newer_provider, output_name
 from blastradius.parser.protection import equal_setting, renamed_rules
@@ -561,7 +561,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                  and described_output(before[gone[name]], after[address])}
     edited_outputs = {output_name(after[address]) for address in after.keys() - before.keys()}
     for address in before.keys() - after.keys() - set(described.values()):
-        if before[address].kind in SOURCES or gives_no_access(before[address]) or _nothing_left(before[address], edited_outputs):
+        if before[address].kind in SOURCES or gives_no_access(before[address], before[address]) or _nothing_left(before[address], edited_outputs):
             continue
         if stop(address):
             return None
@@ -650,7 +650,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 settings.add(name)
                 if programs is not None:
                     programs.add(address)
-            elif gives_no_access(new) and gives_no_access(old):
+            elif gives_no_access(new, old) and gives_no_access(old, old) and not (value_matters(new, name) and reached(now, sources)):
                 settings.add(name)
             elif stop(address, name):
                 return None
@@ -804,13 +804,16 @@ def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str], conditio
                                                     for name in (kind, diagnostic.attribute))))
 
 
-def _judged(diagnostic: Diagnostic, before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
-    """A type that is not read, of which only new resources exist. A neutral change has judged each of them."""
+def _judged(diagnostic: Diagnostic, before: Mapping[str, Block], after: Mapping[str, Block], gone: bool = False) -> bool:
+    """A type that is not read, of which only new resources exist. A neutral change has judged each of them.
+
+    With `gone` the two sides are swapped: they are resources that are removed.
+    """
     kind = diagnostic.message.rsplit(": ", 1)[-1]
     owners = _owners(diagnostic, after, {})
     return (diagnostic.code == _BY_TYPE and not diagnostic.resource and bool(owners)
             and not _owners(diagnostic, before, {})
-            and all(not after[a].duplicate and (kind in JUDGED_WHEN_NEW or gives_no_access(after[a])) for a in owners))
+            and all(not after[a].duplicate and (kind in JUDGED_WHEN_NEW or gives_no_access(after[a], after[a] if gone else None)) for a in owners))
 
 
 def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
@@ -1006,7 +1009,7 @@ def mark_inherited(
         if diagnostic.code == _BY_TYPE and not diagnostic.resource and owners and earlier:
             # One more or one less of a type that gives no access. It says nothing about the others.
             owners = [a for a in owners if a in before or not gives_no_access(after[a])]
-            earlier = [a for a in earlier if a in after or not gives_no_access(before[a])]
+            earlier = [a for a in earlier if a in after or not gives_no_access(before[a], before[a])]
             if not owners and not earlier:
                 return True
         if not owners or sorted(owners) != sorted(earlier):
@@ -1039,7 +1042,7 @@ def mark_inherited(
         # Every resource of the type is new, and was found to be empty and to give nobody access.
         assumed |= {_same(d) for d in after_diagnostics if d.blocks_analysis and _same(d) not in shared and _judged(d, before, after)}
         # Or every resource of the type is gone, and none of them gave anybody access.
-        assumed |= {_same(d) for d in before_diagnostics if d.blocks_analysis and _same(d) not in shared and _judged(d, after, before)}
+        assumed |= {_same(d) for d in before_diagnostics if d.blocks_analysis and _same(d) not in shared and _judged(d, after, before, gone=True)}
     if inherited and programs:
         names = sorted(programs)
         after_diagnostics = [*after_diagnostics, Diagnostic(

@@ -22,13 +22,12 @@ from blastradius.server.config import Settings
 from blastradius.server.events import analysis_event
 from blastradius.server.db import Database
 from blastradius.server.failures import FailureCode
-from blastradius.parser.other_files import LOCK, linked_lock, unread_lock
+from blastradius.parser.other_files import LOCK, MAY_HAVE_MOVED, MOVED_MESSAGE, linked_lock, unread_lock
 from blastradius.parser.program import same_providers
 from blastradius.parser.script_files import changed_only
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
 from blastradius.server.github_repos import RepositoryLists
-from blastradius.server.github_failures import MOVED
 from blastradius.server.github_publish import active, publish
 from blastradius.server.github_types import LifecycleEvent, PullEvent
 from blastradius.server.jobs import JobManager, execute
@@ -771,11 +770,16 @@ class GitHubService:
                         # Says the same when this folder is empty after the change too: then nothing moved here.
                         after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
                         if api.changes_other_terraform(token, repository, pull.base.sha, pull.head.sha):
-                            raise GitHubError(MOVED) from None
+                            after_diags.append({"code": MAY_HAVE_MOVED, "message": MOVED_MESSAGE})
                         # The first Terraform files of this folder: everything in the change is new.
                         before = {"main.tf": ""}
                     if after is None:
-                        after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
+                        try:
+                            after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
+                        except GitHubError as exc:
+                            if exc.code != "github_no_terraform":
+                                raise
+                            after = {"main.tf": ""}   # the whole folder is removed
                     locks = _lock_texts(api, token, repository, (pull.base.sha, pull.head.sha), root)
                     same_files = not (before_diags or after_diags) and api.only_read_files_differ(
                         token, repository, pull.base.sha, pull.head.sha, root, before, after, same_providers(*locks))

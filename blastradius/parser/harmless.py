@@ -28,6 +28,7 @@ HARMLESS_SETTINGS: Mapping[str, frozenset[str]] = {
                                 "receive_wait_time_seconds", "max_message_size"}),
     "aws_cloudwatch_log_group": frozenset({"retention_in_days"}),
     "aws_sns_topic": frozenset({"display_name"}),
+    "aws_budgets_budget": frozenset({"limit_amount"}),   # but not who gets the messages
     "aws_cloudwatch_metric_alarm": frozenset({"threshold", "period", "evaluation_periods", "datapoints_to_alarm",
                                               "alarm_description"}),
     "aws_lambda_function": frozenset({"memory_size", "timeout", "architectures"}),

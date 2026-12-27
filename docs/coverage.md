@@ -816,6 +816,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks; as the only change of a behavior, a stricter `viewer_protocol_policy` (`allow-all` < `redirect-to-https` < `https-only`) or a first `trusted_key_groups` where there were no key groups and no trusted signers; a higher `viewer_certificate.minimum_protocol_version` from `SSLv3` up to `TLSv1.2_2021`, with nothing else in the block changing; a new geographic restriction, more blocked countries or fewer allowed ones |
 | `aws_iam_role`, `aws_kms_key`, `aws_cloudwatch_event_rule`, `aws_secretsmanager_secret`, `aws_ssm_parameter`, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule`, `aws_elasticache_replication_group`, `aws_scheduler_schedule`, `aws_api_gateway_rest_api`, `aws_apigatewayv2_api` | `description` |
 | `aws_sns_topic` | `display_name` |
+| `aws_budgets_budget` | `limit_amount`. Who gets the messages needs review |
 | `aws_security_group` | the `description` of an `ingress` rule when nothing else in the rules changes; `egress` ** |
 | `aws_vpc_security_group_egress_rule` | addresses, ports, protocol, referenced group, `description` ** |
 | `aws_kinesis_stream` | `shard_count` |
@@ -858,10 +859,18 @@ A **new** resource is also fine when it is empty and gives nobody access:
 | `random_id`, `random_string`, `random_pet`, `random_integer` | `keepers` |
 
 Some types give nobody access, whatever is changed, added or removed in them: DNS records (`aws_route53_record`,
-`netlify_dns_record`, `google_dns_record_set`) with a written type other than `NS`, `DS` or `MX`, log queries, dashboards,
-budgets, placement and resource groups, health checks, certificate validations and Athena queries, and monitors,
+`netlify_dns_record`, `google_dns_record_set`) of the type `A`, `AAAA` or `CNAME`, log queries, dashboards,
+placement and resource groups, health checks, certificate validations and Athena queries, and monitors,
 dashboards, checks and pauses in Datadog, New Relic, Grafana and similar services. A record can be wrong, but who may
-connect is decided elsewhere. With a `provisioner` they need review like any other part.
+connect is decided elsewhere. These need review all the same:
+
+* any other type of record, or one that is not written down: `NS`, `DS`, `MX`, `CAA` and `TXT` can give another
+  party a right over the domain, its mail or its certificates;
+* a `CNAME` that looks like such a proof (a name with `_`, DKIM, a certificate or domain verification), or whose
+  name does not start with a written word;
+* a monitor, dashboard or check when anything but its name, title, type, query, tags, priority or thresholds is edited,
+  or when a new one has an e-mail address or a value from elsewhere: someone else may get its messages;
+* anything with a `provisioner`.
 
 In a plan, a setting written in a `dynamic` block is found through its values. One case cannot be
 seen: a `dynamic` block of a new bucket whose *number* is known only after apply. Terraform files show it.
@@ -907,7 +916,9 @@ edited parts that nothing here settled, most important first:
 * An edit of a variable or local is shown where it is used (`changed through local.rules`).
 * When only services outside AWS changed, such as Fastly or Netlify, the answer says that nothing it checks
   in AWS changes and that it does not check that service. It stays a REVIEW.
-* A changed file that the code may use, or that can give the variables other values, is a place too.
+* A changed file that the code names, or that can give the variables other values, is a place too. When a part of
+  the code may read any file, the headline names the changed files that were not read. When only documents, lock
+  files or code of other folders changed beside, it speaks only of the files that were read.
 * The same edit in several copies of a local module is one place (`also in 2 more copies of the module`).
 * When every edit is harmless but something that is not read may use it, the edits themselves are named.
 * Old and new values are shown only for versions, sources and numbers of copies.
@@ -1040,8 +1051,8 @@ gap needs review:
 
 * always: a file whose name is not written in full (`file(var.name)`, `fileset(folder, "*")`), unless its
   ending is there (`"rules/${name}.json"`, `fileset(folder, "*.json")`) or a folder name that no folder with
-  Terraform files has; the name of a `.tf` or `.tfvars` file; a data source of another provider that can read
-  a file (`random`, `tls`, `time`, `null`, `archive_file`, `http`, `external` and the data sources of
+  Terraform files has; the name of a `.tf` or `.tfvars` file or of a lock file; a data source that runs a program
+  (`external`) or that can read a file (`random`, `tls`, `time`, `null`, `archive_file`, `http` and the data sources of
   services such as GitHub, Cloudflare, Google or Datadog are accepted); and a link in the repository
   (a link such as `AGENTS.md` is fine when no `.md` name is in the code). A submodule that did not change is fine;
 * when a variable file changed that somebody has to name (`envs/prod.tfvars`), also: a module that is
@@ -1053,7 +1064,7 @@ gap needs review:
 A registry module that looks for documents in your repository by itself, or a program of a function
 that uses its own `README.md`, is not noticed. When only Terraform files changed, we also take for
 granted that no template, program or module reads those `.tf` files as its data. With this certainty, a module
-without an exact version (a branch, for example), a `provisioner` and a data source that runs a program or fetches
+without an exact version (a branch, for example), a `provisioner` and a data source that fetches
 a URL are inherited too, but only when they get nothing from an edited part and no tag changed: they can give
 another answer tomorrow, with or without this change. A note names such modules. When the Terraform code did
 not change either, gaps are inherited unless an override file or a duplicate block takes part,
@@ -1231,7 +1242,7 @@ selected input; it does not mean complete AWS coverage.
 | Budget | Limit | Behavior |
 |---|---:|---|
 | File/root input bytes | 4 MiB | HCL root cumulative; plan file individually; reject over limit |
-| HCL files per root | 256 | Reject additional files |
+| HCL files per root | 256 | Reject additional files. An upload and the GitHub App take 60 (`BR_MAX_FILES`), modules included |
 | Resources per root/plan phase | 1,000 | Includes unsupported managed HCL resources; reject over limit |
 | Plan resource entries across snapshots/config/change lists | 4,000 | Reject over limit |
 | Structural values | 100,000 | Per parsed document; direct graph inputs checked together |

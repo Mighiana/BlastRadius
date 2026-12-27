@@ -92,6 +92,7 @@ def test_cause1_p09_literal_suffix_allows_non_tf_files():
             'locals { x = file("${local.dir}/app.yml") }',
             [("main.tf", "100644"), ("dir/app.yml", "120000")],
         ),
+        ("data_external_runs_a_program", 'data "external" "pkg" { program = ["sh", "run.sh"] }', [("main.tf", "100644")]),
         ("data_external_names_terraform", 'data "external" "pkg" { program = ["cat", "main.tf"] }', [("main.tf", "100644")]),
         ("filemd5_var", 'locals { x = filemd5(var.seed_zip_path) }', [("main.tf", "100644")]),
     ],
@@ -106,7 +107,6 @@ def test_cause1_p09_dangerous_neighbors_stay_false(label, tf, entries):
     'locals { x = fileset("${local.dir}", "*.yml") }',
     'locals { x = [for f in fileset("../rules", "**/*.json") : jsondecode(file("../rules/${f}"))] }',
     'locals { x = file("policies/${var.name}.json") }',
-    'data "external" "pkg" { program = ["sh", "run.sh"] }',
     'data "http" "ip" { url = "https://example.com" }',
     '# the state file (see the notes)\nlocals { x = 1 } # written to a file (daily)',
 ])

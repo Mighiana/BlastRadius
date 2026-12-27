@@ -12,7 +12,6 @@ from blastradius.brand import NAME
 from blastradius.server.failures import FailureCode, failure_code, failure_location
 from blastradius.server.github_comment import _code
 
-MOVED = "github_terraform_moved"
 NOT_CHECKED = "This change was not checked, so somebody should look at it."
 _ACTION = "The [GitHub Action]({url}/guide#actions) accepts larger folders and can also read a saved plan."
 _SMALLER = f"Choose a smaller folder in the [project settings]({{url}}/settings). {_ACTION}"
@@ -33,11 +32,6 @@ FAILURE_DETAILS: dict[str, str] = {
     "github_no_terraform": (
         "This change has no `.tf` file in {root}. If your Terraform files are in another folder, change "
         "“Terraform root” in the [project settings]({url}/settings), then push a new commit."
-    ),
-    MOVED: (
-        "The target branch has no `.tf` file in {root}, and this change also changes or removes Terraform files in "
-        "another place, so parts may have moved. A comparison with an empty folder could then miss what gets weaker. "
-        f"Add the new folder in a pull request of its own, or {_SAVED_PLAN}."
     ),
     "github_unsupported_terraform": (
         "In {root}, or in a local module it calls, there is a `.tf.json` file, a `.tf` file with an unusual name, or "

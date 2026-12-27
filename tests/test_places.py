@@ -176,11 +176,11 @@ def test_a_changed_data_file_is_named(tmp_path):
 
 
 @pytest.mark.parametrize("record, safe", [
-    ('type = "A"\n ttl = 60\n records = ["10.0.0.1"]', True), ('type = "TXT"\n records = ["v=spf1 -all"]', True),
+    ('type = "A"\n ttl = 60\n records = ["10.0.0.1"]', True), ('type = "TXT"\n records = ["v=spf1 -all"]', False),
     ('type = "NS"\n records = ["ns.example.com"]', False), ('type = "MX"\n records = ["1 mail.example.com"]', False),
     ("type = var.size\n records = []", False), ("records = []", False)])
 def test_a_dns_record_opens_nothing(tmp_path, record, safe):
-    """It names an address. Who may connect there is decided elsewhere. A new name server or mail server decides more."""
+    """It names an address. Who may connect there is decided elsewhere. Other records can give a right."""
     text = f'resource "aws_route53_record" "r" {{\n zone_id = "Z"\n name = "a"\n {record}\n}}\n'
     for before, after in ((OLD, OLD + text), (OLD + text, OLD), (OLD + text, OLD + text.replace('name = "a"', 'name = "b"'))):
         assert (decide(diff_of(tmp_path, before, after)).decision is Decision.SAFE) is safe

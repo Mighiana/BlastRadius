@@ -122,6 +122,7 @@ _INPUTS = {
     "VARIABLE_VALUES_CAN_DIFFER": "Another file in this change can give the variables other values.",
     "OPENTOFU_FILE": f"OpenTofu reads a file beside the Terraform files that {NAME} does not read.",
     "TERRAGRUNT_FILE": f"Terragrunt reads a file beside the Terraform files that {NAME} does not read.",
+    "TERRAFORM_MAY_HAVE_MOVED": "Parts may have moved here from another folder, and what they lost on the way is not shown.",
     "PROVIDER_LOCK_CHANGED": "The provider lock file installs other provider versions.",
     "PROVIDER_SOURCE_CHANGED": "The provider lock file installs a new provider or one from another source, or could not be compared.",
     "ONLY_TF_FILES_READ": "Only the .tf files that you gave were read.",
