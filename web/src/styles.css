@@ -102,6 +102,8 @@ details>code{display:block;padding-top:12px}
 .spin{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .notice{display:flex;align-items:flex-start;gap:10px;padding:14px 16px;background:var(--raised);border:1px solid var(--line-strong);border-radius:8px;color:var(--muted);font-size:0.875rem;line-height:1.65;margin-block:16px}
+/* A sentence with a link or code in it flows as text. Only a div puts its parts next to each other. */
+p.notice{display:block}
 .notice p{margin:0}
 .notice.error{background:var(--danger-soft);border-color:var(--danger-line);color:var(--danger)}
 .notice.warning{background:var(--warn-soft);border-color:var(--warn-line);color:var(--warn)}

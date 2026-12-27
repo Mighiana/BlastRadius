@@ -16,6 +16,10 @@ for (const width of [375, 1440]) test(`first check: sign in, load the example, r
   await page.getByRole('button', { name: 'Analyze change' }).click();
   await expect(page.getByLabel('Analysis decision')).toContainText('BLOCK CHANGE', { timeout: 30_000 });
   await expect(page.getByRole('button', { name: 'My first project' })).toBeVisible();
+  // The sentence with a link in it reads as one text, not as three narrow columns.
+  const note = page.getByText('Your Free plan allows 1 project.');
+  const [sentence, link] = [await note.boundingBox(), await note.getByRole('link', { name: 'request early access' }).boundingBox()];
+  expect(link!.y).toBeGreaterThan(sentence!.y + 20);
   await page.getByRole('button', { name: 'Delete this result' }).click();
   await page.getByRole('button', { name: 'Yes, delete it' }).click();
   await expect(page.getByText('The result was deleted.')).toBeVisible();

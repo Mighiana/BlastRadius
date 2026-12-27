@@ -14,7 +14,7 @@ operator-configured Enterprise overrides.
 
 | Plan | Code | USD a month | USD a year | Active projects/repositories | Changes / UTC month | History | Members including pending invitations |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Free | `free` | 0 | 0 | 1 | 75 | 30 days | 3 |
+| Free | `free` | 0 | – | 1 | 75 | 30 days | 3 |
 | Starter | `pro` | 29 proposed | 290 proposed | 5 | 500 | 90 days | 5 |
 | Team | `team` | 99 proposed | 990 proposed | 25 | 5000 | 365 days | 25 |
 | Enterprise | `enterprise` | Contact; no fixed price | Contact | Configurable | Configurable | Configurable | Configurable |
@@ -59,8 +59,9 @@ The limit counts changes, not checks:
 
 `already_counted` in `blastradius/server/quotas.py` decides this from the stored GitHub runs. The
 time of a run is the time of its reservation: a check that the service interrupted keeps it in
-the same month, and gets a new time and is counted again when it runs in a later month. In
-the API the counter keeps its old name `analyses`.
+the same month, and gets a new time and is counted again when it runs in a later month. If the
+limit of that month is already reached, the check is refused like any other. In the API the
+counter keeps its old name `analyses`.
 
 Quota is reserved before enqueue, under an organization
 row lock on PostgreSQL or `BEGIN IMMEDIATE` on SQLite. A full queue or rejected
