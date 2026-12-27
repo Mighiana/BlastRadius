@@ -582,10 +582,23 @@ def test_a_change_in_a_folder_that_is_not_used_leaves_old_gaps_alone(modules):
     assert decision() == "REVIEW REQUIRED"
 
 
+def test_a_linked_file_gives_values_to_the_module(modules):
+    root, commit = modules
+    (root / "shared").mkdir()
+    commit("shared/locals.tf", "locals {\n  a = 1\n}\n")
+    (root / "live/prod/locals.tf").symlink_to("../../shared/locals.tf")
+    commit("shared/more.tf", "")
+    commit("shared/more.tf", "locals {}\n")
+    assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == ""
+    commit("shared/locals.tf", "locals {\n  a = 2\n}\n")
+    assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == "shared/locals.tf"
+
+
 def test_a_module_in_a_folder_below_the_project_that_another_module_calls():
     files = {"live/prod/main.tf": 'module "a" {\n  source = "../shared"\n}\n', "live/shared/main.tf": 'module "b" {\n  source = "../prod/child"\n}\n',
              "live/prod/child/main.tf": "a"}
     assert gitsource.other_code_unused(files)
+    assert not gitsource.other_code_unused({**files, "live/prod/x.tf": 'module "c" {\n  source /*' + "a" * 600 + '*/ = "../gone"\n}\n'})
     del files["live/prod/child/main.tf"]
     assert not gitsource.other_code_unused(files)
 

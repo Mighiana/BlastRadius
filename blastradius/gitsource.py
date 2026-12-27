@@ -492,7 +492,9 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
     same: dict[str, str] = {}   # the text of a file that the change does not touch is read once
     sides = []
     for sha in (base_sha, head_sha):
-        calling = [path for path in _searched(top, sha, LOCAL_SOURCE)
+        links = [path for details, _, path in (entry.partition("\t") for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0"))
+                 if details.startswith("120000")]   # `git grep` leaves them out
+        calling = [path for path in [*_searched(top, sha, LOCAL_SOURCE), *links]
                    if path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") != directory]
         texts = {path: same.get(path) or _run(top, ["show", f"{sha}:{path}"]) for path in calling}
         same = {path: text for path, text in texts.items() if path not in terraform}
