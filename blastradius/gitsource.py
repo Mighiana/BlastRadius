@@ -26,6 +26,7 @@ from blastradius.parser.models import Diagnostic
 from blastradius.parser.other_files import MAY_HAVE_MOVED, MOVED_MESSAGE
 from blastradius.parser.program import same_providers
 from blastradius.parser.script_files import LINK, FileDigests
+from blastradius.parser.variable_files import TERRAFORM, all_modules_read
 
 GIT_TIMEOUT_SECONDS = 30
 
@@ -330,10 +331,6 @@ def _module_files(
     return {path: content for path, content in contents.items() if (posixpath.dirname(path) or ".") in called}
 
 
-def module_folders(repo: Path, ref: str, directory: str) -> set[str]:
-    return {posixpath.dirname(path) or "." for path in _module_files(repo, ref, directory)}
-
-
 def _materialize_variable_files(repo: Path, ref: str, directory: str, target: Path) -> None:
     """Write the `.tfvars` files in and below `directory`, so a change to one is noticed."""
     from blastradius.parser.variable_files import SUFFIXES
@@ -463,7 +460,6 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
     from blastradius.parser.variable_files import (
         LOCAL_SOURCE,
         MENTIONS_VALUES,
-        TERRAFORM,
         gives_values,
         may_set_values,
         read_by_terragrunt,
@@ -505,11 +501,15 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
-                           head_modules: Collection[str], documents: bool, remote: bool = False, lock: bool = False) -> bool:
+                           head_modules: Collection[str], documents: bool, remote: bool = False, lock: bool = False,
+                           whole: bool = False) -> bool:
     """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out.
 
     `lock` says that the provider lock file of `directory` changed only as `same_providers` allows; that of another
     folder is not used here. With `remote` a variable file that Terraform does not load by itself is not enough: see `calls_remote_module`.
+
+    `whole` says that every local module was read: then a `.tf` file of another folder is not a part of the analyzed
+    code. Whether such a file gives it other values is the question of `values_file`.
 
     A module folder can be read on one side only, for example because a link was added to it.
     """
@@ -524,6 +524,8 @@ def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: 
     return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
                and not (remote and passed_by_name(path, root))
                or documents and is_document(path, mode)
+               or whole and mode.startswith("100") and path.endswith(TERRAFORM)
+               and (posixpath.dirname(path) or ".") not in {root, *sides[0], *sides[1]}
                or mode.startswith("100") and harmless_lock(path, root, lock)
                for details, path in zip(fields[::2], fields[1::2])
                for mode, modules in zip(details.lstrip(":").split(" ")[:2], sides))
@@ -792,7 +794,13 @@ def prepare_comparison(
 
     if not base_files and _changes_other_terraform(repository, base_sha, head_sha):
         head_diagnostics.append(Diagnostic(MAY_HAVE_MOVED, MOVED_MESSAGE))
-    base_modules, head_modules = (module_folders(repository, sha, directory) for sha in (base_sha, head_sha))
+    base_read, head_read = (_module_files(repository, sha, directory) for sha in (base_sha, head_sha))
+    base_modules, head_modules = ({posixpath.dirname(path) or "." for path in read} for read in (base_read, head_read))
+    whole = all(all_modules_read({
+        **{path: content.decode("utf-8", "replace") for path, content in read.items()},
+        **{posixpath.normpath(posixpath.join(directory, name)): (side / name).read_text(encoding="utf-8", errors="replace")
+           for name in names if (side / name).is_file()}})
+        for read, side, names in ((base_read, before_dir, base_files), (head_read, after_dir, head_files)))
     modules = base_modules | head_modules
     top = Path(_run(repository, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
     texts = [path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file()]
@@ -822,7 +830,7 @@ def prepare_comparison(
         same_files=not (base_diagnostics or head_diagnostics) and reads_other_files_only(
             texts, entries, documents=False) and only_read_files_differ(
             repository, base_sha, head_sha, directory, base_modules, head_modules, documents,
-            calls_remote_module(texts), same_providers(base_lock, head_lock)),
+            calls_remote_module(texts), same_providers(base_lock, head_lock), whole),
         base_digests=base_digests,
         head_digests=head_digests,
         base_diagnostics=base_diagnostics,

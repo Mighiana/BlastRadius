@@ -555,6 +555,28 @@ def test_a_module_that_is_not_put_in_place_and_does_not_change(modules):
     assert json.loads(out.getvalue())["decision"] == "SAFE TO MERGE"
 
 
+def test_a_change_in_a_folder_that_is_not_used_leaves_old_gaps_alone(modules):
+    """The project has a part that is never analyzed. The change is in another folder, or in a module that was not read."""
+    root, commit = modules
+    (root / "live/stage").mkdir()
+    gap = 'resource "google_project" "p" {\n  name = var.n\n}\nvariable "n" {}\n'
+    commit("live/prod/gap.tf", gap)
+
+    def decision():
+        out = io.StringIO()
+        run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+        return json.loads(out.getvalue())["decision"]
+    commit("live/stage/main.tf", gap)
+    assert decision() == "SAFE TO MERGE"
+    commit("live/stage/main.tf", gap + 'output "x" {\n  value = 1\n}\n')
+    assert decision() == "SAFE TO MERGE"
+    commit("modules/net/more.tf.json", "{}")   # now the module cannot be read
+    commit("modules/net/main.tf", MODULE + "# changed")
+    assert decision() == "REVIEW REQUIRED"
+    commit("live/stage/main.tf", gap)   # nobody can say what the module uses
+    assert decision() == "REVIEW REQUIRED"
+
+
 def test_the_proof_is_fast():
     start = time.monotonic()
     for text in ("\n", " ", "/*", "data /*", "*/ data ", 'x = "./', "file ", 'file("a', "path . ", ".a", '"${path.module}/a'):

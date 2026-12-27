@@ -27,6 +27,7 @@ from blastradius.parser.script_files import LINK, FileDigests
 from blastradius.parser.variable_files import (
     MENTIONS_VALUES,
     TERRAFORM,
+    all_modules_read,
     gives_values,
     may_set_values,
     read_by_terragrunt,
@@ -511,10 +512,13 @@ class GitHubAPI:
         if not reads_other_files_only(texts, entries, documents=False):
             return False
         documents, remote = reads_other_files_only(texts, entries), calls_remote_module(texts)
+        folders = {posixpath.normpath(posixpath.join(root, posixpath.dirname(name))) for files in (base_files, head_files) for name in files}
+        whole = all_modules_read(base_files) and all_modules_read(head_files)
         for tree, other, files in ((trees[0], trees[1], base_files), (trees[1], trees[0], head_files)):
             read = {posixpath.normpath(posixpath.join(root, name)) for name in files}
             if not all(path in read and not (remote and passed_by_name(path, posixpath.normpath(root)))
                        or documents and is_document(path, mode)
+                       or whole and mode.startswith("100") and path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") not in folders
                        or mode.startswith("100") and harmless_lock(path, posixpath.normpath(root), lock) for path, _, mode in tree - other):
                 return False
         return True
@@ -588,9 +592,11 @@ class GitHubAPI:
             for group in groups:
                 found |= self._group(token, repository, group)
         rest = [sha for sha in sizes if sha not in found]
-        if len(rest) > min(MAX_CHECKED_FILES, self.remaining - KEPT_REQUESTS) or rest and time.monotonic() >= self.deadline:
+        if len(rest) > MAX_CHECKED_FILES:
             return None
         for sha in rest:
+            if self.remaining <= KEPT_REQUESTS or time.monotonic() >= self.deadline:   # a GET can take three attempts
+                return None
             blob = self.model(Blob, "GET", f"/repos/{repository.full_name}/git/blobs/{sha}", token)
             try:
                 found[sha] = base64.b64decode("".join(blob.content.split()), validate=True)
