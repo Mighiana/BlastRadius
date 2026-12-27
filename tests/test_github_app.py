@@ -2238,7 +2238,12 @@ def _with_modules(ranges, **files):
     (b"a", {"live/prod/main.tf": b"b", "modules/net/main.tf": b"b"}, True),
     (b"a", {"app.py": b"new"}, False),
     (b"a", {"live/prod/policy.json": b"new"}, False),
-    (b"a", {"modules/unused/main.tf": b"new", "stage/x.tf.json": b"{}"}, True),
+    (b"a", {"modules/unused/main.tf": b"new"}, True),
+    (b'x = fileset("../stage", "*.json")', {"stage/x.tf.json": b"{}"}, False),
+    (b'x = file("../assets/${var.name}")', {"stage/main.tf": b"new"}, False),   # `../stage/main.tf` is a name too
+    (b'module "m" { source = "\\u002e./net" }', {"stage/main.tf": b"new"}, False),
+    (b'module "m" { source = local.net }', {"stage/main.tf": b"new"}, False),
+    (b'module "m" { source = "../../modules/net" }', {"stage/main.tf": b"new"}, True),
     (b'source = "./gone"', {"stage/main.tf": b"new"}, False),   # a module that was not read can use it
     (b'x = file("../../stage/main.tf")', {"stage/main.tf": b"new"}, False),
     (b'x = file("README.md")', {"README.md": b"new"}, False),

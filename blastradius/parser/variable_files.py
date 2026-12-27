@@ -32,7 +32,8 @@ _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")  
 TERRAFORM = (".tf", ".tf.json")
 # What `gives_values` looks for, for `git grep -E`: a relative path in quotes, the name of a `.tf` file, or `fileset`.
 LOCAL_SOURCE = r'"\.\.?(/|")|\.tf([^[:alnum:]_]|$)|fileset'
-_GAP = r"(?:[\s(]|/\*.*?\*/|(?:#|//)[^\n]*\n)*"   # space, brackets and comments
+# Space, brackets and comments. The limit keeps the search fast in a text with many `/*`.
+_GAP = r"(?:[\s(]|/\*(?:(?!\*/).){0,500}\*/|(?:#|//)[^\n]*\n)*+"
 _LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"', re.DOTALL)
 # `file("../stage/main.tf")` or `fileset("../stage", "*")`: Terraform files that are read as a text.
 _NAMES_TERRAFORM = re.compile(r'"[^"\n]*\.tf(?!\w)|\bfileset\s*\(')
@@ -84,15 +85,21 @@ def read_by_terragrunt(changed: Iterable[str], everything: Iterable[str]) -> boo
             and any(path.rsplit("/", 1)[-1] in ("terragrunt.hcl", "root.hcl") for path in everything))
 
 
+# A `source` that is not a plain text: with an escape, a variable or as `<<TEXT`. Nobody here knows which folder it is.
+_UNKNOWN_SOURCE = re.compile(rf'\bsource"?{_GAP}={_GAP}(?!\[|"[^"\\$%\n]*")', re.DOTALL)
+_A_MODULE = re.compile(r"\bmodule\b")
+
+
 def all_modules_read(files: Mapping[str, str]) -> bool:
     """Whether each folder that these Terraform files call as a local module is among them; a module can be too large to read.
 
-    `files` holds the texts by their path. Both sides of a change are asked: then a changed `.tf` file in
+    `files` holds the texts by their path in the repository. Both sides of a change are asked: then a changed `.tf` file in
     another folder is not a part of what was analyzed.
     """
     folders = {posixpath.dirname(path) or "." for path in files}
-    return all(posixpath.normpath(posixpath.join(posixpath.dirname(path), source)) in folders
-               for path, text in files.items() for source in _LOCAL_SOURCE.findall(text))
+    return not any(_A_MODULE.search(text) and _UNKNOWN_SOURCE.search(text) for text in files.values()) and all(
+        posixpath.normpath(posixpath.join(posixpath.dirname(path), source)) in folders
+        for path, text in files.items() for source in _LOCAL_SOURCE.findall(text))
 
 
 def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str]) -> str:

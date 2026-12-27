@@ -15,7 +15,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Collection, Container, Iterable, List, Literal, Optional, Sequence, overload
+from typing import Collection, Container, Iterable, List, Literal, Mapping, Optional, Sequence, overload
 
 from blastradius.brand import NAME
 from blastradius.parser.file_names import configuration_path, ignored, is_document
@@ -524,7 +524,7 @@ def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: 
     return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
                and not (remote and passed_by_name(path, root))
                or documents and is_document(path, mode)
-               or whole and mode.startswith("100") and path.endswith(TERRAFORM)
+               or whole and mode.startswith("100") and path.endswith(".tf")
                and (posixpath.dirname(path) or ".") not in {root, *sides[0], *sides[1]}
                or mode.startswith("100") and harmless_lock(path, root, lock)
                for details, path in zip(fields[::2], fields[1::2])
@@ -606,6 +606,17 @@ def _names_no_terraform(argument: str, folders: Container[str]) -> bool:
         return ".tf" not in argument.casefold()
     found = _IN_A_FOLDER.fullmatch(argument)
     return bool(found) and found[1] not in folders
+
+
+def other_code_unused(files: Mapping[str, str]) -> bool:
+    """Whether a `.tf` file of another folder is certainly no part of this code (`files`: texts by their path in the repository).
+
+    Every local module must be here. This comes on top of `reads_other_files_only`, which trusts a folder name
+    in `file("rules/${name}")`: a name with `../` in it leaves that folder.
+    """
+    return all_modules_read(files) and not any(
+        _IN_A_FOLDER.fullmatch(read[1]) for text in files.values()
+        for pattern in (_READS_INTERP, _READS_INTERP_TEMPLATE) for read in pattern.finditer(text))
 
 
 def _has_safe_literal_suffix(arg: str) -> bool:
@@ -796,7 +807,8 @@ def prepare_comparison(
         head_diagnostics.append(Diagnostic(MAY_HAVE_MOVED, MOVED_MESSAGE))
     base_read, head_read = (_module_files(repository, sha, directory) for sha in (base_sha, head_sha))
     base_modules, head_modules = ({posixpath.dirname(path) or "." for path in read} for read in (base_read, head_read))
-    whole = all(all_modules_read({
+    # A `.tf.json` file is not read, and it can call any folder.
+    whole = not any([*before_dir.glob("*.tf.json"), *after_dir.glob("*.tf.json")]) and all(other_code_unused({
         **{path: content.decode("utf-8", "replace") for path, content in read.items()},
         **{posixpath.normpath(posixpath.join(directory, name)): (side / name).read_text(encoding="utf-8", errors="replace")
            for name in names if (side / name).is_file()}})
