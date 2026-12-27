@@ -12,6 +12,7 @@ from blastradius import gitsource
 from blastradius.cli import run
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
+from blastradius.parser.variable_files import gives_values
 from blastradius.security.decision import Decision, decide
 from tests.conftest import SAFE_DIR, VULNERABLE_DIR
 
@@ -613,6 +614,7 @@ def test_the_proof_is_fast():
         gitsource.reads_other_files_only([text * (1_000_000 // len(text))], [])
     for text in ("module source = ", "source (", "source=/*", "source = # a\n", "((", 'file("a/${b}'):
         gitsource.other_code_unused({"a.tf": "module " + text * (1_000_000 // len(text))})
+        gives_values([{"a/a.tf": 'module "m" { source = "../b" }' + text * (1_000_000 // len(text))}], "b", [])
     assert time.monotonic() - start < 10
 
 

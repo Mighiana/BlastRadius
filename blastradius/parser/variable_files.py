@@ -12,7 +12,7 @@ import os
 import posixpath
 import re
 from pathlib import Path
-from typing import Any, Container, Iterable, Mapping, Optional
+from typing import Any, Collection, Iterable, Mapping, Optional
 
 import hcl2
 
@@ -30,17 +30,20 @@ _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")  
 # What a file mentions that runs Terraform or gives it values, such as a workflow or a script.
 # Written so that Python and `git grep -E` read it in the same way.
 TERRAFORM = (".tf", ".tf.json")
-# What `gives_values` looks for, for `git grep -E`: a relative path in quotes, the name of a `.tf` file, or a function
-# that reads or lists files.
-LOCAL_SOURCE = r'"\.\.?(/|")|\.tf([^[:alnum:]_]|$)|file[a-z0-9]*[[:space:]]*\('
+# What `gives_values` looks for, for `git grep -E`: a relative path in quotes, the name of a `.tf` file, what
+# `_UNSURE` finds, and a `source` that is not a plain text.
+LOCAL_SOURCE = (r'"\.\.?(/|")|\.tf([^[:alnum:]_]|$)|file[a-z0-9]*[[:space:]]*[(#/]|\\u|source"?[[:space:]]*=[[:space:]]*[^"[:space:]]'
+                r'|data[[:space:]]+"?(external|[a-z0-9_]+_file)|"(external|[a-z0-9_]+_file)"[[:space:]]*:')
 # Space, brackets and comments. The limit keeps the search fast in a text with many `/*`.
 _GAP = r"(?:[\s(]|/\*(?:(?!\*/).){0,500}\*/|(?:#|//)[^\n]*\n)*+"
 _LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"', re.DOTALL)
-# `file("../stage/main.tf")`, `fileset("../stage", "*")` or `file(var.name)`: a Terraform file can be read as a text.
-# A name that is written in full, or that ends in `.json"`, is another file.
-_NAMES_TERRAFORM = re.compile(
-    r'"[^"\n]*\.tf(?!\w)|\bfileset\s*\(|'
-    r'\b(?:templatefile|file(?:base64\w*|exists|md5|sha\w+)?)\s*\((?!\s*"(?:(?:\$\{\s*path\.\w+\s*\}/)?[^"$%\\\n]*|[^"\\\n]*\.(?!hcl")\w+)"\s*[,)])')
+# With one of these, a Terraform file can be read as a text: the name of a `.tf` file, a function that reads or lists
+# files, and a data source that does. Only `file("policy.json")`, a name written in full, is another file.
+_UNSURE = re.compile(
+    r'"[^"\n]*\.tf(?!\w)|\bfileset\s*[(#/]|\btemplatefile\s*[(#/]|'
+    r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*(?:[#/]|\((?!\s*"(?:\$\{\s*path\.\w+\s*\}/)?[^"$%\\\n]*\.\w+"\s*\)))|'
+    r'\bdata\s+"?(?:external|\w+_file)\b|"(?:external|\w+_file)"\s*:')
+_READS_A_NAME = re.compile(r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(')
 # What Git keeps of a link to a Terraform file: only the path.
 _A_LINK = re.compile(r'[^"{}=\n]+\.tf(?:\.json)?\n?')
 # These choose how Terraform runs, and do not have to mention it.
@@ -108,19 +111,25 @@ def all_modules_read(files: Mapping[str, str]) -> bool:
         for path, text in files.items() for source in _LOCAL_SOURCE.findall(text))
 
 
-def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str], links: Container[str] = ()) -> str:
+def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str], links: Collection[str] = ()) -> str:
     """The first of the `changed` Terraform files that can give `directory` other values, or "".
 
     A folder that calls `directory` as a module chooses its variables. It can take them from its own
-    callers and from the results of the modules that it calls. When one of these files names a `.tf` file
-    or lists files, it can read any of them as a text, and every changed file counts. `sides` holds the text of the Terraform
-    files outside `directory` by their path, before and after the change; for a link, the path that it leads to.
-    `links` holds the paths of all links in the repository. A module or a file that is reached through a linked folder
-    is not followed: then every changed file counts.
+    callers and from the results of the modules that it calls. Every changed file counts when these files are not
+    plain: when they can read a Terraform file as a text, or when a `source` or a link was not followed.
+    `sides` holds the text of the Terraform files outside `directory` by their path, before and after the change; for
+    a link, the path that it leads to. `links` holds the paths of all links in the repository.
     """
     def inside_a_link(folder: str) -> bool:
         steps = folder.split("/")
         return any("/".join(steps[:n]) in links for n in range(1, len(steps) + 1))
+
+    # A name such as `"policy.json"` can belong to a link. Links to documents are common, and nobody reads values from those.
+    other_links = any(not link.endswith((*TERRAFORM, ".md")) for link in links)
+
+    def unsure(text: str) -> bool:
+        return bool(_UNSURE.search(text) or _A_MODULE.search(text) and _UNKNOWN_SOURCE.search(text)
+                    or other_links and _READS_A_NAME.search(text))
 
     changed = list(changed)
     givers: set[str] = set()
@@ -132,7 +141,7 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
             while len(seen) < 9 and _A_LINK.fullmatch(text):   # Terraform reads the other file as a part of this folder
                 seen.append(posixpath.normpath(posixpath.join(posixpath.dirname(seen[-1]), text.strip())))
                 text = side.get(seen[-1], "")
-            if _A_LINK.fullmatch(text):   # too many links
+            if _A_LINK.fullmatch(text) or seen[-1] in links:   # too many links, or one to something else
                 return min(changed, default="")
             if any(inside_a_link(target.rpartition("/")[0]) for target in seen[1:]):
                 return min(changed, default="")
@@ -153,7 +162,7 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
             reached |= more
         givers |= reached
         linked.update(*(followed.get(folder, ()) for folder in reached))
-        if any(_NAMES_TERRAFORM.search(text) for path, text in texts.items() if (posixpath.dirname(path) or ".") in reached):
+        if any(unsure(text) for path, text in texts.items() if (posixpath.dirname(path) or ".") in reached):
             return min(changed, default="")
     return min((path for path in changed if (posixpath.dirname(path) or ".") in givers or path in linked), default="")
 
