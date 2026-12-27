@@ -1039,7 +1039,9 @@ file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
 * any file that mentions `init … -upgrade`, `TF_VAR_`, `-var`, `tfvars`, `terraform`, `tofu` or `terragrunt` before
   or after the change, such as a workflow or a script;
 * a YAML, JSON or TOML file in a repository that uses Terragrunt;
-* any other `.tf` file, when the analyzed folder is called as a local module (`source = "../app"`).
+* a `.tf` file of a folder that calls the analyzed folder as a local module (`source = "../app"`), of a folder that
+  calls such a folder, or of a local module that one of them calls. When one of them names a `.tf` file, for example in
+  `file("../stage/main.tf")`, any other changed `.tf` file counts.
 
 `.md` files do not count. Nor do files with one fixed meaning for Git, GitHub or a checking tool:
 `CODEOWNERS`, `.gitignore`, `.gitattributes`, `.dockerignore`, `.editorconfig`, `.secrets.baseline`, `.trivyignore`
@@ -1047,8 +1049,8 @@ and `.tflint.hcl`. A file that a script reads without naming Terraform
 (`config/prod.json`), and commands behind a name (`$(TF) apply $(ARGS)`), are not noticed.
 Nor is a reusable workflow that is called with `upgrade: true`, or `init` and `-upgrade` on two lines.
 The same is true for a data file that only a calling module reads
-(`yamldecode(file("env.yaml"))`). The GitHub App reads at most 40 such files. Above that it
-keeps REVIEW. With `--before`/`--after` folders and uploads,
+(`yamldecode(file("env.yaml"))`). The GitHub App can read about 2,000 such files, but none above
+256 KB ([limits](github.md)). When it cannot read them all, it keeps REVIEW. With `--before`/`--after` folders and uploads,
 only the given files are seen.
 
 With `--repo`, nothing is inherited when any file under the Terraform folder other than its

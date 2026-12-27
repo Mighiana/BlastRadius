@@ -12,7 +12,7 @@ import os
 import posixpath
 import re
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 import hcl2
 
@@ -30,8 +30,11 @@ _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")  
 # What a file mentions that runs Terraform or gives it values, such as a workflow or a script.
 # Written so that Python and `git grep -E` read it in the same way.
 TERRAFORM = (".tf", ".tf.json")
-LOCAL_SOURCE = r'"\.\.?(/|")'   # a relative path in quotes, for `git grep -E`
-_LOCAL_SOURCE = re.compile(r'\bsource"?\s*[=:]\s*"(\.{1,2}(?:/[^"]*)?)"')
+# What `gives_values` looks for, for `git grep -E`: a relative path in quotes, or the name of a `.tf` file.
+LOCAL_SOURCE = r'"\.\.?(/|")|\.tf([^[:alnum:]_]|$)'
+_GAP = r"(?:\s|/\*.*?\*/|(?:#|//)[^\n]*\n)*"   # space and comments
+_LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}\(?{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"', re.DOTALL)
+_NAMES_TERRAFORM = re.compile(r'"[^"\n]*\.tf(?!\w)')   # `file("../stage/main.tf")`: a Terraform file that is read as a text
 # These choose how Terraform runs, and do not have to mention it.
 _RUNS_TERRAFORM = frozenset({"atlantis.yaml", "atlantis.yml", ".terraform-version", ".opentofu-version", ".terraformrc", "terraform.rc", ".tofurc"})
 _DATA = (".yaml", ".yml", ".json", ".toml")
@@ -80,10 +83,32 @@ def read_by_terragrunt(changed: Iterable[str], everything: Iterable[str]) -> boo
             and any(path.rsplit("/", 1)[-1] in ("terragrunt.hcl", "root.hcl") for path in everything))
 
 
-def calls_folder(path: str, text: str, directory: str) -> bool:
-    """Whether the Terraform file at `path` calls `directory` as a module, so that it chooses its variables."""
-    folder = posixpath.dirname(path)
-    return any(posixpath.normpath(posixpath.join(folder, source)) == directory for source in _LOCAL_SOURCE.findall(text))
+def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str]) -> str:
+    """The first of the `changed` Terraform files that can give `directory` other values, or "".
+
+    A folder that calls `directory` as a module chooses its variables. It can take them from its own
+    callers and from the results of the modules that it calls. When one of these files names a `.tf` file,
+    it can read any of them as a text, and every changed file counts. `sides` holds the text of the Terraform
+    files outside `directory` by their path, before and after the change.
+    """
+    changed = list(changed)
+    givers: set[str] = set()
+    for texts in sides:
+        calls: dict[str, set[str]] = {}
+        for path, text in texts.items():
+            folder = posixpath.dirname(path) or "."
+            calls.setdefault(folder, set()).update(
+                posixpath.normpath(posixpath.join(folder, source)) for source in _LOCAL_SOURCE.findall(text))
+        above = {directory}
+        while more := {folder for folder, called in calls.items() if called & above} - above:
+            above |= more
+        reached = above - {directory}
+        while more := {called for folder in reached for called in calls.get(folder, ())} - reached - {directory}:
+            reached |= more
+        givers |= reached
+        if any(_NAMES_TERRAFORM.search(text) for path, text in texts.items() if (posixpath.dirname(path) or ".") in reached):
+            return min(changed, default="")
+    return min((path for path in changed if (posixpath.dirname(path) or ".") in givers), default="")
 
 
 def variable_file_paths(directory: Path) -> list[Path]:

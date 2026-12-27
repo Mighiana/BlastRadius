@@ -5,6 +5,7 @@ import copy
 import hashlib
 import hmac
 import json
+import re
 import logging
 import posixpath
 import threading
@@ -76,6 +77,7 @@ def git_blob(data):
 class Provider:
     def __init__(self):
         self.permissions = dict(WRITE_PERMISSIONS)
+        self.groups, self.single = [], []
         self.repository = {
             "id": 20,
             "full_name": "acme/infra",
@@ -2105,7 +2107,16 @@ def _several_files(provider, sides):
     blobs = {git_blob(data): data for files in sides.values() for data in files.values()}
 
     def answer(request):
+        if request.url.path == "/graphql":
+            assert request.method == "POST" and "mutation" not in request.content.decode()
+            asked = re.findall(r'f(\w{40}): object\(oid: "(\w{40})"\)', json.loads(request.content)["query"])
+            assert asked and all(a == b for a, b in asked)
+            provider.groups.append(len(asked))
+            return httpx.Response(200, json=provider.group_answer(
+                {f"f{sha}": {"text": blobs[sha].decode("utf-8", "replace")} for sha, _ in asked}))
         kind, sha = request.url.path.split("/")[-2:]
+        if kind == "blobs":
+            getattr(provider, "single", []).append(sha)   # some tests give a function
         if kind == "trees":
             return httpx.Response(200, json={"sha": sha, "truncated": False, "tree": [
                 {"path": path, "mode": "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
@@ -2127,16 +2138,97 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
     ("modules/other", {"live/prod/main.tf": _APP}, "live/prod/variables.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": _APP}, "modules/app/main.tf", b"a", b"b", False),
     (".", {"live/main.tf": b'module "a" {\n  source = "../"\n}'}, "live/variables.tf", b"a", b"b", True),
-    ("infra", {f"m{n}/main.tf": b"%d" % n for n in range(41)}, "m0/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP}, "stage/main.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'strcontains(file("../../stage/main.tf"), "x")')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'module "names" {\n  source /* a */ = # b\n // c\n ("../names")\n}\n'}, "live/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'module "names" {\n  source = "../names"\n}\n'}, "live/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "all/main.tf": b'module "p" {\n  source = "../live/prod"\n}\n'}, "all/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "modules/app/main.tf": b'module "d" {\n  source = "../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": _APP, "modules/app/main.tf": b'module "s" {\n  source = "./sub"\n}\n',
+                     "modules/app/sub/main.tf": b'module "x" {\n  source = "../../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
     ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
     ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
-], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "too-many", "terragrunt", "yaml"])
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "comments", "result-of-another-module",
+        "caller-of-the-caller", "module-of-the-module", "module-below-the-module", "terragrunt", "yaml"])
 def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
     provider = Provider()
     sides = {BASE: {**unchanged, path: old}, HEAD: {**unchanged, path: new}}
     repository = Repository.model_validate(provider.repository)
     with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
         assert api.values_can_differ(TOKEN, repository, BASE, HEAD, root) is expected
+
+
+def _many(count, **more):
+    return {**{f"m{n}/main.tf": b"x = %d" % n for n in range(count)}, **{k.replace("__", "/") + ".tf": v for k, v in more.items()}}
+
+
+def _large(settings, sides, root="modules/app", group_answer=lambda files: {"data": {"repository": files}}):
+    provider = Provider()
+    provider.groups, provider.single, provider.group_answer = [], [], group_answer
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        return api.values_file(TOKEN, Repository.model_validate(provider.repository), BASE, HEAD, root), provider
+
+
+def test_a_large_repository_is_read_in_groups(settings):
+    """More Terraform files elsewhere than can be read one by one."""
+    before = _many(250, live__prod=b"x")
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}})
+    assert found == "" and provider.groups == [100, 100, 52] and not provider.single
+    caller = {"live/prod/main.tf": _APP}
+    found, _ = _large(settings, {BASE: {**before, **caller}, HEAD: {**before, **caller, "m7/main.tf": b"y"}})
+    assert found == ""   # the changed file has nothing to do with the caller
+    found, _ = _large(settings, {BASE: {**before, **caller}, HEAD: {**before, **caller, "live/prod/x.tf": b"y"}})
+    assert found == "live/prod/x.tf"   # the file that changed, not the one that calls
+
+
+@pytest.mark.parametrize("group_answer", [
+    lambda files: {"data": None, "errors": [{"type": "RATE_LIMITED"}]},
+    lambda files: {"data": {"repository": dict.fromkeys(files)}},
+    lambda files: {"data": {"repository": {name: {"text": "cut"} for name in files}}},
+    lambda files: [],
+], ids=["error", "missing", "not-whole", "shape"])
+def test_files_that_a_group_does_not_give_are_not_known(settings, group_answer):
+    before = _many(60)
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}}, group_answer=group_answer)
+    assert found == "m7/main.tf" and provider.groups and not provider.single
+
+
+def test_a_few_files_that_a_group_does_not_give_are_read_one_by_one(settings):
+    before = {**_many(60), "live/prod/main.tf": b"\xff" + _APP}   # not UTF-8: the group gives another text
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "live/prod/x.tf": b"y"}})
+    assert found == "live/prod/x.tf" and provider.single == [git_blob(before["live/prod/main.tf"])]
+
+
+def test_a_text_with_another_digest_is_an_error_and_not_an_answer(settings, monkeypatch):
+    monkeypatch.setattr("blastradius.server.github_api._is_blob", lambda content, sha: False)
+    before = {"live/prod/main.tf": _APP}
+    with pytest.raises(GitHubError, match="github_blob_mismatch"):
+        _large(settings, {BASE: before, HEAD: {**before, "live/prod/x.tf": b"y"}})
+
+
+@pytest.mark.parametrize("left", ["requests", "time"])
+def test_the_rest_of_a_group_is_not_read_when_the_budget_ends(settings, monkeypatch, left):
+    before = _many(60)
+    sides = {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}}
+    provider = Provider()
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        def answer(files):   # the first 30 are missing
+            if left == "time":
+                api.deadline = 0
+            return {"data": {"repository": dict(list(files.items())[30:])}}
+        provider.group_answer = answer
+        repository = Repository.model_validate(provider.repository)
+        api._tree(TOKEN, repository, BASE), api._tree(TOKEN, repository, HEAD)
+        api.remaining = 45 if left == "requests" else 160
+        assert api.values_file(TOKEN, repository, BASE, HEAD, "infra") == "m7/main.tf"
+    assert provider.groups and not provider.single
+
+
+def test_too_many_files_for_groups_are_not_known(settings, monkeypatch):
+    monkeypatch.setattr("blastradius.server.github_api.MAX_GROUPS", 2)
+    before = _many(250)
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}})
+    assert found == "m7/main.tf" and not provider.groups
 
 
 def _with_modules(ranges, **files):
