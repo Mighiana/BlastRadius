@@ -1929,11 +1929,13 @@ def test_publisher_accepts_safe_for_the_change_only_with_inherited_gaps(harness,
     (["fastly", "datadog"], ["fastly"], "fastly", ("SAFE TO MERGE", "success")),
     (["fastly", "strict"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
     (["fastly", "truncated"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+    (["fastly", "complete"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+    (["fastly", "partly"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
     (["fastly"], ["fastly"], "", ("REVIEW REQUIRED", "failure")),
     (["fastly"], [], "fastly", ("REVIEW REQUIRED", "failure")),
     (["datadog"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
     (None, ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
-], ids=["named", "strict", "truncated", "an-aws-part", "no-reason", "another-service", "no-rule"])
+], ids=["named", "strict", "truncated", "complete", "partly", "an-aws-part", "no-reason", "another-service", "no-rule"])
 def test_publisher_accepts_services_reviewed_elsewhere_only_with_the_rule(harness, named, services, provider, expected):
     app, _, _, _, _ = harness
     send(harness)
@@ -1945,7 +1947,9 @@ def test_publisher_accepts_services_reviewed_elsewhere_only_with_the_rule(harnes
         rules = {"reviewed_elsewhere": {"services": named}, "gate": {"strict_coverage": "strict" in named}} if named else {}
         session.execute(update(Analysis).where(Analysis.id == job.id).values(
             policy_snapshot={"source": "project", "version": 1, "rules": rules}, result={
-                **job.result, "decision": "SAFE TO MERGE", "analysis_complete": False, "change_analysis_complete": False,
+                **job.result, "decision": "SAFE TO MERGE",
+                "analysis_complete": "complete" in (named or []), "change_analysis_complete": "partly" in (named or []),
+                "diagnostics": [{"code": "UNSUPPORTED_RESOURCE", "blocks_analysis": True, "inherited": True}],
                 "headline": "The policy says fastly changes are reviewed elsewhere (fastly_service_vcl.x).",
                 "reviewed_elsewhere": services, "places_to_look": [{"address": "fastly_service_vcl.x", "text": "is new", "provider": provider}],
                 "new_findings": [], "new_attack_paths": [], "new_critical_paths": [], "newly_exposed": [], "newly_reachable_sensitive": [],

@@ -128,7 +128,10 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
                 partly = bool(result.get("analysis_complete") is False
                               and result.get("change_analysis_complete") is True
                               and gaps and all(d.get("inherited") is True for d in gaps))
-                complete = result.get("analysis_complete") is True or partly or _policy_sends_elsewhere(job, result)
+                if result.get("reviewed_elsewhere"):
+                    partly, complete = False, _policy_sends_elsewhere(job, result)
+                else:
+                    complete = result.get("analysis_complete") is True or partly
                 if title == Decision.SAFE.value and complete:
                     conclusion = "success"
                 details = (
