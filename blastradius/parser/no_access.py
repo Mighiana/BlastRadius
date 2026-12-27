@@ -23,8 +23,8 @@ _ADDRESS = re.compile(r'"(?:A|AAAA|CNAME)"', re.IGNORECASE)
 _PROOF = re.compile(r"(?:^|[.\"}])_|dkim|verif|validat|googlehosted|amazonses", re.IGNORECASE)
 # `api.${var.domain}`: what the record is for can be seen.
 _WRITTEN_NAME = re.compile(r'"(?:[a-z0-9*-]+(?:[.$][^"]*)?)?"', re.IGNORECASE)
-_NO_RECEIVER = frozenset({"name", "title", "type", "query", "tags", "count", "for_each", "depends_on", "provider"})
-_VALUE = re.compile(r"\$\{[^}]*\}")
+# Settings of those that cannot say who gets the messages.
+_NO_RECEIVER = frozenset({"name", "title", "type", "query", "tags", "priority", "monitor_thresholds"})
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # Checks, charts and pauses of services that only watch. Their users, keys, webhooks and exports are not listed.
 _WATCHING = re.compile(
@@ -40,10 +40,13 @@ def _texts(value: object) -> list[str]:
     return [text for item in value for text in _texts(item)] if isinstance(value, list) else [value] if isinstance(value, str) else []
 
 
-def _receivers(block: Block) -> set[str]:
-    """Addresses that get its messages, and values that can hold one."""
-    return {found for name, value in block.body.items() if name not in _NO_RECEIVER for text in _texts(value)
-            for found in [*_EMAIL.findall(text), *_VALUE.findall(text)]} if isinstance(block.body, dict) else {"?"}
+def _same_receivers(block: Block, before: Optional[Block]) -> bool:
+    """Whether nobody new can get the messages. A new resource may name a channel, but no address and no unknown value."""
+    if before is not None:
+        return isinstance(before.body, dict) and all(
+            name in _NO_RECEIVER or block.body.get(name) == before.body.get(name) for name in block.body.keys() | before.body.keys())
+    return not any(_EMAIL.search(text) or "${" in text or "%{" in text for name, value in block.body.items()
+                   if name not in _NO_RECEIVER | {"count", "for_each"} for text in _texts(value))
 
 
 def gives_no_access(block: Block, before: Optional[Block] = None) -> bool:
@@ -60,7 +63,7 @@ def gives_no_access(block: Block, before: Optional[Block] = None) -> bool:
             map(_PROOF.search, _texts(block.body)))
     if block.type in _TYPES:
         return True
-    return bool(_WATCHING.fullmatch(block.type)) and _receivers(block) <= (_receivers(before) if before else set())
+    return bool(_WATCHING.fullmatch(block.type)) and _same_receivers(block, before)
 
 
 def value_matters(block: Block, name: str) -> bool:

@@ -868,7 +868,8 @@ connect is decided elsewhere. These need review all the same:
   party a right over the domain, its mail or its certificates;
 * a `CNAME` that looks like such a proof (a name with `_`, DKIM, a certificate or domain verification), or whose
   name does not start with a written word;
-* a monitor or check with an e-mail address, or a value from elsewhere that can hold one, that it did not have before;
+* a monitor, dashboard or check when anything but its name, title, type, query, tags, priority or thresholds is edited,
+  or when a new one has an e-mail address or a value from elsewhere: someone else may get its messages;
 * anything with a `provisioner`.
 
 In a plan, a setting written in a `dynamic` block is found through its values. One case cannot be

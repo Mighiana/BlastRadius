@@ -124,6 +124,8 @@ def test_a_record_that_gives_a_right_needs_a_person(tmp_path, before, after, saf
 STREAM = 'resource "aws_cloudwatch_log_stream" "s" {\n  name           = "audit"\n  log_group_name = "g"\n}\n'
 BUDGET = ('resource "aws_budgets_budget" "b" {\n  budget_type = "COST"\n  limit_amount = "%s"\n  notification {\n'
           '    subscriber_email_addresses = ["%s"]\n  }\n}\n')
+EACH = ('resource "datadog_monitor" "m" {\n  for_each = { team = "%s@example.com" }\n  name     = "m"\n  query    = "q"\n'
+        '  message  = "Look @${each.value}"\n}\n')
 NOTIFY = 'variable "notify" {\n  default = "x@example.com"\n}\n'
 MONITOR = 'resource "datadog_monitor" "m" {\n  name    = "m"\n  query   = "%s"\n  message = "Look @%s"\n}\n'
 
@@ -141,8 +143,12 @@ MONITOR = 'resource "datadog_monitor" "m" {\n  name    = "m"\n  query   = "%s"\n
     (NOTIFY + MONITOR % ("a", "x@example.com"), NOTIFY + MONITOR % ("a", "${var.notify}"), False),
     (NOTIFY + MONITOR % ("a", "${var.notify}"), NOTIFY + MONITOR % ("b", "${var.notify}"), True),
     (NOTIFY + MONITOR % ("a", "${var.notify}"), NOTIFY.replace("x@", "y@") + MONITOR % ("a", "${var.notify}"), False),
+    (NOTIFY + MONITOR % ("a", "ops@${var.notify}"), NOTIFY + MONITOR % ("a", "sales@${var.notify}"), False),
+    (EACH % "a", EACH % "b", False),
+    (MONITOR % ("a", "slack-a"), MONITOR % ("a", "slack-b"), False),
 ], ids=["log-events-lost", "budget-amount", "budget-receiver", "new-budget", "monitor", "monitor-receiver", "monitor-gone",
-        "new-monitor-to-an-address", "new-monitor", "receiver-in-a-variable", "same-variable", "variable-with-another-receiver"])
+        "new-monitor-to-an-address", "new-monitor", "receiver-in-a-variable", "same-variable", "variable-with-another-receiver",
+        "part-of-an-address", "address-in-for-each", "another-channel"])
 def test_lost_logs_and_new_receivers_need_a_person(tmp_path, before, after, safe):
     result = decide(diff_of(tmp_path, OLD + before, OLD + after))
     assert (result.decision is Decision.SAFE) is safe, result.headline
