@@ -257,6 +257,10 @@ def test_a_script_outside_the_folders_keeps_the_answer_with_a_note_in_every_form
     ("cd app/deep && ../run.sh", "app/run.sh"), ("cd app && ls\\nbash run", "app/run"), ("bash -c 'cd app; make'", "app/Makefile"),
     (r"powershell app\\\\run.ps1", "app/run.ps1"), ("docker compose up", "docker-compose.yml"), ("sudo make", "Makefile"),
     ("bash ${path.module}/run", "run"), ("zip -r x.zip ${path.module}", "app/x.py"),
+    ("docker build 'my app'", "my app/Dockerfile"), ("cd 'my app' && make", "my app/Makefile"), ("docker build ./app", "app/Dockerfile"),
+    ("kubectl apply -f=./app", "app/a.yaml"), ("kubectl apply -k app", "app/a.yaml"), ("aws s3 sync app s3://b", "app/a.css"),
+    ("aws s3 cp --recursive app/dist s3://b", "app/dist/a.css"), ("python -m app.main", "app/main.py"), ("(cd app && ls) && make", "Makefile"),
+    ("cd app && cd ../lib && ./run", "lib/run"), ("helm upgrade api charts/api", "charts/api/values.yaml"),
 ])
 @pytest.mark.parametrize("folder", [None, "${path.module}"])
 def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, changed, folder):
@@ -274,6 +278,30 @@ def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, cha
     assert _json([*args[:4], "--head", "HEAD", *args[6:]])["decision"] == SAFE
 
 
+@pytest.mark.parametrize("command, changed", [
+    ("aws sts get-caller-identity", "aws/config.json"), ("aws s3api get-object --bucket app", "app/x.py"), ("kubectl get pods -n app", "app/main.py"),
+    ("helm status api", "api/main.py"), ("curl -fsS https://example.org", "curl/test.txt"), ("docker version", "docker/Dockerfile"),
+    ("terraform version", "terraform/vars.json"), ("python -m pip --version", "python/demo.py"), ("cd app && cd ../lib && ./run", "app/run"),
+    ("cd app && ./run", "run"), ("sleep 5; echo app", "app/x.py"), ("jq . x.json", "app/x.py"),
+])
+def test_a_word_that_is_no_file(tmp_path, command, changed):
+    main = 'resource "null_resource" "n" {\n  provisioner "local-exec" {\n    command = "%s"\n  }\n}\n' % command
+    repo = _repository(tmp_path, main, {changed: "a"}, {changed: "b"})
+    args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
+    assert _json(args)["decision"] == SAFE
+
+
+def test_a_very_long_command_is_read_quickly():
+    from time import process_time
+
+    from blastradius.parser.script_files import FileDigests, _Reader, changed_names
+    old, new = (FileDigests({"app/x.py": digest}, outside=True) for digest in "12")
+    for command in ("zip x.zip " + " ".join(f"a{n}" for n in range(12_000)), "cd app && " * 5_000, "${" * 20_000, "\"" * 50_000):
+        start = process_time()
+        changed_names(_Reader({}).command(command, ".", "."), ["."], old, new)
+        assert process_time() - start < 3
+
+
 def test_a_start_script_with_a_name_that_is_not_known_can_be_any_changed_file(tmp_path):
     repo = _repository(tmp_path, *_OUTSIDE, outside=("a\n", "b\n"))
     args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
@@ -288,7 +316,8 @@ def test_a_start_script_with_a_name_that_is_not_known_can_be_any_changed_file(tm
     ("make -C .. deploy", REVIEW), ("cd .. && ./build", REVIEW), ("docker build -t x ${path.module}/..", REVIEW),
     ("${var.region}/deploy.sh", REVIEW), ("bash ${var.region}/deploy", REVIEW), ("${var.region}/deploy", REVIEW), ("cd ${var.region} && make", REVIEW),
     ("jq . x.json && docker build ..", REVIEW), ("docker compose -f x.yml up", SAFE), ("echo make", SAFE), ("apt-get install -y make", SAFE),
-    ("make deploy", SAFE), (". ./env.sh", SAFE), ("cd ${path.module} && make", SAFE), ("tar czf /tmp/x.tgz ..", REVIEW), ("aws-vault exec x -- make -C ..", REVIEW),
+    ("kubectl apply -f=${var.region}", REVIEW), ("kubectl apply -f ${var.region}", REVIEW), ("curl -f ${var.region}", SAFE), ("curl -k ${var.region}", SAFE),
+    ("cd app && cd ../.. && ./run", REVIEW), ("cd app && cd ../lib && ./run", SAFE), ("make deploy", SAFE), (". ./env.sh", SAFE), ("cd ${path.module} && make", SAFE), ("tar czf /tmp/x.tgz ..", REVIEW), ("aws-vault exec x -- make -C ..", REVIEW),
 ])
 def test_a_command_that_works_with_a_folder(tmp_path, command, decision):
     """`make` reads the `Makefile`, and nobody writes that name."""
@@ -664,3 +693,12 @@ def test_a_folder_that_disappears_while_it_is_listed_counts_like_a_link(tmp_path
 
     monkeypatch.setattr(script_files.os, "walk", vanishing)
     assert script_files.folder_digests(tmp_path).digests == {"scripts": script_files.LINK}
+
+
+@pytest.mark.parametrize("name", [r"\ud800", r"\U0011FFFF", r"\udfffx"])
+def test_a_name_with_half_a_letter_can_be_written_to_a_report(tmp_path, name):
+    main = _server(f'user_data = file("{name}.sh")')
+    repo = _repository(tmp_path, main, {"boot.sh": ONE}, {"boot.sh": TWO})
+    args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
+    assert _json(args)["decision"] == SAFE   # it names another file
+    json.dumps(_json(args), ensure_ascii=False).encode()

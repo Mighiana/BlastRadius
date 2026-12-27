@@ -750,8 +750,9 @@ two folders without a repository these are the files of the Terraform folder and
 is true for a command that runs or reads a file with such a name (`${var.dir}/deploy.sh`, `bash ${var.dir}/deploy`, `-f ${var.file}`). Any
 other variable in a command (`--region ${var.region}`) can stand for a file of the Terraform folder and its local modules only.
 A command on the computer that runs Terraform (`local-exec`, `data "external"`) that names a folder or works in one counts for every file in
-it: `cd ../app`, `docker build .`, `zip -r x.zip app`. So do programs such as `make`, `npm` or `cdk`, which read the files of their folder without
-naming them. The message then says that the command "can use" the file.
+it: `cd ../app && ./deploy`, `docker build .`, `zip -r x.zip app`, `kubectl apply -k app`. So do programs such as `make`, `npm` or `cdk`, which read
+the files of their folder without naming them. The words of programs that work somewhere else, such as `kubectl get pods -n app` or
+`aws sts get-caller-identity`, count only as a path with `/` or behind an option such as `--file`. The message then says that the command "can use" the file.
 
 Limit: what a script itself reads, calls or downloads is not followed, nor is a file that a template reads with `file()`. When `boot.sh` runs
 `./helper.sh` and only `helper.sh` changes, the answer stays SAFE, and so does another `.sh` file that

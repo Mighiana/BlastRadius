@@ -361,6 +361,7 @@ POLICIES = {
     "next-line": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = (\n{ Action = [%s] }\n["Action"][0]), Resource = var.b }] })\n',
     "objects-compared": 'policy = jsonencode({ Statement = [{ Effect = { Action = [%s] } == var.d ? "Allow" : "Deny", Action = "*", Resource = var.b }] })\n',
     "other-functions": 'policy = jsonencode({ Statement = concat([{ Effect = "Allow", Action = [%s], Resource = replace(lookup(var.b, "x"), "(a)", var.c[0].d) }], var.c == "x" ? [] : [merge(var.d, {})]) })\n',
+    "others-looked-into": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s], Resource = concat([for b in var.b : b.arn], [var.g[0].arn]), Sid = var.c == [] ? "a" : { x = "b" }["x"] }] })\n',
     "taken-by-a-function": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = values({ Action = [%s] })[0][0], Resource = var.b }] })\n',
     "not-a-policy": 'name = jsonencode({ Action = [%s], Resource = var.b })\n',
 }
@@ -381,11 +382,12 @@ POLICIES = {
     ("next-line", '"sqs:B", "sqs:A"', False),
     ("objects-compared", '"sqs:B", "sqs:A"', False),
     ("other-functions", '"sqs:B", "sqs:A"', True),
+    ("others-looked-into", '"sqs:B", "sqs:A"', True),
     ("compared", '"sqs:B", "sqs:A"', False),
     ("taken-by-a-function", '"sqs:B", "sqs:A"', False),
     ("not-a-policy", '"sqs:B", "sqs:A"', False),
 ], ids=["heredoc", "computed", "other-heredoc", "one-more", "a-variable", "indexed", "taken-in-a-loop", "taken", "old-index", "taken-by-a-key", "in-brackets",
-        "next-line", "objects-compared", "other-functions", "compared", "taken-by-a-function", "not-a-policy"])
+        "next-line", "objects-compared", "other-functions", "others-looked-into", "compared", "taken-by-a-function", "not-a-policy"])
 def test_the_order_of_actions_in_the_text_of_a_policy(policy, now, same):
     was, now = (POLICIES[policy] % actions for actions in ('"sqs:A", "sqs:B"', now))
     name, was = was.split(" = ", 1)

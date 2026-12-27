@@ -115,19 +115,19 @@ _IMAGE_RULES = "aws_ecr_lifecycle_policy"
 
 # `Action = ["s3:Get*", "s3:Put*"]` in the text of a policy, with only written actions in the list.
 _WRITTEN_ACTIONS = re.compile(r"""(?<![\w.$-])"?((?:Not)?Action)"?\s*[=:]\s*\[((?:\s*"[\w:*?-]+"\s*,)*\s*"[\w:*?-]+"\s*,?)\s*\]""")
-_LISTED = "\x00"   # stands for such a list
-# What has no list in it: a plain text, `${var.name}`, and what a function makes of such things.
-_WITHOUT_A_LIST = re.compile(r'"(?:[^"\\$%\x00]|\\.)*"|\$\{[^{}()"\x00]*\}|\b[A-Za-z_][\w:]*\s*\([^()\x00]*\)')
+_LISTED, _OTHER = "\x00", "\x01"   # these stand for such a list and for brackets without one
+_WITHOUT_A_LIST = re.compile(r'(?P<text>"(?:[^"\\$%\x00]|\\.)*"|\$\{[^{}"\x00]*\}|\b[A-Za-z_][\w:]*\s*\([^()\x00]*\))'
+                             r"|\[[^\[\]\x00]*\]|\{[^{}\x00]*\}|\([^()\x00]*\)")
 # Code that can look into an object or list, or compare it. Functions that pass objects on as they are do not.
-_LOOKS_INTO = re.compile(r"""\bfor\b|[\]})\x00]\s*(?:[\[.?]|[!=]=)|[!=]=\s*[\[{(]"""
+_LOOKS_INTO = re.compile(r"""\bfor\b|[\]})\x00]\s*(?:[\[.?\x01]|[!=]=)|[!=]=\s*[\[{(]"""
                          r"""|\b(?!(?:jsonencode|merge|concat|flatten|tolist|toset)\s*\()[A-Za-z_][\w:]*\s*\(""")
 
 
 def _sorted_actions(policy: str) -> str:
     """The text with each list of actions in order, when nothing in the text can tell the difference."""
-    rest = _WRITTEN_ACTIONS.sub(_LISTED, policy.replace(_LISTED, " "))
-    for _ in range(20):   # a function inside another one
-        rest, found = _WITHOUT_A_LIST.subn("x", rest)
+    rest = _WRITTEN_ACTIONS.sub(_LISTED, policy.replace(_LISTED, " ").replace(_OTHER, " "))
+    for _ in range(40):   # brackets inside others
+        rest, found = _WITHOUT_A_LIST.subn(lambda part: "x" if part["text"] else _OTHER, rest)
         if not found:
             break
     if _LOOKS_INTO.search(rest) or rest.count("jsonencode") > 1:
