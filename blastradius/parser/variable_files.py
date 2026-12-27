@@ -30,13 +30,17 @@ _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")  
 # What a file mentions that runs Terraform or gives it values, such as a workflow or a script.
 # Written so that Python and `git grep -E` read it in the same way.
 TERRAFORM = (".tf", ".tf.json")
-# What `gives_values` looks for, for `git grep -E`: a relative path in quotes, the name of a `.tf` file, or `fileset`.
-LOCAL_SOURCE = r'"\.\.?(/|")|\.tf([^[:alnum:]_]|$)|fileset'
+# What `gives_values` looks for, for `git grep -E`: a relative path in quotes, the name of a `.tf` file, or a function
+# that reads or lists files.
+LOCAL_SOURCE = r'"\.\.?(/|")|\.tf([^[:alnum:]_]|$)|file[a-z0-9]*[[:space:]]*\('
 # Space, brackets and comments. The limit keeps the search fast in a text with many `/*`.
 _GAP = r"(?:[\s(]|/\*(?:(?!\*/).){0,500}\*/|(?:#|//)[^\n]*\n)*+"
 _LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"', re.DOTALL)
-# `file("../stage/main.tf")` or `fileset("../stage", "*")`: Terraform files that are read as a text.
-_NAMES_TERRAFORM = re.compile(r'"[^"\n]*\.tf(?!\w)|\bfileset\s*\(')
+# `file("../stage/main.tf")`, `fileset("../stage", "*")` or `file(var.name)`: a Terraform file can be read as a text.
+# A name that is written in full, or that ends in `.json"`, is another file.
+_NAMES_TERRAFORM = re.compile(
+    r'"[^"\n]*\.tf(?!\w)|\bfileset\s*\(|'
+    r'\b(?:templatefile|file(?:base64\w*|exists|md5|sha\w+)?)\s*\((?!\s*"(?:(?:\$\{\s*path\.\w+\s*\}/)?[^"$%\\\n]*|[^"\\\n]*\.(?!hcl")\w+)"\s*[,)])')
 # What Git keeps of a link to a Terraform file: only the path.
 _A_LINK = re.compile(r'[^"{}=\n]+\.tf(?:\.json)?\n?')
 # These choose how Terraform runs, and do not have to mention it.
@@ -111,9 +115,13 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
     callers and from the results of the modules that it calls. When one of these files names a `.tf` file
     or lists files, it can read any of them as a text, and every changed file counts. `sides` holds the text of the Terraform
     files outside `directory` by their path, before and after the change; for a link, the path that it leads to.
-    `links` holds the paths of all links in the repository. A module that is called through a linked folder is not
-    followed: then every changed file counts.
+    `links` holds the paths of all links in the repository. A module or a file that is reached through a linked folder
+    is not followed: then every changed file counts.
     """
+    def inside_a_link(folder: str) -> bool:
+        steps = folder.split("/")
+        return any("/".join(steps[:n]) in links for n in range(1, len(steps) + 1))
+
     changed = list(changed)
     givers: set[str] = set()
     linked: set[str] = set()
@@ -126,6 +134,8 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
                 text = side.get(seen[-1], "")
             if _A_LINK.fullmatch(text):   # too many links
                 return min(changed, default="")
+            if any(inside_a_link(target.rpartition("/")[0]) for target in seen[1:]):
+                return min(changed, default="")
             texts[path] = text
             followed.setdefault(posixpath.dirname(path) or ".", set()).update(seen[1:])
         calls: dict[str, set[str]] = {}
@@ -133,8 +143,7 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
             folder = posixpath.dirname(path) or "."
             calls.setdefault(folder, set()).update(
                 posixpath.normpath(posixpath.join(folder, source)) for source in _LOCAL_SOURCE.findall(text))
-        if any("/".join(steps[:n]) in links for called in set().union(*calls.values()) for steps in [called.split("/")]
-               for n in range(1, len(steps) + 1)):
+        if any(map(inside_a_link, set().union(*calls.values()))):
             return min(changed, default="")
         above = {directory}
         while more := {folder for folder, called in calls.items() if called & above} - above:
