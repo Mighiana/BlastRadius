@@ -563,24 +563,26 @@ def test_a_change_in_a_folder_that_is_not_used_leaves_old_gaps_alone(modules):
     gap = 'resource "google_project" "p" {\n  name = var.n\n}\nvariable "n" {}\n'
     commit("live/prod/gap.tf", gap)
 
-    def decision():
+    def decision(*named):
         out = io.StringIO()
         run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
-        return json.loads(out.getvalue())["decision"]
+        result = json.loads(out.getvalue())
+        assert [place["address"] for place in result["places_to_look"]] == list(named)
+        return result["decision"]
     commit("live/stage/main.tf", gap)
     assert decision() == "SAFE TO MERGE"
     commit("live/stage/main.tf", gap + 'output "x" {\n  value = 1\n}\n')
     assert decision() == "SAFE TO MERGE"
     commit("live/prod/more.tf.json", '{"module": {"s": {"source": "../stage"}}}')   # it is not read, and it uses the other folder
     commit("live/stage/main.tf", gap)
-    assert decision() == "REVIEW REQUIRED"
+    assert decision("../stage/main.tf") == "REVIEW REQUIRED"
     (root / "live/prod/more.tf.json").unlink()
     commit("live/stage/main.tf", gap + 'output "x" {\n  value = 1\n}\n')
     commit("modules/net/more.tf.json", "{}")   # now the module cannot be read
     commit("modules/net/main.tf", MODULE + "# changed")
-    assert decision() == "REVIEW REQUIRED"
+    assert decision("../../modules/net/main.tf") == "REVIEW REQUIRED"
     commit("live/stage/main.tf", gap)   # nobody can say what the module uses
-    assert decision() == "REVIEW REQUIRED"
+    assert decision("../stage/main.tf") == "REVIEW REQUIRED"
 
 
 def test_a_linked_file_gives_values_to_the_module(modules):
