@@ -18,6 +18,16 @@ The [live demo](https://blastradius-hulf.onrender.com/demo) is the public
 interactive demo of the analyzer; no sign-in is needed, and the first load can
 take about a minute. The multi-user platform is currently in private beta.
 
+## Try it on the changes you already merged
+
+```bash
+python -m blastradius.cli replay --repo /path/to/your/repository
+```
+
+Run it on your main branch. It checks the last 50 Terraform changes of the branch and says which of them would
+have been stopped or sent to a review, and which findings are [still there](docs/replay.md). It runs on
+your computer, sends nothing and changes nothing.
+
 ## Quickstart
 
 Use Python **3.12**, Node **24.19.0**, npm, Git and Make on Linux/macOS.

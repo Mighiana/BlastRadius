@@ -866,7 +866,7 @@ connect is decided elsewhere. These need review all the same:
 
 * any other type of record, or one that is not written down: `NS`, `DS`, `MX`, `CAA` and `TXT` can give another
   party a right over the domain, its mail or its certificates;
-* a `CNAME` that looks like such a proof (a name with `_`, DKIM, a certificate or domain verification), or whose
+* a `CNAME` that looks like such a proof (a part of a name that starts with `_`, DKIM, a certificate or domain verification), or whose
   name does not start with a written word;
 * a monitor, dashboard or check when anything but its name, title, type, query, tags, priority or thresholds is edited,
   or when a new one has an e-mail address or a value from elsewhere: someone else may get its messages;
