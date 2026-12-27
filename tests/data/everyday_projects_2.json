@@ -589,8 +589,7 @@
       17,
       "  default = 30\n"
      ]
-    },
-    "answer": "REVIEW"
+    }
    },
    {
     "what": "Retain one week of logs.",
@@ -623,8 +622,7 @@
       11,
       "  tags = { Team = \"platform\" }\n"
      ]
-    },
-    "answer": "REVIEW"
+    }
    }
   ]
  },

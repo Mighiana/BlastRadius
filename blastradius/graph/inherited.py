@@ -32,6 +32,7 @@ from blastradius.parser.harmless import (
 from blastradius.parser.labels import DOCUMENT, only_labels, renamed_statements
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
+from blastradius.parser.plan_addresses import without_keys
 from blastradius.parser.program import described_output, harmless_output, new_program, newer_provider
 from blastradius.parser.protection import equal_setting, renamed_rules
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
@@ -692,7 +693,7 @@ def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str], conditio
     if diagnostic.code == _BY_TYPE:   # such as a policy that is attached to a user or a group
         kind = diagnostic.message.rsplit(": ", 1)[-1]
         return kind.startswith("aws_iam_") and "policy" in kind
-    names = re.sub(r"\[[^\]]*\]", "", diagnostic.resource).split(".")
+    names = without_keys(diagnostic.resource).split(".")
     kind = names[-2] if len(names) > 1 else ""
     return (diagnostic.code in _MAY_HIDE_A_POLICY and diagnostic.resource not in no_tags
             # A name in a policy that was read. One that was not read has a code of its own.
@@ -883,6 +884,8 @@ def mark_inherited(
         return True
 
     def unchanged(diagnostic: Diagnostic) -> bool:
+        if diagnostic.code == _BY_MODULE and diagnostic.attribute == "expansion_limit":
+            return False
         if nothing:
             return True
         if tags and _may_choose_by_tag(diagnostic, no_tags, conditions) and not (

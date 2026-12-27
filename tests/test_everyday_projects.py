@@ -32,8 +32,6 @@ KNOWN = {
     "b-p17-2": "which rules exist comes from a .tfvars file, and the command line can choose another value",
     "b-p20-4": "only buckets have sensitive data in the model; the report names the queue that anyone can read",
     "b-p09-5": "when something runs is not on the list of harmless settings",
-    "b-p10-2": "a module with for_each is not read",
-    "b-p10-5": "a module with for_each is not read",
 }
 ORDER = ["SAFE", "REVIEW", "BLOCK"]
 CASES = [(f"{name}-{number}", project["files"], edit)

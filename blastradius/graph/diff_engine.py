@@ -272,7 +272,13 @@ def _renames(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
     same type, and named by one `moved` block only.
     """
     old, new = _managed(before) or {}, _managed(after) or {}
-    moved = after.graph.graph.get("moved", {})
+    moved = dict(after.graph.graph.get("moved", {}))
+    # Moving a module instance moves its resources with their relative names intact.
+    for source, target in list(moved.items()):
+        if source.startswith("module.") and source not in old and target.startswith("module.") and target not in new:
+            for address in old:
+                if address.startswith(source + "."):
+                    moved.setdefault(address, target + address[len(source):])
     targets = Counter(moved.values())
     return {
         source: target for source, target in moved.items()
@@ -1204,6 +1210,9 @@ def _retention_defaults(
                     and old_src.kind == "variable" and new_src.kind == "variable"
                     and _same_variable_overrides(old_src, new_src)
                     and isinstance(old_src.body, dict) and isinstance(new_src.body, dict)):
+                # The same automatic assignment supersedes both fallback defaults.
+                if old_src.automatic_number is not None and old_src.automatic_number == new_src.automatic_number:
+                    return {**was, attr: old_src.automatic_number}, {**now, attr: new_src.automatic_number}
                 old_val = number(old_src.body.get("default"))
                 new_val = number(new_src.body.get("default"))
                 if type(old_val) is int and type(new_val) is int:

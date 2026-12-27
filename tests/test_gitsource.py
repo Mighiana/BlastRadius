@@ -417,7 +417,7 @@ resource "aws_lb" "x" {
      {"envs/prod.tfvars": "open = true\n"}),
     ({"main.tf": 'module "iam" {\n  source = "acme/iam/aws"\n  version = "1.2.3"\n  policy = "p"\n}\n', "p/one": "a"}, {"p/one": "b"}),
     # A module of this project that is not put in place.
-    ({"main.tf": 'module "m" {\n  source = "./mod"\n  count = 1\n}\n', "mod/main.tf": OPEN % '"10.0.0.0/8"'},
+    ({"main.tf": 'module "m" {\n  source = "./mod"\n  count = var.n\n}\n', "mod/main.tf": OPEN % '"10.0.0.0/8"'},
      {"mod/main.tf": OPEN % '"0.0.0.0/0"'}),
     ({"main.tf": 'module "m" {\n  source = "./mod"\n}\n', "mod/main.tf": LB % "false", "mod/a_override.tf": LB % "true"},
      {"mod/main.tf": LB % "true", "mod/a_override.tf": LB % "false"}),
@@ -542,7 +542,7 @@ def test_terraform_code_beside_the_documents():
 
 def test_a_module_that_is_not_put_in_place_and_does_not_change(modules):
     root, commit = modules
-    commit("live/prod/main.tf", 'module "net" {\n  source = "../../modules/net"\n  ranges = []\n  count = 1\n}\n')
+    commit("live/prod/main.tf", 'module "net" {\n  source = "../../modules/net"\n  ranges = []\n  count = var.n\n}\n')
     commit("README.md", "new")
     out = io.StringIO()
     run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
@@ -641,3 +641,23 @@ data "external" "script" {
 }
 '''
     assert gitsource.reads_other_files_only([text], [("main.tf", "100644")], documents=False) is False
+
+
+def test_module_instances_in_git_and_folders(tmp_path):
+    from tests.test_local_modules import repeated_network, write
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q", "-b", "main")
+    for name, cidr in (("before", "10.0.0.0/8"), ("after", "0.0.0.0/0")):
+        files = repeated_network(cidr)
+        write(tmp_path / name, files)
+        write(root / "infra", files)
+        _git(root, "add", "-A")
+        _git(root, "commit", "-qm", name)
+    for args in (["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after")],
+                 ["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "infra"]):
+        out = io.StringIO()
+        assert run([*args, "--format", "json"], out) == 1
+        assert json.loads(out.getvalue())["decision"].startswith("BLOCK")
+        assert 'module.network["checkout"].aws_security_group.web' in str(json.loads(out.getvalue()))
