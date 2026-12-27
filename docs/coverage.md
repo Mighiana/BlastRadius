@@ -1035,13 +1035,15 @@ variables keeps REVIEW, and no default counts as unchanged, when the same change
 file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
 
 * a `.tfvars`, `.vars`, `.hcl` or `.env` file, a link or a submodule;
-* `atlantis.yaml`, `.terraform-version` and `.terraformrc`, in any folder;
+* `atlantis.yaml` and `.terraformrc`, in any folder, and `.terraform-version`, which chooses the Terraform version;
 * any file that mentions `init … -upgrade`, `TF_VAR_`, `-var`, `tfvars`, `terraform`, `tofu` or `terragrunt` before
   or after the change, such as a workflow or a script;
 * a YAML, JSON or TOML file in a repository that uses Terragrunt;
 * any other `.tf` file, when the analyzed folder is called as a local module (`source = "../app"`).
 
-`.md` files do not count. A file that a script reads without naming Terraform
+`.md` files do not count. Nor do files with one fixed meaning for Git, GitHub or a checking tool:
+`CODEOWNERS`, `.gitignore`, `.gitattributes`, `.dockerignore`, `.editorconfig`, `.secrets.baseline`, `.trivyignore`
+and `.tflint.hcl`. A file that a script reads without naming Terraform
 (`config/prod.json`), and commands behind a name (`$(TF) apply $(ARGS)`), are not noticed.
 Nor is a reusable workflow that is called with `upgrade: true`, or `init` and `-upgrade` on two lines.
 The same is true for a data file that only a calling module reads
