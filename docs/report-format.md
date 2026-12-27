@@ -29,6 +29,7 @@ In the table, `phase` means either `before` or `after`.
 | `new_public_ingress` | array | Separate network policy evidence |
 | `places_to_look` | object array | Edited parts that nothing settled, most important first. Empty for a saved plan and when no gap asks for a review |
 | Place `address`, `text` | string | The part, and what changed there in a few words |
+| Place `topic` | string | What it is about: `permissions`, `network`, `data`, `what runs`, `module that is not read`, `other AWS parts`, `Terraform setup`, `files` or `not AWS`. No level of danger. Missing in results stored before it existed |
 | Place `change` | string | `new`, `removed`, `changed`, `reads`, `file`, `values`, `twice`, `used` or `unread` (a file of a module that is not read) |
 | Place `settings`, `through` | string arrays | Changed settings, and the variables or locals they changed through |
 | Place `detail`, `provider`, `source_file` | string | Old and new version, the service when it is not AWS, and the file. Empty when unknown |

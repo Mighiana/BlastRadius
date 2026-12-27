@@ -908,11 +908,14 @@ code and scripts outside the input that read tags are not seen.
 Every project has parts that cannot be read. A review does not list all of them. It names the
 edited parts that nothing here settled, most important first:
 
-> Look at 2 places before merging: aws_wafv2_web_acl.front: rule changed; module.eks: version
-> 19.11.0 -> 19.12.0. The other edits in this change need no review.
+> Look at 2 places before merging (network, module that is not read): aws_wafv2_web_acl.front: rule
+> changed; module.eks: version 19.11.0 -> 19.12.0. The other edits in this change need no review.
 
 * The list comes from the same rules that decide whether a change is harmless, so the list and the answer
   cannot disagree. A place is not a danger. It says where a person still has to look.
+* The words in brackets say what the places are about: permissions, network, data, what runs, a module that is
+  not read, other AWS parts, Terraform setup, files, or a service that is not AWS. They come from the type of the
+  resource and the settings that changed. They help to choose who looks; they are no level of danger.
 * An edit of a variable or local is shown where it is used (`changed through local.rules`).
 * When only services outside AWS changed, such as Fastly or Netlify, the answer says that nothing it checks
   in AWS changes and that it does not check that service. It stays a REVIEW.

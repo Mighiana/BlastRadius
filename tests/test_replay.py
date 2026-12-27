@@ -294,3 +294,18 @@ def test_modules_that_call_each_other_beside_a_root(repo):
     commit(repo, "open")
     data = replay(repo)
     assert {r["root"] for r in data["changes"][0]["roots"]} == {"a", "c"} and data["summary"]["blocked"] == 1
+
+
+def test_what_the_other_changes_are_about(repo):
+    """The important ones first, with one topic for each change."""
+    start = SAFE + 'resource "fastly_service_vcl" "c" { name = "a" }\nresource "aws_wafv2_web_acl" "w" { scope = "REGIONAL" }\n'
+    write(repo, "app", start)
+    commit(repo, "start")
+    write(repo, "app", start.replace("REGIONAL", "CLOUDFRONT"))
+    commit(repo, "firewall")
+    write(repo, "app", start.replace("REGIONAL", "CLOUDFRONT").replace('"a"', '"b"'))
+    commit(repo, "website")
+    for fmt in ("summary", "markdown"):
+        text = replay(repo, fmt=fmt)
+        assert "What they are about: 1 network, 1 not AWS." in text
+        assert text.index("firewall") < text.index("website") and "network: look at 1 place: " in text

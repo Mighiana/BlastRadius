@@ -29,7 +29,7 @@ Each root uses the Git check and the policy from the parent commit. An explicit 
 
 A block means the rules would have stopped the change. The team may have intended it. On a branch other than your main one, changes that are not merged count too: use `--ref main`.
 
-The report shows blocks first, then new risks, then the other changes with the places to look at. It names the first ones; the JSON report has them all.
+The report shows blocks first, then new risks, then the other changes with the places to look at. The other changes are sorted by what they are about, permissions first, and a line counts the [topics](coverage.md#the-places-to-look-at). It names the first ones; the JSON report has them all.
 
 For a block or a new risk, replay compares the same parent and root with the selected ref. It matches stable finding and critical path IDs. **Still there** means a match exists. **No longer there** means a complete comparison found no match. A folder that was removed counts as empty. For something that was removed or replaced, the text report says **not found at the selected ref** when it is not found there, and nothing otherwise. **Not known** covers unreadable inputs, absence under incomplete coverage and blocks without a trackable ID. A block with several findings is still there if any of its blocked roots has a match. This comparison cannot tell whether someone fixed and later reintroduced the same finding.
 

@@ -57,19 +57,20 @@ def places(diff):
     return [(place.address, place.text) for place in diff.places]
 
 
-@pytest.mark.parametrize("edit, address, text", [
-    pytest.param(lambda t: t.replace("19.11.0", "19.12.0"), "module.eks", "version 19.11.0 -> 19.12.0", id="module-version"),
-    pytest.param(lambda t: t.replace('"REGIONAL"', '"CLOUDFRONT"'), "aws_wafv2_web_acl.front", "scope changed", id="setting"),
-    pytest.param(lambda t: t.replace("s3:GetObject", "s3:PutObject"), "data.aws_iam_policy_document.app", "statement changed", id="document"),
-    pytest.param(lambda t: t + 'resource "aws_lb" "new" { name = "new" }\n', "aws_lb.new", "is new", id="new"),
-    pytest.param(lambda t: t.replace('resource "aws_lb" "old" { name = "old" }\n', ""), "aws_lb.old", "was removed", id="removed"),
+@pytest.mark.parametrize("edit, address, text, topic", [
+    pytest.param(lambda t: t.replace("19.11.0", "19.12.0"), "module.eks", "version 19.11.0 -> 19.12.0", "module that is not read",
+                 id="module-version"),
+    pytest.param(lambda t: t.replace('"REGIONAL"', '"CLOUDFRONT"'), "aws_wafv2_web_acl.front", "scope changed", "network", id="setting"),
+    pytest.param(lambda t: t.replace("s3:GetObject", "s3:PutObject"), "data.aws_iam_policy_document.app", "statement changed", "permissions", id="document"),
+    pytest.param(lambda t: t + 'resource "aws_lb" "new" { name = "new" }\n', "aws_lb.new", "is new", "network", id="new"),
+    pytest.param(lambda t: t.replace('resource "aws_lb" "old" { name = "old" }\n', ""), "aws_lb.old", "was removed", "network", id="removed"),
 ])
-def test_the_edited_part_is_named_and_the_old_parts_are_not(tmp_path, edit, address, text):
+def test_the_edited_part_is_named_and_the_old_parts_are_not(tmp_path, edit, address, text, topic):
     diff = diff_of(tmp_path, OLD, edit(OLD))
     decision = decide(diff)
     assert decision.decision is Decision.REVIEW
     assert places(diff) == [(address, text)]
-    assert f"Look at one place before merging: {address}: {text}." in decision.headline
+    assert f"Look at one place before merging ({topic}): {address}: {text}." in decision.headline
     assert "aws_iam_role_policy_attachment.old" not in decision.headline
 
 
@@ -95,7 +96,7 @@ def test_a_service_outside_aws(tmp_path):
     assert "in AWS changes here. It does not check fastly, so look at this place yourself: fastly_service_vcl.cdn: name changed." in headline
     # Beside an edit in AWS that sentence would be wrong. What is in AWS comes first.
     diff = diff_of(tmp_path, before, before.replace('name = "a"', 'name = "b"').replace("REGIONAL", "CLOUDFRONT"))
-    assert decide(diff).headline.startswith("Look at 2 places before merging: aws_wafv2_web_acl.front")
+    assert decide(diff).headline.startswith("Look at 2 places before merging (network, not AWS): aws_wafv2_web_acl.front")
 
 
 def test_a_danger_comes_first(tmp_path):

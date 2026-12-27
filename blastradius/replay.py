@@ -8,7 +8,7 @@ import os
 import posixpath
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache, partial
 from pathlib import Path
@@ -16,6 +16,7 @@ from pathlib import Path
 from blastradius import gitsource as git
 from blastradius.brand import NAME
 from blastradius.cli import git_report
+from blastradius.graph.topics import FILES, ORDER
 from blastradius.parser.limits import MAX_INPUT_BYTES, check_text_depth
 from blastradius.parser.local_modules import local_folder
 from blastradius.parser.terraform_parser import _load_hcl
@@ -27,6 +28,7 @@ SHALLOW = "the history ends here: this is a shallow clone"
 STILL, GONE, UNKNOWN = "still there", "no longer there", "not known"
 BLOCK, REVIEW, SAFE = Decision.BLOCK.value, Decision.REVIEW.value, Decision.SAFE.value
 UNCHECKED = "UNCHECKED"
+OTHER = "Other changes to look at"
 EMPTY = dict(new_findings=[], new_critical_path_details=[], analysis_complete=True)
 
 
@@ -296,10 +298,23 @@ def _found(root):
         )
     places = root["places_to_look"]
     if places and root["decision"] == REVIEW:
-        return f"look at {len(places)} place{'s' * (len(places) != 1)}: " + _first(
+        topics = sorted({place["topic"] for place in places}, key=ORDER.index)
+        return f"{', '.join(topics)}: look at {len(places)} place{'s' * (len(places) != 1)}: " + _first(
             ((f"{place['address']}: {place['text']}", "") for place in places), 2
         )
     return root["headline"]
+
+
+def _topic(change):
+    """The most important thing that the places of a change are about. FILES when nothing is named."""
+    topics = {p["topic"] for r in change["roots"] if r["decision"] == REVIEW for p in r["places_to_look"]}
+    return min(topics or {FILES}, key=ORDER.index)
+
+
+def _by_topic(changes):
+    """`3 permissions, 1 network`: one topic for each change."""
+    found = Counter(map(_topic, changes))
+    return ", ".join(f"{found[topic]} {topic}" for topic in ORDER if found[topic])
 
 
 def _sections(changes):
@@ -308,7 +323,7 @@ def _sections(changes):
     return (
         ("Would have been blocked", [c for c in changes if c["decision"] == BLOCK]),
         ("New risks to look at", risky),
-        ("Other changes to look at", [c for c in changes if c["decision"] == REVIEW and c not in risky]),
+        (OTHER, sorted((c for c in changes if c["decision"] == REVIEW and c not in risky), key=lambda c: ORDER.index(_topic(c)))),
         ("Not checked", [c for c in changes if c["decision"] == UNCHECKED]),
     )
 
@@ -355,6 +370,8 @@ def _render(data, md):
         if not changes:
             continue
         lines.extend(["", ("## " if md else "") + f"{title} ({len(changes)})", ""])
+        if title == OTHER:
+            lines.extend([f"What they are about: {_by_topic(changes)}.", ""])
         if md:
             lines.extend(["Commit | Date | Change | Folder | What to look at", "--- | --- | --- | --- | ---"])
         for c in changes:
