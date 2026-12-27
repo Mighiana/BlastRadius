@@ -140,15 +140,27 @@ def test_server(tmp_path):
     for wrong in (
         {"reviewed_elsewhere": []}, {"reviewed_elsewhere": ["datadog"]}, {"places_to_look": []},
         {"places_to_look": [place, {**place, "provider": ""}]}, {"new_findings": [{"title": "x"}]},
+        {"nothing_to_analyze": True}, {"new_public_ingress": [{"outcome": "review"}]},
+        {"score": {"before": 100, "after": 90, "delta": -10}, "after": {**result["after"], "score": 90}},
         {"newly_exposed": ["aws_lb.x"]}, {"decision": "REVIEW REQUIRED", "passed": True},
         {"analysis_complete": True}, {"change_analysis_complete": True},
         {"after": {**result["after"], "paths_truncated": True}},
     ):
         with pytest.raises(ValueError, match="inconsistent_result"):
             validate_result({**result, **wrong})
+    validate_result({**result, "new_public_ingress": [{"outcome": "note"}]})
     plain = tmp_path / "plain"
     plain.mkdir()
     assert "policy_notes" not in analyze_input(payload, plain, 100)
+
+
+def test_explanation_names_the_service(tmp_path):
+    from blastradius.evidence_text import explain
+
+    diff = change(tmp_path, OLD, NEW)
+    for style in ("summary", "technical"):
+        text = " ".join(row["sentence"] for row in explain(json_payload(diff, decide(diff, POLICY)), style))
+        assert "does not cover the changes of fastly" in text and "applies to this change only" not in text
 
 
 def test_two_services(tmp_path):

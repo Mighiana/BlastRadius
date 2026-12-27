@@ -303,8 +303,18 @@ def explain(payload: dict[str, Any], style: str = "technical") -> list[Statement
         )
     else:
         add("coverage", "The analysis is incomplete.", "/analysis_complete", role="uncertain")
+    elsewhere = ", ".join(_clean(name, 40) for name in items("reviewed_elsewhere")[:20])
     if decision == Decision.SAFE:
-        if complete:
+        if elsewhere:
+            add(
+                "decision",
+                f"SAFE TO MERGE does not cover the changes of {elsewhere} in this change: "
+                "the policy says that they are reviewed elsewhere. Other parts were not analyzed.",
+                "/decision",
+                "/reviewed_elsewhere",
+                role="result",
+            )
+        elif complete:
             add(
                 "decision",
                 "SAFE TO MERGE applies only within the documented coverage.",

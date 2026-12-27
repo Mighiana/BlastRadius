@@ -92,7 +92,10 @@ def _policy_sends_elsewhere(job: Analysis, result: dict) -> bool:
     rules = (job.policy_snapshot or {}).get("rules")
     section = rules.get("reviewed_elsewhere") if isinstance(rules, dict) else None
     named = section.get("services") if isinstance(section, dict) else None
-    return only_reviewed_elsewhere(result) and isinstance(named, list) and set(result["reviewed_elsewhere"]) <= set(named)
+    gate = rules.get("gate") if isinstance(rules, dict) else None
+    strict = isinstance(gate, dict) and gate.get("strict_coverage") is True
+    return (not strict and only_reviewed_elsewhere(result) and isinstance(named, list)
+            and set(result["reviewed_elsewhere"]) <= set(named))
 
 
 def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str, str, str]:

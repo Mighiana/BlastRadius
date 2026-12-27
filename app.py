@@ -426,7 +426,8 @@ def decision_banner(decision: DeploymentDecision, diff: GraphDiff) -> str:
     verdict_color = _VERDICT_COLOR[diff.verdict]
     delta = diff.score_delta
     sign = "+" if delta > 0 else ""
-    incomplete = not diff.complete and not (diff.change_complete and decision.decision is Decision.SAFE)
+    incomplete = not diff.complete and not (
+        (diff.change_complete or decision.reviewed_elsewhere) and decision.decision is Decision.SAFE)
     label = "ANALYSIS INCOMPLETE" if incomplete else decision.decision.value
     headline = (
         "Manual review required — coverage diagnostics prevent a complete result."

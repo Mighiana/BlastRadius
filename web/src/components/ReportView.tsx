@@ -36,7 +36,10 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
   const sarifAvailable = !!report.reports.sarif;
   const elsewhere = report.reviewed_elsewhere ?? [];
   const sentElsewhere = elsewhere.length > 0 && !!report.places_to_look?.length
-    && report.places_to_look.every(place => !!place.provider && elsewhere.includes(place.provider));
+    && report.places_to_look.every(place => !!place.provider && elsewhere.includes(place.provider))
+    && !report.nothing_to_analyze && report.score.delta >= 0 && !report.before.paths_truncated && !report.after.paths_truncated
+    && !(report.new_public_ingress ?? []).some(item => item.outcome !== 'note')
+    && ![report.new_findings ?? [], report.new_attack_paths, report.new_critical_paths, report.newly_exposed, report.newly_reachable_sensitive].some(list => list.length);
   if (report.analysis_complete === false && report.change_analysis_complete !== true && !sentElsewhere && report.decision === 'SAFE TO MERGE') {
     return <ErrorNotice error={new Error('The analysis result is inconsistent. Submit a new analysis.')} />;
   }

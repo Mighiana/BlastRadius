@@ -110,6 +110,13 @@ def _provider(kind: str) -> str:
     return "" if "_" not in kind or _AWS.match(kind) or _NO_PROVIDER.match(kind) else kind.split("_", 1)[0]
 
 
+def _about(block: Block, settings: Iterable[str], old: Optional[Block], new: Optional[Block]) -> Iterable[str]:
+    """The settings that say what a place is about. Of a new or removed module these are all that it is given."""
+    if old is not None and new is not None:
+        return settings
+    return block.body.keys() if block.kind == "module" and isinstance(block.body, dict) else ()
+
+
 def _value(value: Any) -> Optional[str]:
     found = _PLAIN.fullmatch(str(value)) if isinstance(value, (str, int, float)) and not isinstance(value, bool) else None
     return found[1] if found else None
@@ -155,7 +162,7 @@ def find_places(before: Optional[Mapping[str, Block]], after: Optional[Mapping[s
         provider = _provider(block.type) if block.kind in ("resource", "data") else ""
         places[(name, change)] = Place(
             name, change, settings if change == CHANGED else (), _detail(old, new, settings), through,
-            provider, block.source_file, topic=topic_of(block, settings if old and new else (), provider))
+            provider, block.source_file, topic=topic_of(block, _about(block, settings, old, new), provider))
     return sorted(_once(_without_echoes(places.values(), after)), key=lambda place: (place.rank, place.address))
 
 
@@ -191,7 +198,7 @@ def edited_places(before: Mapping[str, Block], after: Mapping[str, Block], names
         settings = tuple(sorted(edited_settings(old, new))) if old and new else ()
         provider = _provider(block.type) if block.kind in ("resource", "data") else ""
         found.append(Place(names.get(address, _name(block)), USED if old and new else NEW if new else REMOVED, settings,
-                           _detail(old, new, settings), (), provider, block.source_file, topic=topic_of(block, settings, provider)))
+                           _detail(old, new, settings), (), provider, block.source_file, topic=topic_of(block, _about(block, settings, old, new), provider)))
     return sorted(_once(_without_echoes(found, after)), key=lambda place: (place.rank, place.address))
 
 

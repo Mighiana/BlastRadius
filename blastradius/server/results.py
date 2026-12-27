@@ -95,7 +95,11 @@ def only_reviewed_elsewhere(result: dict) -> bool:
     services, places = result.get("reviewed_elsewhere"), result.get("places_to_look")
     if not isinstance(services, list) or not services or not isinstance(places, list) or not places:
         return False
+    score, ingress = result.get("score"), result.get("new_public_ingress") or []
     return (result.get("decision") == Decision.SAFE.value
+            and result.get("nothing_to_analyze") is not True
+            and isinstance(score, dict) and isinstance(score.get("delta"), int) and score["delta"] >= 0
+            and all(isinstance(item, dict) and item.get("outcome") == "note" for item in ingress)
             and all(isinstance(place, dict) and place.get("provider") and place["provider"] in services for place in places)
             and not any(result.get(name) for name in (
                 "new_findings", "new_attack_paths", "new_critical_paths", "newly_exposed", "newly_reachable_sensitive")))

@@ -923,8 +923,8 @@ edited parts that nothing here settled, most important first:
 * When only services outside AWS changed, such as Fastly or Netlify, the answer says that nothing it checks
   in AWS changes and that it does not check that service. It stays a REVIEW by default.
 * With [`reviewed_elsewhere.services`](cli.md#repository-policy), a SAFE headline names
-  the services and up to three parts reviewed elsewhere. JSON keeps the full list
-  in `places_to_look`. An edit can reach a service through variables or locals.
+  the services and up to three parts reviewed elsewhere. JSON keeps up to 200
+  of them in `places_to_look`. An edit can reach a service through variables or locals.
   Unchanged readers within that service can qualify, including through locals.
   After the service edits are removed, the remaining change must pass the usual
   inheritance check, including checks on files the remaining parts may read.

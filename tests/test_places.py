@@ -205,6 +205,13 @@ def test_a_larger_first_disk(tmp_path):
     assert decide(diff_of(tmp_path, disk, disk.replace("= 20", "= 40").replace("encrypted = true", "encrypted = false"))).decision is Decision.REVIEW
 
 
+@pytest.mark.parametrize("setting, topic", [("subnet_ids", "network"), ("policy", "permissions"), ("size", "module that is not read")])
+def test_the_topic_of_a_new_module(tmp_path, setting, topic):
+    module = f'module "new" {{\n  source = "example/net/aws"\n  {setting} = ["a"]\n}}\n'
+    for before, after in ((OLD, OLD + module), (OLD + module, OLD)):
+        assert [(place.address, place.topic) for place in diff_of(tmp_path, before, after).places] == [("module.new", topic)]
+
+
 def test_topics_of_the_whole_list(tmp_path):
     """Files are sorted in with the rest, and a data source of another service is not AWS either."""
     from blastradius.graph.places import edited_places, find_places
