@@ -12,6 +12,7 @@ import posixpath
 import re
 import stat
 import hashlib
+from bisect import bisect_left
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Container, Iterable, Iterator, Mapping, Optional
@@ -56,7 +57,10 @@ _FORCES = frozenset({"curl", "wget", "rm", "tail", "cp", "mv", "ln", "pkill"})  
 _ELSEWHERE = frozenset({"aws", "kubectl", "helm", "curl", "wget", "git", "gh", "gcloud", "az", "terraform", "tofu", "terragrunt", "ssh", "eksctl", "vault",
                         *_CONTAINERS, "jq", "yq", "sleep", "grep", "sed", "awk"})
 _WITH_FILES = frozenset({"build", "cp", "sync", "install", "upgrade", "template", "package"})
-_PLAIN = re.compile(r"\w[\w.@+ -]*(?:/[\w.@+ -]+)*/?")
+_NAMES_NO_FILE = frozenset({"-n", "--namespace", "--context", "--profile", "--name", "-t", "--tag"})   # of the programs in `_ELSEWHERE`
+_MODULE = re.compile(r"\$\{\s*path\.module\s*\}")
+_ROOT = re.compile(r"\$\{\s*path\.(?:root|cwd)\s*\}")
+_PLAIN = re.compile(r"\.?\w[\w.@+ -]*(?:/[\w.@+ -]+)*/?")
 _WITH_SPACES = re.compile(r"""(?<=")[\w./@+-]+(?: [\w./@+-]+)+(?=")|(?<=')[\w./@+-]+(?: [\w./@+-]+)+(?=')""")
 _SPACE = "\x01"   # a space inside a name
 _ANALYZED = re.compile(r"\.(?:tf|tf\.json|tfvars|tfvars\.json)$|(?:^|/)\.terraform\.lock\.hcl$")
@@ -318,17 +322,18 @@ class _Reader:
             text = _unquote(text.strip())
             if quoted:
                 text = text.replace("\\n", "\n").replace("\\t", "\t").replace('\\"', '"')
-            places: set[str] = set()
+            ran: set[tuple[str, str]] = set()
             # `"my app"` is one word, but `bash -c "cd app"` has two: both are read.
             for version in dict.fromkeys((text, _WITH_SPACES.sub(lambda name: name[0].replace(" ", _SPACE), text))):
-                found += self._parts(version, folder, base, here, places)
-            written = re.sub(r"\$\{\s*path\.module\s*\}", lambda _: folder, text)
-            written = re.sub(r"\$\{\s*path\.(?:root|cwd)\s*\}", ".", written)
-            found.append(Reads(texts=frozenset((written, start, folder if start == base else "") for start in places or {base})))
+                found += self._parts(version, folder, base, here, ran)
+            if all(start == base for _, start in ran):
+                ran = {(text, base)}
+            found.append(Reads(texts=frozenset((_ROOT.sub(".", _MODULE.sub(lambda _: folder, part)).replace(_SPACE, " "), start, folder if start == base else "")
+                                               for part, start in ran)))
         return _together(found)
 
-    def _parts(self, text: str, folder: str, base: str, here: bool, places: set[str]) -> Iterator[Reads]:
-        """What each command in `text` can use. `places` gets the folders in which they run."""
+    def _parts(self, text: str, folder: str, base: str, here: bool, ran: set[tuple[str, str]]) -> Iterator[Reads]:
+        """What each command in `text` can use. `ran` gets each command with the folders in which it can run."""
         bases = [base]   # `cd app` changes what the paths after it mean
         returns = bool(re.search(r"\(|\bpopd\b|\bcd -", text))   # `(cd app && make) && ./run`
         for part in _NEXT_COMMAND.split(text):
@@ -350,9 +355,10 @@ class _Reader:
             if bases[-1] not in (".", base, folder):   # it went there to work with what is there
                 yield Reads(folders=frozenset({bases[-1]}))
             starts = bases[::-1] if returns else bases[-1:]
-            places.update(starts)
+            ran.update((part, start) for start in starts)
             named_only = program in _NAMES_ONLY and "|" not in text   # `echo make`
-            local = program not in _ELSEWHERE or any(word in _WITH_FILES for word in words)
+            local = program not in _ELSEWHERE or any(
+                word in _WITH_FILES and words[number - 1] not in _NAMES_NO_FILE for number, word in enumerate(words))
             option = ""
             for number, word in enumerate(words):
                 name = posixpath.basename(word)
@@ -360,11 +366,13 @@ class _Reader:
                     yield Reads(folders=frozenset(starts))
                 if word.startswith("-") and "=" in word:   # `--file=x`
                     option, _, word = word.partition("=")
+                    word = word.strip("'\"")
                 elif word.startswith("-"):
                     option = word
                     continue
                 file = option in _NAMES_A_FILE and program not in _FORCES
                 module = option == "-m" and program.startswith("python")
+                other = option in _NAMES_NO_FILE and program in _ELSEWHERE
                 option = ""
                 if word == "." and (number == first or program in ("jq", "yq")):
                     continue   # `. ./env.sh` and `jq .`
@@ -373,7 +381,7 @@ class _Reader:
                     yield Reads(words=frozenset(posixpath.normpath(posixpath.join(start, end)) for start in starts for end in (word, word + ".py")))
                     continue
                 runs = number == first or number == target and bool(_RUNS.fullmatch(program)) or file
-                plain = here and not named_only and (runs and number != first or local and number != first or "/" in word)
+                plain = here and not named_only and (runs and number != first or local and number != first and not other or "/" in word)
                 for written in dict.fromkeys((word, word.replace("\\", "/"))):
                     yield self._word(written, folder, starts, runs, here, plain)
 
@@ -528,9 +536,17 @@ def _named_in(path: str, texts: Iterable[tuple[str, str, str]]) -> bool:
     """Whether `path`, from the analyzed folder or from a command's own folder, is a part of a command text."""
     for text, base, folder in texts:
         for form in {path, posixpath.relpath(path, base), posixpath.relpath(path, folder)} if folder else {posixpath.relpath(path, base)}:
-            if re.search(r"(?<![\w.-])" + re.escape(form) + r"(?![\w-]|\.\w)", text):
+            if form in text and re.search(r"(?<![\w.-])" + re.escape(form) + r"(?![\w-]|\.\w)", text):
                 return True
     return False
+
+
+def _in_folder(name: str, paths: list[str]) -> list[str]:
+    """The file `name`, or the files in the folder `name`. `paths` is sorted."""
+    if name == ".":
+        return [path for path in paths if not path.startswith("..")]
+    at, start, end = (bisect_left(paths, text) for text in (name, name + "/", name + "0"))   # `0` follows `/`
+    return paths[at:at + 1 if paths[at:at + 1] == [name] else at] + paths[start:end]
 
 
 def _ends(path: str) -> Iterator[int]:
@@ -561,12 +577,14 @@ def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigest
     possible: list[str] = []   # shown as "can use"
     unseen: list[str] = []
     complete = old.complete and new.complete
+    every = sorted(old.digests.keys() | new.digests.keys())
     for name in sorted(reads.names):
         if name.startswith("/") or name.startswith("..") and not (old.outside and new.outside):
             unseen.append(name)
             continue
-        keys = {path for side in (old, new) for path, digest in side.digests.items()
-                if _under(path, name) or digest.startswith(LINK) and _under(name, path) and path != "."}
+        keys = _in_folder(name, every)   # and the links on the way to it
+        keys += [name[:end] for end in _ends(name) if name[:end] not in keys[:1] and any(
+            side.digests.get(name[:end], "").startswith(LINK) for side in (old, new))]
         differ = [path for path in sorted(keys) if differs(old.digests.get(path), new.digests.get(path))]
         if not keys and not complete:
             changed.append(name)   # not listed, so not known
@@ -574,7 +592,7 @@ def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigest
             changed.append(name)
         else:
             possible += differ   # files in a folder with that name
-    differing = [path for path in sorted(set(old.digests) | set(new.digests))
+    differing = [path for path in every
                  if differs(old.digests.get(path), new.digests.get(path)) and _counted(path)]
     if reads.unknown:
         if not complete:

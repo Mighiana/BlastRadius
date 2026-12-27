@@ -260,7 +260,8 @@ def test_a_script_outside_the_folders_keeps_the_answer_with_a_note_in_every_form
     ("docker build 'my app'", "my app/Dockerfile"), ("cd 'my app' && make", "my app/Makefile"), ("docker build ./app", "app/Dockerfile"),
     ("kubectl apply -f=./app", "app/a.yaml"), ("kubectl apply -k app", "app/a.yaml"), ("aws s3 sync app s3://b", "app/a.css"),
     ("aws s3 cp --recursive app/dist s3://b", "app/dist/a.css"), ("python -m app.main", "app/main.py"), ("(cd app && ls) && make", "Makefile"),
-    ("cd app && cd ../lib && ./run", "lib/run"), ("helm upgrade api charts/api", "charts/api/values.yaml"),
+    ("docker build .docker", ".docker/Dockerfile"), ("docker --debug build app", "app/Dockerfile"), ("rsync -n app /tmp", "app/x.py"),
+    ("cd app && ./run && cd ../lib && ./deploy", "lib/deploy"), ("cd app && cd ../lib && ./run", "lib/run"), ("helm upgrade api charts/api", "charts/api/values.yaml"),
 ])
 @pytest.mark.parametrize("folder", [None, "${path.module}"])
 def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, changed, folder):
@@ -282,7 +283,7 @@ def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, cha
     ("aws sts get-caller-identity", "aws/config.json"), ("aws s3api get-object --bucket app", "app/x.py"), ("kubectl get pods -n app", "app/main.py"),
     ("helm status api", "api/main.py"), ("curl -fsS https://example.org", "curl/test.txt"), ("docker version", "docker/Dockerfile"),
     ("terraform version", "terraform/vars.json"), ("python -m pip --version", "python/demo.py"), ("cd app && cd ../lib && ./run", "app/run"),
-    ("cd app && ./run", "run"), ("sleep 5; echo app", "app/x.py"), ("jq . x.json", "app/x.py"),
+    ("cd app && ls x && cd ../lib && ./deploy", "deploy"), ("kubectl get pods -n build", "build/x"), ("cd app && ./run", "run"), ("sleep 5; echo app", "app/x.py"), ("jq . x.json", "app/x.py"),
 ])
 def test_a_word_that_is_no_file(tmp_path, command, changed):
     main = 'resource "null_resource" "n" {\n  provisioner "local-exec" {\n    command = "%s"\n  }\n}\n' % command
@@ -296,6 +297,11 @@ def test_a_very_long_command_is_read_quickly():
 
     from blastradius.parser.script_files import FileDigests, _Reader, changed_names
     old, new = (FileDigests({"app/x.py": digest}, outside=True) for digest in "12")
+    many = "zip x.zip " + " ".join(f"x{n}.sh" for n in range(4_000))
+    sides = [FileDigests({f"x{n}.sh": digest for n in range(4_000)}, outside=True) for digest in "12"]
+    start = process_time()
+    assert len(changed_names(_Reader({}).command(many, ".", "."), ["."], *sides)[0]) == 4_000
+    assert process_time() - start < 5
     for command in ("zip x.zip " + " ".join(f"a{n}" for n in range(12_000)), "cd app && " * 5_000, "${" * 20_000, "\"" * 50_000):
         start = process_time()
         changed_names(_Reader({}).command(command, ".", "."), ["."], old, new)
@@ -316,7 +322,8 @@ def test_a_start_script_with_a_name_that_is_not_known_can_be_any_changed_file(tm
     ("make -C .. deploy", REVIEW), ("cd .. && ./build", REVIEW), ("docker build -t x ${path.module}/..", REVIEW),
     ("${var.region}/deploy.sh", REVIEW), ("bash ${var.region}/deploy", REVIEW), ("${var.region}/deploy", REVIEW), ("cd ${var.region} && make", REVIEW),
     ("jq . x.json && docker build ..", REVIEW), ("docker compose -f x.yml up", SAFE), ("echo make", SAFE), ("apt-get install -y make", SAFE),
-    ("kubectl apply -f=${var.region}", REVIEW), ("kubectl apply -f ${var.region}", REVIEW), ("curl -f ${var.region}", SAFE), ("curl -k ${var.region}", SAFE),
+    ("kubectl apply -f=${var.region}", REVIEW), ("kubectl apply -f ${var.region}", REVIEW), (r'kubectl apply -f=\"${var.region}\"', REVIEW),
+    ("curl -f ${var.region}", SAFE), ("curl -k ${var.region}", SAFE),
     ("cd app && cd ../.. && ./run", REVIEW), ("cd app && cd ../lib && ./run", SAFE), ("make deploy", SAFE), (". ./env.sh", SAFE), ("cd ${path.module} && make", SAFE), ("tar czf /tmp/x.tgz ..", REVIEW), ("aws-vault exec x -- make -C ..", REVIEW),
 ])
 def test_a_command_that_works_with_a_folder(tmp_path, command, decision):
