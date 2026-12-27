@@ -1,4 +1,4 @@
-BlastRadius change-impact analysis
+Planrim change-impact analysis
 ========================================
 Decision : SAFE TO MERGE
 Verdict  : NO SECURITY CHANGE

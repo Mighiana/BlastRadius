@@ -6,6 +6,7 @@ import json
 import pytest
 
 from blastradius import scenarios
+from blastradius.brand import NAME
 from blastradius.cli import run
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
@@ -161,7 +162,7 @@ def test_cli_exits_0_for_identical_configs():
 def test_cli_pr_format_matches_the_report():
     stream = io.StringIO()
     run(["--before", "examples/safe", "--after", "examples/vulnerable", "--format", "pr"], stream=stream)
-    assert "BlastRadius Security Check" in stream.getvalue()
+    assert f"{NAME} Security Check" in stream.getvalue()
     assert "FAILED" in stream.getvalue()
 
 

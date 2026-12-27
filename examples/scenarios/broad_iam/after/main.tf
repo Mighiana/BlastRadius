@@ -1,5 +1,5 @@
 ##############################################################################
-# BlastRadius demo scenario 2 - "overly broad IAM permission"
+# Demo scenario 2 - "overly broad IAM permission"
 #
 # Never applied to a real AWS account; this is analysis input only.
 #

@@ -11,7 +11,7 @@ Tester: ______________________   Invited: ____-__-__   Workspace: ______________
                                             docs/oidc-beta-testers.md
 [ ] URL and welcome sent                (O) https://blastradius-hulf.onrender.com
                                             + docs/beta-welcome.md
-[ ] sign-in successful                  (T) Google consent → BlastRadius shows the
+[ ] sign-in successful                  (T) Google consent → Planrim shows the
                                             signed-in workspace page
 [ ] workspace created                   (T) name visible in the header switcher
 [ ] project created                     (T) project appears in the workspace list

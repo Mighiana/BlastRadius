@@ -85,7 +85,7 @@ CHANGES: dict[str, tuple[str, str, Decision, str]] = {
         DATABASE, DATABASE.replace("deletion_protection = true", "deletion_protection = false"), Decision.REVIEW,
         "aws_db_instance.ledger: deletion protection is switched off"),
     "Deletes a database | REVIEW": (DATABASE + SERVER, SERVER, Decision.REVIEW, "aws_db_instance.ledger was removed"),
-    "Moves a load balancer, which BlastRadius does not model, to another subnet | REVIEW": (
+    "Moves a load balancer, which Planrim does not model, to another subnet | REVIEW": (
         PORTAL % "one", PORTAL % "two", Decision.REVIEW, "aws_lb.portal"),
     "A module from a registry is not downloaded. Most changed inputs of such a module need a person.": (
         MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW, "module.network"),
@@ -93,9 +93,9 @@ CHANGES: dict[str, tuple[str, str, Decision, str]] = {
         'variable "office" {}\n' + GROUP, 'variable "office" {}\n' + OPEN.replace('"0.0.0.0/0"', "var.office"),
         Decision.REVIEW, "INVALID_INGRESS"),
     "Many AWS resource types are not in the model. The report names them.": (SERVER, SERVER + OLD_GAP, Decision.REVIEW, "aws_lb"),
-    "BlastRadius does not check what your programs do. In Terraform files, a change of only a Lambda function's code hash can be SAFE.": (
+    "Planrim does not check what your programs do. In Terraform files, a change of only a Lambda function's code hash can be SAFE.": (
         FUNCTION % "one", FUNCTION % "two", Decision.SAFE, "PROGRAM_NOT_CHECKED"),
-    "SAFE | BlastRadius found nothing in your change that needs a person under your rules. | 0": (
+    "SAFE | Planrim found nothing in your change that needs a person under your rules. | 0": (
         SERVER, SERVER.replace("micro", "small"), Decision.SAFE, ""),
     "REVIEW | A person should look at the named places before merging. | 0, or 1 with `--fail-on-review`": (
         GROUP, OPEN, Decision.REVIEW, "aws_security_group.desk"),
@@ -104,7 +104,7 @@ CHANGES: dict[str, tuple[str, str, Decision, str]] = {
     "With the default rules, an old part that could not be checked does not stop SAFE when your change cannot affect it. The report lists it.": (
         OLD_GAP + SERVER, OLD_GAP + SERVER.replace("micro", "small"), Decision.SAFE, "aws_lb"),
     "When your change could affect such a part, the answer is REVIEW, or BLOCK when the change also breaks a rule.": (OLD_GAP, OLD_GAP + SERVER, Decision.REVIEW, "aws_lb"),
-    "REVIEW does not mean that the change is wrong. It means that BlastRadius cannot say that it is harmless.": (
+    "REVIEW does not mean that the change is wrong. It means that Planrim cannot say that it is harmless.": (
         MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW, "module.network"),
     "The score alone does not tell you the answer. A change can keep the score 100 and still get REVIEW.": (
         MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW, "module.network"),
@@ -125,14 +125,14 @@ POINTERS = {
         "tests/test_what_is_checked.py::test_a_saved_plan_is_read",
     "It only reads. It never runs Terraform and never calls AWS.":
         "tests/test_what_is_checked.py::test_a_check_starts_no_program_and_opens_no_connection",
-    "BlastRadius does not look at your real AWS account. It knows only what the files or the plan say.":
+    "Planrim does not look at your real AWS account. It knows only what the files or the plan say.":
         "tests/test_what_is_checked.py::test_a_check_starts_no_program_and_opens_no_connection",
     "The same input always gives the same answer.": "tests/test_what_is_checked.py::test_the_same_input_gives_the_same_report",
-    "A policy outside the input can still choose by a tag that you change, and BlastRadius cannot see that.":
+    "A policy outside the input can still choose by a tag that you change, and Planrim cannot see that.":
         "tests/test_what_is_checked.py::test_a_changed_role_tag_is_safe_and_the_limit_is_written",
     "When two folders are compared, a changed script that Terraform runs needs a person. What the script itself reads or downloads is not followed.":
         "tests/test_what_is_checked.py::test_a_changed_script_needs_a_person_and_the_limit_is_written",
-    "When BlastRadius cannot read the input at all, it gives no answer and the command ends with exit code 2.":
+    "When Planrim cannot read the input at all, it gives no answer and the command ends with exit code 2.":
         "tests/test_what_is_checked.py::test_unreadable_input_ends_with_exit_two",
     "A score of 100 is not proof that the infrastructure is safe.":
         "tests/test_what_is_checked.py::test_a_review_can_keep_the_score_at_100",

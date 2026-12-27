@@ -1,6 +1,6 @@
-# BlastRadius Beta — welcome
+# Planrim Beta — welcome
 
-**Your Terraform diff shows what changed. BlastRadius shows what became reachable.**
+**Your Terraform diff shows what changed. Planrim shows what became reachable.**
 
 You have been invited to a small private beta (5–10 people). Thank you for
 trying it. This page is everything you need for your first session; the longer
@@ -91,7 +91,7 @@ The report's **Why this needs review** box summarises these for each analysis. T
   policies. Upload only what you are authorized to share, and keep the root small.
 - **Never upload secrets**: no access keys, tokens, private keys, passwords,
   state files or customer data. Plan JSON can contain secret values — check it.
-- BlastRadius **does not need AWS credentials** and never asks for them.
+- Planrim **does not need AWS credentials** and never asks for them.
 - Nothing is executed. Terraform, providers, modules and your code are read as
   text only.
 - Free-plan results are kept **30 days**, then hidden and deleted by cleanup.
@@ -126,7 +126,7 @@ Security issues: follow [SECURITY.md](../SECURITY.md) instead of a public issue.
 This is a beta run by a very small team. We read every piece of feedback and
 fix what we can, but there is **no 24/7 support, no SLA and no uptime
 guarantee**. The instance may be asleep or briefly down; the free database may
-be moved (with notice) before it expires. Do not rely on BlastRadius as your
+be moved (with notice) before it expires. Do not rely on Planrim as your
 only merge gate during the beta.
 
 When you have run a few real changes, please answer the

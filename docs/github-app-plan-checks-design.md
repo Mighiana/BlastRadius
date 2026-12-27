@@ -276,6 +276,6 @@ the rollback.
 
 ## Not part of this design
 
-Running Terraform in the service, cloud credentials at BlastRadius, plans from
+Running Terraform in the service, cloud credentials at Planrim, plans from
 forks, Terraform Cloud or Atlantis as a source (possible later through the same
 endpoint with another proof of origin), and storing plans.

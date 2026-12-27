@@ -1,6 +1,6 @@
 # Security policy
 
-BlastRadius is a defensive static-analysis tool with an incomplete cloud model.
+Planrim is a defensive static-analysis tool with an incomplete cloud model.
 A passing result is not proof of infrastructure safety. Review coverage warnings
 and use independent controls. This repository does not assert a security
 certification, uptime guarantee or fully supported commercial release.

@@ -1,5 +1,5 @@
 <!-- blastradius-report -->
-## BlastRadius Security Check
+## Planrim Security Check
 
 **Decision: ⚠ REVIEW REQUIRED**
 

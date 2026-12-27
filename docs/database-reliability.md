@@ -46,7 +46,7 @@ Example schedule (a template, not installed anywhere):
 ```bash
 python scripts/pg_backup.py backup /var/backups/blastradius \
   && python scripts/pg_backup.py prune /var/backups/blastradius --keep-days 30 \
-  || notify-owner "BlastRadius backup failed"
+  || notify-owner "Planrim backup failed"
 ```
 
 Copy each finished pair of files to storage at a different provider than the

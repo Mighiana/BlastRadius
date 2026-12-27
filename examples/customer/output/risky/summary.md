@@ -1,4 +1,4 @@
-## BlastRadius — BLOCKED
+## Planrim — BLOCKED
 
 1 critical attack path introduced
 

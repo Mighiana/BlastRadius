@@ -1,6 +1,6 @@
 # Moving the service database to another PostgreSQL provider
 
-BlastRadius stores every SaaS record (users, workspaces, projects, analyses,
+Planrim stores every SaaS record (users, workspaces, projects, analyses,
 findings, artifacts, feedback) in one PostgreSQL database referenced by
 `BR_DATABASE_URL`. Nothing in the application depends on the provider: the move
 is a logical dump, a restore into an empty database, an environment-variable

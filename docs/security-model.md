@@ -1,8 +1,8 @@
-# BlastRadius static security model
+# Planrim static security model
 
 ## Meaning of a result
 
-BlastRadius compares two finite, directed graphs constructed from Terraform source
+Planrim compares two finite, directed graphs constructed from Terraform source
 or saved `terraform show -json` data. It never applies Terraform, evaluates HCL,
 loads providers, downloads modules, calls AWS, or proves exploitability.
 

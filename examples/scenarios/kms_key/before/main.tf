@@ -1,4 +1,4 @@
-# BlastRadius demo scenario - "key anyone can decrypt with"
+# Demo scenario - "key anyone can decrypt with"
 #
 # Never applied to a real AWS account; this is analysis input only.
 # before/ and after/ differ only in who may decrypt with the key.

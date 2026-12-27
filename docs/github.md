@@ -13,7 +13,7 @@ organization's developer settings). Complete this worksheet before installation:
 
 | Registration field | Operator value |
 | --- | --- |
-| App name / owner | Choose an available, recognizable name (for example `BlastRadius Private Beta`); record the owning organization/account and key-rotation owner |
+| App name / owner | Choose an available, recognizable name (for example `Planrim Private Beta`); record the owning organization/account and key-rotation owner |
 | Homepage | Actual owned public product URL, or `https://app.example.com` if using the integrated site; replace example domains |
 | App slug / ID | Record the actual GitHub-generated slug and numeric App ID, not the OAuth client ID |
 | Webhook | Active, SSL verification enabled; `https://app.example.com/api/github/webhook`; same 32+ character random secret as the server |
@@ -111,7 +111,7 @@ connection.
 ### Self-service connection
 
 Off by default. With it, an owner or admin of a workspace connects a GitHub account without the
-operator. The person signs in on GitHub, and BlastRadius asks GitHub which accounts with the App
+operator. The person signs in on GitHub, and Planrim asks GitHub which accounts with the App
 that person administers: their own account, or an organization in which they are an active `admin`.
 Only those can be chosen. The reasons and rules are in
 [github-installation-ownership-proposal.md](github-installation-ownership-proposal.md).

@@ -9,7 +9,7 @@ Identify legal entity, contact/address, effective date, eligibility, contracting
 authority and governing jurisdiction. Describe the actual hosted service and
 separate it from locally run source and the legacy public demo.
 
-BlastRadius provides static modeled change-impact findings. It does not warrant
+Planrim provides static modeled change-impact findings. It does not warrant
 complete AWS coverage, exploitability assessment, prevention of incidents or
 safety of a deployment. Customers retain responsibility for infrastructure
 decisions and independent review. Define any contractual warranty carefully.

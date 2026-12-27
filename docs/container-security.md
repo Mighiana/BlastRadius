@@ -372,7 +372,7 @@ development/demo settings and disposable test-only credentials.
 The application does not include a source checkout, Node, git, compilers or pip.
 The database retains PostgreSQL utilities, APK metadata and its required libraries.
 `BR_AUTO_MIGRATE=false`, readiness, missing-config exit 2 and invalid-command exit 2
-remain intact. SAFE/BLOCK semantics are unchanged. BlastRadius is a static modeled
+remain intact. SAFE/BLOCK semantics are unchanged. Planrim is a static modeled
 analyzer; its passing user-facing statement is “No new modeled blocking findings
 detected.” Container checks provide no security certification.
 

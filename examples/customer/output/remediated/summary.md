@@ -1,4 +1,4 @@
-## BlastRadius — PASSED
+## Planrim — PASSED
 
 No new modeled critical attack paths detected.
 

@@ -1,10 +1,13 @@
-# BlastRadius
+# Planrim
 
-**Your Terraform diff shows what changed. BlastRadius shows what became reachable.**
+**Your Terraform diff shows what changed. Planrim shows what became reachable.**
 
 Attack-path diff for Terraform pull requests.
 
-BlastRadius compares Terraform snapshots, models supported AWS relationships,
+Planrim was called BlastRadius until December 2026. The commands, the Python package, the GitHub
+check and this repository keep the earlier name. See [names](docs/branding.md).
+
+Planrim compares Terraform snapshots, models supported AWS relationships,
 and explains new paths to sensitive resources with evidence. The commercial-beta
 application adds private workspaces, projects, persistent analyses, history,
 policies and GitHub PR checks around the existing Python engine.

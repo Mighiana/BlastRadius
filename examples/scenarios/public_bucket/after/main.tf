@@ -1,5 +1,5 @@
 ##############################################################################
-# BlastRadius demo scenario 3 - "public sensitive S3 bucket"
+# Demo scenario 3 - "public sensitive S3 bucket"
 #
 # Never applied to a real AWS account; this is analysis input only.
 #
@@ -95,7 +95,7 @@ resource "aws_s3_bucket" "customer_data" {
   }
 }
 
-# A static-site refactor is about to flip this ACL. BlastRadius should notice
+# A static-site refactor is about to flip this ACL. The analyzer should notice
 # that this particular bucket is not a static site.
 resource "aws_s3_bucket_acl" "customer_data" {
   bucket = aws_s3_bucket.customer_data.id

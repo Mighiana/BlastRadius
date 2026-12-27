@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 
+from blastradius.brand import NAME
 from blastradius.server.app import create_app
 from blastradius.server.admin import assign_plan
 from blastradius.server.config import Settings
@@ -894,7 +895,7 @@ def test_a_very_long_pull_request_counts_once_more_for_each_further_twenty_check
         ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
         ("github_budget_exceeded", "took too long or needed too many requests. Push a new commit to try again."),
         ("github_unsupported_terraform", "a `.tf.json` file, a `.tf` file with an unusual name, or one that is stored with Git LFS"),
-        ("github_unsupported_tree", "is a symbolic link or a Git submodule, which BlastRadius does not follow"),
+        ("github_unsupported_tree", f"is a symbolic link or a Git submodule, which {NAME} does not follow"),
         ("github_rate_limited", "GitHub limits how many requests it answers, and that limit is reached."),
         ("github_installation_unavailable", "check that the App is installed, not suspended, and that this repository is selected"),
     ],

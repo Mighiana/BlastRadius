@@ -2,14 +2,14 @@
 
 ## Analysis
 
-BlastRadius performs bounded static analysis of selected AWS/Terraform inputs.
+Planrim performs bounded static analysis of selected AWS/Terraform inputs.
 It does not inspect live cloud state, evaluate effective IAM or complete routing,
 execute Terraform/providers, download remote modules, or certify compliance.
 See the exact [coverage table and budgets](coverage.md) and
 [security model](security-model.md). Unknowns and truncation require review;
 a high score or absent path cannot establish infrastructure safety.
 A changed tag on an IAM role is SAFE when no policy in the input reads that tag; a policy outside the input, such as one
-in another repository or an organization policy, can still choose by it (`aws:PrincipalTag`), and BlastRadius cannot see that.
+in another repository or an organization policy, can still choose by it (`aws:PrincipalTag`), and Planrim cannot see that.
 
 ## Product
 

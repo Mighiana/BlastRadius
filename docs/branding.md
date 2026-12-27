@@ -31,8 +31,8 @@ Never set it in a real deployment.
 
 ## Names that stay
 
-These are used by other systems. They do not follow `brand.json`, and
-`tests/test_brand.py` checks this.
+The product was called BlastRadius until December 2026. These names are used by other systems, so they
+keep the earlier name. They do not follow `brand.json`, and `tests/test_brand.py` checks this.
 
 - Python package `blastradius`, the commands `blastradius`, `blastradius-comment`, `blastradius-mcp`
 - Settings that start with `BR_` or `BLASTRADIUS_`, and the policy file `blastradius.yml`
@@ -42,19 +42,20 @@ These are used by other systems. They do not follow `brand.json`, and
 
 ## Checklist for a permanent new name
 
-Nothing here is done yet. Each step needs the owner's decision.
+The visible name is Planrim since December 2026. A step that is not ticked is not done and needs the owner's decision.
 
 Before the change
 - [ ] Trademark search by a professional for the EU, UK and US, software classes 9 and 42
 - [ ] Domain, GitHub organization, PyPI and npm names registered by the owner
-- [ ] New logo and favicon. The brand colour is `--brand` at the top of `web/src/styles.css`, once for the
+- [x] New logo and favicon. The brand colour is `--brand` at the top of `web/src/styles.css`, once for the
       dark and once for the light theme.
 
 The visible name
-- [ ] Change `blastradius/brand.json`, then run `python scripts/generate_customer_samples.py`
+- [x] Change `blastradius/brand.json`, then run `python scripts/generate_customer_samples.py`
       and `npm run social-card`
-- [ ] README, pages in `docs`, screenshots, texts in `docs/launch`
-- [ ] Legal pages: name of the service and of the operator
+- [x] README, pages in `docs`, texts in `docs/launch`
+- [x] Legal pages: name of the service
+- [ ] Legal pages: name of the operator
 
 Addresses and accounts
 - [ ] New domain at the host. Keep the old address with a redirect.

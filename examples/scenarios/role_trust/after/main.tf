@@ -1,4 +1,4 @@
-# BlastRadius demo scenario - "role anyone can assume"
+# Demo scenario - "role anyone can assume"
 #
 # Never applied to a real AWS account; this is analysis input only.
 # before/ and after/ differ only in who may assume the role.

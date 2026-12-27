@@ -1,4 +1,4 @@
-# BlastRadius in one page
+# Planrim in one page
 
 **See what your Terraform changes make reachable before you merge.**
 
@@ -11,14 +11,14 @@ assistants now write more of this code, so there is more to review.
 
 ## What it does
 
-BlastRadius compares the Terraform you have with the Terraform you want. It
+Planrim compares the Terraform you have with the Terraform you want. It
 follows the connections between supported AWS resources and gives one decision:
 
 | Decision | Meaning |
 |---|---|
 | BLOCK CHANGE | The change opens something the policy does not allow, for example a new path from the internet to data marked sensitive |
 | REVIEW REQUIRED | A person must look. This is also the answer when a part could not be understood |
-| SAFE TO MERGE | No new blocking problem was found in the parts BlastRadius reads. It is not proof that the infrastructure is secure |
+| SAFE TO MERGE | No new blocking problem was found in the parts Planrim reads. It is not proof that the infrastructure is secure |
 
 Each path comes with the setting that causes each step. For some problems it
 suggests a patch, and it analyzes the patched files again before calling the fix

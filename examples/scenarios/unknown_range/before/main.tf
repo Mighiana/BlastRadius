@@ -1,4 +1,4 @@
-# BlastRadius demo scenario - "address range set elsewhere"
+# Demo scenario - "address range set elsewhere"
 #
 # Never applied to a real AWS account; this is analysis input only.
 # before/ and after/ differ only in where the allowed ranges come from.

@@ -104,6 +104,10 @@ details>code{display:block;padding-top:12px}
 .notice{display:flex;align-items:flex-start;gap:10px;padding:14px 16px;background:var(--raised);border:1px solid var(--line-strong);border-radius:8px;color:var(--muted);font-size:0.875rem;line-height:1.65;margin-block:16px}
 /* A sentence with a link or code in it flows as text. Only a div puts its parts next to each other. */
 p.notice{display:block}
+/* On a narrow screen the button goes below the text. It must not shrink and break inside a word. */
+.notice:has(>.button){flex-wrap:wrap}
+.notice>.button{flex:none}
+:where(.notice:not(.confirm-delete))>span:where(:has(+.button)){flex:1 1 200px}
 .notice p{margin:0}
 .notice.error{background:var(--danger-soft);border-color:var(--danger-line);color:var(--danger)}
 .notice.warning{background:var(--warn-soft);border-color:var(--warn-line);color:var(--warn)}

@@ -14,7 +14,6 @@ TECHNICAL = {
     "blastradius/sarif.py": "SARIF tool name, which code scanning uses to match results",
     "blastradius/actions_output.py": "SARIF tool name",
     "blastradius/server/github_publish.py": "name of the GitHub check, used in branch protection",
-    "blastradius/server/fixtures.py": "generated from the bundled examples",
     "blastradius/mcp_server.py": "MCP server name in client settings",
     "blastradius/showcase.py": "repository address",
     "web/src/pages/Trust.tsx": "repository address",

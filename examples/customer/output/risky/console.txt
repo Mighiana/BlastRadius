@@ -1,4 +1,4 @@
-BlastRadius change-impact analysis
+Planrim change-impact analysis
 ========================================
 Decision : BLOCK CHANGE
 Verdict  : SECURITY REGRESSION
@@ -14,7 +14,7 @@ Reasons:
   - Security score delta: Score dropped by 80 points
 
 New critical attack path(s):
-  Internet -> Sample Web -> Web Server -> Sample App -> Blastradius Synthetic Customer Data -> Sensitive Data
+  Internet -> Sample Web -> Web Server -> Sample App -> Synthetic Customer Data -> Sensitive Data
       INTERNET -> aws_security_group.web: Security group allows 0.0.0.0/0 on port 22 (SSH)
       aws_security_group.web -> aws_instance.web_server: Security group is attached to Web Server
       aws_instance.web_server -> aws_iam_role.app: IAM role attached through instance profile (aws_iam_instance_profile.app.name); compromised compute may obtain metadata credentials

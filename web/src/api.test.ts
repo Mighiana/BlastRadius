@@ -107,7 +107,7 @@ describe('while a new version takes over', () => {
   it('does not count a download twice', async () => {
     const fetcher = vi.fn(async () => answer(502, ''));
     vi.stubGlobal('fetch', fetcher);
-    await expect(exportReport('job', 'json')).rejects.toThrow();
+    await expect(exportReport('job', 'json', 'report')).rejects.toThrow();
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it('gives up after a while', async () => {

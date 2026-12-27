@@ -12,7 +12,7 @@ About your current process
  1. How do you review Terraform changes for security today? Describe the last one.
  2. Which tools or checks are involved in that review?
 
-About the BlastRadius result
+About the Planrim result
  3. Was the result understandable? What, if anything, did you have to re-read?
  4. Was it clear which change was responsible for the decision?
  5. Was the attack path useful? What would you have needed to verify it?

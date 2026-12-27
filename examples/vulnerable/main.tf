@@ -1,8 +1,8 @@
 ##############################################################################
-# BlastRadius demo environment
+# Demo environment
 #
 # This configuration is intentionally simple and is NEVER applied to a real
-# AWS account. It exists only so BlastRadius has realistic Terraform to model.
+# AWS account. It exists only as realistic Terraform for the analyzer.
 #
 # examples/safe/ and examples/vulnerable/ are identical except for ONE line:
 # the SSH ingress CIDR of the web security group (line 28). That single line

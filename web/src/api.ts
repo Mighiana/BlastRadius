@@ -422,9 +422,9 @@ export function download(content: BlobPart, filename: string, type = 'applicatio
   anchor.href = url; anchor.download = filename; anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export async function exportReport(id: string, format: 'json' | 'markdown' | 'sarif') {
+export async function exportReport(id: string, format: 'json' | 'markdown' | 'sarif', name: string) {
   const res = await response(`/api/analyses/${encodeURIComponent(id)}/report?format=${format}`);
-  download(await res.blob(), `blastradius.${format === 'markdown' ? 'md' : format}`);
+  download(await res.blob(), `${name}.${format === 'markdown' ? 'md' : format}`);
 }
 const APPROVALS_PER_REQUEST = 1000;
 /** All approvals of a workspace, oldest first, in one file. */

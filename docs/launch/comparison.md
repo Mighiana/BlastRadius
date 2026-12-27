@@ -11,7 +11,7 @@ that the feature is missing.
 
 | Tool | What it is | Finds risky Terraform settings | Compares versions before a merge | Public price | Source |
 |---|---|---|---|---|---|
-| BlastRadius | Review of one Terraform change, AWS only | Few resource types, see [coverage](../coverage.md) | Yes: new and removed paths to sensitive data | Free plan. $29 and $99 a month are proposals, payments are off | This repository |
+| Planrim | Review of one Terraform change, AWS only | Few resource types, see [coverage](../coverage.md) | Yes: new and removed paths to sensitive data | Free plan. $29 and $99 a month are proposals, payments are off | This repository |
 | Checkov | Open source scanner (Apache 2.0) | Yes, many clouds and formats, also saved plans and rules across connected resources | Unknown | Free | Search: [GitHub](https://github.com/bridgecrewio/checkov), [plan scanning](https://www.checkov.io/7.Scan%20Examples/Terraform%20Plan%20Scanning.html) |
 | Trivy | Open source scanner (Apache 2.0) | Yes, also images, packages and secrets | Unknown | Free | Read: [GitHub](https://github.com/aquasecurity/trivy) |
 | Snyk IaC | Part of the Snyk platform | Yes | Unknown | Free with limits. Team from $25 a month. Enterprise on request | Read: [plans](https://snyk.io/plans/) |
@@ -28,7 +28,7 @@ that the feature is missing.
 - You need to see live accounts: use a cloud security platform.
 - You need to run Terraform with approvals and state: use a Terraform platform.
 
-BlastRadius can run next to all of them.
+Planrim can run next to all of them.
 
 ## Claims to avoid
 
