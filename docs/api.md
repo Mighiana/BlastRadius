@@ -258,9 +258,13 @@ workspace to owners and admins, under the same plan rule as the audit list
 | `until` | Unix seconds, not included | none |
 | `limit` | 1 to 1000 | 50 |
 | `offset` | 0 or more | 0 |
+| `after` | the `id` of an approval | none |
 
-Oldest first (time, then id), so a page does not shift when a new approval
-arrives. JSON: `{"approvals":[...],"total":n,"limit":n,"offset":n}`; each record
+Oldest first (time, then id). To read more than one page, send the header
+`X-Next-After` of the last answer as `after`; without that header there is no
+more. No record is then sent twice or left out when others are added while you
+read; a new one can be missing until the next download. `offset` gives no such
+promise. JSON: `{"approvals":[...],"total":n,"limit":n,"offset":n}`; each record
 is the one above with `project` (`{"id","name"}` or `null`) and `link` (the
 check's page, or `null`). `total` counts every approval in the time range.
 Both formats send the same number in the header `X-Total-Count`.
@@ -277,7 +281,8 @@ Both formats send the same number in the header `X-Total-Count`.
   is unchanged.
 * `401` not signed in, `403 insufficient_role` for developer and viewer, `404`
   for another or unknown workspace, `422` for an unknown format, a limit or
-  offset out of range, a time that is no number, or `since` later than `until`.
+  offset out of range, a time that is no number, `since` later than `until`, or an `after` that is no
+  approval of this workspace (`invalid_after`).
 
 ## Public real-engine demo
 

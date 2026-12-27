@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
@@ -80,4 +80,19 @@ it('says that the approvals of a SAFE result could not be read', async () => {
   render(<MemoryRouter><SessionProvider><Approvals job={safeJob} /></SessionProvider></MemoryRouter>);
   expect(await screen.findByRole('alert')).toBeVisible();
   expect(screen.queryByText(/Nobody has approved/)).not.toBeInTheDocument();
+});
+it('counts characters as the server does', async () => {
+  mount('owner', [[]]);
+  const field = await screen.findByLabelText('Why is this change acceptable?');
+  const button = await screen.findByRole('button', { name: 'Approve and save the reason' });
+  fireEvent.change(field, { target: { value: `  ${'𐐀'.repeat(500)}  ` } });
+  expect(button).toBeEnabled();
+  expect(screen.getByText('500 of 500 characters')).toBeVisible();
+  fireEvent.change(field, { target: { value: 'a'.repeat(501) } });
+  expect(button).toBeDisabled();
+  expect(screen.getByText('501 of 500 characters. Please shorten it.')).toBeVisible();
+});
+it('names the commit that was approved', async () => {
+  mount('viewer', [[{ ...approval, candidate_sha: 'abcdef1234567' }]]);
+  expect(await screen.findByText('abcdef1')).toBeVisible();
 });

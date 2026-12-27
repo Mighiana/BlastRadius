@@ -202,9 +202,54 @@ def test_time_range_order_and_paging(backend_client):
     assert download.headers["x-total-count"] == "4"
 
 
+@pytest.mark.parametrize("format", ["json", "csv"])
+def test_an_approval_added_between_two_pages_moves_nothing(backend_client, format):
+    client, app, me, path = team(backend_client)
+    for index in range(4):
+        move(app, approve(client, finished(app, me), f"Reason {index}")["id"], 1000.0)
+
+    def page(**params):
+        answer = client.get(path, params={"limit": 2, "format": format, **params})
+        assert answer.status_code == 200
+        rows = table(answer) if format == "csv" else answer.json()["approvals"]
+        return [row["approval_id" if format == "csv" else "id"] for row in rows], answer.headers
+
+    everything = [a["id"] for a in client.get(path).json()["approvals"]]
+    first, headers = page()
+    assert first == everything[:2] and headers["x-next-after"] == first[-1]
+    while True:   # one that sorts before the end of the first page
+        late = approve(client, finished(app, me), "Added in between")["id"]
+        move(app, late, 1000.0)
+        if late < first[-1]:
+            break
+        move(app, late, 3000.0)
+    second, headers = page(after=first[-1])
+    assert second == everything[2:] and late not in second
+    rest = []
+    while "x-next-after" in headers:
+        more, headers = page(after=headers["x-next-after"])
+        rest += more
+    assert not set(rest) & set(everything)
+
+
+def test_a_page_starts_only_after_an_approval_of_this_workspace(backend_client):
+    client, app, me, path = team(backend_client)
+    approve(client, finished(app, me), "A reason")
+    with app.state.db.session() as session:
+        other = AuditEvent(organization_id=me["organizations"][0]["id"], actor="x", action="project.created", target_id="x")
+        session.add(other)
+        session.flush()
+        other_id = other.id
+    for after in (other_id, "nobody"):
+        answer = client.get(path, params={"after": after})
+        assert answer.status_code == 422 and answer.json()["detail"] == "invalid_after"
+
+
 @pytest.mark.parametrize(
     "params",
     [
+        {"after": ""},
+        {"after": "x" * 37},
         {"format": "xlsx"},
         {"format": "CSV"},
         {"limit": 0},

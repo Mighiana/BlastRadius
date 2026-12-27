@@ -419,23 +419,22 @@ export async function exportReport(id: string, format: 'json' | 'markdown' | 'sa
   download(await res.blob(), `blastradius.${format === 'markdown' ? 'md' : format}`);
 }
 const APPROVALS_PER_REQUEST = 1000;
-/** All approvals of a workspace, oldest first, in one file. Returns how many. */
+/** All approvals of a workspace, oldest first, in one file. */
 export async function exportApprovals(organizationId: string, format: 'csv' | 'json') {
   const parts: string[] = [];
   const records: unknown[] = [];
-  let total = 0;
-  for (let offset = 0; offset === 0 || offset < total; offset += APPROVALS_PER_REQUEST) {
-    const res = await response(`/api/organizations/${encodeURIComponent(organizationId)}/approvals?format=${format}&limit=${APPROVALS_PER_REQUEST}&offset=${offset}`);
-    total = Number(res.headers.get('X-Total-Count'));
+  // Each part starts after the last approval of the one before, so none comes twice when somebody adds one now.
+  for (let after: string | null = ''; after !== null;) {
+    const res: Response = await response(`/api/organizations/${encodeURIComponent(organizationId)}/approvals?format=${format}&limit=${APPROVALS_PER_REQUEST}${after && `&after=${encodeURIComponent(after)}`}`);
     if (format === 'json') records.push(...z.object({ approvals: z.array(z.unknown()) }).parse(await res.json()).approvals);
     else {
       const text = (await res.text()).replace(/^\uFEFF/, '');
-      parts.push(offset ? text.slice(text.indexOf('\n') + 1) : text);   // the column names only once
+      parts.push(after ? text.slice(text.indexOf('\n') + 1) : text);   // the column names only once
     }
+    after = res.headers.get('X-Next-After');
   }
   if (format === 'json') download(JSON.stringify({ approvals: records, total: records.length }, null, 2), 'approvals.json');
   else download('\uFEFF' + parts.join(''), 'approvals.csv', 'text/csv');   // the mark tells a spreadsheet that this is UTF-8
-  return total;
 }
 export function safeGitHubUrl(value: string) {
   const url = new URL(value);
