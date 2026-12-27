@@ -122,6 +122,12 @@ Only those can be chosen. The reasons and rules are in
 | `BR_GITHUB_CLIENT_ID` | Client ID of the GitHub App (not the numeric App ID) |
 | `BR_GITHUB_CLIENT_SECRET` | A client secret of the GitHub App; keep it in the secret store |
 
+### Check merged changes
+
+`BR_REPLAY=false` switches off the check of the
+[last merged changes](replay.md#on-the-website-for-a-connected-repository). It is on by default and needs
+no other permission.
+
 ### Sign-in with GitHub
 
 Off by default. `BR_GITHUB_SIGN_IN=true` adds the button "Sign in with GitHub" beside the OIDC
