@@ -34,7 +34,10 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
   const [error, setError] = useState<Error | null>(null);
   const [exporting, setExporting] = useState(false);
   const sarifAvailable = !!report.reports.sarif;
-  if (report.analysis_complete === false && report.change_analysis_complete !== true && report.decision === 'SAFE TO MERGE') {
+  const elsewhere = report.reviewed_elsewhere ?? [];
+  const sentElsewhere = elsewhere.length > 0 && !!report.places_to_look?.length
+    && report.places_to_look.every(place => !!place.provider && elsewhere.includes(place.provider));
+  if (report.analysis_complete === false && report.change_analysis_complete !== true && !sentElsewhere && report.decision === 'SAFE TO MERGE') {
     return <ErrorNotice error={new Error('The analysis result is inconsistent. Submit a new analysis.')} />;
   }
   async function exportAs(format: 'json' | 'markdown' | 'sarif') {

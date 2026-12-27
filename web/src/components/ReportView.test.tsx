@@ -111,6 +111,19 @@ describe('report evidence and graph', () => {
     expect(screen.queryByText('SAFE TO MERGE')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'JSON' })).not.toBeInTheDocument();
   });
+  it('shows SAFE for services that the policy sends elsewhere, and only with that reason', () => {
+    const place = { address: 'fastly_service_vcl.cdn', text: 'name changed', provider: 'fastly', topic: 'not AWS' };
+    const sent = { ...safe, analysis_complete: false, change_analysis_complete: false, reviewed_elsewhere: ['fastly'], places_to_look: [place] };
+    const { unmount } = render(<ReportView report={sent} />);
+    expect(screen.queryByText(/The analysis result is inconsistent/)).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Reviewed elsewhere' })).toHaveTextContent('fastly_service_vcl.cdn');
+    unmount();
+    for (const wrong of [{ reviewed_elsewhere: [] }, { reviewed_elsewhere: ['datadog'] }, { places_to_look: [] }, { places_to_look: [place, { ...place, provider: '' }] }]) {
+      const view = render(<ReportView report={{ ...sent, ...wrong }} />);
+      expect(screen.getByRole('alert')).toHaveTextContent('The analysis result is inconsistent');
+      view.unmount();
+    }
+  });
   it('shows a result that is complete for the change only as SAFE with a visible caveat', () => {
     render(<ReportView report={{ ...safe, analysis_complete: false, change_analysis_complete: true }} />);
     expect(screen.queryByText('The analysis result is inconsistent')).not.toBeInTheDocument();

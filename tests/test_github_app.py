@@ -1900,6 +1900,33 @@ def test_publisher_accepts_safe_for_the_change_only_with_inherited_gaps(harness,
     assert ("Parts that were already there were not checked." in text) is (conclusion == "success")
 
 
+@pytest.mark.parametrize("named, services, provider, expected", [
+    (["fastly", "datadog"], ["fastly"], "fastly", ("SAFE TO MERGE", "success")),
+    (["fastly"], ["fastly"], "", ("REVIEW REQUIRED", "failure")),
+    (["fastly"], [], "fastly", ("REVIEW REQUIRED", "failure")),
+    (["datadog"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+    (None, ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+], ids=["named", "an-aws-part", "no-reason", "another-service", "no-rule"])
+def test_publisher_accepts_services_reviewed_elsewhere_only_with_the_rule(harness, named, services, provider, expected):
+    app, _, _, _, _ = harness
+    send(harness)
+    drain(app)
+    run = run_record(app)
+    with app.state.db.session(write=True) as session:
+        job = session.get(Analysis, run.analysis_id)
+        job.decision = "SAFE TO MERGE"
+        rules = {"reviewed_elsewhere": {"services": named}} if named else {}
+        session.execute(update(Analysis).where(Analysis.id == job.id).values(
+            policy_snapshot={"source": "project", "version": 1, "rules": rules}, result={
+                **job.result, "decision": "SAFE TO MERGE", "analysis_complete": False, "change_analysis_complete": False,
+                "headline": "The policy says fastly changes are reviewed elsewhere (fastly_service_vcl.x).",
+                "reviewed_elsewhere": services, "places_to_look": [{"address": "fastly_service_vcl.x", "text": "is new", "provider": provider}],
+                "new_findings": [], "new_attack_paths": [], "new_critical_paths": [], "newly_exposed": [], "newly_reachable_sensitive": []}))
+    title, conclusion, text, _ = summary(app.state.db, run, app.state.settings)
+    assert (title, conclusion) == expected
+    assert ("reviewed elsewhere" in text) is (conclusion == "success")
+
+
 def test_expired_run_with_deleted_analysis_cannot_publish(harness):
     app, _, provider, _, _ = harness
     send(harness)

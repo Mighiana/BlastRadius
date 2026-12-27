@@ -49,6 +49,7 @@ def test_direct_edit(tmp_path, old, new):
     diff = change(tmp_path, old, new)
     original = json_payload(diff, decide(diff))
     assert original["decision"] == Decision.REVIEW.value
+    assert original["reviewed_elsewhere"] == []
     result = decide(diff, POLICY)
     assert result.decision is Decision.SAFE
     assert "AWS" in result.headline and "fastly_service.edge" in result.headline
@@ -57,6 +58,7 @@ def test_direct_edit(tmp_path, old, new):
     payload = json_payload(diff, result)
     assert "reviewed_elsewhere.services" in str(payload["policy_notes"])
     assert payload["places_to_look"] == original["places_to_look"]
+    assert payload["reviewed_elsewhere"] == ["fastly"]
     assert json_payload(diff, decide(diff)) == original
     assert decide(diff, replace(POLICY, strict_coverage=True)).decision is Decision.REVIEW
     assert "reviewed_elsewhere.services" in preview(Policy(), POLICY, [("case", diff)])["settings"]
@@ -130,6 +132,20 @@ def test_server(tmp_path):
     assert "fastly_service.edge" in result["headline"]
     assert result["headline"] in result["reports"]["markdown"]
     assert "reviewed_elsewhere.services" in str(result["policy_notes"])
+    # The worker and the page accept such an answer only with its reason.
+    from blastradius.server.results import validate_result
+    assert result["reviewed_elsewhere"] == ["fastly"]
+    validate_result(result)
+    place = result["places_to_look"][0]
+    for wrong in (
+        {"reviewed_elsewhere": []}, {"reviewed_elsewhere": ["datadog"]}, {"places_to_look": []},
+        {"places_to_look": [place, {**place, "provider": ""}]}, {"new_findings": [{"title": "x"}]},
+        {"newly_exposed": ["aws_lb.x"]}, {"decision": "REVIEW REQUIRED", "passed": True},
+        {"analysis_complete": True}, {"change_analysis_complete": True},
+        {"after": {**result["after"], "paths_truncated": True}},
+    ):
+        with pytest.raises(ValueError, match="inconsistent_result"):
+            validate_result({**result, **wrong})
     plain = tmp_path / "plain"
     plain.mkdir()
     assert "policy_notes" not in analyze_input(payload, plain, 100)

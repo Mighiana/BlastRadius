@@ -143,6 +143,7 @@ def json_payload(diff: GraphDiff, decision: DeploymentDecision) -> dict:
         "decision": decision.decision.value,
         "analysis_complete": diff.complete,
         "change_analysis_complete": diff.change_complete,
+        "reviewed_elsewhere": decision.reviewed_elsewhere,
         "analysis": {
             phase: {"complete": result.complete, "paths_truncated": result.paths_truncated,
                     "path_work": result.path_work}

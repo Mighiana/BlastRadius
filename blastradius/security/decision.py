@@ -94,6 +94,8 @@ class DeploymentDecision:
     # Kept separate from `reasons` so the four core counts are always the same.
     policy_notes: List[str] = field(default_factory=list)
     policy: Optional["Policy"] = None
+    # The services outside AWS that the policy sends elsewhere, when the answer is SAFE only because of that.
+    reviewed_elsewhere: List[str] = field(default_factory=list)
 
     @property
     def icon(self) -> str:
@@ -391,8 +393,10 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
                      or new_sensitive or new_exposed or diff.score_delta < 0 or diff.nothing_to_analyze)):
         inherited = diff.inherited_after_delegation(policy.reviewed_elsewhere)
     delegated = inherited is not None
+    elsewhere: List[str] = []
     if delegated:
-        services = ", ".join(sorted({p.provider for p in diff.places}))
+        elsewhere = sorted({p.provider for p in diff.places})
+        services = ", ".join(elsewhere)
         notes.append(f"Policy reviewed_elsewhere.services assigns review of {services} elsewhere."
                      + (" " + INHERITED_NOTE + " " + _inherited_parts(inherited) if inherited else ""))
     elif diff.inherited_only:
@@ -462,5 +466,6 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
             notes.extend(f"{d.resource}: {d.message}" for d in unjudged)
 
     return DeploymentDecision(
-        decision=decision, headline=headline, reasons=reasons, policy=policy, policy_notes=notes
+        decision=decision, headline=headline, reasons=reasons, policy=policy, policy_notes=notes,
+        reviewed_elsewhere=elsewhere if decision is Decision.SAFE else [],
     )
