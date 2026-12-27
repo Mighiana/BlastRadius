@@ -59,9 +59,9 @@ The limit counts changes, not checks:
 
 `already_counted` in `blastradius/server/quotas.py` decides this from the stored GitHub runs. The
 time of a run is the time of its reservation: a check that the service interrupted keeps it in
-the same month, and gets a new time and is counted again when it runs in a later month. If the
-limit of that month is already reached, the check is refused like any other. In the API the
-counter keeps its old name `analyses`.
+the same month. When it runs in a later month it gets a new time, and the rules above apply to
+that month: it counts, or is refused when the limit is reached, unless its pull request already
+counted there. In the API the counter keeps its old name `analyses`.
 
 Quota is reserved before enqueue, under an organization
 row lock on PostgreSQL or `BEGIN IMMEDIATE` on SQLite. A full queue or rejected
