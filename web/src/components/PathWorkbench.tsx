@@ -78,10 +78,12 @@ export function shortHeadline(headline: string, places: Place[]) {
   return start < 0 ? headline : `${headline.slice(0, start)}.`;
 }
 
-function Places({ items, headline }: { items: Place[]; headline: string }) {
+/** `elsewhere`: the answer is SAFE, because the team's policy says that others review these parts. */
+function Places({ items, headline, elsewhere }: { items: Place[]; headline: string; elsewhere: boolean }) {
   const item = (place: Place) => <li key={`${place.address}-${place.text}`}><code>{place.address}</code><span>{place.text}{place.topic && <small>{place.topic}</small>}</span></li>;
   const rest = items.slice(SHOWN_PLACES);
-  return <div className="wb-places" role="group" aria-label="Places to look at">
+  return <div className="wb-places" role="group" aria-label={elsewhere ? 'Reviewed elsewhere' : 'Places to look at'}>
+    {elsewhere && <p>Not checked here. Your policy says that these parts are reviewed elsewhere:</p>}
     <ul>{items.slice(0, SHOWN_PLACES).map(item)}</ul>
     {rest.length > 0 && <details><summary>{rest.length} more</summary><ul>{rest.map(item)}</ul></details>}
     <p>{headline.endsWith('need no review.') ? 'The other edits in this change need no review. ' : ''}Parts of the project that {brand.name} cannot read are listed under Coverage.</p>
@@ -168,7 +170,7 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, b
       </div>
       {!brief && <Score score={report.score} kind={kind} empty={report.nothing_to_analyze === true} />}
     </div>
-    {places.length > 0 && <Places items={places} headline={report.headline} />}
+    {places.length > 0 && <Places items={places} headline={report.headline} elsewhere={report.decision === 'SAFE TO MERGE'} />}
     {incomplete && !places.length && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>{kind === 'safe' && report.change_analysis_complete === true ? 'Nothing in your change needs a review. Parts that were already there were not checked. They are listed under coverage diagnostics.' : 'Analysis incomplete: there may be more paths than shown here. First look at the parts listed under coverage diagnostics.'}</span></p>}
     <div className="wb-change" role="group" aria-label="Responsible change">
       {code && cause >= 0 ? <button type="button" className={`wb-code${selection?.kind === 'link' && selection.index === cause ? ' selected' : ''}`} aria-expanded={selection?.kind === 'link' && selection.index === cause}

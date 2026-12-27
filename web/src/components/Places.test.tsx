@@ -41,4 +41,10 @@ describe('places to look at', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Analysis incomplete');
     expect(screen.queryByRole('group', { name: 'Places to look at' })).not.toBeInTheDocument();
   });
+
+  it('says that a team reviews these parts elsewhere', () => {
+    render(<PathWorkbench report={{ ...review(1, 'BlastRadius found no AWS change requiring review within its coverage. The policy says fastly changes are reviewed elsewhere (fastly_service_vcl.cdn).'), decision: 'SAFE TO MERGE' }} />);
+    expect(screen.getByRole('group', { name: 'Reviewed elsewhere' })).toHaveTextContent('Not checked here. Your policy says that these parts are reviewed elsewhere:');
+    expect(screen.queryByRole('group', { name: 'Places to look at' })).not.toBeInTheDocument();
+  });
 });

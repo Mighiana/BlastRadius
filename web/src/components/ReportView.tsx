@@ -137,7 +137,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
         <p className="muted">{report.decision === 'BLOCK CHANGE'
           ? 'The change is blocked, and the model also could not fully evaluate it — more paths may exist. Counts are lower bounds.'
           : report.decision === 'SAFE TO MERGE'
-            ? 'Nothing in your change needs a review. Parts that were already there were not checked. Counts are lower bounds.'
+            ? `${report.places_to_look?.length ? 'Your policy says that the parts named at the top are reviewed elsewhere. Nothing else in' : 'Nothing in'} your change needs a review. Parts that were already there were not checked. Counts are lower bounds.`
             : report.places_to_look?.length
               ? 'These parts of the project cannot be read. Look first at the places named at the top. Counts are lower bounds.'
               : 'The decision is REVIEW REQUIRED because the model could not fully evaluate this change. Counts are lower bounds.'}</p>
