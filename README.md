@@ -94,7 +94,7 @@ See the [CLI](docs/cli.md), [policy](docs/policy.md) and [report](docs/reports.m
 
 Copy the [reviewed consumer workflow](docs/github-action.yml) using
 [Actions onboarding](docs/github-actions.md). Its immutable analyzer
-pin is `84bcb83953503d977d470eb1ee703c5b01469a7a`; it does not automatically
+pin is `486187bfb183a17bf55f6cad1ea804c4e031b53a`; it does not automatically
 adopt newer commits. If you copied the workflow with an older pin, update it:
 older revisions can miss public access split across ranges or separate rules, or
 set only in a `.tfvars` file. If you use
