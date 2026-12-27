@@ -4,6 +4,7 @@
 
 Attack-path diff for Terraform pull requests.
 
+[Replay merged Terraform changes locally](docs/replay.md) with `blastradius replay --repo .`.
 BlastRadius compares Terraform snapshots, models supported AWS relationships,
 and explains new paths to sensitive resources with evidence. The commercial-beta
 application adds private workspaces, projects, persistent analyses, history,

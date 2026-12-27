@@ -1,0 +1,204 @@
+import json
+import subprocess
+from io import StringIO
+from pathlib import Path
+
+import pytest
+
+from blastradius.cli import run
+
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+SAFE = (EXAMPLES / "safe/main.tf").read_text(encoding="utf8")
+OPEN = (EXAMPLES / "vulnerable/main.tf").read_text(encoding="utf8")
+
+
+def git(repo, *args):
+    return subprocess.check_output(
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            *args,
+        ],
+        cwd=repo,
+        text=True,
+    ).strip()
+
+
+@pytest.fixture
+def repo(tmp_path):
+    git(tmp_path, "init", "-q", "-b", "main")
+    return tmp_path
+
+
+def write(repo, folder, text):
+    path = repo / folder / "main.tf"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text, encoding="utf8")
+
+
+def commit(repo, subject):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", subject)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def replay(repo, *args, fmt="json", code=0):
+    out = StringIO()
+    assert run(["replay", "--repo", str(repo), "--format", fmt, *args], out) == code
+    return json.loads(out.getvalue()) if not code and fmt == "json" else out.getvalue()
+
+
+def test_history_status_dirty_and_markdown(repo):
+    for folder in ("a b", "fixed", "gone"):
+        write(repo, folder, SAFE)
+    commit(repo, "start")
+    for folder in ("a b", "fixed", "gone"):
+        write(repo, folder, OPEN)
+    opened = commit(repo, "[link](url) | *bad*\x1b @all " + "x" * 200)
+    write(repo, "fixed", SAFE)
+    (repo / "gone/main.tf").unlink()
+    commit(repo, "fix and remove")
+    write(repo, "a b", "invalid")
+    git(repo, "add", ".")
+    write(repo, "fixed", "dirty")
+    dirty = git(repo, "status", "--porcelain")
+    index = (repo / ".git/index").read_bytes()
+    data = replay(repo, "--jobs", "2")
+    assert data["schema_version"] == 1
+    assert data["summary"]["blocked"] == 1
+    change = data["changes"][1]
+    assert change["sha"] == opened
+    assert change["status"] == "still there"
+    assert len(change["subject"]) == 160 and "\x1b" not in change["subject"]
+    assert [r["new_critical_path_details"][0]["status"] for r in change["roots"]] == [
+        "still there",
+        "no longer there",
+        "not known",
+    ]
+    md = replay(repo, fmt="markdown")
+    assert r"\[link\](url) \| \*bad\*" in md
+    assert "@all" not in md
+    assert (repo / ".git/index").read_bytes() == index
+    assert git(repo, "status", "--porcelain") == dirty
+    assert (repo / "fixed/main.tf").read_text() == "dirty"
+    assert (
+        replay(repo, "--ref", opened, "--terraform-dir", "fixed")["changes"][0]["status"]
+        == "still there"
+    )
+
+
+def test_merge_squash_and_unreadable(repo):
+    write(repo, ".", SAFE)
+    commit(repo, "start")
+    git(repo, "switch", "-qc", "feature")
+    write(repo, ".", OPEN)
+    commit(repo, "side")
+    git(repo, "switch", "-q", "main")
+    (repo / "notes").write_text("hi")
+    base = commit(repo, "notes")
+    git(repo, "merge", "--no-ff", "-m", "merge", "feature")
+    git(repo, "switch", "-qc", "second")
+    write(repo, ".", SAFE)
+    commit(repo, "fix")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "--squash", "second")
+    commit(repo, "squash")
+    write(repo, ".", "resource {")
+    commit(repo, "broken")
+    broken, squash, merge = replay(repo)["changes"]
+    assert broken["decision"] == "UNCHECKED"
+    assert "Terraform" in broken["roots"][0]["error"]
+    assert squash["subject"] == "squash"
+    assert merge["subject"] == "merge" and merge["base"] == base
+    assert merge["status"] == "not known"
+
+
+def test_modules(repo):
+    for folder in ("one", "two"):
+        write(repo, folder, 'module "mid" { source = "../mid" }')
+    write(repo, "mid", 'module "leaf" { source = "../leaf" }')
+    write(repo, "leaf", SAFE)
+    commit(repo, "start")
+    write(repo, "leaf", OPEN)
+    commit(repo, "change")
+    roots = replay(repo)["changes"][0]["roots"]
+    assert [r["root"] for r in roots] == ["one", "two"]
+    assert all("error" not in r for r in roots)
+    assert len(replay(repo, "--terraform-dir", "two")["changes"][0]["roots"]) == 1
+
+
+def test_shallow_limits_and_usage(repo, tmp_path_factory):
+    for i in range(6):
+        write(repo, str(i), SAFE)
+    commit(repo, "start")
+    replay(repo, code=2)
+    for i in range(6):
+        (repo / str(i) / "values.tfvars").write_text("a = 1")
+    commit(repo, "values")
+    clone = tmp_path_factory.mktemp("clone")
+    git(clone, "clone", "--depth=2", repo.as_uri(), ".")
+    data = replay(clone, "--last", "1")
+    assert data["changes"][0]["omitted_roots"] == 1
+    assert "the history ends here: this is a shallow clone" in data["notice"]
+    for arg in ("--ref=--help", "--last=0", "--last=501", "--jobs=5", "--jobs=0"):
+        replay(repo, arg, code=2)
+
+
+def test_policy_and_gate_parity(repo):
+    write(repo, ".", SAFE)
+    base = commit(repo, "start")
+    policy = repo / "blastradius.yml"
+    policy.write_text(
+        "version: 1\ngate:\n  block_new_critical_paths: false\n  block_new_sensitive_exposure: false\n  block_public_admin_ports: false\n"
+    )
+    write(repo, ".", OPEN)
+    head = commit(repo, "open")
+    change = replay(repo)["changes"][0]
+    assert change["decision"] == "BLOCK CHANGE"
+    out = StringIO()
+    assert (
+        run(
+            [
+                "--repo",
+                str(repo),
+                "--base",
+                base,
+                "--head",
+                head,
+                "--terraform-dir",
+                ".",
+                "--format",
+                "json",
+            ],
+            out,
+        )
+        == 1
+    )
+    gate = json.loads(out.getvalue())
+    root = change["roots"][0]
+    for field in ("new_findings", "new_critical_path_details"):
+        assert [i["id"] for i in root[field]] == [i["id"] for i in gate[field]]
+        assert all(i["status"] == "still there" for i in root[field])
+    assert replay(repo, "--policy", str(policy))["summary"]["named_reviews"] == 1
+    assert "open" in replay(repo, "--policy", str(policy), fmt="summary")
+
+
+def test_last_counts_terraform_changes(repo):
+    write(repo, "infra", SAFE)
+    commit(repo, "start")
+    write(repo, "infra", OPEN)
+    commit(repo, "open")
+    env = repo / "infra/env"
+    env.mkdir()
+    (env / "prod.tfvars").write_text("x = 1")
+    commit(repo, "values")
+    (repo / "notes").write_text("hi")
+    commit(repo, "notes")
+    (change,) = replay(repo, "--last", "1")["changes"]
+    assert change["subject"] == "values"
+    assert change["roots"][0]["root"] == "infra"

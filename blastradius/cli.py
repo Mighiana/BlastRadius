@@ -204,6 +204,11 @@ def run(argv: Optional[Sequence[str]] = None, stream: Optional[TextIO] = None) -
         except (ValueError, OSError):  # pragma: no cover - exotic streams
             pass
 
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "replay":
+        from blastradius.replay import run_replay
+        return run_replay(argv[1:], out)
+
     args = _build_parser().parse_args(argv)
     try:
         code = _run_analysis(args, out)
@@ -224,7 +229,22 @@ def run(argv: Optional[Sequence[str]] = None, stream: Optional[TextIO] = None) -
     return code
 
 
-def _run_analysis(args, out):
+def git_report(repo, base, head, root, policy):
+    """Collect the same JSON report as Git mode, plus its human headline."""
+    from io import StringIO
+
+    args = _build_parser().parse_args([
+        f"--repo={repo}", f"--base={base}", f"--head={head}",
+        f"--terraform-dir={root}", "--format=json",
+    ])
+    args.result = {}
+    errors = StringIO()
+    if _run_analysis(args, errors, policy) == EXIT_USAGE:
+        raise gitsource.GitAnalysisError(errors.getvalue().strip().removeprefix("error: "))
+    return args.result
+
+
+def _run_analysis(args, out, policy=None):
     if args.github_action:
         args.github_output = args.github_output or os.environ.get("GITHUB_OUTPUT")
         args.github_summary = args.github_summary or os.environ.get("GITHUB_STEP_SUMMARY")
@@ -239,7 +259,7 @@ def _run_analysis(args, out):
         args.repo = args.repo or str(context.workspace)
         args.base, args.head = context.base_sha, context.head_sha
     args.diagnostics = []
-    args.resolved_policy = None
+    args.resolved_policy = policy
     if args.policy:
         try:
             args.resolved_policy = load_policy_file(args.policy)
@@ -444,7 +464,9 @@ def _report(
     if args.report_dir or args.github_output or args.github_summary:
         deliver_success(args, diff, decision, payload, before_dir, after_dir, exit_code)
 
-    if args.format == "pr":
+    if hasattr(args, "result"):
+        args.result.update(payload, headline=decision.headline)
+    elif args.format == "pr":
         print(build_report(diff, decision, before_dir, after_dir, fix=fix), file=out)
     elif args.format == "json":
         print(json.dumps(payload, indent=2), file=out)
