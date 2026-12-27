@@ -58,6 +58,7 @@ class Block:
     live: bool = False              # `outside`, and not only because of a file in the repository
     body: Any = field(default=None, repr=False, compare=False)
     # Hashes of what .tfvars files set a variable to; see `variable_files.py`.
+    automatic_list: Optional[list[Any]] = field(default=None, repr=False, compare=False)
     overrides: Mapping[str, str] = field(default_factory=dict, repr=False, compare=False)
 
 

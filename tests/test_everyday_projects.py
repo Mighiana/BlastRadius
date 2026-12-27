@@ -19,7 +19,6 @@ KNOWN = {
     "p04-5": "a second AWS service may use a role: AWS services count as the owner's own",
     "p05-5": "a wider range inside the private network is not judged",
     "p20-4": "a wider range inside the private network is not judged",
-    "p19-2": "the new value comes from a .tfvars file, and the command line decides which file applies",
     "p08-2": "a policy with `each.value` could choose by tag",
     "p08-4": "another resource is made for each changed queue",
     "p12-2": "a policy that is not read could choose by tag",
@@ -57,5 +56,5 @@ def test_the_answer(tmp_path, name, files, edit):
 def test_every_other_answer_has_a_reason():
     assert {name for name, _, edit in CASES if "answer" in edit} == set(KNOWN)
     milder = {name for name, _, edit in CASES if ORDER.index(edit.get("answer", edit["expected"])) < ORDER.index(edit["expected"])}
-    assert milder == {"p04-5", "p05-5", "p20-4", "p19-2"}
+    assert milder == {"p04-5", "p05-5", "p20-4"}
     assert len(CASES) == 100

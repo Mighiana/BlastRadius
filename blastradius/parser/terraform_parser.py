@@ -259,7 +259,21 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
     reader = _Reader(variable_files)
     documents = [(path.name, reader.read(path, path.name)) for path in files]
     documents, aliases, diagnostics = expand(documents, reader.folder)
-    defaults = variable_defaults([document for _, document in documents])
+    roots = [document for _, document in documents]
+    defaults = variable_defaults(roots)
+    setting: dict[str, list[str]] = {}
+    overrides = {}
+    assignments: dict[str, Any] = {}
+    if variable_files is not None and any(document.get("variable") for document in roots):
+        overrides = variable_file_values(variable_files, defaults, setting, assignments)
+        if ANY_VARIABLE in overrides:
+            failures = overrides[ANY_VARIABLE]
+            reasons = sorted({reason if reason in ("unreadable", "too large") else "invalid or duplicate assignments"
+                              for reason in failures.values()})
+            diagnostics.append(Diagnostic("INVALID_VARIABLE_FILE",
+                f"Check variable files ({', '.join(reasons)}): {shown(sorted(failures))}"))
+        if assignments:
+            defaults = variable_defaults(roots, assignments)
     with_values = with_locals(documents)
     provided = _default_tags([document for _, document in with_values], defaults)
     for (file_name, document), (_, filled_in) in zip(documents, with_values):
@@ -323,14 +337,14 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                     exposure_resources.append(policy_document)
                     assumed.update({(policy_document.address, name): names for name, names in used.items()})
     blocks = read_blocks(documents)
-    variable_names: dict[str, list[str]] = {}
-    if variable_files is not None and any(block.kind == "variable" for block in blocks.values()):
-        setting: dict[str, list[str]] = {}
-        overrides = variable_file_values(variable_files, defaults, setting)
-        variable_names = {name: sorted(set(files)) for name, files in setting.items()}
+    variable_names = {name: sorted(set(files)) for name, files in setting.items()}
+    if setting:
         for block in blocks.values():
             if block.kind == "variable":
-                block.overrides = {**overrides.get(block.address.partition(".")[2], {}), **overrides.get(ANY_VARIABLE, {})}
+                variable = block.address.partition(".")[2]
+                if variable in assignments and isinstance(defaults.get(variable), list):
+                    block.automatic_list = defaults[variable]
+                block.overrides = {**overrides.get(variable, {}), **overrides.get(ANY_VARIABLE, {})}
                 block.outside |= any(value.startswith(NAMES_A_FILE) for value in block.overrides.values())
         for address, names in unmarked.items():   # unless a variable file gives them one
             marked = {name: text for name, text in names.items() if ANY_VARIABLE in overrides

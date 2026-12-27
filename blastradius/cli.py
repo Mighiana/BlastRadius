@@ -335,7 +335,7 @@ def _wrong_input_file_message(path: Path) -> str | None:
     if suffix == ".zip":
         return "ZIP files are not supported. Unzip the folder and pass the folder with .tf files."
     if suffix == ".tfvars":
-        return ".tfvars files are not supported with --before/--after. Pass a folder of .tf files, or use --plan with terraform show -json output."
+        return "Pass the Terraform folder containing the .tfvars file to --before/--after, or use --plan with terraform show -json output."
     if suffix == ".tfstate":
         return ".tfstate files are not supported. Pass a folder of .tf files, or use --plan with terraform show -json output."
     if suffix == ".tfplan":

@@ -60,7 +60,10 @@ def responsible_change(before_dir: Optional[Path], after_dir: Optional[Path]) ->
         if added:
             parts.append(f"{len(added)} line{'s' if len(added) != 1 else ''} added")
         return prefix + ", ".join(parts)
-    names = _changed_variable_files(Path(before_dir), Path(after_dir))
+    try:
+        names = _changed_variable_files(Path(before_dir), Path(after_dir))
+    except (OSError, InputLimitError):
+        return "Variable files could not be compared."
     if names:   # names only: the values can be secret
         return "Only variable files changed: " + ", ".join(names[:5]) + (" and more" if len(names) > 5 else "")
     return "Before and After files are identical."
@@ -81,8 +84,18 @@ def _changed_tf_files(before: Path, after: Path) -> list[str]:
 
 
 def _changed_variable_files(before: Path, after: Path) -> list[str]:
-    sides = [{path.relative_to(folder).as_posix(): path.read_bytes() for path in variable_file_paths(folder)}
-             for folder in (before, after)]
+    sides = []
+    for folder in (before, after):
+        remaining = MAX_INPUT_BYTES
+        files = {}
+        for path in variable_file_paths(folder):
+            with path.open("rb") as handle:
+                raw = handle.read(remaining + 1)
+            remaining -= len(raw)
+            if remaining < 0:
+                raise InputLimitError("Variable files exceed byte budget")
+            files[path.relative_to(folder).as_posix()] = raw
+        sides.append(files)
     return sorted(name for name in {*sides[0], *sides[1]} if sides[0].get(name) != sides[1].get(name))
 
 

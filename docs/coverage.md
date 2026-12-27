@@ -36,7 +36,7 @@ order mark is read. The `.terraform/` folder of `terraform init` is never a Terr
 | `*.tofu`, `*.tofu.json` (OpenTofu) | REVIEW when one is added, removed or changed, or when a `.tf` file changes that a `.tofu` file of the same name replaces, or when the file is a link or too large to compare; otherwise a note that names it |
 | `terragrunt.hcl` | REVIEW when it changes in the Terraform folder, or when it is a link or too large to compare; otherwise a note |
 | `.terraform.lock.hcl` | a note that names the provider and both versions; REVIEW for a new provider, another source for the same name, the same version with none of its earlier checksums, or a file that could not be read or compared (a link to another file, too large, or not as Terraform writes it) |
-| `terraform.tfvars(.json)`, `*.auto.tfvars(.json)` | the variable note names the files that set the variable |
+| `terraform.tfvars(.json)`, `*.auto.tfvars(.json)` | use literal root assignments and name the files in the variable note |
 | `-var-file`, `TF_VAR_` in a changed workflow or Makefile | the review names the changed file |
 | `*.tfbackend`, `*.tftest.hcl`, `*.tfmock.hcl` | not read; they do not change what `plan` creates |
 
@@ -300,22 +300,32 @@ document that uses `source_policy_documents`, `dynamic` or a value that is not k
 
 ### Variable defaults
 
-`var.name` is replaced by the literal default from the uploaded files when it stands
-alone or inside a plain string or heredoc. It is not replaced in `count`, `for_each`,
-functions or operators. Defaults for types containing `object(...)` stay unresolved because
-Terraform can add optional attributes or discard undeclared ones. A dangerous default is judged like a written value, so it can
-BLOCK. A default is still an assumption (`VARIABLE_DEFAULT_ASSUMED`), because a
-`.tfvars` file or `-var` flag can override it. It therefore needs review, unless the
-resource and the default are the same on both sides and the change adds no node or link,
+Directory and Git inputs start with the declared default, if any. In the root folder,
+Terraform loads `terraform.tfvars`, then `terraform.tfvars.json`, then all
+`*.auto.tfvars` and `*.auto.tfvars.json` together in filename order. The last assignment
+to each variable wins, even without a default. Local modules receive these values
+through their inputs. The GitHub App sees changed filenames only and uploads contain
+only `.tf` files.
+
+Literal strings, numbers, booleans, lists and maps replace `var.name` alone or inside
+a plain string or heredoc under the same rules as defaults. Functions, operators,
+`count`, `for_each` and types containing `object(...)` stay unresolved. Terraform can
+add optional object attributes or discard undeclared ones. Sensitive or secret-looking
+file values stay unresolved. Unreadable files and duplicate keys require review.
+
+A dangerous default is judged like a written value, so it can BLOCK. The same applies
+to an automatic assignment. Both are assumptions (`VARIABLE_DEFAULT_ASSUMED`) because
+the analysis cannot see command-line flags (`-var`, `-var-file`) or `TF_VAR_` settings.
+A default needs review unless the resource and the default are the same on both sides and the change adds no node or link,
 or the whole change is neutral as described under
 [Unchanged parts](#unchanged-parts-outside-coverage-inherited).
 
-A change to what `.tfvars` or `.tfvars.json` files set for such a variable also needs
-review. For automatically loaded files, only the last assignment to each variable counts.
-The exception is a variable that is only used in harmless places. Directory and Git input read these files in the Terraform folder and below it
-(`env/prod.tfvars`), but not in `.git`, `.terraform`, `.terragrunt-cache` and `node_modules`. The analysis still uses the
-default, because the command line can decide which file applies. `TF_VAR_` settings, `-var`
-flags and variable files elsewhere are not seen. Use plan JSON to check the real values.
+A change to what `.tfvars` or `.tfvars.json` files set for such a variable also needs review.
+Only the effective automatic assignment counts. Narrowing a directly assigned ingress
+CIDR list can be neutral when every use is harmless. Other variable files such as
+`prod.tfvars` and `env/prod.tfvars` are compared for changes without substituting their
+values. Directory and Git inputs skip `.git`, `.terraform`, `.terragrunt-cache` and
+`node_modules`. Use plan JSON to check the actual values.
 
 ### Tags that mark a bucket as sensitive
 

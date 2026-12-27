@@ -17,6 +17,7 @@ nobody can see is not inherited.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 from dataclasses import replace
@@ -346,6 +347,24 @@ def _same_variable_overrides(old: Block, new: Block) -> bool:
     return False
 
 
+def _narrower_list(value: Any, sources: set[str], before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
+    """A direct CIDR list input can only remove access when every new range was already allowed."""
+    match = re.fullmatch(r"\$\{(var\.[\w-]+)\}", value) if isinstance(value, str) else None
+    if not match or match[1] not in sources or match[1] not in before or match[1] not in after:
+        return False
+    old, new = before[match[1]], after[match[1]]
+    if old.fingerprint != new.fingerprint or any(set(b.overrides) - {"automatic"} for b in (old, new)):
+        return False
+    if not old.automatic_list or not new.automatic_list:
+        return False
+    try:
+        prior, current = ([ipaddress.ip_network(item.strip('"')) for item in items]
+                          for items in (old.automatic_list, new.automatic_list))
+        return list(ipaddress.collapse_addresses(prior)) == list(ipaddress.collapse_addresses(prior + current))
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
                     before: Mapping[str, Block], after: Mapping[str, Block],
                     assumed_vars: Optional[set[str]] = None) -> bool:
@@ -356,6 +375,11 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
         return not any(reached(value, sources) for value in (was, now))
     if name in OUTGOING.get(kind, ()):   # whatever the value is
         return True
+    if was == now and (kind, name) == ("aws_security_group", "ingress") and isinstance(now, list):
+        return all(isinstance(rule, dict) and all(
+            not reached(value, sources) or key in ("cidr_blocks", "ipv6_cidr_blocks")
+            and _narrower_list(value, sources, before, after)
+            for key, value in rule.items()) for rule in now)
     if only_described(kind, name, was, now):
         return not any(reached({key: value for key, value in rule.items() if key != "description"}, sources)
                        for side in (was, now) for rule in side)

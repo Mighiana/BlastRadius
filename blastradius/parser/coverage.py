@@ -386,8 +386,9 @@ def _default_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
             for variable in config.assumed_defaults.get((resource.address, name), ()):
                 files = sorted({*config.variable_files.get(variable, []), *config.variable_files.get("*", [])})
                 findings.append(diagnostic(resource, VARIABLE_DEFAULT,
-                    f"Assumed the default of var.{variable}; a .tfvars file or -var flag can override it"
-                    + (f", and {shown(files)} can set it." if files else "."), name))
+                    f"Assumed the value of var.{variable} from its default or automatic variable files. "
+                    "Check -var, -var-file and TF_VAR_ settings."
+                    + (f" Files that can set it: {shown(files)}." if files else ""), name))
     return findings
 
 

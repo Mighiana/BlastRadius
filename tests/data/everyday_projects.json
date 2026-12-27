@@ -1168,8 +1168,7 @@
       1,
       "networks = [\"0.0.0.0/0\"]\n"
      ]
-    },
-    "answer": "REVIEW"
+    }
    },
    {
     "what": "Rename the policy statement.",
