@@ -4,7 +4,7 @@
 
 1. Copy [github-action.yml](github-action.yml) into the Terraform repository as
    `.github/workflows/blastradius.yml` on a reviewed base branch.
-2. Keep default analyzer SHA `84bcb83953503d977d470eb1ee703c5b01469a7a`.
+2. Keep default analyzer SHA `486187bfb183a17bf55f6cad1ea804c4e031b53a`.
    A `BLASTRADIUS_REVISION` repository-variable override must be a reviewed full
    40-character SHA with working packaging. Do not use `main`, `latest` or `v1`.
    If you already have the workflow, see [Update the version](#update-the-version).

@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  BLASTRADIUS_REVISION: 84bcb83953503d977d470eb1ee703c5b01469a7a
+  BLASTRADIUS_REVISION: 486187bfb183a17bf55f6cad1ea804c4e031b53a
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
   PR_NUMBER: ${{ github.event.pull_request.number }}
 

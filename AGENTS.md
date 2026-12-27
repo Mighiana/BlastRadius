@@ -114,6 +114,10 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
 * Large repositories: a `.tf` file of another folder leaves old gaps alone only when `gitsource.other_code_unused` is
   certain. A folder can be named as `"src"`, `"../v1.0"` or `"lambda-${each.key}"` (`names_a_folder`). The local rule and
   the one in `server/github_api.py` belong together. When unsure, every changed file counts.
+* Which changed files count: `parser/file_use.py` (files that the code reads) and `parser/script_files.py` (files that a
+  command can use, read word by word). Commands are not parsed completely. An exception that makes a command harmless must be
+  tried with real commands first: `ls ..` looked harmless, but the same rule also let `pip install ..` pass.
+* The order of actions in a policy counts as no change only when no other block reads that policy (`graph/inherited.py:_read_elsewhere`).
 * The App reads many files in groups with GraphQL. After GitHub's limit (`api.rate_limited`) it must ask for nothing more there.
 
 ## Installation and GitHub PR delivery
@@ -139,7 +143,7 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
 * Invoke tests with `python -m pytest`, not the standalone pytest entry point.
   Without an installed project, standalone pytest fails importing blastradius
   from conftest (exit 4); this was reproduced during hosted CI bring-up.
-* Published, install-verified analyzer pin: 84bcb83953503d977d470eb1ee703c5b01469a7a.
+* Published, install-verified analyzer pin: 486187bfb183a17bf55f6cad1ea804c4e031b53a.
   The consumer workflow uses this immutable default; overrides must be full SHAs.
   Move it after engine fixes; `test_every_workflow_copy_pins_the_same_analyzer` lists
   the files. The hosted runs below used an earlier revision.
