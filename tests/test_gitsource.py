@@ -661,3 +661,13 @@ def test_module_instances_in_git_and_folders(tmp_path):
         assert run([*args, "--format", "json"], out) == 1
         assert json.loads(out.getvalue())["decision"].startswith("BLOCK")
         assert 'module.network["checkout"].aws_security_group.web' in str(json.loads(out.getvalue()))
+
+
+def test_upgrade_later_on_the_line_of_init(repo):
+    from blastradius.parser.variable_files import MENTIONS_VALUES
+
+    assert ".*" not in MENTIONS_VALUES
+    (repo / "deploy").write_text("INIT " + "x" * 150 + " -UPGRADE\n")
+    _git(repo, "add", "deploy")
+    _git(repo, "commit", "-qm", "upgrade")
+    assert gitsource.values_file(repo, "HEAD^", "HEAD", "infra") == "deploy"
