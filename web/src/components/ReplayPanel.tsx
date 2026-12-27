@@ -54,7 +54,7 @@ function Result({ replay }: { replay: Replay }) {
   const folder = !replay.root || replay.root === '.' ? 'the top folder' : `the folder ${replay.root}`;
   if (over && !replay.rows.length && replay.skipped) return <p>None of the last {replay.skipped} merged pull requests changed Terraform in {folder}. If your Terraform is in another folder, change “Terraform root” in Settings.</p>;
   if (over && !replay.rows.length) return replay.status === 'finished'
-    ? <p>No merged pull request was found for the branch {replay.branch}{replay.all_inspected ? '.' : ' among the last 100 that were closed.'}</p> : null;
+    ? <p>No merged pull request was found for the branch {replay.branch}{replay.all_inspected ? '.' : ' among the 100 closed ones that were updated last.'}</p> : null;
   return <>
     {over && checked.length > 0 && <p className="replay-counts">{counts.map(([name, count]) => <span key={name}><strong>{count}</strong> {name}</span>)}{missed > 0 && <span><strong>{missed}</strong> not checked</span>}</p>}
     <ul className="replay-list">{replay.rows.map(row => <Change key={row.number} row={row} over={over} />)}</ul>
@@ -93,10 +93,18 @@ export function ReplayPanel({ projectId, role }: { projectId: string; role?: Rol
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [url, round]);
+  const next = replay?.next_allowed_at ?? 0;
+  const [, setNow] = useState(0);
+  useEffect(() => {   // the button comes back by itself
+    const left = next * 1000 - Date.now();
+    if (left <= 0) return;
+    const timer = setTimeout(() => setNow(Date.now()), left + 500);
+    return () => clearTimeout(timer);
+  }, [next]);
   if (off) return null;
   const working = active(replay);
   const done = replay?.rows.filter(row => row.status !== 'waiting').length ?? 0;
-  const wait = replay?.next_allowed_at && replay.next_allowed_at * 1000 > Date.now() ? new Date(replay.next_allowed_at * 1000) : null;
+  const wait = next * 1000 > Date.now() ? new Date(next * 1000) : null;
   const again = !!replay && replay.status !== 'none';
   if (replay && !again && !canAnalyze(role)) return null;
   return <section className="panel" aria-labelledby="replay-title"><h2 id="replay-title">Check your last merged changes</h2>

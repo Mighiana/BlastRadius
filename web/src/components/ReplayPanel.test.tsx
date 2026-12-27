@@ -44,6 +44,8 @@ describe('the last merged changes', () => {
     const calls = fetcher.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(20000));
     expect(fetcher.mock.calls).toHaveLength(calls);   // it asks no more when it is done
+    await act(() => vi.advanceTimersByTimeAsync(3_000_000));
+    expect(screen.getByRole('button', { name: 'Check them again' })).toBeEnabled();   // and the hour is over
   });
   it('names the places, the reason of a gap and what SAFE does not mean', async () => {
     serve(finished);
@@ -71,7 +73,7 @@ describe('the last merged changes', () => {
   it('says when nothing was merged', async () => {
     serve({ ...finished, rows: [], skipped: 0, all_inspected: false });
     render(<ReplayPanel projectId="p" role="owner" />);
-    expect(await screen.findByText(/No merged pull request was found for the branch main among the last 100/)).toBeVisible();
+    expect(await screen.findByText(/No merged pull request was found for the branch main among the 100 closed ones that were updated last/)).toBeVisible();
   });
   it('says which folder had no change', async () => {
     serve({ ...finished, rows: [], skipped: 15 });

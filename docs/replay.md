@@ -15,8 +15,8 @@ Replay reads local Git objects and uses temporary snapshots. It leaves your bran
 
 Open **GitHub** in your workspace, choose the project and press **Check them now** under “Check your last merged changes”. It works on a phone.
 
-* It looks at up to 15 pull requests that were merged last into the default branch (found among the last 100 that were closed) and checks the first five that changed something in the project's Terraform folder, with the project's rules of today. The page says how many others it left out.
-* It compares what the merge changed on the branch. After a rebase of several commits that cannot be told from GitHub's data, so such a pull request is not checked, and the page says so.
+* It looks at up to 15 pull requests that were merged last into the default branch and checks the first five that changed Terraform of the project, with the project's rules of today. The page says how many others it left out. They are found among the 100 closed pull requests that were updated last.
+* It compares what the merge changed on the branch: also after a squash, and after a rebase of up to 30 commits whose messages stayed the same. Another rebase is shown as not checked and does not take the place of one of the five.
 * It uses no monthly check, writes nothing to GitHub and gives way to the checks of open pull requests. A workspace can start it once an hour.
 * The result stays for about an hour, in the memory of the server only. An update of the service removes it earlier. The limits for size are those of a normal check.
 

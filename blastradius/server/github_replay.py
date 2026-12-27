@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import math
+import posixpath
 import re
 import threading
 import time
@@ -15,6 +16,7 @@ from fastapi import HTTPException
 from pydantic import TypeAdapter, ValidationError
 
 from blastradius.graph.topics import ORDER
+from blastradius.parser.script_files import differs
 from blastradius.server import jobs
 from blastradius.server.github_api import GitHubError
 from blastradius.server.github_failures import failure_details
@@ -27,6 +29,7 @@ LOGGER = logging.getLogger(__name__)
 WAIT_SECONDS = 300
 PAGE = 20
 SHOWN = 5
+REBASED = 30
 LOOKED_AT = 15   # merged pull requests, to find five that changed the Terraform of the project
 EMPTY: dict[str, Any] = dict(status="none", reason=None, branch=None, root=None, started_at=None,
              finished_at=None, next_allowed_at=None, all_inspected=False, skipped=0, rows=[])
@@ -100,25 +103,52 @@ def parent(api, token, repo, row):
         pull = api.request("GET", f"{prefix}/pulls/{row['number']}", token)
         if pull.get("number", row["number"]) != row["number"] or pull.get("merge_commit_sha", sha) != sha:
             raise GitHubError("github_pull_mismatch")
-        if NUMBER.validate_python(pull["commits"]) > 1:
-            head = SHA.validate_python(pull["head"]["sha"])
-            original = api.request("GET", f"{prefix}/git/commits/{head}", token)
-            if original.get("sha") != head or not all(
-                isinstance(item["message"], str) for item in (landed, original)
-            ):
-                raise GitHubError("github_response_invalid")
-            if landed["message"] == original["message"]:
-                raise Unchecked("This pull request was rebased, so its full change cannot be identified.")
+        count = NUMBER.validate_python(pull["commits"])
+        if count > 1:
+            return before_rebase(api, token, prefix, row, pull, landed, count)
     return SHA.validate_python(parents[0]["sha"])
+
+
+def before_rebase(api, token, prefix, row, pull, landed, count):
+    """The commit before a pull request of `count` commits that landed without a merge commit.
+
+    A squash is one commit, usually with another message. After a rebase the commits of the pull request
+    are on the branch one after the other, with their own messages.
+    """
+    head = SHA.validate_python(pull["head"]["sha"])
+    original = api.request("GET", f"{prefix}/git/commits/{head}", token)
+    if original.get("sha") != head or not all(isinstance(item["message"], str) for item in (landed, original)):
+        raise GitHubError("github_response_invalid")
+    if landed["message"] != original["message"]:
+        return SHA.validate_python(landed["parents"][0]["sha"])
+    unknown = Unchecked("This pull request was rebased, so its full change cannot be identified.")
+    if count > REBASED:
+        raise unknown
+    listed = api.request("GET", f"{prefix}/pulls/{row['number']}/commits?per_page={REBASED}", token)
+    messages = [item["commit"]["message"] for item in listed]
+    if len(messages) != count:
+        raise unknown
+    commit = landed
+    for message in reversed(messages[:-1]):
+        sha = SHA.validate_python(commit["parents"][0]["sha"])
+        commit = api.request("GET", f"{prefix}/git/commits/{sha}", token)
+        if commit.get("sha") != sha or commit.get("message") != message or len(commit["parents"]) != 1:
+            raise unknown
+    return SHA.validate_python(commit["parents"][0]["sha"])
 
 
 def same_terraform(inputs):
     return (inputs.before_files == inputs.after_files and inputs.before_lock == inputs.after_lock
-            and not (inputs.before_diagnostics or inputs.after_diagnostics or inputs.values_can_differ))
+            and inputs.before_diagnostics == inputs.after_diagnostics and not inputs.values_can_differ)
 
 
 def no_other_file(inputs):
-    return inputs.file_digests_complete and not inputs.before_file_digests and not inputs.after_file_digests
+    """No other file differs that Terraform can use. A document counts only when the code names it."""
+    old, new = inputs.before_file_digests, inputs.after_file_digests
+    text = "\n".join(inputs.before_files.values())
+    return inputs.file_digests_complete and all(
+        path.endswith(".md") and posixpath.basename(path) not in text
+        for path in old.keys() | new.keys() if differs(old.get(path), new.get(path)))
 
 
 def outcome(response):
@@ -211,17 +241,16 @@ class Replays:
 
         def analyze(inputs):
             while True:
+                active(service.db, connection)
                 wait(worker=True)
-                try:
-                    save()
-                    active(service.db, connection)
-                    response = worker_response(jobs.execute(
-                        inputs, service.settings, policy, service.db.lease_healthy, slots.interrupt
-                    ))
+                try:   # a live check waits for this part: nothing slow besides the worker, which it interrupts
+                    save(check_only=True)
+                    raw = jobs.execute(inputs, service.settings, policy, service.db.lease_healthy, slots.interrupt)
                 finally:
                     slots.replay_done.set()
                 # A live reservation cancels the child. Retry these same snapshots.
                 if not slots.interrupt.is_set():
+                    response = worker_response(raw)
                     if "error" in response:
                         raise GitHubError(response["error"])
                     return outcome(response)
@@ -236,19 +265,13 @@ class Replays:
                 repo = api.repository(token, link.repository_id, installation.account_id)
                 record["branch"] = repo.default_branch
                 queue, record["all_inspected"] = recent(api, token, repo)
-            rows = record["rows"] = queue[:SHOWN]
-            queue = queue[SHOWN:]
             blobs: dict[str, str] = {}
-            at = 0
-
-            def skip():
-                record["skipped"] += 1
-                rows[at:at + 1] = []
-                rows.extend(queue[:1])
-                del queue[:1]
-
-            while at < len(rows):
-                row = rows[at]
+            settled: list[dict] = []
+            checked = 0
+            # A pull request that could not be checked is shown, and does not take the place of an answer.
+            while queue and checked < SHOWN:
+                record["rows"] = settled + queue[:SHOWN - checked]
+                row = queue.pop(0)
                 wait()
                 save()
                 active(service.db, connection)
@@ -261,23 +284,25 @@ class Replays:
                     answer = None if same and no_other_file(inputs) else analyze(inputs)
                     # A script that Terraform runs can matter while the Terraform is the same: then the row stays.
                     if answer is None or same and answer["decision"] == "SAFE TO MERGE":
-                        skip()
+                        record["skipped"] += 1
                         continue
                     row.update(answer)
+                    checked += 1
                 except Unchecked as exc:
                     row.update(status="unchecked", reason=str(exc))
                 except Stopped:
                     raise
                 except GitHubError as exc:
                     if exc.code == "github_no_terraform":
-                        skip()
+                        record["skipped"] += 1
                         continue
                     code = "github_rate_limited" if exc.rate_limited else exc.code
                     row.update(status="unchecked", reason=reason(code, root, service.settings))
                 except Exception as exc:
                     log_event(LOGGER, logging.ERROR, "replay.failed", project_id=project, error=type(exc).__name__)
                     row.update(status="unchecked", reason="This pull request could not be checked.")
-                at += 1
+                settled.append(row)
+            record["rows"] = settled
             record["status"] = "finished"
         except Stopped as exc:
             record.update(status="stopped", reason=str(exc))

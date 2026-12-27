@@ -2435,8 +2435,24 @@ def landed(provider, number=1, sha=HEAD, parents=(BASE, HEAD), commits=1, messag
                              "message": message}
     provider.details[f"/repos/acme/infra/pulls/{number}"] = {
         "commits": commits, "head": {"sha": "f" * 40}}
+    provider.details[f"/repos/acme/infra/pulls/{number}/commits"] = [{"commit": {"message": "another"}}] * commits
     return {"number": number, "base": {"ref": "main"}, "title": "x" * 250,
             "merged_at": f"2026-01-{number:02}T00:00:00Z", "merge_commit_sha": sha}
+
+
+def rebased(provider, number, messages, before=BASE, landed_messages=None):
+    """A pull request whose commits are on the branch one after the other."""
+    shas = [f"{number:02x}{i:038x}" for i in range(len(messages))]
+    chain = [before, *shas]
+    for sha, parent_sha, message in zip(shas, chain, landed_messages or messages):
+        provider.commits[sha] = {"sha": sha, "parents": [{"sha": parent_sha}], "message": message}
+        provider.files[sha] = provider.files[HEAD]
+    head = f"{number:02x}" + "e" * 38
+    provider.commits[head] = {"sha": head, "message": messages[-1]}
+    path = f"/repos/acme/infra/pulls/{number}"
+    provider.details[path] = {"commits": len(messages), "head": {"sha": head}}
+    provider.details[path + "/commits"] = [{"commit": {"message": m}} for m in messages]
+    return {"number": number, "base": {"ref": "main"}, "title": "t", "merged_at": f"2026-01-{number:02}T00:00:00Z", "merge_commit_sha": shas[-1]}
 
 
 def replay_result(harness):
@@ -2463,7 +2479,7 @@ def test_project_replay_landings_and_limit(harness):
     record = replay_result(harness)
     assert record["status"] == "finished" and not record["all_inspected"]
     assert record["branch"] == "main"
-    assert [row["number"] for row in record["rows"]] == [6, 5, 4, 3, 2]
+    assert [row["number"] for row in record["rows"]] == [6, 5, 4, 3, 2, 1]
     for row in record["rows"]:
         assert len(row["title"]) == 200
         if row["number"] >= 5:
@@ -2489,7 +2505,7 @@ def test_project_replay_stops_when_later_pages_must_be_older(harness):
     assert client.post(path).status_code == 202
     record = replay_result(harness)
     # The last one was touched after #1 was merged, so page two can still hold a newer merge.
-    assert [row["number"] for row in record["rows"]] == [16, 15, 14, 13, 12] and record["all_inspected"]
+    assert [row["number"] for row in record["rows"]] == list(range(16, 1, -1)) and record["all_inspected"]
     pages = [url for _, url in provider.requests if url == "/repos/acme/infra/pulls"]
     assert len(pages) == 3
 
@@ -2500,7 +2516,7 @@ def test_project_replay_reads_one_page_when_it_is_certain(harness):
                         for n in range(16, 0, -1)], [landed(provider, 20)]]
     assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
     record = replay_result(harness)
-    assert [row["number"] for row in record["rows"]] == [16, 15, 14, 13, 12] and record["all_inspected"]
+    assert [row["number"] for row in record["rows"]] == list(range(16, 1, -1)) and record["all_inspected"]
     assert len([url for _, url in provider.requests if url == "/repos/acme/infra/pulls"]) == 1
 
 
@@ -2518,6 +2534,45 @@ def test_project_replay_shows_the_changes_of_terraform_and_counts_the_others(har
     # Equal files are read from GitHub once for the whole run.
     assert len({url for _, url in provider.requests if "/git/blobs/" in url}) == len(
         [url for _, url in provider.requests if "/git/blobs/" in url])
+
+
+def test_project_replay_follows_a_rebase(harness):
+    _, client, provider, project, _ = harness
+    unsure = [rebased(provider, n, ["a", "b", "c"], landed_messages=["other", "b", "c"]) for n in range(9, 2, -1)]
+    provider.closed = [[*unsure, rebased(provider, 2, ["a", "b", "c"])]]
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    rows = replay_result(harness)["rows"]
+    # Those that cannot be told do not take the place of one that can.
+    assert [row["status"] for row in rows] == ["unchecked"] * 7 + ["checked"]
+    assert rows[-1]["decision"] == "BLOCK CHANGE" and "rebased" in rows[0]["reason"]
+
+
+def test_what_counts_as_the_same_terraform():
+    from blastradius.server.github_replay import no_other_file, same_terraform
+    from blastradius.server.schemas import AnalysisInput
+
+    def made(**more):
+        return AnalysisInput(**{**dict(project_id="p", before_files={"main.tf": 'x = file("notes.md")'},
+                                       after_files={"main.tf": 'x = file("notes.md")'}, file_digests_complete=True), **more})
+    gap = [{"code": "UNSUPPORTED_HCL_JSON", "message": "m"}]
+    assert same_terraform(made(before_diagnostics=gap, after_diagnostics=gap))   # it was there before
+    assert not same_terraform(made(after_diagnostics=gap))
+    assert not same_terraform(made(before_lock="a"))
+    assert no_other_file(made(before_file_digests={"README.md": "1"}, after_file_digests={"README.md": "2"}))
+    assert no_other_file(made(before_file_digests={"x.tofu": "1"}, after_file_digests={"x.tofu": "1"}))
+    for path in ("notes.md", "run.sh", "main.tf.json"):
+        assert not no_other_file(made(before_file_digests={path: "1"}, after_file_digests={path: "2"}))
+    assert not no_other_file(made(file_digests_complete=False))
+
+
+def test_project_replay_is_gone_with_the_workspace(harness):
+    app, client, provider, project, _ = harness
+    provider.closed = [[landed(provider)]]
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    replay_result(harness)
+    assert project["id"] in app.state.github.replays.records
+    assert client.delete(f"/api/organizations/{project['organization_id']}").status_code == 204
+    assert not app.state.github.replays.records
 
 
 @pytest.mark.parametrize("custom_policy", [False, True])
