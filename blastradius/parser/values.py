@@ -129,12 +129,42 @@ def evaluate_policy_document(raw: object) -> tuple[dict | None, str | None]:
     """
     if isinstance(raw, dict):
         marked_raw = _with_provenance(raw)
-        return (marked_raw if isinstance(marked_raw, dict) else None), None
+        return (_without_open_conditions(marked_raw) if isinstance(marked_raw, dict) else None), None
     if not isinstance(raw, str):
         return None, None
     document, reason = _evaluate_policy_text(str(raw))
     copied = _copy_tree(document)
-    return (copied if isinstance(copied, dict) else None), reason
+    return (_without_open_conditions(copied) if isinstance(copied, dict) else None), reason
+
+
+def _every_address(ranges: object) -> bool:
+    """Whether the ranges together hold every IPv4 or every IPv6 address."""
+    try:
+        networks = [ip_network(str(item).strip(), strict=False) for item in as_list(ranges)]
+    except ValueError:
+        return False
+    sides = ([n for n in networks if isinstance(n, IPv4Network)], [n for n in networks if isinstance(n, IPv6Network)])
+    return any(getattr(n, "prefixlen", None) == 0 for side in sides for n in collapse_addresses(side))   # type: ignore[type-var]
+
+
+def _without_open_conditions(policy: dict) -> dict:
+    """An Allow for callers from `0.0.0.0/0` is an Allow without that condition."""
+    statements = policy_statements(policy)
+    for index, statement in enumerate(statements):
+        condition = statement.get("Condition")
+        if statement.get("Effect") != "Allow" or not isinstance(condition, dict):
+            continue
+        left = {
+            op: {key: value for key, value in keys.items()
+                 if not (op.lower() == "ipaddress" and key.lower() == "aws:sourceip" and _every_address(value))}
+            if isinstance(keys, dict) else keys for op, keys in condition.items()}
+        if left != condition:
+            left = {op: keys for op, keys in left.items() if keys != {}}
+            statements[index] = {**{key: value for key, value in statement.items() if key != "Condition"}, **({"Condition": left} if left else {})}
+            raw = policy["Statement"]
+            policy = {**policy, "Statement": statements[index] if isinstance(raw, dict) else [
+                statements[index] if item is statement else item for item in raw]}
+    return policy
 
 
 def _copy_tree(node: object) -> object:

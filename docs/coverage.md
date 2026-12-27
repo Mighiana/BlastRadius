@@ -501,6 +501,8 @@ Everything else gives unknown: `...IfExists`, negated operators, `Null`,
 `ForAllValues`/`ForAnyValue`, `aws:SourceIp`, MFA keys, `kms:ViaService`,
 and `sts:ExternalId` on its own. `NotPrincipal`, `NotAction`,
 partial wildcards in a principal, SAML and other OIDC providers are unknown too.
+An Allow with `IpAddress` on `aws:SourceIp` that holds every IPv4 or every IPv6 address (`0.0.0.0/0`, `::/0`, or both
+halves) counts as an Allow without this condition, in every policy.
 Deny statements do not lower an Allow; `IAM_DENY_NOT_EVALUATED` is reported.
 
 Source forms: heredoc JSON, literal JSON, `jsonencode`, and
@@ -653,7 +655,8 @@ treated as safe, so new AWS services need no update to be noticed.
 When every known user of a role is a private EC2 server, ordinary permissions are a
 note (`ACTIONS_NOT_MODELED`) and the SAFE text says they were not judged. Permissions
 that lead to more permissions, such as `iam:*`, `iam:PassRole` and `sts:AssumeRole`,
-need review for every role. Removing or narrowing permissions gives no finding.
+need review for every role, and so do S3 actions such as `s3:DeleteObject` on a bucket that is marked as
+sensitive. Removing or narrowing permissions gives no finding.
 
 ### Commands and removed protections
 

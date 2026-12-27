@@ -401,7 +401,8 @@ def _add_public_bucket_edges(
 ) -> None:
     """INTERNET -> S3_BUCKET (directly public bucket)."""
     for bucket in buckets:
-        for public_access in rules.public_bucket_findings(bucket, resources, index):
+        # One edge stands for all of them: access without a condition says more.
+        for public_access in sorted(rules.public_bucket_findings(bucket, resources, index), key=lambda found: found.conditional):
             _add_edge(
                 graph,
                 GraphEdge(

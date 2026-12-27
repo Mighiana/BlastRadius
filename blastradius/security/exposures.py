@@ -548,7 +548,7 @@ def _identity_permission_findings(config: ParsedConfig, reach: dict[str, bool]) 
     for who, policies in permissions.holders(config).items():
         for policy, granted in permissions.grants(policies, config).items():
             if reach.get(who) is False:   # only private servers use it: ordinary permissions are a note
-                granted = [replace(g, actions=tuple(a for a in g.actions if permissions.powerful(a))) for g in granted]
+                granted = [replace(g, actions=permissions.matters_everywhere(g, config)) for g in granted]
                 granted = [g for g in granted if g.actions]
             if not granted:
                 continue

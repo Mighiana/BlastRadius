@@ -76,3 +76,16 @@ def test_new_names_are_not_more_access(tmp_path):
 def test_marking_a_bucket_is_not_more_access(tmp_path):
     text = BASE + POLICY % (READ, ALL, "")
     assert judge(tmp_path, text.replace(MARK, ""), text)[1] == []
+
+
+@pytest.mark.parametrize("bucket,answer", [(ALL, Decision.REVIEW), (PLAIN, Decision.SAFE)], ids=["sensitive", "ordinary"])
+@pytest.mark.parametrize("action", ["s3:DeleteObject", "s3:PutObject"])
+def test_a_private_server_may_change_the_data(tmp_path, action, bucket, answer):
+    server = ('resource "aws_iam_instance_profile" "i" {\n  role = aws_iam_role.r.name\n}\n'
+              'resource "aws_instance" "i" {\n  ami = "ami-1"\n  associate_public_ip_address = false\n'
+              '  iam_instance_profile = aws_iam_instance_profile.i.name\n}\n')
+    base = BASE.replace("lambda.amazonaws.com", "ec2.amazonaws.com") + server
+    before, after = (base + POLICY % (actions, bucket, "") for actions in (READ, f'[{READ}, "{action}"]'))
+    diff = _hcl_diff(tmp_path, before, after)
+    assert decide(diff).decision is answer
+    assert any("were not checked" in d.message for d in diff.after.diagnostics) is (answer is Decision.SAFE)

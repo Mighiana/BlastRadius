@@ -16,13 +16,13 @@ from typing import Callable, Any, Dict, List, Mapping, Optional, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
-from blastradius.graph.graph_builder import node_of, sensitive_node_id
+from blastradius.graph.graph_builder import INTERNET_ID, node_of, sensitive_node_id
 from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.local_modules import local_folder
-from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
+from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Relationship, Risk
 from blastradius.parser.program import aws_provider_major
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, switch, with_instance_inputs
 from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
@@ -174,6 +174,10 @@ def _row(metric: str, before: object, after: object) -> Dict[str, object]:
 
 def _edge_key(edge: GraphEdge) -> Tuple[str, str]:
     return edge.source, edge.target
+
+
+def _without_condition(edge: GraphEdge) -> bool:
+    return edge.relationship is Relationship.PUBLIC_ACCESS and edge.confidence != "conditional"
 
 
 def _edges(result: AnalysisResult) -> Dict[Tuple[str, str], GraphEdge]:
@@ -1481,7 +1485,11 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
 
     # A resource that only got a new name was already reachable.
     renamed = _renames(before, after)
-    before_exposed = {renamed.get(name, name) for name in before.exposed_resources}
+    # Public access that had a condition and no longer has one is new access for everyone.
+    opened = {target for source, target in after_edges if source == INTERNET_ID and _without_condition(after_edges[source, target])
+              and any(edge.confidence == "conditional" and edge.relationship is Relationship.PUBLIC_ACCESS
+                      and renamed.get(edge.target, edge.target) == target for edge in before_edges.values())}
+    before_exposed = {renamed.get(name, name) for name in before.exposed_resources} - opened
     after_exposed = set(after.exposed_resources)
     diff.newly_exposed = sorted(after_exposed - before_exposed)
     diff.no_longer_exposed = sorted(before_exposed - after_exposed)
@@ -1493,7 +1501,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     def now_named(node: str) -> str:
         return names.get(node, node)
 
-    before_sensitive = set(map(now_named, before.reachable_sensitive))
+    before_sensitive = set(map(now_named, before.reachable_sensitive)) - opened
     after_sensitive = set(after.reachable_sensitive)
     diff.newly_reachable_sensitive = sorted(after_sensitive - before_sensitive)
     diff.no_longer_reachable_sensitive = sorted(before_sensitive - after_sensitive)
@@ -1511,7 +1519,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     after_paths = {p.key: p for p in after.attack_paths}
     diff.new_attack_paths = [
         p for k, p in after_paths.items()
-        if k not in before_paths and not known_steps.issuperset(zip(p.nodes, p.nodes[1:]))
+        if k not in before_paths and not known_steps.issuperset(zip(p.nodes, p.nodes[1:])) or opened.intersection(p.nodes[1:2])
     ]
     diff.removed_attack_paths = [
         p for k, p in before_paths.items()

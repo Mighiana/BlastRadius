@@ -206,14 +206,21 @@ def _only_servers(role: TerraformResource) -> bool:
         and as_list(p["Service"]) == ["ec2.amazonaws.com"] for s in allows)
 
 
+def matters_everywhere(grant: Grant, config: ParsedConfig) -> tuple[str, ...]:
+    """The actions that need a look even when only private servers have them: more power, or changes to marked data."""
+    marked = any(rules.is_sensitive_bucket(r) and rules.bucket_resource_matches(list(grant.resources), r)
+                 for r in config.resources if r.type == "aws_s3_bucket")
+    return tuple(a for a in grant.actions if powerful(a) or marked and a.startswith("s3:"))
+
+
 def private_role_notes(config: ParsedConfig, reach: dict[str, bool]) -> list[Diagnostic]:
     """Say which permissions were not judged for a role that only private servers use."""
     notes = []
     for who, policies in holders(config).items():
         if reach.get(who) is not False:
             continue
-        actions = sorted({a for found in grants(policies, config).values() for g in found for a in g.actions
-                          if not powerful(a)})
+        actions = sorted({a for found in grants(policies, config).values() for g in found
+                          for a in set(g.actions) - set(matters_everywhere(g, config))})
         if actions:
             shown = ", ".join(actions[:5]) + (f" and {len(actions) - 5} more" if len(actions) > 5 else "")
             notes.append(Diagnostic(
