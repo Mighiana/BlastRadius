@@ -651,6 +651,8 @@ def names_a_folder(files: Mapping[str, str], root: str, folders: Iterable[str]) 
             name = _FORMATTED.sub("${}", name[place.end():] if place else name)
             bases = [posixpath.dirname(path), root, *([""] if place and place[1] else [])]
             start, computed, _ = name.partition("${")
+            if not computed and "}" in name:   # the end of `"${lookup(var.m, "a")}-lambda"`
+                start = ""
             starts = re.search(r"\w", start)
             if starts:
                 written = [posixpath.normpath(posixpath.join(base, start)) for base in bases]
