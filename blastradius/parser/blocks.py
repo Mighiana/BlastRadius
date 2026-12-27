@@ -244,9 +244,11 @@ def read_blocks(documents: Iterable[tuple[str, dict]]) -> dict[str, Block]:
         old = found.get(address)
         if old is not None and kind == "terraform":   # settings may be split over several blocks
             both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
+            parts = [old.body, block.body]
+            whole = {**old.body, **block.body} if all(isinstance(part, dict) for part in parts) and not old.body.keys() & block.body.keys() else None
             block = Block(address, kind, type_, old.source_file, both, old.references | block.references,
                           old.everything or block.everything, old.outside or block.outside,
-                          old.duplicate or block.duplicate, old.live or block.live, None)
+                          old.duplicate or block.duplicate, old.live or block.live, whole)
         elif old is not None:   # two blocks under one address: keep both fingerprints, in a stable order
             both = hashlib.sha256("\n".join(sorted([old.fingerprint, block.fingerprint])).encode()).hexdigest()
             block = Block(address, kind, type_, old.source_file, both, old.references | block.references,

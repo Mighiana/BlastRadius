@@ -52,7 +52,7 @@ _ONE_RESOURCE = frozenset({
     "UNRESOLVED_EXPRESSION", "INVALID_INGRESS", "UNRESOLVED_RELATIONSHIP", "UNRESOLVED_REFERENCE", "EXTERNAL_POLICY",
     "UNMODELED_SG_HOP", "UNEXPANDED_RESOURCE", "INVALID_POLICY", "IAM_POLICY_EXPRESSION_UNRESOLVED",
     "RESOURCE_POLICY_UNRESOLVED", "TRUST_POLICY_UNRESOLVED", "UNSUPPORTED_CONTROL", "UNSUPPORTED_IAM_SEMANTICS",
-    "IAM_DENY_NOT_EVALUATED"})
+    "IAM_DENY_NOT_EVALUATED", "INVALID_ACL"})
 # What such a gap can hide: a policy whose content nobody sees, or a link to one.
 _HIDDEN_POLICY = frozenset({
     "EXTERNAL_POLICY", "INVALID_POLICY", "IAM_POLICY_EXPRESSION_UNRESOLVED", "RESOURCE_POLICY_UNRESOLVED", "TRUST_POLICY_UNRESOLVED"})
@@ -75,7 +75,7 @@ _VARIABLE_KEY = re.compile(r"\(\s*(?:var|local)\s*\.[^()]*\)\s*[=:]")
 _VIEWER_BLOCKS = ("default_cache_behavior", "ordered_cache_behavior", "viewer_certificate", "restrictions")
 # Types that are not read, but whose new resources are judged in full by `harmless_new`.
 JUDGED_WHEN_NEW = frozenset({"aws_s3_bucket_versioning", "aws_s3_account_public_access_block", "aws_cloudfront_origin_access_control",
-                             "aws_dynamodb_table", "aws_shield_protection"})
+                             "aws_dynamodb_table", "aws_shield_protection", "aws_route53_zone", "aws_iam_group"})
 # What may follow a resource name in an expression: an index or a splat, then one setting.
 _SETTING = re.compile(r"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*([A-Za-z_]\w*)")
 
@@ -296,7 +296,7 @@ def _harmless_block(block: Block, blocks: Mapping[str, Block], added: Container[
         return True   # it matters where it is used
     if block.kind == "local":
         return from_inputs(block.body, blocks)
-    if harmless_output(block):
+    if harmless_output(block) or block.type == "module_call":   # what the call creates stands beside it
         return True
     if block.kind != "resource" or not isinstance(block.body, dict) or any(
             retagged(None, block.body[name], blocks, blocks, ()) is None for name in TAG_ATTRIBUTES if name in block.body):
@@ -307,6 +307,11 @@ def _harmless_block(block: Block, blocks: Mapping[str, Block], added: Container[
               for name, value in block.body.items()}
     bucket = re.fullmatch(r"\$\{(aws_s3_bucket\.[\w-]+)\.(?:id|bucket)\}", str(values.get("bucket")))
     return harmless_new(block.type, values.keys() - {"depends_on"}, values, bucket is not None and bucket[1] in added)
+
+
+def _nothing_left(block: Block, edited_outputs: Container[str]) -> bool:
+    """A removed output, which gives nobody anything, or what is left of a local module that was put in place."""
+    return block.type in ("module_output", "module_call") or bool(output_name(block)) and output_name(block) not in edited_outputs
 
 
 def _hidden_tag_reader(blocks: Mapping[str, Block]) -> bool:
@@ -554,8 +559,11 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
     described = {address: gone[name] for address in after.keys() - before.keys()
                  if (name := output_name(after[address])) and name in gone
                  and described_output(before[gone[name]], after[address])}
+    edited_outputs = {output_name(after[address]) for address in after.keys() - before.keys()}
     for address in before.keys() - after.keys() - set(described.values()):
-        if before[address].kind not in SOURCES and not gives_no_access(before[address]) and stop(address):
+        if before[address].kind in SOURCES or gives_no_access(before[address]) or _nothing_left(before[address], edited_outputs):
+            continue
+        if stop(address):
             return None
     settings: set[str] = set()
     changed: dict[str, set[str]] = {}
@@ -988,6 +996,10 @@ def mark_inherited(
             return False
         if plan:
             return diagnostic.code in INHERITABLE | _READ_IN_PLAN
+        if diagnostic.code == "INVALID_VARIABLE_FILE":
+            # The file is the same: a change of it shows at every variable. Nothing that was edited uses a variable.
+            return (same_files is True and same_commands and before is not None and after is not None
+                    and not any(name.startswith("var.") for side in (before, after) for name in _reach_forward(side, edited)))
         if diagnostic.code not in INHERITABLE | _ONE_RESOURCE or before is None or after is None:
             return False
         owners, earlier = _owners(diagnostic, after, short), _owners(diagnostic, before, short)

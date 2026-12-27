@@ -99,31 +99,46 @@ def _limits(version: Any) -> Optional[list[tuple[str, ...]]]:
 
 
 def newer_provider(was: Any, now: Any) -> bool:
-    """Whether the `terraform` settings differ only in the version of the AWS provider, within one major version."""
+    """Whether the `terraform` settings differ only in versions: of the AWS provider within one major version, and
+    of Terraform itself and the providers of other services."""
     sides = []
     for body in (was, now):
-        listed = body.get("required_providers") if isinstance(body, dict) else None
+        listed = body.get("required_providers", [{}]) if isinstance(body, dict) else None
         if not isinstance(listed, list) or len(listed) != 1 or not isinstance(listed[0], dict):
             return False
-        aws = listed[0].get("aws")
-        if not isinstance(aws, dict) or aws.get("source") != _AWS:
-            return False
-        limits = _limits(aws.get("version"))
-        if limits is None:
-            return False
-        sides.append((limits, {**body, "required_providers": [{**listed[0], "aws": {**aws, "version": None}}]}))
+        limits, providers = None, {}
+        for name, provider in listed[0].items():
+            if not isinstance(provider, dict):
+                return False
+            source = str(provider.get("source", f'"hashicorp/{name.strip(chr(34))}"'))
+            if name.strip('"') == "aws" or source.strip('"').endswith("/aws"):
+                limits = _limits(provider.get("version")) if source == _AWS else None
+                if limits is None:
+                    limits = [(str(provider.get("version")),)]   # not a version that is understood: it has to stay
+            elif re.fullmatch(r'"[\w./-]+"', source) is None or not isinstance(provider.get("version"), (str, type(None))):
+                providers[name] = provider
+                continue
+            providers[name] = {**provider, "version": None}
+        sides.append((limits, {**body, "required_version": None, "required_providers": [providers]}))
     return sides[0] == sides[1]
 
 
 def locked_versions(text: str) -> Optional[str]:
-    """What `.terraform.lock.hcl` says, with only the major version of the AWS provider. None when it cannot be read."""
+    """The providers in `.terraform.lock.hcl`, with the major version of the AWS provider. None when it cannot be read."""
     found = []
     for name, body in _LOCKED.findall(text):
         version = _LOCKED_VERSION.search(body)
         if version is None:
             return None
-        found.append(f"{name} {version[1].split('.')[0] if name.endswith('/hashicorp/aws') else body}")
+        found.append(f"{name} {version[1].split('.')[0]}" if name.endswith("/hashicorp/aws")
+                     else f"{name} {body}" if name.endswith("/aws") else name)
     return "\n".join(sorted(found)) if found and len(found) == text.count("provider ") else None
+
+
+def same_providers(old: Optional[str], new: Optional[str]) -> bool:
+    """Whether two lock files name the same providers. `other_files.lock_diagnostics` judges their checksums."""
+    was, now = (locked_versions(text) if text else None for text in (old, new))
+    return was is not None and was == now
 
 
 def aws_provider_major(blocks: Optional[Mapping[str, Block]], lock_text: Optional[str] = None) -> Optional[int]:
@@ -179,5 +194,9 @@ def described_output(old: Block, new: Block) -> bool:
 
 
 def harmless_output(block: Block) -> bool:
-    """A new output of the root folder: nobody reads it yet. Not one that shows a secret."""
-    return block.kind == "other" and block.type == "output" and not SECRET.search(str(block.body))
+    """A new output of the root folder: nobody reads it yet. Not one that shows a secret.
+
+    What uses an output of a local module holds its value here, so a change of the output shows there."""
+    if block.kind != "other" or block.type not in ("output", "module_output"):
+        return False
+    return not SECRET.search(str(block.body)) or block.type == "module_output" and '"sensitive": true' in json.dumps(block.body)

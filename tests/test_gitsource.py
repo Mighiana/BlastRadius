@@ -139,9 +139,11 @@ def test_terraform_files_removed_in_candidate(repo, tmp_path):
     _git(repo, "commit", "-qm", "remove terraform")
     _git(repo, "checkout", "-q", "main")
 
-    with pytest.raises(gitsource.NoTerraformFiles) as error:
-        gitsource.prepare_comparison(repo, "main", "delete-infra", tmp_path / "work")
-    assert "removed" in str(error.value)
+    removed = gitsource.prepare_comparison(repo, "main", "delete-infra", tmp_path / "work")
+    texts = [[path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.tf"))] for folder in (removed.before_dir, removed.after_dir)]
+    assert "".join(texts[0]).strip() and texts[1] == [""]   # the project is compared with nothing
+    added = gitsource.prepare_comparison(repo, "delete-infra", "main", tmp_path / "other")
+    assert [path.read_text(encoding="utf-8") for path in added.before_dir.glob("*.tf")] == [""]
 
 
 def test_terraform_files_added_in_candidate(repo, tmp_path):

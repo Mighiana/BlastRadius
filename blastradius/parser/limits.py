@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 MAX_INPUT_BYTES = 4 * 1024 * 1024
-MAX_FILES = 128
+MAX_FILES = 256
 MAX_RESOURCES = 1000
 MAX_DEPTH = 64
 MAX_VALUES = 100_000

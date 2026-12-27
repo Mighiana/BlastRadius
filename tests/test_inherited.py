@@ -134,8 +134,13 @@ def test_an_unreadable_policy_is_inherited_beside_a_new_size_but_not_beside_a_ne
 def test_terraform_settings_split_over_two_blocks(tmp_path):
     settings = '\nterraform {\n  required_version = ">= 1.5"\n}\nterraform {\n  backend "s3" {}\n}\n'
     assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + settings) is Decision.SAFE
-    changed = settings.replace("1.5", "1.6")
-    assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + changed) is Decision.REVIEW
+    assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + settings.replace("1.5", "1.6")) is Decision.SAFE
+    assert _decision(tmp_path, SAFE + LB + settings, _retag(SAFE) + LB + settings.replace('"s3"', '"local"')) is Decision.REVIEW
+
+
+def test_a_removed_output_and_a_newer_terraform(tmp_path):
+    old = '\noutput "name" {\n  value = "x"\n}\nterraform {\n  required_version = ">= 1.5"\n}\n'
+    assert _decision(tmp_path, SAFE + LB + old, _retag(SAFE) + LB + '\nterraform {\n  required_version = ">= 1.9"\n}\n') is Decision.SAFE
 
 
 @pytest.mark.parametrize("name", ["override.tf", "backend_override.tf"])
@@ -379,7 +384,8 @@ STILL_REVIEW = {
     "swapped": (SAFE + LB + LB.replace('"front"', '"back"').replace("true", "false"),
                 SAFE + LB.replace("true", "false") + LB.replace('"front"', '"back"')),
     "block-added": (SAFE + LB, _retag(SAFE) + LB + '\ndata "aws_region" "now" {}\n'),
-    "block-removed": (SAFE + LB + '\noutput "name" {\n  value = "x"\n}\n', _retag(SAFE) + LB),
+    "output-edited": (SAFE + LB + '\noutput "name" {\n  value = "x"\n}\n', _retag(SAFE) + LB + '\noutput "name" {\n  value = "y"\n}\n'),
+    "data-removed": (SAFE + LB + '\ndata "aws_region" "now" {}\n', _retag(SAFE) + LB),
     "lb-edited": (SAFE + LB, SAFE + LB.replace("true", "false")),
     "lb-retagged-by-reference": (SAFE + LB, SAFE.replace(NAME, "Name = aws_lb.front.name") + LB),
     "controller-tag": (SAFE + LB, SAFE.replace(NAME, NAME + '\n    "kubernetes.io/cluster/main" = "owned"') + LB),
@@ -397,8 +403,8 @@ STILL_REVIEW = {
     "unpinned-module": (SAFE + MODULE % ("terraform-aws-modules/vpc/aws", ""),
                         _retag(SAFE) + MODULE % ("terraform-aws-modules/vpc/aws", "")),
     "module-version": (SAFE + PINNED, _retag(SAFE) + PINNED.replace("5.1.0", "5.2.0")),
-    "terraform-block": (SAFE + LB + '\nterraform {\n  required_version = ">= 1.5"\n}\n',
-                        _retag(SAFE) + LB + '\nterraform {\n  required_version = ">= 1.6"\n}\n'),
+    "terraform-block": (SAFE + LB + '\nterraform {\n  backend "s3" {\n    bucket = "a"\n  }\n}\n',
+                        _retag(SAFE) + LB + '\nterraform {\n  backend "s3" {\n    bucket = "b"\n  }\n}\n'),
 }
 
 

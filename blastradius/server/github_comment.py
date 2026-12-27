@@ -12,6 +12,7 @@ import unicodedata
 from typing import Any
 
 from blastradius.graph.places import IN_HEADLINE
+from blastradius.parser.local_modules import NOT_READ
 from blastradius.report import _safe_markdown
 from blastradius.security.decision import Decision
 
@@ -133,7 +134,8 @@ def evidence(result: dict[str, Any], title: str, root: str = ".") -> str:
     if places:   # what was not read before the change either says nothing about it
         earlier = {_same_gap(item) for item in gaps if item.get("phase") == "before"}
         edited = {item.get("address") for item in places}
-        gaps = [item for item in gaps if _same_gap(item) not in earlier or item.get("resource") in edited]
+        gaps = [item for item in gaps if _same_gap(item) not in earlier or item.get("resource") in edited
+                or not item.get("resource") and item.get("source_file") and item.get("code") != NOT_READ]   # a whole file: it can hold anything
     reasons = list(dict.fromkeys(
         f"- {_code(item['resource']) + ': ' if item.get('resource') else ''}{_sentence(item.get('message'))}"
         for item in gaps

@@ -57,11 +57,11 @@ def test_everything_else_in_a_module_call_still_needs_a_person(tmp_path, before,
     assert result.decision is not Decision.SAFE
 
 
-def test_a_known_module_inside_a_local_module_still_needs_a_person(tmp_path):
-    # The files of a local module that calls a registry module are compared as a whole.
+@pytest.mark.parametrize("more, decision", [(LARGER, "SAFE"), (LARGER + "  publicly_accessible = true\n", "REVIEW REQUIRED")])
+def test_a_known_module_inside_a_local_module(tmp_path, more, decision):
     before, after = ({"infra/main.tf": 'module "data" {\n  source = "./data"\n}\n', "infra/data/main.tf": _db(more=more)}
-                     for more in ('  instance_class = "db.t3.micro"\n', LARGER))
-    assert _repo_result(tmp_path, before, after)["decision"] == "REVIEW REQUIRED"
+                     for more in ('  instance_class = "db.t3.micro"\n', more))
+    assert _repo_result(tmp_path, before, after)["decision"].startswith(decision)
 
 
 def test_the_documented_table_is_the_table_in_the_program():

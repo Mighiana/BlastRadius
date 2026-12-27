@@ -28,6 +28,8 @@ _RECORDS = frozenset({"aws_route53_record", "netlify_dns_record", "google_dns_re
 def gives_no_access(block: Block) -> bool:
     if block.kind != "resource" or not isinstance(block.body, dict) or {"provisioner", "connection"} & block.body.keys():
         return False
+    if any(name == "policy" or name.endswith("_policy") for name in block.body):   # it would be a type that gives rights after all
+        return False
     if block.type in _RECORDS:
         kind = block.body.get("type")
         # Written down, or the same for every record of a list whose types cannot be seen here.

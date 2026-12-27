@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from blastradius.cli import run
-from blastradius.parser.limits import MAX_INPUT_BYTES
+from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES
 
 ROOT = Path(__file__).resolve().parents[1]
 SAFE_MAIN = (ROOT / "examples" / "safe" / "main.tf").read_text(encoding="utf-8")
@@ -442,11 +442,11 @@ def test_many_other_changes_do_not_hide_these_files(name):
 
 def test_too_many_json_files_stop_the_check(tmp_path, capsys):
     def change(repo: Path) -> None:
-        for index in range(200):
+        for index in range(MAX_FILES + 1):
             (repo / "infra" / f"f_{index}.tf.json").write_text("{}", encoding="utf-8")
     with pytest.raises(AssertionError, match="^2 "):
         _commits(tmp_path, _nothing, change)
-    assert "Input exceeds 128 Terraform files" in capsys.readouterr().err
+    assert f"Input exceeds {MAX_FILES} Terraform files" in capsys.readouterr().err
 
 
 def test_a_corrected_file_keeps_its_byte_order_mark(tmp_path):

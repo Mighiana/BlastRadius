@@ -58,16 +58,7 @@
       "through": [],
       "provider": "",
       "source_file": "main.tf",
-      "text": "is new"
-    },
-    {
-      "address": "the files of a local module",
-      "change": "new",
-      "settings": [],
-      "detail": "",
-      "through": [],
-      "provider": "",
-      "source_file": "",
+      "copies": 1,
       "text": "is new"
     }
   ],

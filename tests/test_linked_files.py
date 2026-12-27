@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from blastradius.cli import run as run_cli
-from blastradius.parser.limits import MAX_INPUT_BYTES
+from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES
 from blastradius.parser.links import UNFOLLOWED_LINK, resolve_link
 from blastradius.server.config import Settings
 from blastradius.server.github_api import GitHubAPI, GitHubError
@@ -498,9 +498,9 @@ def test_too_many_linked_files_are_refused_with_the_limit(tmp_path: Path, capsys
     (repo / "infra").mkdir()
     (repo / "infra/main.tf").write_text(SAFE_SG)
     base = _commit(repo, "base")
-    for number in range(129):
+    for number in range(MAX_FILES + 1):
         _link("missing", repo / f"infra/l{number}.tf")
-    assert "exceeds 128" in _refused(repo, base, _commit(repo, "head"), capsys)
+    assert f"exceeds {MAX_FILES}" in _refused(repo, base, _commit(repo, "head"), capsys)
 
 
 def test_links_to_a_large_file_count_every_time(tmp_path: Path, capsys):

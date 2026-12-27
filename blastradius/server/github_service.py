@@ -23,6 +23,7 @@ from blastradius.server.events import analysis_event
 from blastradius.server.db import Database
 from blastradius.server.failures import FailureCode
 from blastradius.parser.other_files import LOCK, linked_lock, unread_lock
+from blastradius.parser.program import same_providers
 from blastradius.parser.script_files import changed_only
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
@@ -775,12 +776,12 @@ class GitHubService:
                         before = {"main.tf": ""}
                     if after is None:
                         after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
+                    locks = _lock_texts(api, token, repository, (pull.base.sha, pull.head.sha), root)
                     same_files = not (before_diags or after_diags) and api.only_read_files_differ(
-                        token, repository, pull.base.sha, pull.head.sha, root, before, after)
+                        token, repository, pull.base.sha, pull.head.sha, root, before, after, same_providers(*locks))
                     # Only the files that differ are sent: the names of the others are not needed.
                     old_files, new_files = changed_only(api.file_digests(token, repository, pull.base.sha, root, before),
                                                         api.file_digests(token, repository, pull.head.sha, root, after))
-                    locks = _lock_texts(api, token, repository, (pull.base.sha, pull.head.sha), root)
                     values_file = (api.values_file(token, repository, pull.base.sha, pull.head.sha, root, blobs)
                                    if not same_files and any(word in text for files in (before, after)
                                                              for text in files.values() for word in ("variable", "module")) else "")
