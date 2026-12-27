@@ -585,6 +585,39 @@ def test_a_change_in_a_folder_that_is_not_used_leaves_old_gaps_alone(modules):
     assert decision("../stage/main.tf") == "REVIEW REQUIRED"
 
 
+@pytest.mark.parametrize("code, folder, named", [
+    ('source_path = "src"', "live/prod/src", True),
+    ('source_path = "./src/"', "live/prod/src/inner", True),   # it is packed with the folder that holds it
+    ('source_path = "src"', "live/stage", False),
+    ('source_path = "../v1.0"', "live/v1.0", True),
+    ('source_path = "${path.module}/../lambda.v2"', "live/lambda.v2", True),
+    ('source_path = "${path.cwd}/modules/net"', "modules/net", True),
+    ('source_path = "${var.base}/net"', "modules/net", True),
+    ('source_path = "${lookup(var.m, "a")}/../net"', "modules/net", True),
+    ('source_path = "jobs/${each.key}"', "live/prod/jobs/a", True),
+    ('tags = { Name = "net" }', "modules/net", False),
+    ('name = "${var.name}-net"', "modules/net", False),
+    ('module "n" {\n  source = "../../modules"\n}', "modules/net", False),   # Terraform uses this folder alone
+    ('x = "net"', ".", False),
+])
+def test_a_folder_that_the_code_names(code, folder, named):
+    assert gitsource.names_a_folder({"live/prod/main.tf": code}, "live/prod", [folder]) is named
+
+
+@pytest.mark.parametrize("name", ["src", "../lambda.v2"])
+def test_a_module_that_packs_a_folder_uses_its_terraform_files(modules, name):
+    """The module is not in the repository, so it is an old gap. Its folder changes."""
+    root, commit = modules
+    packed = Path("live/prod", name) / "main.tf"
+    (root / packed).parent.mkdir()
+    commit("live/prod/pack.tf", f'module "f" {{\n  source      = "terraform-aws-modules/lambda/aws"\n  source_path = "{name}"\n}}\n')
+    for text in ("locals {}\n", ""):
+        commit(str(packed), text)
+        out = io.StringIO()
+        run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+        assert json.loads(out.getvalue())["decision"] == "REVIEW REQUIRED"
+
+
 def test_a_linked_file_gives_values_to_the_module(modules):
     root, commit = modules
     (root / "shared").mkdir()

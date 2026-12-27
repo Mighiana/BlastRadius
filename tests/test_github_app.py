@@ -2271,6 +2271,8 @@ def _with_modules(ranges, **files):
     (b'resource "archive_file" "p" {\n  source_dir = var.x\n}', {"stage/main.tf": b"new"}, False),
     (b'x = {\n  folder = "../stage"\n}', {"stage/main.tf": b"new"}, False),
     (b'x = split(".", replace(a, ".", "/"))', {"stage/main.tf": b"new"}, True),
+    (b'source_path = "src"', {"live/prod/src/main.tf": b"new"}, False),
+    (b'source_path = "src"', {"live/stage/main.tf": b"new"}, True),
     (b'x = "${path.module}/../stage"', {"stage/main.tf": b"new"}, False),
     (b'module "m" { source = local.net }', {"stage/main.tf": b"new"}, False),
     (b'module "m" { source = "../../modules/net" }', {"stage/main.tf": b"new"}, True),
