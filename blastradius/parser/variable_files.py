@@ -32,8 +32,8 @@ _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")  
 TERRAFORM = (".tf", ".tf.json")
 # What `gives_values` looks for, for `git grep -E`: a relative path in quotes, the name of a `.tf` file, what
 # `_UNSURE` finds, and a `source` that is not a plain text.
-LOCAL_SOURCE = (r'"\.\.?(/|")|\.tf([^[:alnum:]_]|$)|file[a-z0-9]*[[:space:]]*[(#/]|\\u|source"?[[:space:]]*=[[:space:]]*[^"[:space:]]'
-                r'|data[[:space:]]+"?(external|[a-z0-9_]+_file)|"(external|[a-z0-9_]+_file)"[[:space:]]*:')
+LOCAL_SOURCE = (r'"\.\.?(\\?/|")|\.tf([^[:alnum:]_]|$)|file[a-z0-9]*[[:space:]]*[(#/]|\\u|source"?[[:space:]]*=[[:space:]]*[^"[:space:]]'
+                r'|data[[:space:]]+"?(external|[a-z0-9_]+_file)|"(external|[a-z0-9_]+_file)"[[:space:]]*[:"]')
 # Space, brackets and comments. The limit keeps the search fast in a text with many `/*`.
 _GAP = r"(?:[\s(]|/\*(?:(?!\*/).){0,500}\*/|(?:#|//)[^\n]*\n)*+"
 _LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"', re.DOTALL)
@@ -42,8 +42,9 @@ _LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"
 _UNSURE = re.compile(
     r'"[^"\n]*\.tf(?!\w)|\bfileset\s*[(#/]|\btemplatefile\s*[(#/]|'
     r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*(?:[#/]|\((?!\s*"(?:\$\{\s*path\.\w+\s*\}/)?[^"$%\\\n]*\.\w+"\s*\)))|'
-    r'\bdata\s+"?(?:external|\w+_file)\b|"(?:external|\w+_file)"\s*:')
+    rf'\bdata\b{_GAP}"?(?:external|\w+_file)\b|"(?:external|\w+_file)"\s*:')
 _READS_A_NAME = re.compile(r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(')
+_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})|\\/")   # `"..\/app"` is `"../app"`
 # What Git keeps of a link to a Terraform file: only the path.
 _A_LINK = re.compile(r'[^"{}=\n]+\.tf(?:\.json)?\n?')
 # These choose how Terraform runs, and do not have to mention it.
@@ -126,16 +127,18 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
 
     # A name such as `"policy.json"` can belong to a link. Links to documents are common, and nobody reads values from those.
     other_links = any(not link.endswith((*TERRAFORM, ".md")) for link in links)
+    documents = any(link.endswith(".md") for link in links)
 
     def unsure(text: str) -> bool:
         return bool(_UNSURE.search(text) or _A_MODULE.search(text) and _UNKNOWN_SOURCE.search(text)
-                    or other_links and _READS_A_NAME.search(text))
+                    or (other_links or documents and '.md"' in text) and _READS_A_NAME.search(text))
 
     changed = list(changed)
     givers: set[str] = set()
     linked: set[str] = set()
     for side in sides:
-        texts, followed = dict(side), dict[str, set[str]]()
+        texts, followed = dict[str, str](), dict[str, set[str]]()
+        side = {path: _ESCAPE.sub(lambda found: chr(int(found[1], 16)) if found[1] else "/", text) for path, text in side.items()}
         for path, text in side.items():
             seen = [path]
             while len(seen) < 9 and _A_LINK.fullmatch(text):   # Terraform reads the other file as a part of this folder
