@@ -53,10 +53,6 @@ _OVERRIDE = re.compile(r"(?:^|_)override\.tf$")
 _MISSING = object()
 
 
-class ExpansionLimit(str):
-    """An incomplete read that cannot be inherited even when both sides look identical."""
-
-
 class _NotExact(Exception):
     """The calls cannot be replaced without guessing."""
 
@@ -235,6 +231,7 @@ def with_locals(documents: list[Document]) -> list[Document]:
 
 
 _INDEX = re.compile(r'\[(\d+|"(?:[^"\\]|\\.)*")\]')
+_DEPENDENCY = re.compile(r"\$\{\s*module\s*\.\s*([A-Za-z_][\w-]*)\s*(\[[^\]]*\])?\s*\}")
 _ITERATOR = re.compile(r"\$\{\s*(each\.key|each\.value(?:\.[\w-]+)?|count\.index)\s*\}")
 
 
@@ -255,7 +252,7 @@ def _literal_key(raw: str) -> str:
 def _instances(module: _Module, body: dict) -> dict[str, dict]:
     """Index suffix and iterator bindings. Only one literal local may intervene."""
     reason = "it uses count or for_each whose instances are not known"
-    limit = ExpansionLimit(f"it has more than {MAX_INSTANCES} instances")
+    limit = f"it has more than {MAX_INSTANCES} instances"
     value: Any = body.get("count", body.get("for_each"))
     if isinstance(value, str) and (local := re.fullmatch(r"\$\{local\.([\w-]+)\}", value)):
         values = [item for _, key, item in _entries(module.documents, "locals") if key == local[1]]
@@ -350,7 +347,7 @@ def _child(module: _Module, name: str, body: dict, load: Load, calls: list[int])
         above = above.parent
     calls[0] += 1
     if calls[0] > MAX_MODULE_CALLS or len(module.path) >= MAX_DEPTH // 4:
-        return ExpansionLimit("there are too many module calls")
+        return "there are too many module calls"
     documents = load(folder)
     if isinstance(documents, str):
         return documents
@@ -381,7 +378,7 @@ def _diagnostics(root: _Module, reasons: dict[tuple[str, ...], str]) -> list[Dia
         files.update({(*module.path, name): file for file, name, _ in _entries(module.documents, "module")})
         pending.extend(module.children.values())
     return [Diagnostic(NOT_READ, f"The content of {'.'.join(f'module.{name}' for name in path)} was not read: {reason}.",
-                       source_file=files[path], attribute="expansion_limit" if isinstance(reason, ExpansionLimit) else "")
+                       source_file=files[path])
             for path, reason in sorted(reasons.items()) if path in files]
 
 
@@ -415,7 +412,7 @@ class _Writer:
             resources += sum(len(bodies) for _, document in module.documents for block in document.get("resource", [])
                              for bodies in block.values() if isinstance(bodies, dict))
             if module.path and resources > MAX_RESOURCES:
-                raise _NotExact(ExpansionLimit("the project has too many resources when its modules are put together"))
+                raise _NotExact("the project has too many resources when its modules are put together")
             found.extend((file, self._document(module, document)) for file, document in module.documents)
             pending.extend(child for _, child in sorted(module.children.items()))
         if self._locals:
@@ -425,7 +422,7 @@ class _Writer:
     def _count(self, size: int) -> None:
         self._written += size
         if self._written > MAX_INPUT_BYTES:
-            raise _NotExact(ExpansionLimit("the modules are too large when they are put together"))
+            raise _NotExact("the modules are too large when they are put together")
 
     # --- blocks ---------------------------------------------------------
 
@@ -578,19 +575,24 @@ class _Writer:
         """A dependency on a module is one on everything in it."""
         result: list = []
         for item in value if isinstance(value, list) else []:
-            found = re.fullmatch(r"\$\{\s*module\s*\.\s*([A-Za-z_][\w-]*)\s*\}", item) if isinstance(item, str) else None
-            child = module.children.get(found[1]) if found else None
-            if child is None:
-                result.append(self.value(module, item))
-                continue
-            pending = [child]
+            found = _DEPENDENCY.fullmatch(item) if isinstance(item, str) else None
+            if found and found[1] in module.instances and not found[2]:
+                pending = [module.children[step] for step in module.instances[found[1]]]
+            else:
+                child = self._instance(module, found[1], found[2] or "", 0)[0] if found else None
+                if child is None or found and found[2] and found[1] not in module.instances:
+                    result.append(self.value(module, item))
+                    continue
+                pending = [child]
             while pending:
                 inner = pending.pop()
                 pending.extend(inner.children.values())
-                result += [f"${{{_unquote(kind)}.{self._flat(inner, _unquote(kind), _unquote(name))}}}"
-                           for _, document in inner.documents for block in document.get("resource", [])
-                           for kind, bodies in block.items() if isinstance(bodies, dict)
-                           for name in bodies if not name.startswith("__")]
+                names = [f"${{{_unquote(kind)}.{self._flat(inner, _unquote(kind), _unquote(name))}}}"
+                         for _, document in inner.documents for block in document.get("resource", [])
+                         for kind, bodies in block.items() if isinstance(bodies, dict)
+                         for name in bodies if not name.startswith("__")]
+                self._count(sum(map(len, names)))
+                result += names
         return result
 
     def _whole(self, module: _Module, text: str, depth: int) -> Any:

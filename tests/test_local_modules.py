@@ -608,11 +608,29 @@ def test_moved_database_instance(tmp_path, suffix):
     assert check(tmp_path, before, after)[1].decision is Decision.SAFE
 
 
-def test_instance_limit_is_not_inherited(tmp_path):
+def test_more_instances_than_are_read(tmp_path):
     files = databases("count = 51")
     result = read(tmp_path, files)
-    assert decide(compare(result, result, same_files=True)).decision is Decision.REVIEW
+    assert "more than 50 instances" in str(gaps(result))
+    assert decide(compare(result, result, same_files=True)).decision is Decision.SAFE   # nothing changed
+    assert check(tmp_path, files, {**files, "m/main.tf": files["m/main.tf"].replace("false", "true")})[1].decision is Decision.REVIEW
     assert len(read(tmp_path, databases("count = 50"), "after").graph.graph["managed"]) == 50
+
+
+@pytest.mark.parametrize("name, users", [
+    ("module.db", 2), ('module.db["a"]', 1), ("module.none", 0),
+])
+def test_dependency_on_a_repeated_module(tmp_path, name, users):
+    extra = 'module "none" {\n source = "./m"\n count = 0\n}\nresource "aws_sqs_queue" "q" {\n name = "q"\n depends_on = [%s]\n}\n'
+    files = databases('for_each = toset(["a", "b"])', extra % name)
+    attrs, _ = attributes(tmp_path, files, "aws_sqs_queue.q")
+    assert not gaps(read(tmp_path, files, "again"))
+    assert len(attrs["depends_on"]) == users
+
+
+def test_dependency_on_an_unknown_instance(tmp_path):
+    files = databases('for_each = toset(["a"])', 'resource "aws_sqs_queue" "q" {\n name = "q"\n depends_on = [module.db["b"]]\n}\n')
+    assert "its instance is unknown" in str(gaps(read(tmp_path, files)))
 
 
 def test_paths_stay_inside_their_instance(tmp_path):

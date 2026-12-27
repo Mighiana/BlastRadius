@@ -25,7 +25,7 @@ from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, NETWORK_
 from blastradius.parser.file_names import configuration_files
 from blastradius.parser.other_files import folder_lock, shown
 from blastradius.parser.ingress_rules import RULE_TYPES
-from blastradius.parser.local_modules import NOT_READ, ExpansionLimit, expand, module_files, module_path, with_locals
+from blastradius.parser.local_modules import NOT_READ, expand, module_files, module_path, with_locals
 from blastradius.parser.limits import (
     MAX_FILES, MAX_INPUT_BYTES, MAX_RESOURCES, InputLimitError,
     check_structure, check_text_depth, read_bounded,
@@ -239,7 +239,7 @@ class _Reader:
         try:
             return [(file, self.read(entry, file)) for entry in files for file in [f"{folder}/{entry.name}"]]
         except InputLimitError:   # the root folder can still be analyzed
-            return ExpansionLimit("it is too large, or the project has too many files")
+            return "it is too large, or the project has too many files"
 
 
 def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | None = None) -> ParsedConfig:

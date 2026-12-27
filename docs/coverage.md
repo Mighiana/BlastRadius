@@ -1009,7 +1009,7 @@ that uses its own `README.md`, is not noticed. When only Terraform files changed
 granted that no template, program or module reads those `.tf` files as its data. A module without an exact version or a range within one major version, a `provisioner` and a data
 source that runs a program or fetches a URL are never inherited this way. When the Terraform code did
 not change either, gaps are inherited unless an override file or a duplicate block takes part,
-a module expansion limit was reached, or a file changed inside an unread local module
+or a file changed inside an unread local module
 (such as one with `count = var.size`).
 
 A pinned module that gets a path starting with `./` or `../` depends on files that are not read. It is

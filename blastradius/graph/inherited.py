@@ -884,8 +884,6 @@ def mark_inherited(
         return True
 
     def unchanged(diagnostic: Diagnostic) -> bool:
-        if diagnostic.code == _BY_MODULE and diagnostic.attribute == "expansion_limit":
-            return False
         if nothing:
             return True
         if tags and _may_choose_by_tag(diagnostic, no_tags, conditions) and not (
