@@ -93,6 +93,14 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
 * Demo Mode removes advanced widgets. Preserve before/after session state when
   hiding those widgets; test toggling back after remediation.
 
+## Replay and workspace limits
+
+* `python -m blastradius.cli replay --repo PATH` (`blastradius/replay.py`) runs the Git check on merged
+  changes. It reads local Git objects only. A file that cannot be read while looking for folders must
+  never stop the check of another folder. Guide: `docs/replay.md`, workflow: `docs/github-replay.yml`.
+* `BR_MORE_CHECKS=<workspace id>=100` gives one workspace more checks a month. Deleting stored checks
+  gives none back. A value that cannot be read stops the start of the service.
+
 ## Installation and GitHub PR delivery
 
 * Build a wheel with `python -m pip wheel . --no-deps --wheel-dir dist`.
