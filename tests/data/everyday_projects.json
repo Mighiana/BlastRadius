@@ -495,8 +495,7 @@
       35,
       "  receive_wait_time_seconds = 20\n"
      ]
-    },
-    "answer": "REVIEW"
+    }
    },
    {
     "what": "Accept deliveries from any regional SNS topic.",
@@ -748,8 +747,7 @@
       34,
       "    sid       = \"ReadApplicationEvents\"\n"
      ]
-    },
-    "answer": "REVIEW"
+    }
    },
    {
     "what": "Delete log groups when Terraform removes them.",
@@ -1168,8 +1166,7 @@
       1,
       "networks = [\"0.0.0.0/0\"]\n"
      ]
-    },
-    "answer": "REVIEW"
+    }
    },
    {
     "what": "Rename the policy statement.",

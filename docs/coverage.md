@@ -36,7 +36,7 @@ order mark is read. The `.terraform/` folder of `terraform init` is never a Terr
 | `*.tofu`, `*.tofu.json` (OpenTofu) | REVIEW when one is added, removed or changed, or when a `.tf` file changes that a `.tofu` file of the same name replaces, or when the file is a link or too large to compare; otherwise a note that names it |
 | `terragrunt.hcl` | REVIEW when it changes in the Terraform folder, or when it is a link or too large to compare; otherwise a note |
 | `.terraform.lock.hcl` | a note that names the provider and both versions; REVIEW for a new provider, another source for the same name, the same version with none of its earlier checksums, or a file that could not be read or compared (a link to another file, too large, or not as Terraform writes it) |
-| `terraform.tfvars(.json)`, `*.auto.tfvars(.json)` | the variable note names the files that set the variable |
+| `terraform.tfvars(.json)`, `*.auto.tfvars(.json)` | use literal root assignments and name the files in the variable note |
 | `-var-file`, `TF_VAR_` in a changed workflow or Makefile | the review names the changed file |
 | `*.tfbackend`, `*.tftest.hcl`, `*.tfmock.hcl` | not read; they do not change what `plan` creates |
 
@@ -300,22 +300,34 @@ document that uses `source_policy_documents`, `dynamic` or a value that is not k
 
 ### Variable defaults
 
-`var.name` is replaced by the literal default from the uploaded files when it stands
-alone or inside a plain string or heredoc. It is not replaced in `count`, `for_each`,
-functions or operators. Defaults for types containing `object(...)` stay unresolved because
-Terraform can add optional attributes or discard undeclared ones. A dangerous default is judged like a written value, so it can
-BLOCK. A default is still an assumption (`VARIABLE_DEFAULT_ASSUMED`), because a
-`.tfvars` file or `-var` flag can override it. It therefore needs review, unless the
-resource and the default are the same on both sides and the change adds no node or link,
+Directory and Git inputs start with the declared default, if any. In the root folder,
+Terraform loads `terraform.tfvars`, then `terraform.tfvars.json`, then all
+`*.auto.tfvars` and `*.auto.tfvars.json` together in filename order. The last assignment
+to each variable wins, even without a default. Local modules receive these values
+through their inputs. The GitHub App sees changed filenames only and uploads contain
+only `.tf` files.
+
+Literal strings, numbers, booleans, lists and maps replace `var.name` alone or inside
+a plain string or heredoc under the same rules as defaults. Functions, operators,
+`count`, `for_each` and types containing `object(...)` stay unresolved. Terraform can
+add optional object attributes or discard undeclared ones. Sensitive or secret-looking
+file values stay unresolved, and so does a value such as `null` or a function; the default is not
+used in its place. An automatically loaded file that is not valid, repeats a key, is too large or cannot be
+opened requires review in a project that declares variables. Another file that is not valid, such as `env/prod.tfvars`, does so when it changes.
+
+A dangerous default is judged like a written value, so it can BLOCK. The same applies
+to an automatic assignment. Both are assumptions (`VARIABLE_DEFAULT_ASSUMED`) because
+the analysis cannot see command-line flags (`-var`, `-var-file`) or `TF_VAR_` settings.
+A default needs review unless the resource and the default are the same on both sides and the change adds no node or link,
 or the whole change is neutral as described under
 [Unchanged parts](#unchanged-parts-outside-coverage-inherited).
 
-A change to what `.tfvars` or `.tfvars.json` files set for such a variable also needs
-review. For automatically loaded files, only the last assignment to each variable counts.
-The exception is a variable that is only used in harmless places. Directory and Git input read these files in the Terraform folder and below it
-(`env/prod.tfvars`), but not in `.git`, `.terraform`, `.terragrunt-cache` and `node_modules`. The analysis still uses the
-default, because the command line can decide which file applies. `TF_VAR_` settings, `-var`
-flags and variable files elsewhere are not seen. Use plan JSON to check the real values.
+A change to what `.tfvars` or `.tfvars.json` files set for such a variable also needs review.
+Only the effective automatic assignment counts. Narrowing a directly assigned ingress
+CIDR list can be neutral when every use is harmless. Other variable files such as
+`prod.tfvars` and `env/prod.tfvars` are compared for changes without substituting their
+values. Directory and Git inputs skip `.git`, `.terraform`, `.terragrunt-cache` and
+`node_modules`. Use plan JSON to check the actual values.
 
 ### Tags that mark a bucket as sensitive
 
@@ -786,16 +798,25 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
 | `aws_appautoscaling_target` | `min_capacity` *, `max_capacity` * |
 | `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks; as the only change of a behavior, a stricter `viewer_protocol_policy` (`allow-all` < `redirect-to-https` < `https-only`) or a first `trusted_key_groups` where there were no key groups and no trusted signers; a higher `viewer_certificate.minimum_protocol_version` from `SSLv3` up to `TLSv1.2_2021`, with nothing else in the block changing; a new geographic restriction, more blocked countries or fewer allowed ones |
-| `aws_iam_role`, `aws_kms_key`, `aws_cloudwatch_event_rule`, `aws_secretsmanager_secret`, `aws_ssm_parameter`, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | `description` |
+| `aws_iam_role`, `aws_kms_key`, `aws_cloudwatch_event_rule`, `aws_secretsmanager_secret`, `aws_ssm_parameter`, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule`, `aws_elasticache_replication_group`, `aws_scheduler_schedule`, `aws_api_gateway_rest_api`, `aws_apigatewayv2_api` | `description` |
+| `aws_sns_topic` | `display_name` |
 | `aws_security_group` | the `description` of an `ingress` rule when nothing else in the rules changes; `egress` ** |
 | `aws_vpc_security_group_egress_rule` | addresses, ports, protocol, referenced group, `description` ** |
 | `aws_kinesis_stream` | `shard_count` |
 | `aws_s3_bucket_website_configuration` | `index_document`, `error_document` |
+| `aws_backup_plan` | the `rule_name` of a rule *** |
+| `aws_lb_listener`, `aws_lb_listener_rule` | the `message_body` of a fixed response *** |
+| policies in `jsonencode({...})` and `aws_iam_policy_document` | the name of a statement (`Sid`, `sid`) *** |
+| `aws_ecr_lifecycle_policy` | the `description` of a rule *** |
 | every type | `tags` with plain names, unless a policy, a selector or a lookup reads tags |
 
 \* only when the number is above zero before and after. From or to zero starts or stops something.
 
 \*\* Outgoing traffic lets nobody in. Where a server may connect to is not judged, so look at this yourself.
+
+\*\*\* Terraform files only. The text must be written out in the files, and everything around it must be
+the same. A policy must be readable in full. A policy document may only be used as a whole policy: a
+document that is merged with another one can replace a statement by its name.
 
 Changing `aws_ecr_repository.image_tag_mutability` from `MUTABLE` to `IMMUTABLE` stays harmless because BlastRadius checks security and data loss, not build pipelines.
 
@@ -1016,6 +1037,7 @@ does not matter. Everything else that mentions tags counts as a reader of every 
 or a map from a variable or local, the whole `tags` of a resource or a data source, tags inside
 a module call, a start script or an encoded text. Permissions to write tags
 (`ec2:CreateTags`, `TagResource`, `Put*Tagging`) and words such as `stage` are no reader.
+The rules of an `aws_ecr_lifecycle_policy` choose images by the tags of images, so they are no reader either.
 A changed key that is not known, such as `(var.k) = "a"`, needs review beside any reader.
 The values of `tags`, `tags_all` and `default_tags` are read too: `Team = aws_instance.web.tags["Name"]`
 copies the key `Name`. In `merge`, the last layer wins: a key whose last value changes, or that
@@ -1024,7 +1046,7 @@ can be found needs review. An attached policy whose `policy_arn` is not one reso
 such as `tags["Team"] == "b" ? admin : read`, is reported as not followed.
 
 A gap about a policy that may choose by tag no longer counts again for a tag change when the
-policy document is written out in the files, every condition key is a literal, and its only
+policy document, or the `jsonencode({...})` policy, is written out in the files, every condition key is a literal, and its only
 expressions are `arn`, `id`, `name` or `bucket` of an `aws_*` resource. A document with a
 variable, a local, a function or a template needs review.
 

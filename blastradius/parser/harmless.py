@@ -27,6 +27,7 @@ HARMLESS_SETTINGS: Mapping[str, frozenset[str]] = {
     "aws_sqs_queue": frozenset({"delay_seconds", "visibility_timeout_seconds", "message_retention_seconds",
                                 "receive_wait_time_seconds", "max_message_size"}),
     "aws_cloudwatch_log_group": frozenset({"retention_in_days"}),
+    "aws_sns_topic": frozenset({"display_name"}),
     "aws_cloudwatch_metric_alarm": frozenset({"threshold", "period", "evaluation_periods", "datapoints_to_alarm",
                                               "alarm_description"}),
     "aws_lambda_function": frozenset({"memory_size", "timeout"}),
@@ -120,7 +121,9 @@ _TOPIC = re.compile(r"arn:[\w-]+:sns:|\$\{aws_sns_topic\.[\w-]+\.arn\}\Z")
 # replaces the group when its description changes. The description of one rule changes in place.
 DESCRIPTION_TYPES = frozenset({"aws_iam_role", "aws_kms_key", "aws_lambda_function", "aws_security_group_rule",
                                "aws_vpc_security_group_ingress_rule", "aws_cloudwatch_event_rule",
-                               "aws_secretsmanager_secret", "aws_ssm_parameter"})
+                               "aws_secretsmanager_secret", "aws_ssm_parameter",
+                               "aws_elasticache_replication_group", "aws_scheduler_schedule",
+                               "aws_api_gateway_rest_api", "aws_apigatewayv2_api"})
 TAG_ATTRIBUTES = ("tags", "tags_all")
 
 TAGS_CHANGE = "blastradius_tags_change"

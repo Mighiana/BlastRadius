@@ -67,11 +67,11 @@ READ = {
     "tf-json": (None, {}, {"extra.tf.json": RULE_JSON}, REVIEW, "extra.tf.json", None),
     "override-tf-json": (None, {}, {"web_override.tf.json": RULE_JSON}, REVIEW, "web_override.tf.json", None),
     "override-tf": (None, {}, {"web_override.tf": OVERRIDE}, REVIEW, "web_override.tf", None),
-    "auto-tfvars": ("variable", {}, {"x.auto.tfvars": OPEN_VAR}, REVIEW, "x.auto.tfvars", None),
-    "hidden-auto-tfvars": ("variable", {}, {".x.auto.tfvars": OPEN_VAR}, REVIEW, ".x.auto.tfvars", None),
-    "tfvars-json": ("variable", {}, {"terraform.tfvars.json": json.dumps({"ssh_cidr": "0.0.0.0/0"})}, REVIEW,
+    "auto-tfvars": ("variable", {}, {"x.auto.tfvars": OPEN_VAR}, BLOCK, "x.auto.tfvars", None),
+    "hidden-auto-tfvars": ("variable", {}, {".x.auto.tfvars": OPEN_VAR}, BLOCK, ".x.auto.tfvars", None),
+    "tfvars-json": ("variable", {}, {"terraform.tfvars.json": json.dumps({"ssh_cidr": "0.0.0.0/0"})}, BLOCK,
                     "terraform.tfvars.json", None),
-    "bom-tfvars": ("variable", {}, {"terraform.tfvars": "\ufeff" + OPEN_VAR}, REVIEW, "terraform.tfvars", None),
+    "bom-tfvars": ("variable", {}, {"terraform.tfvars": "\ufeff" + OPEN_VAR}, BLOCK, "terraform.tfvars", None),
     "tofu-added": (None, {}, {"extra.tofu": RULE}, REVIEW, "extra.tofu", None),
     "tofu-removed": (None, {"extra.tofu": RULE}, {}, REVIEW, "extra.tofu", None),
     "tofu-changed": (None, {"extra.tofu": RULE}, {"extra.tofu": RULE + "# changed\n"}, REVIEW, "extra.tofu", None),
@@ -485,5 +485,9 @@ def test_github_app(harness, name):  # noqa: F811
     drain(app)
     record = run_record(app)
     assert record.status == "published", record.error
-    _check(client.get(f"/api/analyses/{record.analysis_id}").json(), name)
+    result = client.get(f"/api/analyses/{record.analysis_id}").json()
+    if name == "auto-tfvars":   # the App sees the filename only
+        assert result["decision"] == REVIEW and "x.auto.tfvars" in json.dumps(result)
+    else:
+        _check(result, name)
     assert sum("/git/trees/" in path for _, path in provider.requests) == 2   # one tree for each commit, as before
