@@ -16,7 +16,7 @@ const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('en
 const audience: Record<string, string> = {
   free: 'For trying it on one Terraform project.',
   pro: 'For a small team with a few projects.',
-  team: 'For a larger team with rules for everybody.',
+  team: 'For a larger team with shared rules.',
   enterprise: 'For more than 25 people or projects.',
 };
 
@@ -40,7 +40,8 @@ export function PlanCards({ currentPlan }: { currentPlan?: string }) {
       return <article key={plan.code} aria-labelledby={id}>
         <h2 id={id}>{plan.name}</h2>
         <p className="plan-price"><strong>{plan.monthly_price_usd === null ? 'By agreement' : `$${plan.monthly_price_usd}`}</strong>
-          <span>{plan.assignment === 'signup' ? 'Available now' : plan.monthly_price_usd === null ? 'Not on sale yet' : `a month${plan.yearly_price_usd === null ? '' : `, or $${plan.yearly_price_usd} a year`}. Proposed price.`}</span></p>
+          <span>{plan.assignment === 'signup' ? 'Available now' : plan.monthly_price_usd === null ? 'Not on sale yet' : 'a month, proposed price'}</span>
+          {plan.yearly_price_usd !== null && <span>or ${plan.yearly_price_usd} a year</span>}</p>
         <p className="plan-for">{audience[plan.code]}</p>
         <dl>
           <div><dt>Changes a month</dt><dd>{limit(plan.limits.analyses_per_month, plan.configurable)}</dd></div>
@@ -98,8 +99,8 @@ function Usage() {
 }
 export function Pricing() {
   return <div className="container page"><PageHeading title="Start free. Grow when you need to.">Only the Free plan is open today. The other prices are proposals, and nobody can be charged yet.</PageHeading><PlanCards />
-    <section className="plan-local"><h2>Prefer to run it yourself?</h2><p>The command line tool and the GitHub Actions workflow run in your own environment. They need no account and have no monthly limit. Their results stay there and do not appear in your workspace here.</p><Link className="button secondary" to="/guide">Read the setup guide</Link></section>
     <section className="plan-local"><h2>The first 10 teams pay half</h2><p>When sales start, the first 10 teams get Team for $49 a month in their first year. In return we ask for honest feedback about what helped and what did not.</p><Link className="button secondary" to="/beta">Ask to be one of them</Link></section>
+    <section className="plan-local"><h2>Prefer to run it yourself?</h2><p>The command line tool and the GitHub Actions workflow run in your own environment. They need no account and have no monthly limit. Their results stay there and do not appear in your workspace here.</p><Link className="button secondary" to="/guide">Read the setup guide</Link></section>
     <section className="plan-questions"><h2>Questions about plans</h2><div className="faq">{[
       ['What counts as a change?', 'A pull request counts once a month, however often you update it. Only a very long one, with more than 20 checks in a month, counts once more for each further 20. An upload on this site counts each time. A change also counts if its check fails because of its files. A rejected upload or a public demo does not count, and a check that our own service interrupts is given back.'],
       ['What happens when I reach the limit?', 'New changes are refused until the count starts again on the first day of the next month (UTC). Pull requests that already counted this month are still checked. Nothing is charged, and your existing results stay available for as long as your plan keeps them.'],

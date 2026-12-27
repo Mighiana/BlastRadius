@@ -657,7 +657,7 @@ fieldset .check-field+.check-field{margin-top:-8px}
 .plan-sheet h2{font-size:1.25rem;margin:0}
 .plan-price{margin:14px 0 0}
 .plan-price strong{display:block;font-family:"Space Grotesk Variable","Space Grotesk",sans-serif;font-size:2rem;line-height:1.15;font-weight:600;letter-spacing:-.02em}
-.plan-price span{color:var(--muted);font-size:.9375rem}
+.plan-price span{display:block;color:var(--muted);font-size:.9375rem}
 .plan-for{margin:14px 0 0;color:var(--muted);font-size:1rem}
 .plan-sheet dl{margin:22px 0 0;align-self:end}
 .plan-sheet dl div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line-strong)}

@@ -143,7 +143,7 @@ describe('beta-interest contract and privacy', () => {
     mount(<Pricing />);
     expect(await screen.findByRole('link', { name: 'Request early access' })).toHaveAttribute('href', '/beta');
     expect(screen.getByText('$29')).toBeVisible();
-    expect(screen.getByText('a month, or $290 a year. Proposed price.')).toBeVisible();
+    expect(screen.getByText('or $290 a year')).toBeVisible();
     expect(screen.getByText(/They need no account/)).toBeVisible();
     await userEvent.click(screen.getByText('When can I buy a paid plan?'));
     expect(screen.getByText(/payments are switched off/)).toBeVisible();
