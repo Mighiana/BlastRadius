@@ -59,6 +59,7 @@
       "provider": "",
       "source_file": "main.tf",
       "copies": 1,
+      "topic": "Terraform setup",
       "text": "is new"
     }
   ],
