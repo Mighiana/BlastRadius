@@ -1040,8 +1040,10 @@ file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
   or after the change, such as a workflow or a script;
 * a YAML, JSON or TOML file in a repository that uses Terragrunt;
 * a `.tf` file of a folder that calls the analyzed folder as a local module (`source = "../app"`), of a folder that
-  calls such a folder, or of a local module that one of them calls. When one of them names a `.tf` file or lists files, for example in
-  `file("../stage/main.tf")` or `fileset("../stage", "*")`, any other changed `.tf` file counts.
+  calls such a folder, or of a local module that one of them calls. Any other changed `.tf` file counts too when
+  one of these folders can read it as a text or reaches it in a way that is not followed: a template, `fileset`, a file name
+  that is computed or belongs to a link, a data source such as `local_file`, a `source` that is not a plain
+  text, or a module behind a linked folder.
 
 `.md` files do not count. Nor do files with one fixed meaning for Git, GitHub or a checking tool:
 `CODEOWNERS`, `.gitignore`, `.gitattributes`, `.dockerignore`, `.editorconfig`, `.secrets.baseline`, `.trivyignore`
