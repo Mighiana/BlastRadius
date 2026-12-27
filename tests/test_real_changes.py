@@ -112,10 +112,11 @@ RECORD = 'resource "aws_route53_record" "r" {\n  zone_id = "Z"\n  name    = "%s"
     (("api.${var.domain}", "CNAME", "a.example.com"), ("api.${var.domain}", "CNAME", "b.example.com"), True),
     (("_x1", "CNAME", "_y.acm-validations.aws"), ("_x2", "CNAME", "_y.acm-validations.aws"), False),
     (("s._domainkey", "CNAME", "s.dkim.amazonses.com"), ("t._domainkey", "CNAME", "t.dkim.amazonses.com"), False),
+    (("k", "CNAME", "a.example.com"), ("k", "CNAME", "\\u005fa.example.com"), False),
     (("${var.token}", "CNAME", "a.example.com"), ("${var.token}", "CNAME", "b.example.com"), False),
     (("a", "TXT", "v=spf1 -all"), ("a", "TXT", "v=spf1 include:example.net -all"), False),
     (("a", "CAA", "0 issue \\\"amazon.com\\\""), ("a", "CAA", "0 issue \\\"letsencrypt.org\\\""), False),
-], ids=["address", "alias", "alias-in-a-domain", "certificate", "mail-key", "unknown-name", "who-sends-mail", "who-makes-certificates"])
+], ids=["address", "alias", "alias-in-a-domain", "certificate", "mail-key", "written-as-a-code", "unknown-name", "who-sends-mail", "who-makes-certificates"])
 def test_a_record_that_gives_a_right_needs_a_person(tmp_path, before, after, safe):
     result = decide(diff_of(tmp_path, OLD + RECORD % before, OLD + RECORD % after))
     assert (result.decision is Decision.SAFE) is safe, result.headline
@@ -146,9 +147,12 @@ MONITOR = 'resource "datadog_monitor" "m" {\n  name    = "m"\n  query   = "%s"\n
     (NOTIFY + MONITOR % ("a", "ops@${var.notify}"), NOTIFY + MONITOR % ("a", "sales@${var.notify}"), False),
     (EACH % "a", EACH % "b", False),
     (MONITOR % ("a", "slack-a"), MONITOR % ("a", "slack-b"), False),
+    (EACH.replace('"%s@example.com"', "true"), EACH.replace('"%s@example.com"', "1"), False),
+    ("", MONITOR % ("a", "x\\u0040example.com"), False),
 ], ids=["log-events-lost", "budget-amount", "budget-receiver", "new-budget", "monitor", "monitor-receiver", "monitor-gone",
         "new-monitor-to-an-address", "new-monitor", "receiver-in-a-variable", "same-variable", "variable-with-another-receiver",
-        "part-of-an-address", "address-in-for-each", "another-channel"])
+        "part-of-an-address", "address-in-for-each", "another-channel", "another-type-of-value",
+        "written-as-a-code"])
 def test_lost_logs_and_new_receivers_need_a_person(tmp_path, before, after, safe):
     result = decide(diff_of(tmp_path, OLD + before, OLD + after))
     assert (result.decision is Decision.SAFE) is safe, result.headline

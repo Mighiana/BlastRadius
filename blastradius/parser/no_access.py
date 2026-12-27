@@ -11,6 +11,7 @@ import re
 from typing import Optional
 
 from blastradius.parser.blocks import Block
+from blastradius.parser.traced import same_value
 
 _TYPES = frozenset({
     "aws_acm_certificate_validation", "aws_athena_named_query", "aws_cloudwatch_dashboard",
@@ -20,7 +21,7 @@ _TYPES = frozenset({
 # Other records can give someone a right: NS and DS a part of the domain, MX the mail, CAA certificates, TXT and some
 # CNAME records the proof that a service may act for the domain. Such a proof has `_` or one of these words in it.
 _ADDRESS = re.compile(r'"(?:A|AAAA|CNAME)"', re.IGNORECASE)
-_PROOF = re.compile(r"(?:^|[.\"}])_|dkim|verif|validat|googlehosted|amazonses", re.IGNORECASE)
+_PROOF = re.compile(r"(?:^|[.\"}])_|\\u|dkim|verif|validat|googlehosted|amazonses", re.IGNORECASE)
 # `api.${var.domain}`: what the record is for can be seen.
 _WRITTEN_NAME = re.compile(r'"(?:[a-z0-9*-]+(?:[.$][^"]*)?)?"', re.IGNORECASE)
 # Settings of those that cannot say who gets the messages.
@@ -44,8 +45,8 @@ def _same_receivers(block: Block, before: Optional[Block]) -> bool:
     """Whether nobody new can get the messages. A new resource may name a channel, but no address and no unknown value."""
     if before is not None:
         return isinstance(before.body, dict) and all(
-            name in _NO_RECEIVER or block.body.get(name) == before.body.get(name) for name in block.body.keys() | before.body.keys())
-    return not any(_EMAIL.search(text) or "${" in text or "%{" in text for name, value in block.body.items()
+            name in _NO_RECEIVER or same_value(block.body.get(name), before.body.get(name)) for name in block.body.keys() | before.body.keys())
+    return not any(_EMAIL.search(text) or any(sign in text for sign in ("${", "%{", "\\u", "\\U")) for name, value in block.body.items()
                    if name not in _NO_RECEIVER | {"count", "for_each"} for text in _texts(value))
 
 
