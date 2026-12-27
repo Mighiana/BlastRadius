@@ -1,6 +1,6 @@
 # Customer sample: one SSH change, one new modeled path
 
-**Your Terraform diff shows what changed. BlastRadius shows what became reachable.**
+**Your Terraform diff shows what changed. Planrim shows what became reachable.**
 
 This is synthetic evidence for a private-beta conversation, not a customer result.
 No AWS credentials, live infrastructure, Terraform execution or GitHub publication

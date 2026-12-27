@@ -4,6 +4,7 @@ from io import StringIO
 import pytest
 
 from blastradius import cli
+from blastradius.brand import NAME
 from blastradius.parser.limits import MAX_INPUT_BYTES
 from blastradius.report_compare import compare, finding_id, main, path_id
 
@@ -103,6 +104,6 @@ def test_invalid_report(bad, tmp_path, capsys):
     path.write_text(content + (" " * MAX_INPUT_BYTES if bad == "oversize" else ""))
     assert main([str(path), str(path)]) == 2
     output = capsys.readouterr()
-    assert not output.out and "invalid BlastRadius" in output.err
+    assert not output.out and f"invalid {NAME}" in output.err
     if bad == "legacy":
         assert "Regenerate" in output.err

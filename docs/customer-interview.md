@@ -6,7 +6,7 @@ commitment. Record contradictory evidence and “not useful” responses.
 
 Ask permission to take notes. Record only agreed, non-sensitive details; do not
 request private Terraform, credentials or incident records. Ask about recent
-examples before describing BlastRadius. Use “What happened next?” and “Can you
+examples before describing Planrim. Use “What happened next?” and “Can you
 give an example?” as neutral follow-ups. Do not suggest an answer or defend the
 product when the respondent disagrees.
 

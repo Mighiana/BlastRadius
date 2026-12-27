@@ -1,7 +1,7 @@
 {
-  "name": "BlastRadius",
+  "name": "Planrim",
   "stage": "Beta",
-  "tagline": "Know the path before you merge.",
+  "tagline": "See what your change exposes.",
   "headline": "See what your Terraform changes make reachable",
   "description": "{name} checks Terraform pull requests and shows when a change opens a path from the internet to sensitive data.",
   "site": "https://blastradius-hulf.onrender.com",

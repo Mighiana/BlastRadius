@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 import app
+from blastradius.brand import NAME
 from blastradius.server.plans import PLANS
 from blastradius.showcase import (
     BETA_LOOKING_FOR,
@@ -47,7 +48,7 @@ def test_hero_is_public_and_contains_no_legacy_text():
     text = _text(at)
     assert HERO_TITLE in text
     assert HERO_SUBTITLE in text
-    assert "You're using the public BlastRadius demo." in text
+    assert f"You're using the public {NAME} demo." in text
     assert "legacy" not in text.lower()
 
 

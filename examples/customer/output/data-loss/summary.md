@@ -1,4 +1,4 @@
-## BlastRadius — BLOCKED
+## Planrim — BLOCKED
 
 No new modeled critical attack paths detected.
 

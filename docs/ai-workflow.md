@@ -1,6 +1,6 @@
 # Check an assistant's Terraform edit
 
-The assistant can propose edits. Only the BlastRadius engine decides.
+The assistant can propose edits. Only the Planrim engine decides.
 The [MCP tools](mcp.md) read files. Your editor saves the changes.
 
 Install the [MCP extra](mcp.md#install). From the checkout, run

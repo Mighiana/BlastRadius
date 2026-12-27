@@ -89,7 +89,7 @@ gate. Never put credentials, customer dumps or private keys in the checklist.
   [OIDC worksheet](auth.md#provider-registration-worksheet): issuer, client ID,
   secret reference, callback and `openid email profile`.
 - [ ] Apply the provider's beta-user access policy and require verified email there
-  if your onboarding policy needs it. BlastRadius keys identity by issuer/subject;
+  if your onboarding policy needs it. Planrim keys identity by issuer/subject;
   unverified or missing email is discarded rather than becoming a login allowlist.
 - [ ] Provision stable session signing and OIDC client secrets via the secret
   manager; assign renewal/revocation ownership. Never put them in Vite/build inputs.

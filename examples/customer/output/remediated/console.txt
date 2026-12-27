@@ -1,4 +1,4 @@
-BlastRadius change-impact analysis
+Planrim change-impact analysis
 ========================================
 Decision : SAFE TO MERGE
 Verdict  : SECURITY IMPROVED
@@ -14,6 +14,6 @@ Reasons:
   - Security score delta: Score improved by 80 points
 
 Eliminated attack path(s):
-  Internet -> Sample Web -> Web Server -> Sample App -> Blastradius Synthetic Customer Data -> Sensitive Data
+  Internet -> Sample Web -> Web Server -> Sample App -> Synthetic Customer Data -> Sensitive Data
 
 Analysis coverage: complete within documented model

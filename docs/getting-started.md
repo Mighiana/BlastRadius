@@ -34,7 +34,7 @@ Keep the browser origin equal to `BR_PUBLIC_URL`, including scheme and port.
 
 Uploads are bounded UTF-8 file maps or plan JSON, not archives, host paths or
 arbitrary URLs. Do not send secret-bearing plans to an untrusted instance.
-BlastRadius never runs Terraform, providers, module downloads or candidate code.
+Planrim never runs Terraform, providers, module downloads or candidate code.
 
 ## CLI and legacy demo
 

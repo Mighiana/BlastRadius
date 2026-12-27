@@ -2,7 +2,7 @@
   "format_version": "1.2",
   "terraform_version": "1.9.5",
   "_comment": [
-    "Fixture representing `terraform show -json plan.out` for the BlastRadius demo",
+    "Fixture representing `terraform show -json plan.out` for the demo",
     "change: the SSH ingress CIDR is widened from 10.0.0.0/24 to 0.0.0.0/0.",
     "Hand-written so the plan-mode feature is testable without Terraform or AWS.",
     "Values are resolved (real ids/ARNs) exactly as Terraform emits them, and",

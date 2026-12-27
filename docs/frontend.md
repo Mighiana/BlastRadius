@@ -1,4 +1,4 @@
-# BlastRadius web application
+# Planrim web application
 
 The React app in `web/` consumes the FastAPI contracts in [api.md](api.md),
 [billing.md](billing.md), [beta-api.md](beta-api.md) and [github.md](github.md). Python remains the security

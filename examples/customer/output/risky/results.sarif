@@ -89,7 +89,7 @@
           "ruleIndex": 0,
           "level": "error",
           "message": {
-            "text": "New attack path: Internet -> Sample Web -> Web Server -> Sample App -> Blastradius Synthetic Customer Data -> Sensitive Data. Restrict public administrative ingress to a trusted CIDR and re-analyze."
+            "text": "New attack path: Internet -> Sample Web -> Web Server -> Sample App -> Synthetic Customer Data -> Sensitive Data. Restrict public administrative ingress to a trusted CIDR and re-analyze."
           },
           "partialFingerprints": {
             "attackPath/v1": "1b71eaac92c334b4c868382f26e79a3a02cdd1658f8fded09e2da19af956bdfe"

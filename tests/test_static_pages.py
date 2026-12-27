@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from blastradius.brand import NAME
 from blastradius.server.static import TITLES, FrontendFiles, FrontendMount
 
 SCRIPT = "\n      var theme = 'light';\n    "
@@ -50,8 +51,8 @@ def test_missing_files_and_api_paths_stay_plain_404(client, path):
 def test_every_page_has_its_own_title(client):
     assert "<title>App</title>" in client.get("/").text
     shown = [client.get(f"/{path}").text.split("<title>")[1].split("</title>")[0] for path in TITLES]
-    assert shown == [f"{title} — BlastRadius" for title in TITLES.values()] and len(set(shown)) == len(TITLES)
-    assert "<title>Page not found — BlastRadius</title>" in client.get("/no-such-page").text
+    assert shown == [f"{title} — {NAME}" for title in TITLES.values()] and len(set(shown)) == len(TITLES)
+    assert f"<title>Page not found — {NAME}</title>" in client.get("/no-such-page").text
 
 
 def test_a_titled_page_keeps_its_caching_headers(client):

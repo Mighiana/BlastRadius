@@ -868,7 +868,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 the same. A policy must be readable in full. A policy document may only be used as a whole policy: a
 document that is merged with another one can replace a statement by its name.
 
-Changing `aws_ecr_repository.image_tag_mutability` from `MUTABLE` to `IMMUTABLE` stays harmless because BlastRadius checks security and data loss, not build pipelines.
+Changing `aws_ecr_repository.image_tag_mutability` from `MUTABLE` to `IMMUTABLE` stays harmless because Planrim checks security and data loss, not build pipelines.
 
 A **new** resource is also fine when it is empty and gives nobody access:
 
@@ -1018,7 +1018,7 @@ both sides apart from the listed settings. It is **not** inherited when that cha
 The program of a function (`filename` and `source_code_hash` of `aws_lambda_function` and
 `aws_lambda_layer_version`) is not part of this chain, because it does not decide who may reach
 what. The same is true for what an uploaded file holds (`source`, `content`, `etag` … of
-`aws_s3_object`). BlastRadius never reads program code or uploaded files.
+`aws_s3_object`). Planrim never reads program code or uploaded files.
 
 | Module source | Inherited? |
 |---|---|
@@ -1098,7 +1098,7 @@ top folders `docs/` and `.github/`. Any other `.md` file can be data and counts.
 With `--before`/`--after` folders and uploads
 other files are not compared, so the rules above are the only protection there.
 
-With `--repo` and in the GitHub App, BlastRadius can also see that a change touches only Terraform
+With `--repo` and in the GitHub App, Planrim can also see that a change touches only Terraform
 files that it read, `.tf` files of folders that the analyzed code does not use, and documents. A folder is used when
 the code calls it as a local module. When one of the local modules could not be read, a `source` is not a
 plain text, or the code names a folder or has a data source or resource that reads files (`archive_file`), every changed `.tf` file counts. A changed `.tf.json` file always counts. What Terraform reads from a file of the repository is then the same

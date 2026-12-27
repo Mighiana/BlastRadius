@@ -73,7 +73,7 @@ POLICY
 }
 
 resource "aws_s3_bucket" "customer_data" {
-  bucket = "blastradius-synthetic-customer-data"
+  bucket = "synthetic-customer-data"
   tags = {
     Sensitive = "true"
     DataClass = "pii"

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from blastradius.brand import NAME
 from blastradius.visualization import render_graph
 
 APP = Path(__file__).resolve().parents[1] / "app.py"
@@ -57,7 +58,7 @@ def test_app_runs_without_exceptions():
     at = _app()
     assert not at.exception
     rendered = _text(at)
-    assert "BlastRadius" in rendered
+    assert NAME in rendered
     assert "Attack-path change analysis for Terraform pull requests." in rendered
 
 
@@ -81,7 +82,7 @@ def test_app_opens_on_a_blocking_decision():
 def test_app_shows_the_pr_report_and_hop_reasons():
     at = _app()
     code_blocks = " ".join(block.value for block in at.code)
-    assert "BlastRadius Security Check" in code_blocks
+    assert f"{NAME} Security Check" in code_blocks
     assert "FAILED" in code_blocks
 
     rendered = _text(at)

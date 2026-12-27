@@ -33,7 +33,7 @@ const External = ({ href, children }: { href: string; children: ReactNode }) => 
 type Guide = { id: string; title: string; body: ReactNode };
 const START: Guide[] = [
   { id: 'first', title: 'Your first check', body: <>
-    <p>You need Python 3.11 or newer and Git. No account and no AWS keys. Everything runs on your machine.</p>
+    <p>You need Python 3.11 or newer and Git. No account and no AWS keys. Everything runs on your machine. The commands, the GitHub check and the repository still have the earlier name, BlastRadius.</p>
     <CodeBlock code={install} label="install commands" />
     <p>Compare the two bundled examples. One line differs, and it opens SSH to the internet:</p>
     <CodeBlock code={example} label="example command" />

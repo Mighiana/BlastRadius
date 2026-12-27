@@ -1,6 +1,6 @@
 # Plain explanations
 
-Read a saved BlastRadius JSON result as short sentences. The command works
+Read a saved Planrim JSON result as short sentences. The command works
 offline and does not run the analysis again.
 
 From the repository root, compare the two bundled examples.

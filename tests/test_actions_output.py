@@ -1,6 +1,7 @@
 import io
 import json
 
+from blastradius.brand import NAME
 from blastradius.cli import run
 from blastradius.github_pr import MARKER
 from tests.conftest import ROOT
@@ -24,8 +25,8 @@ def test_one_run_writes_consistent_outputs_and_artifacts(tmp_path):
         assert (directory / 'report.md').read_text(encoding='utf-8').startswith(MARKER)
         assert json.loads((directory / 'results.sarif').read_text())['version'] == '2.1.0'
     text = summary.read_text(encoding='utf-8')
-    assert 'BlastRadius — BLOCKED' in text
-    assert 'BlastRadius — PASSED' in text
+    assert f'{NAME} — BLOCKED' in text
+    assert f'{NAME} — PASSED' in text
     assert 'No new modeled critical attack paths' in text
 
 
@@ -38,7 +39,7 @@ def test_failed_analysis_emits_error_not_a_false_pass(tmp_path):
     payload = json.loads((directory / 'result.json').read_text())
     assert payload['decision'] == 'ERROR' and payload['passed'] is False
     assert payload['critical_paths_added'] == ''
-    assert 'BlastRadius — ERROR' in summary.read_text(encoding='utf-8')
+    assert f'{NAME} — ERROR' in summary.read_text(encoding='utf-8')
     assert json.loads((directory / 'results.sarif').read_text())['runs'][0]['invocations'][0]['executionSuccessful'] is False
 
 

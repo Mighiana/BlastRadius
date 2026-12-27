@@ -3,8 +3,7 @@
 from blastradius.server.fixture_types import DemoFixture
 
 FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##############################################################################\n'
-                                          '# BlastRadius demo scenario 2 - "overly broad IAM '
-                                          'permission"\n'
+                                          '# Demo scenario 2 - "overly broad IAM permission"\n'
                                           '#\n'
                                           '# Never applied to a real AWS account; this is analysis '
                                           'input only.\n'
@@ -115,8 +114,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                           '  }\n'
                                           '}\n'},
                'before_files': {'main.tf': '##############################################################################\n'
-                                           '# BlastRadius demo scenario 2 - "overly broad IAM '
-                                           'permission"\n'
+                                           '# Demo scenario 2 - "overly broad IAM permission"\n'
                                            '#\n'
                                            '# Never applied to a real AWS account; this is '
                                            'analysis input only.\n'
@@ -233,7 +231,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                         'visible here.',
                'root_cause': 'identity',
                'title': 'Overly broad IAM permission'},
- 'instance_size': {'after_files': {'main.tf': '# BlastRadius demo scenario - "larger server"\n'
+ 'instance_size': {'after_files': {'main.tf': '# Demo scenario - "larger server"\n'
                                               '#\n'
                                               '# Never applied to a real AWS account; this is '
                                               'analysis input only.\n'
@@ -263,7 +261,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                               '    Name = "web"\n'
                                               '  }\n'
                                               '}\n'},
-                   'before_files': {'main.tf': '# BlastRadius demo scenario - "larger server"\n'
+                   'before_files': {'main.tf': '# Demo scenario - "larger server"\n'
                                                '#\n'
                                                '# Never applied to a real AWS account; this is '
                                                'analysis input only.\n'
@@ -298,8 +296,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                    'limit': 'Cost and performance are not checked.',
                    'root_cause': 'none',
                    'title': 'Larger server'},
- 'kms_key': {'after_files': {'main.tf': '# BlastRadius demo scenario - "key anyone can decrypt '
-                                        'with"\n'
+ 'kms_key': {'after_files': {'main.tf': '# Demo scenario - "key anyone can decrypt with"\n'
                                         '#\n'
                                         '# Never applied to a real AWS account; this is analysis '
                                         'input only.\n'
@@ -347,8 +344,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                         '}\n'
                                         'POLICY\n'
                                         '}\n'},
-             'before_files': {'main.tf': '# BlastRadius demo scenario - "key anyone can decrypt '
-                                         'with"\n'
+             'before_files': {'main.tf': '# Demo scenario - "key anyone can decrypt with"\n'
                                          '#\n'
                                          '# Never applied to a real AWS account; this is analysis '
                                          'input only.\n'
@@ -402,8 +398,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
              'root_cause': 'identity',
              'title': 'Encryption key open to everyone'},
  'public_bucket': {'after_files': {'main.tf': '##############################################################################\n'
-                                              '# BlastRadius demo scenario 3 - "public sensitive '
-                                              'S3 bucket"\n'
+                                              '# Demo scenario 3 - "public sensitive S3 bucket"\n'
                                               '#\n'
                                               '# Never applied to a real AWS account; this is '
                                               'analysis input only.\n'
@@ -510,7 +505,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                               '}\n'
                                               '\n'
                                               '# A static-site refactor is about to flip this ACL. '
-                                              'BlastRadius should notice\n'
+                                              'The analyzer should notice\n'
                                               '# that this particular bucket is not a static '
                                               'site.\n'
                                               'resource "aws_s3_bucket_acl" "customer_data" {\n'
@@ -518,8 +513,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                               '  acl    = "public-read"\n'
                                               '}\n'},
                    'before_files': {'main.tf': '##############################################################################\n'
-                                               '# BlastRadius demo scenario 3 - "public sensitive '
-                                               'S3 bucket"\n'
+                                               '# Demo scenario 3 - "public sensitive S3 bucket"\n'
                                                '#\n'
                                                '# Never applied to a real AWS account; this is '
                                                'analysis input only.\n'
@@ -626,7 +620,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                                '}\n'
                                                '\n'
                                                '# A static-site refactor is about to flip this '
-                                               'ACL. BlastRadius should notice\n'
+                                               'ACL. The analyzer should notice\n'
                                                '# that this particular bucket is not a static '
                                                'site.\n'
                                                'resource "aws_s3_bucket_acl" "customer_data" {\n'
@@ -638,8 +632,8 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                             'is not in these files.',
                    'root_cause': 'storage',
                    'title': 'Public sensitive S3 bucket'},
- 'public_database': {'after_files': {'main.tf': '# BlastRadius demo scenario - "database with a '
-                                                'public address"\n'
+ 'public_database': {'after_files': {'main.tf': '# Demo scenario - "database with a public '
+                                                'address"\n'
                                                 '#\n'
                                                 '# Never applied to a real AWS account; this is '
                                                 'analysis input only.\n'
@@ -671,8 +665,8 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                                 '  vpc_security_group_ids = '
                                                 '[aws_security_group.database.id]\n'
                                                 '}\n'},
-                     'before_files': {'main.tf': '# BlastRadius demo scenario - "database with a '
-                                                 'public address"\n'
+                     'before_files': {'main.tf': '# Demo scenario - "database with a public '
+                                                 'address"\n'
                                                  '#\n'
                                                  '# Never applied to a real AWS account; this is '
                                                  'analysis input only.\n'
@@ -710,12 +704,12 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                      'root_cause': 'network',
                      'title': 'Database with a public address'},
  'public_ssh': {'after_files': {'main.tf': '##############################################################################\n'
-                                           '# BlastRadius demo environment\n'
+                                           '# Demo environment\n'
                                            '#\n'
                                            '# This configuration is intentionally simple and is '
                                            'NEVER applied to a real\n'
-                                           '# AWS account. It exists only so BlastRadius has '
-                                           'realistic Terraform to model.\n'
+                                           '# AWS account. It exists only as realistic Terraform '
+                                           'for the analyzer.\n'
                                            '#\n'
                                            '# examples/safe/ and examples/vulnerable/ are '
                                            'identical except for ONE line:\n'
@@ -848,12 +842,12 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                            '  }\n'
                                            '}\n'},
                 'before_files': {'main.tf': '##############################################################################\n'
-                                            '# BlastRadius demo environment\n'
+                                            '# Demo environment\n'
                                             '#\n'
                                             '# This configuration is intentionally simple and is '
                                             'NEVER applied to a real\n'
-                                            '# AWS account. It exists only so BlastRadius has '
-                                            'realistic Terraform to model.\n'
+                                            '# AWS account. It exists only as realistic Terraform '
+                                            'for the analyzer.\n'
                                             '#\n'
                                             '# examples/safe/ and examples/vulnerable/ are '
                                             'identical except for ONE line:\n'
@@ -989,8 +983,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                 'limit': 'It shows that the port is open, not whether the server accepts a login.',
                 'root_cause': 'network',
                 'title': 'Public SSH exposure'},
- 'role_trust': {'after_files': {'main.tf': '# BlastRadius demo scenario - "role anyone can '
-                                           'assume"\n'
+ 'role_trust': {'after_files': {'main.tf': '# Demo scenario - "role anyone can assume"\n'
                                            '#\n'
                                            '# Never applied to a real AWS account; this is '
                                            'analysis input only.\n'
@@ -1039,8 +1032,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                            '    DataClassification = "sensitive"\n'
                                            '  }\n'
                                            '}\n'},
-                'before_files': {'main.tf': '# BlastRadius demo scenario - "role anyone can '
-                                            'assume"\n'
+                'before_files': {'main.tf': '# Demo scenario - "role anyone can assume"\n'
                                             '#\n'
                                             '# Never applied to a real AWS account; this is '
                                             'analysis input only.\n'
@@ -1094,8 +1086,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                 'limit': 'Whether somebody used the role is not visible in Terraform.',
                 'root_cause': 'identity',
                 'title': 'Role anyone can assume'},
- 'unknown_range': {'after_files': {'main.tf': '# BlastRadius demo scenario - "address range set '
-                                              'elsewhere"\n'
+ 'unknown_range': {'after_files': {'main.tf': '# Demo scenario - "address range set elsewhere"\n'
                                               '#\n'
                                               '# Never applied to a real AWS account; this is '
                                               'analysis input only.\n'
@@ -1130,8 +1121,7 @@ FIXTURES: dict[str, DemoFixture] = {'broad_iam': {'after_files': {'main.tf': '##
                                               '    Name = "web"\n'
                                               '  }\n'
                                               '}\n'},
-                   'before_files': {'main.tf': '# BlastRadius demo scenario - "address range set '
-                                               'elsewhere"\n'
+                   'before_files': {'main.tf': '# Demo scenario - "address range set elsewhere"\n'
                                                '#\n'
                                                '# Never applied to a real AWS account; this is '
                                                'analysis input only.\n'

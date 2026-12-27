@@ -11,7 +11,7 @@ customer result or a screenshot of the new application.
 ## Two-minute narrative
 
 “This diff changes one SSH CIDR. The interesting result is what the change
-connects: internet → instance → IAM role → sensitive bucket. BlastRadius compares
+connects: internet → instance → IAM role → sensitive bucket. Planrim compares
 the modeled paths before and after, shows each hop's evidence and gives a merge
 decision. It is an incomplete static model, not proof of exploitability or safety.”
 

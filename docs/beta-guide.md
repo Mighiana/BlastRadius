@@ -1,11 +1,11 @@
-# BlastRadius private-beta guide
+# Planrim private-beta guide
 
-**Your Terraform diff shows what changed. BlastRadius shows what became reachable.**
+**Your Terraform diff shows what changed. Planrim shows what became reachable.**
 
 Invited testers: start with the short [beta welcome](beta-welcome.md); this
 page is the detailed reference behind it.
 
-BlastRadius is for Terraform reviewers who want to understand how a proposed
+Planrim is for Terraform reviewers who want to understand how a proposed
 AWS change alters modeled exposure and access to sensitive resources. Platform
 engineers, cloud security teams, small SaaS engineering teams and consultancies
 can evaluate it alongside their existing review and security tools.
@@ -93,7 +93,7 @@ Uploads are bounded UTF-8 file maps or plan JSON. The current UI accepts up to
 [CLI engine budgets](coverage.md#fixed-analysis-budgets). Split inputs only when
 the resulting analysis still includes the relationships you need to assess.
 
-BlastRadius treats candidate source as data. It does not execute Terraform,
+Planrim treats candidate source as data. It does not execute Terraform,
 providers, module downloads, candidate programs or repository workflows. It
 does not accept arbitrary URL analysis inputs. This boundary does not eliminate
 all parsing or hosting risks. Read [data lifecycle](data-lifecycle.md) before

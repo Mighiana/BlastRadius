@@ -1,5 +1,5 @@
 <!-- blastradius-report -->
-## BlastRadius Security Check
+## Planrim Security Check
 
 **Decision: 🚫 BLOCK CHANGE**
 
@@ -11,7 +11,7 @@ This change opens a new path from the public internet to data marked sensitive.
 **Newly internet-reachable resources:** 3
 
 **Attack path:**
-- Internet → Sample Web → Web Server → Sample App → Blastradius Synthetic Customer Data → Sensitive tag
+- Internet → Sample Web → Web Server → Sample App → Synthetic Customer Data → Sensitive tag
 
 **Responsible infrastructure change:**
 cidr\_blocks = \["10.0.0.0/24"\] -&gt; cidr\_blocks = \["0.0.0.0/0"\]

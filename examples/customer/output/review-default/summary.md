@@ -1,4 +1,4 @@
-## BlastRadius — REVIEW REQUIRED
+## Planrim — REVIEW REQUIRED
 
 No new modeled critical attack paths detected.
 

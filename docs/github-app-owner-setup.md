@@ -8,7 +8,7 @@ boundaries, and API details, see [GitHub App integration](github.md).
 
 | GitHub App field | Enter this value |
 | --- | --- |
-| Suggested App name | `BlastRadius Beta` |
+| Suggested App name | `Planrim Beta` |
 | Homepage URL | `https://blastradius-hulf.onrender.com` |
 | Callback URL | None, unless customers connect accounts themselves: `https://blastradius-hulf.onrender.com/api/github/callback` |
 | Webhook URL | `https://blastradius-hulf.onrender.com/api/github/webhook` |

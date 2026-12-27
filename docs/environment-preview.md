@@ -5,7 +5,7 @@ a public production deployment. Demo sign-in creates a disposable identity; it
 does not verify OIDC, email delivery or persistent production accounts.
 
 **Current acceptance boundary:** the observed Devin preview proxy rewrites the
-browser's HTTPS `Origin` to `http://localhost`. BlastRadius rejects that request
+browser's HTTPS `Origin` to `http://localhost`. Planrim rejects that request
 even when configured correctly. Authenticated preview acceptance remains blocked
 until the proxy preserves Origin; the profile below does not bypass that boundary.
 This is an environment/proxy limitation. The complete authenticated local demo

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, Boxes, ChevronDown, Download, Gauge, GitCompare, ScanSearch, ShieldCheck, TriangleAlert, Wrench } from 'lucide-react';
 import { download, exportReport, type Report } from '../api';
+import { filePrefix } from '../brand';
 import { ErrorNotice } from './UI';
 import { PathWorkbench } from './PathWorkbench';
 import { ResourceExplorer } from './ResourceExplorer';
@@ -49,9 +50,9 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
     if (format === 'sarif' && !sarifAvailable) return;
     setError(null); setExporting(true);
     try {
-      if (jobId) await exportReport(jobId, format);
+      if (jobId) await exportReport(jobId, format, filePrefix);
       else download(format === 'markdown' ? report.reports.markdown : JSON.stringify(format === 'sarif' ? report.reports.sarif : report, null, 2),
-        `blastradius-demo.${format === 'markdown' ? 'md' : format}`, format === 'markdown' ? 'text/markdown' : 'application/json');
+        `${filePrefix}-demo.${format === 'markdown' ? 'md' : format}`, format === 'markdown' ? 'text/markdown' : 'application/json');
     } catch (err) { setError(err instanceof Error ? err : new Error('Export failed.')); }
     finally { setExporting(false); }
   }
@@ -118,7 +119,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
         {!report.remediation.recommendations.length && <p>Nothing to fix.</p>}
         {report.remediation.can_autofix && report.remediation.verification && <FixCheck check={report.remediation.verification} />}
         {report.remediation.can_autofix && <details id="remediation-patch"><summary>Inspect supported patch</summary><pre><code>{report.remediation.diff}</code></pre>
-          <button className="button secondary" onClick={() => download(report.remediation.diff, 'blastradius.patch', 'text/plain')}><Download size={16} aria-hidden="true" />Download patch</button>
+          <button className="button secondary" onClick={() => download(report.remediation.diff, `${filePrefix}.patch`, 'text/plain')}><Download size={16} aria-hidden="true" />Download patch</button>
           <p className="muted">{report.remediation.verification
             ? 'If the patch adds 10.0.0.0/24, replace it with your own private range. After you edit anything, submit another analysis.'
             : 'Merge the patch into your candidate files and submit another analysis to verify the result.'}</p>

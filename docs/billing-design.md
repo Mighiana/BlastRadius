@@ -7,7 +7,7 @@ invoices are the provider's work and are not designed here.
 
 ## One rule
 
-The provider is the source of what was paid. BlastRadius stores a copy and
+The provider is the source of what was paid. Planrim stores a copy and
 turns it into one value, `Organization.plan`, through the same lock and audit
 step as the operator command (`admin.assign_plan`). Quotas, API and website
 keep reading the plan catalog and never ask about payment.

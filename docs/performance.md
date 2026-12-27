@@ -34,7 +34,7 @@ or other graph shapes.
 
 ## Example from one local run
 
-Linux, Python 3.13.18, BlastRadius 0.1.0. These values are illustrative.
+Linux, Python 3.13.18, Planrim 0.1.0. These values are illustrative.
 
 | Resources | Stage | Median ms | Max ms | Peak bytes |
 | ---: | --- | ---: | ---: | ---: |
@@ -91,7 +91,7 @@ bundled demos; it does the same database work.
 ### Measurements, 24 December 2026
 
 One machine, Linux, Python 3.12.16, PostgreSQL 14 on the same machine,
-BlastRadius 0.1.0. "Before" is `main` at `b749b7c`, "after" is this change.
+Planrim 0.1.0. "Before" is `main` at `b749b7c`, "after" is this change.
 Median milliseconds; the values are from one run each and vary by about 10%.
 
 | Row | Before | After | Queries | DB ms |

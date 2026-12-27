@@ -76,7 +76,7 @@
       "Sample Web",
       "Web Server",
       "Sample App",
-      "Blastradius Synthetic Customer Data",
+      "Synthetic Customer Data",
       "Sensitive Data"
     ]
   ],
@@ -175,7 +175,7 @@
     "analysis_complete": true,
     "critical_paths_before": 1,
     "critical_paths_after": 0,
-    "summary": "BlastRadius applied this patch to a copy and checked it again: SAFE TO MERGE.",
+    "summary": "Planrim applied this patch to a copy and checked it again: SAFE TO MERGE.",
     "removed_findings": [
       {
         "kind": "public_admin_port",

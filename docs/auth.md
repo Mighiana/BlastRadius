@@ -157,7 +157,7 @@ is configured. Payment webhooks and other active payment routes are removed.
 GET endpoints do not change organization/project/plan state; `/api/me` can create
 an anonymous session for bootstrapping.
 
-Logout affects the BlastRadius session only; provider-global logout and SSO
+Logout affects the Planrim session only; provider-global logout and SSO
 session revocation are not implemented. OIDC provisioning is first-login signup,
 not domain-restricted onboarding. Configure provider policies to restrict who may
 sign in. There is no in-app account recovery or user deletion flow. Owners can

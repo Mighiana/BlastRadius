@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from blastradius import gitsource
+from blastradius.brand import NAME
 from blastradius.cli import run
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
@@ -239,7 +240,7 @@ def test_cli_git_mode_pr_format(repo):
         ["--repo", str(repo), "--base", "main", "--head", "feature", "--format", "pr"],
         stream=stream,
     )
-    assert "BlastRadius Security Check" in stream.getvalue()
+    assert f"{NAME} Security Check" in stream.getvalue()
     assert "FAILED" in stream.getvalue()
 
 

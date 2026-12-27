@@ -1,4 +1,4 @@
-# BlastRadius demo scenario - "database with a public address"
+# Demo scenario - "database with a public address"
 #
 # Never applied to a real AWS account; this is analysis input only.
 # before/ and after/ differ only in publicly_accessible.

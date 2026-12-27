@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test, expect, type Page } from '@playwright/test';
 import { reportSchema, sessionSchema } from '../src/api';
 
+const { name } = JSON.parse(readFileSync(new URL('../../blastradius/brand.json', import.meta.url), 'utf8')) as { name: string };
+const filePrefix = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 const widths = [320, 375, 430, 768, 1024, 1440, 1920];
 const pageHeadings = {
   'Product demo': 'Try it on real examples.',
@@ -51,7 +54,7 @@ async function exports(page: Page, prefix: string, sarif = true) {
     const artifact = await downloaded;
     expect(artifact.suggestedFilename()).toBe(`${prefix}.${suffix}`);
     const content = await readFile((await artifact.path())!, 'utf8');
-    if (suffix === 'md') expect(content).toContain('BlastRadius');
+    if (suffix === 'md') expect(content).toContain(`${name} Security Check`);
     else if (suffix === 'sarif') expect(JSON.parse(content).version).toBe('2.1.0');
     else expect(reportSchema.parse(JSON.parse(content)).schema_version).toBe(1);
   }
@@ -128,7 +131,7 @@ for (const width of widths) {
         expect(remediated.new_critical_paths).toHaveLength(0);
         await contained(page);
       }
-      await exports(page, 'blastradius-demo');
+      await exports(page, `${filePrefix}-demo`);
       await navigate(page, 'Pricing'); await contained(page);
       await expect(page.getByText(/cannot be bought yet/)).toBeVisible();
       for (const route of ['/security', '/privacy', '/terms']) {
@@ -179,7 +182,7 @@ for (const width of widths) {
       await expect(page.locator('details#remediation-patch')).toHaveAttribute('open', '');
       const patchDownload = page.waitForEvent('download');
       await page.getByRole('button', { name: 'Download patch' }).click();
-      expect((await patchDownload).suggestedFilename()).toBe('blastradius.patch');
+      expect((await patchDownload).suggestedFilename()).toBe(`${filePrefix}.patch`);
       await page.getByRole('link', { name: 'Edit inputs or run another analysis' }).click();
       await page.getByLabel('After (your change) Terraform files').setInputFiles(new URL('../../examples/safe/main.tf', import.meta.url).pathname);
       await page.getByLabel('After label').fill('remediated-candidate');
@@ -187,7 +190,7 @@ for (const width of widths) {
       await page.getByRole('button', { name: 'Analyze anyway' }).click();
       await expect(page.getByLabel('Analysis decision').getByText('SAFE TO MERGE', { exact: true })).toBeVisible();
       await contained(page);
-      await exports(page, 'blastradius', false);
+      await exports(page, filePrefix, false);
       await expect(page.getByText(/SARIF export of a saved report needs/)).toBeVisible();
       await page.getByRole('button', { name: 'Plan JSON', exact: true }).click();
       const plan = await readFile(new URL('../../examples/plans/ssh_open_plan.json', import.meta.url), 'utf8');
@@ -278,7 +281,7 @@ test('operator-granted Starter exports and Team policies/invitations use real wo
   await page.getByLabel('Plan JSON', { exact: true }).fill(await readFile(new URL('../../examples/plans/ssh_open_plan.json', import.meta.url), 'utf8'));
   await page.getByRole('button', { name: 'Analyze change' }).click();
   await expect(page.getByLabel('Analysis decision').getByText('BLOCK CHANGE', { exact: true })).toBeVisible();
-  await exports(page, 'blastradius');
+  await exports(page, filePrefix);
   await assignPlan(org.id, 'team');
   await page.reload();
   const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });

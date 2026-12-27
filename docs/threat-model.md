@@ -1,6 +1,6 @@
 # Product threat model
 
-This models BlastRadius as an application, separate from the AWS graph model.
+This models Planrim as an application, separate from the AWS graph model.
 It records requirements and verification needs; it is not a security certification.
 
 ## Assets and actors

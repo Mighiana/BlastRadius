@@ -1,4 +1,4 @@
-# BlastRadius demo scenario - "larger server"
+# Demo scenario - "larger server"
 #
 # Never applied to a real AWS account; this is analysis input only.
 # before/ and after/ differ only in the instance type.
