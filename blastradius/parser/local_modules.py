@@ -16,7 +16,7 @@ import json
 import posixpath
 import re
 import secrets
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Optional
@@ -30,6 +30,7 @@ from blastradius.parser.traced import CONVERTED
 Document = tuple[str, dict]                       # file name relative to the root folder, parsed HCL
 Load = Callable[[str], "list[Document] | str"]    # the files of a folder, or why they cannot be read
 
+MAX_INSTANCES = 50
 MAX_MODULE_CALLS = 200
 MAX_ATTEMPTS = 30              # calls that turn out not to work; after that none is put in place
 # Holds the module folders above the analyzed one. The name is different in every run: with a name
@@ -67,6 +68,8 @@ class _Module:
     inputs: dict[str, Any] = field(default_factory=dict)
     call: dict[str, Any] = field(default_factory=dict)
     children: dict[str, "_Module"] = field(default_factory=dict)
+    instances: dict[str, list[str]] = field(default_factory=dict)   # call name -> indexed child names, possibly empty
+    bindings: dict[str, Any] = field(default_factory=dict)
     variables: dict[str, dict] = field(default_factory=dict)
     outputs: dict[str, Any] = field(default_factory=dict)
     locals: dict[str, Any] = field(default_factory=dict)   # only where they are to be replaced
@@ -179,7 +182,7 @@ def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[
     calls = [0]
     _find(root, load, reasons, calls)
     attempts = 0
-    while root.children:
+    while root.children or root.instances:
         attempts += 1
         try:
             writer = _Writer(root)
@@ -192,11 +195,15 @@ def expand(documents: list[Document], load: Load) -> tuple[list[Document], dict[
             for name in path[:-1]:
                 owner = owner.children[name]
             if path:
-                del owner.children[path[-1]]
+                name = path[-1].partition("[")[0]
+                for step in owner.instances.pop(name, [name]):
+                    owner.children.pop(step, None)
+                path = (*path[:-1], name)
                 reasons[path] = error.args[0]
             else:
-                reasons.update({(name,): error.args[0] for name in root.children})
+                reasons.update({(name,): error.args[0] for name in root.children.keys() | root.instances.keys() if "[" not in name})
                 root.children.clear()
+                root.instances.clear()
     return documents, {}, _diagnostics(root, reasons)
 
 
@@ -223,30 +230,116 @@ def with_locals(documents: list[Document]) -> list[Document]:
         return documents
 
 
+_INDEX = re.compile(r'\[(\d+|"(?:[^"\\]|\\.)*")\]')
+_DEPENDENCY = re.compile(r"\$\{\s*module\s*\.\s*([A-Za-z_][\w-]*)\s*(\[[^\]]*\])?\s*\}")
+_ITERATOR = re.compile(r"\$\{\s*(each\.key|each\.value(?:\.[\w-]+)?|count\.index)\s*\}")
+
+
+def _literal_key(raw: str) -> str:
+    if _NAME.fullmatch(raw):
+        return raw
+    if raw.startswith('"') and "${" not in raw and "%{" not in raw:
+        try:
+            key = json.loads(raw)
+            key.encode()
+            if "${" not in key and "%{" not in key:
+                return key
+        except ValueError:
+            pass
+    raise _NotExact("its for_each keys are not literal strings")
+
+
+def _instances(module: _Module, body: dict) -> dict[str, dict]:
+    """Index suffix and iterator bindings. Only one literal local may intervene."""
+    reason = "it uses count or for_each whose instances are not known"
+    limit = f"it has more than {MAX_INSTANCES} instances"
+    value: Any = body.get("count", body.get("for_each"))
+    if isinstance(value, str) and (local := re.fullmatch(r"\$\{local\.([\w-]+)\}", value)):
+        values = [item for _, key, item in _entries(module.documents, "locals") if key == local[1]]
+        if len(values) != 1:
+            raise _NotExact(reason)
+        value = values[0]
+    if "count" in body:
+        if "for_each" in body or type(value) not in (int, float) or not 0 <= value or value % 1:
+            raise _NotExact(reason)
+        if value > MAX_INSTANCES:
+            raise _NotExact(limit)
+        return {f"[{i}]": {"count.index": i} for i in range(int(value))}
+    items = {}
+    if isinstance(value, str) and (match := re.fullmatch(r"\$\{toset\((\[.*\])\)\}", value, re.S)):
+        try:
+            keys = json.loads(match[1])
+        except (ValueError, RecursionError):
+            raise _NotExact(reason) from None
+        for key in keys:
+            if not isinstance(key, str):
+                raise _NotExact(reason)
+            raw = json.dumps(key, ensure_ascii=False)
+            items[_literal_key(raw)] = raw
+    elif isinstance(value, dict):
+        for raw, item in value.items():
+            key = _literal_key(raw)
+            if key in items or "${" in str(item) or "%{" in str(item):
+                raise _NotExact(reason)
+            items[key] = item
+    else:
+        raise _NotExact(reason)
+    if len(items) > MAX_INSTANCES:
+        raise _NotExact(limit)
+    result = {}
+    for key, item in items.items():
+        quoted = json.dumps(key, ensure_ascii=False)
+        bindings = {"each.key": quoted, "each.value": item}
+        if isinstance(item, dict):
+            for field_name, field_value in item.items():
+                label = "each.value." + _literal_key(field_name)
+                if label in bindings:
+                    raise _NotExact(reason)
+                bindings[label] = field_value
+        result[f"[{quoted}]"] = bindings
+    return result
+
+
 def _find(module: _Module, load: Load, reasons: dict[tuple[str, ...], str], calls: list[int]) -> None:
     """Attach the folders that `module` calls, and theirs."""
     names: set[str] = set()
     for _, name, body in _entries(module.documents, "module"):
         path = (*module.path, name)
         if name in names or not isinstance(body, dict):
-            module.children.pop(name, None)
+            for step in module.instances.pop(name, [name]):
+                module.children.pop(step, None)
             reasons[path] = "it is defined more than once"
             continue
         names.add(name)
+        instances = None
+        if ("count" in body or "for_each" in body) and local_folder(body.get("source"), module.folder):
+            try:
+                instances = _instances(module, body)
+            except _NotExact as error:
+                reasons[path] = error.args[0]
+                continue
+            calls[0] += max(0, len(instances) - 1)
         child = _child(module, name, body, load, calls)
         if isinstance(child, str):
             reasons[path] = child
             continue
-        module.children[name] = child
-        _find(child, load, reasons, calls)
+        if instances is None:
+            module.children[name] = child
+            _find(child, load, reasons, calls)
+            continue
+        if any(document.get("module") for _, document in child.documents):
+            reasons[path] = "a repeated module contains another module call"
+            continue
+        module.instances[name] = [name + suffix for suffix in instances]
+        for suffix, bindings in instances.items():
+            step = name + suffix
+            module.children[step] = replace(child, path=(*module.path, step), bindings=bindings)
 
 
 def _child(module: _Module, name: str, body: dict, load: Load, calls: list[int]) -> "_Module | str":
     folder = local_folder(body.get("source"), module.folder)
     if folder is None:
         return "it is a remote module, which only a Terraform plan JSON shows"
-    if "count" in body or "for_each" in body:
-        return "it uses count or for_each"
     above: Optional[_Module] = module
     while above is not None:
         if above.folder == folder:
@@ -422,15 +515,16 @@ class _Writer:
     def _calls(self, module: _Module, blocks: list, written: dict) -> None:
         for block in blocks:
             for name, body in block.items():
-                child = module.children.get(_unquote(name))
                 if name.startswith("__"):
                     continue
-                if child is None:
+                if _unquote(name) not in module.children and _unquote(name) not in module.instances:
                     written.setdefault("module", []).append(
                         {self._name(module, "module", name): self.value(module, body)})
-                else:
-                    written.setdefault("module_call", []).append(
-                        {"of": child.address(""), "call": self.value(module, child.call)})
+                    continue
+                # Record the collection once, even when it has no instances.
+                call = {key: body[key] for key in _CALL_SETTINGS if key in body}
+                written.setdefault("module_call", []).append(
+                    {"of": module.address(f"module.{_unquote(name)}."), "call": self.value(module, call)})
 
     def _moved(self, module: _Module, value: Any) -> Any:
         inner = value[2:-1] if isinstance(value, str) and value.startswith("${") else ""
@@ -445,6 +539,8 @@ class _Writer:
             return name
         address = module.address(f"{kind}.{name}")
         if address not in self._names:
+            if module.bindings:
+                self._count(len(address))
             short = alias(address, kind, self._taken)
             self.aliases[short] = address
             self._names[address] = short.rpartition(".")[2]
@@ -479,19 +575,24 @@ class _Writer:
         """A dependency on a module is one on everything in it."""
         result: list = []
         for item in value if isinstance(value, list) else []:
-            found = re.fullmatch(r"\$\{\s*module\s*\.\s*([A-Za-z_][\w-]*)\s*\}", item) if isinstance(item, str) else None
-            child = module.children.get(found[1]) if found else None
-            if child is None:
-                result.append(self.value(module, item))
-                continue
-            pending = [child]
+            found = _DEPENDENCY.fullmatch(item) if isinstance(item, str) else None
+            if found and found[1] in module.instances and not found[2]:
+                pending = [module.children[step] for step in module.instances[found[1]]]
+            else:
+                child = self._instance(module, found[1], found[2] or "", 0)[0] if found else None
+                if child is None or found and found[2] and found[1] not in module.instances:
+                    result.append(self.value(module, item))
+                    continue
+                pending = [child]
             while pending:
                 inner = pending.pop()
                 pending.extend(inner.children.values())
-                result += [f"${{{_unquote(kind)}.{self._flat(inner, _unquote(kind), _unquote(name))}}}"
-                           for _, document in inner.documents for block in document.get("resource", [])
-                           for kind, bodies in block.items() if isinstance(bodies, dict)
-                           for name in bodies if not name.startswith("__")]
+                names = [f"${{{_unquote(kind)}.{self._flat(inner, _unquote(kind), _unquote(name))}}}"
+                         for _, document in inner.documents for block in document.get("resource", [])
+                         for kind, bodies in block.items() if isinstance(bodies, dict)
+                         for name in bodies if not name.startswith("__")]
+                self._count(sum(map(len, names)))
+                result += names
         return result
 
     def _whole(self, module: _Module, text: str, depth: int) -> Any:
@@ -504,6 +605,22 @@ class _Writer:
             return _MISSING
         value, _, rest = found
         return _step_into(value, rest) if rest else value
+
+    def _instance(self, module: _Module, name: str, text: str, end: int) -> tuple[Optional[_Module], int]:
+        if name not in module.instances:
+            return module.children.get(name), end
+        index = _INDEX.match(text, end)
+        if index:
+            raw = index[1]
+            if raw.startswith('"'):
+                try:
+                    raw = json.dumps(_literal_key(raw), ensure_ascii=False)
+                except _NotExact as error:
+                    raise _NotExact("its instance key is not literal", (*module.path, name)) from error
+            child = module.children.get(f"{name}[{raw}]")
+            if child:
+                return child, index.end()
+        raise _NotExact("the module is used as a whole or its instance is unknown", (*module.path, name))
 
     def _source(self, module: _Module, text: str, start: int, depth: int) -> Optional[tuple[Any, int, str]]:
         """The value of the input or output that `text` names at `start`, where the name ends, and what follows it."""
@@ -521,7 +638,7 @@ class _Writer:
         elif name[0] == "var":
             value = self._input(module, first[1], depth)
         else:
-            child = module.children.get(first[1])
+            child, end = self._instance(module, first[1], text, end)
             if child is None:
                 return None
             output = _ATTRIBUTE.match(text, end)
@@ -534,6 +651,33 @@ class _Writer:
             after = step.end()
         return value, after, text[end:after]
 
+    def _bind(self, value: Any, bindings: dict) -> Any:
+        """Replace only whole iterator references and plain string interpolations in call inputs."""
+        if isinstance(value, list):
+            return [self._bind(item, bindings) for item in value]
+        if isinstance(value, dict):
+            return {key: self._bind(item, bindings) for key, item in value.items()}
+        if not isinstance(value, str):
+            return value
+        if match := _ITERATOR.fullmatch(value):
+            item = bindings.get(match[1], value)
+            self._count(len(json.dumps(item, default=str)))
+            return item
+        if not value.startswith('"') or value.startswith('"<<') or "%{" in value or "$${" in value:
+            return value
+        parts: list[str] = []
+        position = 0
+        while (start := _next(value, position)) >= 0:
+            match = _ITERATOR.match(value, start)
+            if not match or not isinstance(item := bindings.get(match[1]), (str, int, float)):
+                return value
+            words = _unquote(item) if isinstance(item, str) else str(item).lower()
+            self._count(len(words))
+            parts.extend((value[position:start], words))
+            position = match.end()
+        result = "".join(parts) + value[position:]
+        return value if "${" in result or "%{" in result else result
+
     def _input(self, module: _Module, name: str, depth: int) -> Any:
         block = module.variables.get(name)
         if block is None:
@@ -542,7 +686,12 @@ class _Writer:
         given = name in module.inputs
 
         def read() -> Any:
-            value = self.value(module.parent, module.inputs[name], depth + 1) if given else block.get("default")   # type: ignore[arg-type]
+            value = block.get("default")
+            if given:
+                raw = module.inputs[name]
+                if module.bindings:
+                    raw = self._bind(raw, module.bindings)
+                value = self.value(module.parent, raw, depth + 1)   # type: ignore[arg-type]
             if value is None and block.get("nullable") is False:
                 value = block.get("default")
             return value
@@ -650,8 +799,11 @@ class _Writer:
                 return text[name.start():end], end
             if written is None:
                 kind = "var" if name[0] == "var" else "output"
-                owner = module if kind == "var" else module.children[first[1]]
-                label = first[1] if kind == "var" else _ATTRIBUTE.match(text, first.end())[1]   # type: ignore[index]
+                owner, label = module, first[1]
+                if kind == "output":
+                    child, start = self._instance(module, first[1], text, first.end())
+                    assert child is not None
+                    owner, label = child, _ATTRIBUTE.match(text, start)[1]   # type: ignore[index]
                 written = f"local.{self._as_local(owner, kind, label, value)[8:-1]}{rest}"
             self._count(len(written))
             return written, end
@@ -682,7 +834,7 @@ def _step_into(value: Any, rest: str) -> Any:
             if len(same) != 1 or any("${" in name for name in value):
                 break
             value = same[0]
-        elif isinstance(value, list) and step[2] is not None and int(step[2]) < len(value):
+        elif isinstance(value, list) and step[2] is not None and len(step[2]) < 20 and int(step[2]) < len(value):
             value = value[int(step[2])]
         else:
             break

@@ -68,6 +68,12 @@ def without_keys(address: str) -> str:
     return _INDEX.sub("", address)
 
 
+def is_module_address(text: str) -> bool:
+    """A path of module calls with optional literal indices."""
+    steps = _segments(text)
+    return bool(steps and len(steps) % 2 == 0 and all(step == ("module", None) for step in steps[::2]))
+
+
 def parse_address(text: str) -> Optional[Address]:
     """A managed resource instance address, or None when it has another form."""
     segments = _segments(text)

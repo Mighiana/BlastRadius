@@ -19,7 +19,7 @@ is diagnosed. HCL quotations, heredocs and literal resource references retain
 the original parser normalization contract. Literal variable defaults are used
 as described under Variable defaults. Literal `jsonencode` policy
 documents are normalized (see below). A local is replaced by its value. Other variables, unsupported
-functions, `dynamic`, `count`, `for_each` and unexpanded module calls are
+functions, `dynamic`, resource `count` and `for_each`, and unexpanded module calls are
 diagnosed when relevant rather than silently establishing safety.
 
 ### Files beside the `.tf` files
@@ -102,7 +102,7 @@ the link is exact. Locals are not followed either, because a plan does not conta
 A resource that the plan moves to a new address (`previous_address`) is compared
 with itself, so moving code into a module does not look like a new path.
 
-In source files, `count` and `for_each` are not expanded. Local modules are read, as described next.
+In source files, resource `count` and `for_each` are not expanded. Local modules are read, as described next.
 
 ### Local modules in source files
 
@@ -111,10 +111,19 @@ together with the root folder. Its resources appear under their Terraform addres
 example `module.web.aws_instance.app`. Inputs, defaults and outputs are put in place, also
 through several levels of modules.
 
+A local call can have up to 50 instances. Use a literal nonnegative whole number for
+`count`, or a map with literal keys and values or `toset(["checkout", "returns"])` for
+`for_each`. The collection or number can also come from one local written that way.
+Inputs can use `each.key`, `each.value`, a field such as `each.value.name`, or
+`count.index` directly or in a plain quoted string. Read outputs by literal index,
+such as `module.logs["checkout"].name` or `module.logs[0].name`. Changing a key
+removes the old resources and adds new ones unless a literal `moved` block links them.
+
 A call is **not** read, and the result needs review (`UNEXPANDED_MODULE`), when:
 
 * the source is a registry, Git or other remote address
-* the call uses `count` or `for_each`
+* the instance set depends on a variable (even with a default), another expression or a computed key
+* the call exceeds 50 instances or a repeated module contains another module call
 * the module calls itself, or modules depend on one another in a circle
 * its folder is missing, is a symlink, or holds a `.tf.json` or override file
 * an input is missing, or the module has no variable with that name
@@ -808,6 +817,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_lb_listener`, `aws_lb_listener_rule` | the `message_body` of a fixed response *** |
 | policies in `jsonencode({...})` and `aws_iam_policy_document` | the name of a statement (`Sid`, `sid`) *** |
 | `aws_ecr_lifecycle_policy` | the `description` of a rule *** |
+| `output` blocks | `description` |
 | every type | `tags` with plain names, unless a policy, a selector or a lookup reads tags |
 
 \* only when the number is above zero before and after. From or to zero starts or stops something.
@@ -998,9 +1008,9 @@ A registry module that looks for documents in your repository by itself, or a pr
 that uses its own `README.md`, is not noticed. When only Terraform files changed, we also take for
 granted that no template, program or module reads those `.tf` files as its data. A module without an exact version or a range within one major version, a `provisioner` and a data
 source that runs a program or fetches a URL are never inherited this way. When the Terraform code did
-not change either, every gap is inherited, unless an override file or a second block for the same
-thing takes part, or a file of a local module that is not put in place (for example because it uses
-`count`) changed.
+not change either, gaps are inherited unless an override file or a duplicate block takes part,
+or a file changed inside an unread local module
+(such as one with `count = var.size`).
 
 A pinned module that gets a path starting with `./` or `../` depends on files that are not read. It is
 inherited only with this certainty. The same is true for a module with a version range. With `--repo` and in the GitHub App: when the code is the

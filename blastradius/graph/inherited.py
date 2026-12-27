@@ -32,7 +32,8 @@ from blastradius.parser.harmless import (
 from blastradius.parser.labels import DOCUMENT, only_labels, renamed_statements
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
-from blastradius.parser.program import harmless_output, new_program, newer_provider
+from blastradius.parser.plan_addresses import without_keys
+from blastradius.parser.program import described_output, harmless_output, new_program, newer_provider, output_name
 from blastradius.parser.protection import equal_setting, renamed_rules
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 from blastradius.parser.variable_files import _digest as _var_digest
@@ -492,13 +493,18 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         return None
     if any(block.duplicate for side in (before, after) for block in side.values()):
         return None   # an address defined twice, or an override file: which definition applies is not modeled
-    if any(before[address].kind not in SOURCES for address in before.keys() - after.keys()):
+    # A block without an address of its own is known by its content, so an edited output is one gone and one new.
+    gone = {output_name(before[address]): address for address in before.keys() - after.keys()}
+    described = {address: gone[name] for address in after.keys() - before.keys()
+                 if (name := output_name(after[address])) and name in gone
+                 and described_output(before[gone[name]], after[address])}
+    if any(before[address].kind not in SOURCES for address in before.keys() - after.keys() - set(described.values())):
         return None
     settings: set[str] = set()
     changed: dict[str, set[str]] = {}
     sources = changed_sources(before, after)
     created = after.keys() - before.keys()
-    if not all(_harmless_block(after[address], after, created) for address in created):
+    if not all(address in described or _harmless_block(after[address], after, created) for address in created):
         return None
     added = [after[address] for address in created if after[address].kind == "resource"]
     edited = bool(before.keys() - after.keys() or created - {block.address for block in added})
@@ -689,7 +695,7 @@ def _may_choose_by_tag(diagnostic: Diagnostic, no_tags: Container[str], conditio
     if diagnostic.code == _BY_TYPE:   # such as a policy that is attached to a user or a group
         kind = diagnostic.message.rsplit(": ", 1)[-1]
         return kind.startswith("aws_iam_") and "policy" in kind
-    names = re.sub(r"\[[^\]]*\]", "", diagnostic.resource).split(".")
+    names = without_keys(diagnostic.resource).split(".")
     kind = names[-2] if len(names) > 1 else ""
     return (diagnostic.code in _MAY_HIDE_A_POLICY and diagnostic.resource not in no_tags
             # A name in a policy that was read. One that was not read has a code of its own.

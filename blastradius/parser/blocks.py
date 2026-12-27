@@ -59,7 +59,8 @@ class Block:
     body: Any = field(default=None, repr=False, compare=False)
     # Hashes of what .tfvars files set a variable to; see `variable_files.py`.
     overrides: Mapping[str, str] = field(default_factory=dict, repr=False, compare=False)
-    # The list that an automatically loaded file gives to a variable.
+    # The number or list that an automatically loaded file gives to a variable.
+    automatic_number: Optional[int] = field(default=None, repr=False, compare=False)
     automatic_list: Optional[list[Any]] = field(default=None, repr=False, compare=False)
 
 

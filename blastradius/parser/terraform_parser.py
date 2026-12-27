@@ -34,7 +34,7 @@ from blastradius.parser.values import (
     as_list as as_list, parse_policy_document as parse_policy_document,
     policy_statements as policy_statements, references as references,
 )
-from blastradius.parser.plan_addresses import restore
+from blastradius.parser.plan_addresses import is_module_address, parse_address, restore
 from blastradius.parser.variable_files import ANY_VARIABLE, MARKS_DATA, NAMES_A_FILE, loaded_automatically, variable_file_values
 from blastradius.parser.variables import apply_defaults, merged, variable_defaults
 
@@ -344,6 +344,8 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
         for block in blocks.values():
             if block.kind == "variable":
                 variable = block.address.partition(".")[2]
+                if type(assignments.get(variable)) is int:
+                    block.automatic_number = assignments[variable]
                 if variable in assignments and isinstance(defaults.get(variable), list):
                     block.automatic_list = defaults[variable]
                 block.overrides = {**overrides.get(variable, {}), **overrides.get(ANY_VARIABLE, {})}
@@ -409,10 +411,14 @@ def _record_definitions(document: dict, definitions: dict[str, str]) -> None:
                     record(f"{prefix}{_unquote(raw_type)}.{_unquote(name)}", body)
 
 
-_ADDRESS = re.compile(r"^\$\{((?:module\.[A-Za-z_][\w-]*\.)*(?!module\.)[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*)\}$")
-
-
 def _address_literal(value: object) -> str:
-    """A plain address, `type.name` or `module.a.type.name`, from a `moved` block; anything else is ignored."""
-    match = _ADDRESS.match(value) if isinstance(value, str) else None
-    return match.group(1) if match else ""
+    """A resource or module address with literal module indices in a moved block."""
+    if not isinstance(value, str) or not value.startswith("${") or not value.endswith("}"):
+        return ""
+    text = value[2:-1]
+    resource = parse_address(text)
+    if resource and resource.key is None:
+        return text
+    if is_module_address(text):
+        return text
+    return ""

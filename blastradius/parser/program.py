@@ -6,6 +6,7 @@ checked, and the report says so.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Collection, Mapping, Optional
 
@@ -22,6 +23,8 @@ _TAG = re.compile(r"(?:\$\{\s*((?:var|local)\s*\.\s*[A-Za-z_][\w-]*)\s*\}|[\w.-]
 _DIGEST = re.compile(r"@sha256:[0-9a-f]{64}\Z")
 # A name that says that the value opens something.
 SECRET = re.compile(r"secret|passw|pwd|token|credential|private|api_?key|access_?key|auth|connection_?string|dsn|nonsensitive", re.IGNORECASE)
+# Not `$${` and `%%{`, which stand for the characters themselves.
+_EXPRESSION = re.compile(r"(?<!\$)(?:\$\$)*\$\{|(?<!%)(?:%%)*%\{")
 _AWS = '"hashicorp/aws"'
 _LIMIT = re.compile(r"(~>|>=|<=|!=|<|>|=)?\s*(\d+)((?:\.\d+)*)")
 
@@ -154,6 +157,25 @@ def aws_provider_major(blocks: Optional[Mapping[str, Block]], lock_text: Optiona
                    or (how in ("=", "<=") and int(major) < 6) for how, major, minor in limits):
                 return 5
     return None
+
+
+def output_name(block: Block) -> str:
+    """The name of an output of the root folder, or nothing."""
+    if block.kind != "other" or block.type != "output" or not isinstance(block.body, dict) or len(block.body) != 1:
+        return ""
+    [(name, body)] = block.body.items()
+    return name if isinstance(body, dict) else ""
+
+
+def described_output(old: Block, new: Block) -> bool:
+    """The same output with another description, which only people read."""
+    if not output_name(old) or output_name(old) != output_name(new):
+        return False
+    was, now = (block.body[output_name(block)] for block in (old, new))
+    texts = [side.get("description", '""') for side in (was, now)]
+    rest = [json.dumps({key: value for key, value in side.items() if key != "description"}, sort_keys=True, default=str)
+            for side in (was, now)]
+    return rest[0] == rest[1] and all(isinstance(text, str) and not _EXPRESSION.search(text) for text in texts)
 
 
 def harmless_output(block: Block) -> bool:

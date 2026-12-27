@@ -231,8 +231,8 @@ def test_nested_modules_above_and_below(tmp_path):
 # --- calls that are not replaced ---------------------------------------------
 
 @pytest.mark.parametrize(("call", "module", "reason"), [
-    ("count = 2", GROUP, "it uses count or for_each"),
-    ('for_each = toset(["a"])', GROUP, "it uses count or for_each"),
+    ("count = var.n", GROUP, "it uses count or for_each"),
+    ('for_each = var.names', GROUP, "it uses count or for_each"),
     ("typo = 1", GROUP, "it has no variable typo"),
     ("", 'variable "x" {}', "its variable x is not set"),
     ("", 'variable "x" { default = 1 }\nvariable "x" { default = 2 }', "its variable x is defined more than once"),
@@ -506,3 +506,165 @@ def test_a_tag_input_with_a_declared_shape(tmp_path, before, after, tags, now, s
             f'variable "tags" {{\n  type = {kind}\n}}\nresource "aws_s3_bucket" "logs" {{\n  acl  = "public-read"\n  tags = var.tags\n}}\n')}
     _, result = check(tmp_path, files(before, tags), files(after or before, now))
     assert (result.decision is Decision.SAFE) is safe
+
+
+def repeated_network(cidr):
+    files = as_modules("each.value")
+    files["main.tf"] = files["main.tf"].replace('module "network" {', f'''module "network" {{
+              for_each = {{ checkout = ["{cidr}"], other = ["10.0.0.0/8"] }}''').replace(
+        "module.network.group_id", 'module.network["checkout"].group_id')
+    return files
+
+
+def test_one_instance_opens_ssh(tmp_path):
+    from blastradius.sarif import build_sarif
+
+    diff, decision = check(tmp_path, repeated_network("10.0.0.0/8"), repeated_network("0.0.0.0/0"))
+    assert decision.decision is Decision.BLOCK
+    group = 'module.network["checkout"].aws_security_group.web'
+    assert [path.nodes[1] for path in diff.new_critical_paths] == [group]
+    assert not diff.after.graph.has_edge("INTERNET", 'module.network["other"].aws_security_group.web')
+    report = json.dumps(build_sarif(diff, decision))
+    assert json.dumps(group)[1:-1] in report and ".m_" not in report
+
+
+@pytest.mark.parametrize("key", ["a.b", "a/b", 'a"b', "$5", "a].b"])
+def test_literal_index_and_two_calls(tmp_path, key):
+    quoted = json.dumps(key)
+    files = {"main.tf": f'''
+        module "a" {{
+          source = "./m"
+          for_each = toset([{quoted}])
+          name = "app-${{each.key}}"
+        }}
+        module "b" {{
+          source = "./m"
+          count = 2
+          name = "b-${{count.index}}"
+        }}
+        resource "aws_instance" "web" {{
+          vpc_security_group_ids = [module.a[{quoted}].id, module.b[1].id]
+        }}
+    ''', "m/main.tf": GROUP}
+    result = read(tmp_path, files)
+    assert not gaps(result)
+    assert set(result.graph.predecessors("aws_instance.web")) == {
+        f"module.a[{quoted}].aws_security_group.g", "module.b[1].aws_security_group.g"}
+    assert "module.b[0].aws_security_group.g" in result.graph
+    attrs, _ = attributes(tmp_path, files, "module.b[1].aws_security_group.g")
+    assert "b-1-sg" in str(attrs["name"])
+
+
+def test_local_map_and_harmless_edit(tmp_path):
+    files = {"main.tf": '''
+        locals { apps = { blue = { name = "checkout" } } }
+        module "a" {
+          source = "./m"
+          for_each = local.apps
+          name = each.value.name
+        }
+    ''', "m/main.tf": GROUP}
+    attrs, _ = attributes(tmp_path, files, 'module.a["blue"].aws_security_group.g')
+    assert "checkout-sg" in str(attrs["name"])
+    after = {**files, "m/main.tf": GROUP.replace("ingress {", 'tags = { Team = "ops" }\n      ingress {')}
+    assert check(tmp_path, files, after)[1].decision is Decision.SAFE
+
+
+def databases(setting, extra=""):
+    return {"main.tf": 'module "db" {\n source = "./m"\n ' + setting + '\n}\n' + extra,
+            "m/main.tf": 'resource "aws_db_instance" "main" { publicly_accessible = false }'}
+
+
+@pytest.mark.parametrize("before, after", [
+    ('for_each = toset(["a", "b"])', 'for_each = toset(["a"])'),
+    ("count = 1", 'for_each = toset(["a"])'),
+    ("", 'for_each = toset(["a"])'),
+    ("count = 2", "count = 0"),
+])
+def test_database_instance_loss(tmp_path, before, after):
+    diff, decision = check(tmp_path, databases(before), databases(after))
+    assert decision.decision is Decision.REVIEW
+    assert "aws_db_instance.main" in str(diff.new_findings)
+
+
+@pytest.mark.parametrize("setting, extra, reason", [
+    ("count = 51", "", "50"),
+    ("for_each = var.apps", 'variable "apps" { default = toset(["a"]) }', "not known"),
+    ("count = 1", "output \"x\" { value = module.db[*].name }", "whole"),
+    ("for_each = {a = 1}", "output \"x\" { value = values(module.db) }", "whole"),
+])
+def test_unknown_instances_stay_unread(tmp_path, setting, extra, reason):
+    files = databases(setting, extra)
+    diff, decision = check(tmp_path, files, {**files, "m/main.tf": files["m/main.tf"].replace("false", "true")})
+    assert decision.decision is Decision.REVIEW
+    assert any(code == "UNEXPANDED_MODULE" and reason in text for code, text in gaps(diff.after))
+
+
+@pytest.mark.parametrize("suffix", ["", ".aws_db_instance.main"])
+def test_moved_database_instance(tmp_path, suffix):
+    move = f'moved {{\n from = module.db[0]{suffix}\n to = module.db["a"]{suffix}\n}}'
+    before = databases("count = local.n", "locals { n = 1 }")
+    after = databases('for_each = { a = true }', move)
+    assert check(tmp_path, before, after)[1].decision is Decision.SAFE
+
+
+@pytest.mark.parametrize("before, after, move, expected", [
+    ("old:count = 2", "new:count = 2", "module.old module.new", Decision.SAFE),
+    ("old:count = 2", "new:count = 1", "module.old module.new", Decision.REVIEW),
+    ('old:for_each = toset(["a", "b"])', 'new:for_each = toset(["a", "b"])', "module.old module.new", Decision.SAFE),
+    ("old:", "new:", "module.old module.new", Decision.SAFE),
+    ("old:", "old:count = 1", "module.old module.old[0]", Decision.SAFE),
+    ("old:count = 2", "new:count = 2", "module.old module.new[0]", Decision.REVIEW),
+    ("old:count = 2", "new:count = 2", "module.old[0] module.new[0]", Decision.REVIEW),
+])
+def test_a_module_with_another_name(tmp_path, before, after, move, expected):
+    def project(call, extra=""):
+        name, _, setting = call.partition(":")
+        files = databases(setting, extra)
+        return {**files, "main.tf": files["main.tf"].replace('"db"', f'"{name}"')}
+    source, target = move.split()
+    moved = project(after, f"moved {{\n from = {source}\n to = {target}\n}}")
+    assert check(tmp_path, project(before), moved)[1].decision is expected
+
+
+def test_more_instances_than_are_read(tmp_path):
+    files = databases("count = 51")
+    result = read(tmp_path, files)
+    assert "more than 50 instances" in str(gaps(result))
+    assert decide(compare(result, result, same_files=True)).decision is Decision.SAFE   # nothing changed
+    assert check(tmp_path, files, {**files, "m/main.tf": files["m/main.tf"].replace("false", "true")})[1].decision is Decision.REVIEW
+    assert len(read(tmp_path, databases("count = 50"), "after").graph.graph["managed"]) == 50
+
+
+@pytest.mark.parametrize("name, users", [
+    ("module.db", 2), ('module.db["a"]', 1), ("module.none", 0),
+])
+def test_dependency_on_a_repeated_module(tmp_path, name, users):
+    extra = 'module "none" {\n source = "./m"\n count = 0\n}\nresource "aws_sqs_queue" "q" {\n name = "q"\n depends_on = [%s]\n}\n'
+    files = databases('for_each = toset(["a", "b"])', extra % name)
+    attrs, _ = attributes(tmp_path, files, "aws_sqs_queue.q")
+    assert not gaps(read(tmp_path, files, "again"))
+    assert len(attrs["depends_on"]) == users
+
+
+def test_dependency_on_an_unknown_instance(tmp_path):
+    files = databases('for_each = toset(["a"])', 'resource "aws_sqs_queue" "q" {\n name = "q"\n depends_on = [module.db["b"]]\n}\n')
+    assert "its instance is unknown" in str(gaps(read(tmp_path, files)))
+
+
+def test_paths_stay_inside_their_instance(tmp_path):
+    before = {"main.tf": 'module "app" {\n source = "./m"\n count = 2\n}', "m/main.tf": FLAT}
+    after = {**before, "m/main.tf": (ROOT / "examples/vulnerable/main.tf").read_text(encoding="utf-8")}
+    diff, decision = check(tmp_path, before, after)
+    assert decision.decision is Decision.BLOCK
+    assert len(diff.new_critical_paths) == 2
+    for path in diff.new_critical_paths:
+        instance = path.nodes[1].partition(".aws_")[0]
+        assert all(instance + "." in node for node in path.nodes[1:])
+
+
+def test_repeated_parent_with_nested_call_is_a_gap(tmp_path):
+    files = {**databases("count = 2"), "m/main.tf": 'module "inner" { source = "./inner" }',
+             "m/inner/main.tf": GROUP}
+    result = read(tmp_path, files)
+    assert any(code == "UNEXPANDED_MODULE" and "another module call" in text for code, text in gaps(result))

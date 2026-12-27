@@ -208,3 +208,21 @@ def test_two_statements_never_become_one() -> None:
     assert not only_labels("aws_iam_policy", "policy", one, two)
     assert not only_labels("aws_iam_policy", "policy", one, one.replace('"A"', "var.name"))
     assert not only_labels("aws_iam_policy", "policy", one, '"text"')
+
+
+@pytest.mark.parametrize("old, new, expected", [
+    ('"Queue"', '"Job queue"', Decision.SAFE),
+    ('"Queue"', '"Use $${name} or %%{name}"', Decision.SAFE),
+    ('"Queue"', '"Use ${local.text}"', Decision.REVIEW),
+    ('"Queue"', 'local.text', Decision.REVIEW),
+    ("aws_sqs_queue.q.name", "aws_sqs_queue.q.arn", Decision.REVIEW),
+    ('description = "Queue"', "description = \"Queue\"\n  sensitive = true", Decision.REVIEW),
+], ids=["description", "escaped", "expression", "text from elsewhere", "value", "sensitive"])
+def test_the_description_of_an_output(tmp_path: Path, old: str, new: str, expected: Decision) -> None:
+    output = 'locals {\n  text = "x"\n}\noutput "o" {\n  value       = aws_sqs_queue.q.name\n  description = "Queue"\n}\n'
+    assert answer(tmp_path, LB + QUEUE + output, (old, new)) is expected
+
+
+def test_the_descriptions_of_many_outputs(tmp_path: Path) -> None:
+    outputs = "".join(f'output "o{n}" {{\n  value       = aws_sqs_queue.q.name\n  description = "Queue"\n}}\n' for n in range(40))
+    assert answer(tmp_path, LB + QUEUE + outputs, ('description = "Queue"', 'description = "Job queue"')) is Decision.SAFE
