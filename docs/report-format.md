@@ -13,6 +13,7 @@ In the table, `phase` means either `before` or `after`.
 | `decision`, `verdict` | string | Policy decision and engine verdict |
 | `passed` | boolean | Decision did not block. Strict review can still exit 1. |
 | `analysis_complete`, `change_analysis_complete` | boolean | Coverage of the whole analysis and of the change |
+| `reviewed_elsewhere` | string array | The services outside AWS that the policy sends elsewhere, when the answer is SAFE only because of that. Both fields above are then `false`. Otherwise empty |
 | `analysis.phase.complete`, `analysis.phase.paths_truncated` | boolean | Phase coverage and whether path search stopped early |
 | `analysis.phase.path_work` | integer | Path search work |
 | `score.before`, `score.after`, `score.delta` | integer | Scores from 0 to 100 and signed change |

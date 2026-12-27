@@ -34,7 +34,15 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
   const [error, setError] = useState<Error | null>(null);
   const [exporting, setExporting] = useState(false);
   const sarifAvailable = !!report.reports.sarif;
-  if (report.analysis_complete === false && report.change_analysis_complete !== true && report.decision === 'SAFE TO MERGE') {
+  const elsewhere = report.reviewed_elsewhere ?? [];
+  const sentElsewhere = report.decision === 'SAFE TO MERGE' && report.analysis_complete === false
+    && !report.change_analysis_complete && !!report.places_to_look?.length
+    && report.places_to_look.every(place => !!place.provider && elsewhere.includes(place.provider))
+    && !report.nothing_to_analyze && report.score.delta >= 0 && !report.before.paths_truncated && !report.after.paths_truncated
+    && !(report.new_public_ingress ?? []).some(item => item.outcome !== 'note')
+    && ![report.new_findings ?? [], report.new_attack_paths, report.new_critical_paths, report.newly_exposed, report.newly_reachable_sensitive].some(list => list.length);
+  const unexplained = report.analysis_complete === false && report.change_analysis_complete !== true && report.decision === 'SAFE TO MERGE';
+  if (elsewhere.length ? !sentElsewhere : unexplained) {
     return <ErrorNotice error={new Error('The analysis result is inconsistent. Submit a new analysis.')} />;
   }
   async function exportAs(format: 'json' | 'markdown' | 'sarif') {
@@ -137,7 +145,7 @@ export function ReportView({ report, jobId, toolbar, action, footer, dock, refer
         <p className="muted">{report.decision === 'BLOCK CHANGE'
           ? 'The change is blocked, and the model also could not fully evaluate it — more paths may exist. Counts are lower bounds.'
           : report.decision === 'SAFE TO MERGE'
-            ? 'Nothing in your change needs a review. Parts that were already there were not checked. Counts are lower bounds.'
+            ? `${report.places_to_look?.length ? 'Your policy says that the parts named at the top are reviewed elsewhere. Nothing else in' : 'Nothing in'} your change needs a review. Parts that were already there were not checked. Counts are lower bounds.`
             : report.places_to_look?.length
               ? 'These parts of the project cannot be read. Look first at the places named at the top. Counts are lower bounds.'
               : 'The decision is REVIEW REQUIRED because the model could not fully evaluate this change. Counts are lower bounds.'}</p>

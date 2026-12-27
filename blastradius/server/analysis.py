@@ -209,9 +209,11 @@ def analyze_input(
         "schema_version": 1,
         "analysis_complete": diff.complete,
         "change_analysis_complete": diff.change_complete,
+        "reviewed_elsewhere": decision.reviewed_elsewhere,
         "decision": decision.decision.value,
         "passed": decision.passed,
         "headline": decision.headline,
+        **({"policy_notes": decision.policy_notes} if policy.reviewed_elsewhere else {}),
         "verdict": diff.verdict.value,
         "score": {
             "before": before.score,

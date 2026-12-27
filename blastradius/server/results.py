@@ -61,9 +61,11 @@ class Result(BaseModel):
     schema_version: int
     analysis_complete: bool
     change_analysis_complete: bool = False
+    reviewed_elsewhere: list[str] = Field(default_factory=list)
     decision: str
     passed: bool
     headline: str
+    policy_notes: list[str] = Field(default_factory=list)
     verdict: str
     score: Score
     before: Snapshot
@@ -88,6 +90,24 @@ class Result(BaseModel):
     reports: dict
 
 
+def only_reviewed_elsewhere(result: dict) -> bool:
+    """Whether a SAFE answer rests on the policy: everything open is an edit of a service that it names, and nothing else is new."""
+    services, places = result.get("reviewed_elsewhere"), result.get("places_to_look")
+    if not isinstance(services, list) or not services or not isinstance(places, list) or not places:
+        return False
+    score, ingress = result.get("score"), result.get("new_public_ingress") or []
+    phases = (result.get("before"), result.get("after"))
+    return (result.get("decision") == Decision.SAFE.value
+            and result.get("analysis_complete") is False and not result.get("change_analysis_complete")
+            and all(isinstance(phase, dict) and not phase.get("paths_truncated") for phase in phases)
+            and result.get("nothing_to_analyze") is not True
+            and isinstance(score, dict) and isinstance(score.get("delta"), int) and score["delta"] >= 0
+            and all(isinstance(item, dict) and item.get("outcome") == "note" for item in ingress)
+            and all(isinstance(place, dict) and place.get("provider") and place["provider"] in services for place in places)
+            and not any(result.get(name) for name in (
+                "new_findings", "new_attack_paths", "new_critical_paths", "newly_exposed", "newly_reachable_sensitive")))
+
+
 def validate_result(result: dict) -> None:
     parsed = Result.model_validate(result)
     decision = Decision(parsed.decision)
@@ -96,7 +116,8 @@ def validate_result(result: dict) -> None:
         parsed.schema_version != 1
         or parsed.analysis_complete != complete
         or (complete and (parsed.before.paths_truncated or parsed.after.paths_truncated))
-        or (decision is Decision.SAFE and not (complete or parsed.change_analysis_complete))
+        or (decision is Decision.SAFE and not (complete or parsed.change_analysis_complete or only_reviewed_elsewhere(result)))
+        or (parsed.reviewed_elsewhere and not only_reviewed_elsewhere(result))
         or (parsed.change_analysis_complete and (
             parsed.before.paths_truncated or parsed.after.paths_truncated
             or any(d.get("blocks_analysis") is True and d.get("inherited") is not True for d in parsed.diagnostics)))

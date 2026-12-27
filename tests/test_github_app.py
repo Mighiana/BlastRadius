@@ -517,6 +517,31 @@ def test_github_policy_entitlements_reach_real_worker_and_filtered_history(harne
     assert client.get(f"/api/organizations/{org_id}/usage").json()["analyses"] == 1
 
 
+@pytest.mark.parametrize(("services", "strict", "decision", "conclusion"), [
+    (["fastly"], False, "SAFE TO MERGE", "success"),
+    (["fastly"], True, "REVIEW REQUIRED", "failure"),
+    (["datadog"], False, "REVIEW REQUIRED", "failure"),
+    ([], False, "REVIEW REQUIRED", "failure"),
+])
+def test_a_service_reviewed_elsewhere_passes_the_whole_way(harness, services, strict, decision, conclusion):
+    app, client, provider, project, _ = harness
+    org_id = project["organization_id"]
+    assign_plan(app.state.db, org_id, "team")
+    assert client.put(f"/api/organizations/{org_id}/policy", json={
+        "gate": {"strict_coverage": strict}, "reviewed_elsewhere": {"services": services}}).status_code == 200
+    safe = (ROOT / "examples/safe/main.tf").read_bytes()
+    for commit, name in ((BASE, b"old"), (HEAD, b"new")):
+        provider.files[commit] = safe + b'\nresource "aws_lb" "x" { name = "x" }\nresource "fastly_service_vcl" "cdn" { name = "%s" }\n' % name
+    assert send(harness).status_code == 202
+    drain(app)
+    run = run_record(app)
+    job = client.get(f"/api/analyses/{run.analysis_id}").json()
+    assert (job["status"], job["decision"]) == ("succeeded", decision)
+    title, result, text, _ = summary(app.state.db, run, app.state.settings)
+    assert (title, result) == (decision, conclusion)
+    assert "fastly_service_vcl.cdn" in text.replace("\\", "")
+
+
 @pytest.mark.parametrize(("lets_pass", "head", "decision", "conclusion"), [
     (True, "review", "REVIEW REQUIRED", "neutral"),
     (False, "review", "REVIEW REQUIRED", "failure"),
@@ -1898,6 +1923,41 @@ def test_publisher_accepts_safe_for_the_change_only_with_inherited_gaps(harness,
     title, conclusion, text, _ = summary(app.state.db, run, app.state.settings)
     assert (title, conclusion) == expected
     assert ("Parts that were already there were not checked." in text) is (conclusion == "success")
+
+
+@pytest.mark.parametrize("named, services, provider, expected", [
+    (["fastly", "datadog"], ["fastly"], "fastly", ("SAFE TO MERGE", "success")),
+    (["fastly", "strict"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+    (["fastly", "truncated"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+    (["fastly", "complete"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+    (["fastly", "partly"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+    (["fastly"], ["fastly"], "", ("REVIEW REQUIRED", "failure")),
+    (["fastly"], [], "fastly", ("REVIEW REQUIRED", "failure")),
+    (["datadog"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+    (None, ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+], ids=["named", "strict", "truncated", "complete", "partly", "an-aws-part", "no-reason", "another-service", "no-rule"])
+def test_publisher_accepts_services_reviewed_elsewhere_only_with_the_rule(harness, named, services, provider, expected):
+    app, _, _, _, _ = harness
+    send(harness)
+    drain(app)
+    run = run_record(app)
+    with app.state.db.session(write=True) as session:
+        job = session.get(Analysis, run.analysis_id)
+        job.decision = "SAFE TO MERGE"
+        rules = {"reviewed_elsewhere": {"services": named}, "gate": {"strict_coverage": "strict" in named}} if named else {}
+        session.execute(update(Analysis).where(Analysis.id == job.id).values(
+            policy_snapshot={"source": "project", "version": 1, "rules": rules}, result={
+                **job.result, "decision": "SAFE TO MERGE",
+                "analysis_complete": "complete" in (named or []), "change_analysis_complete": "partly" in (named or []),
+                "diagnostics": [{"code": "UNSUPPORTED_RESOURCE", "blocks_analysis": True, "inherited": True}],
+                "headline": "The policy says fastly changes are reviewed elsewhere (fastly_service_vcl.x).",
+                "reviewed_elsewhere": services, "places_to_look": [{"address": "fastly_service_vcl.x", "text": "is new", "provider": provider}],
+                "new_findings": [], "new_attack_paths": [], "new_critical_paths": [], "newly_exposed": [], "newly_reachable_sensitive": [],
+                "after": {**job.result["after"], "paths_truncated": "truncated" in (named or [])},
+                "new_public_ingress": [], "score": {"before": 100, "after": 100, "delta": 0}}))
+    title, conclusion, text, _ = summary(app.state.db, run, app.state.settings)
+    assert (title, conclusion) == expected
+    assert ("reviewed elsewhere" in text) is (conclusion == "success")
 
 
 def test_expired_run_with_deleted_analysis_cannot_publish(harness):

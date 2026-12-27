@@ -142,17 +142,31 @@ class NetworkRules(StrictModel):
         return self
 
 
+class ReviewedElsewhereRules(StrictModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=False)
+    services: list[str] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def _validate_services(self) -> "ReviewedElsewhereRules":
+        from blastradius.policy import load_policy_data
+        load_policy_data({"reviewed_elsewhere": self.model_dump()})
+        return self
+
+
 class PolicyInput(StrictModel):
     version: Literal[1] = 1
     gate: GateRules = Field(default_factory=GateRules)
     allowed: AllowedRules = Field(default_factory=AllowedRules)
     thresholds: ThresholdRules = Field(default_factory=ThresholdRules)
     trust: TrustRules = Field(default_factory=TrustRules)
+    reviewed_elsewhere: ReviewedElsewhereRules = Field(default_factory=ReviewedElsewhereRules)
     network: NetworkRules = Field(default_factory=NetworkRules)
 
     def stored(self) -> dict:
         """The rules as they are saved. One that is off is left out, so that an older version can still read them."""
         rules = self.model_dump()
+        if not self.reviewed_elsewhere.services:
+            del rules["reviewed_elsewhere"]
         if not rules["gate"]["review_passes_check"]:
             del rules["gate"]["review_passes_check"]
         return rules

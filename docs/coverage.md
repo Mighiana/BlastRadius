@@ -921,7 +921,16 @@ edited parts that nothing here settled, most important first:
   resource and the settings that changed. They help to choose who looks; they are no level of danger.
 * An edit of a variable or local is shown where it is used (`changed through local.rules`).
 * When only services outside AWS changed, such as Fastly or Netlify, the answer says that nothing it checks
-  in AWS changes and that it does not check that service. It stays a REVIEW.
+  in AWS changes and that it does not check that service. It stays a REVIEW by default.
+* With [`reviewed_elsewhere.services`](cli.md#repository-policy), a SAFE headline names
+  the services and up to three parts reviewed elsewhere. JSON keeps up to 200
+  of them in `places_to_look`. An edit can reach a service through variables or locals.
+  Unchanged readers within that service can qualify, including through locals.
+  After the service edits are removed, the remaining change must pass the usual
+  inheritance check, including checks on files the remaining parts may read.
+  The policy note lists inherited coverage gaps. An AWS reader of a changed
+  value, a command or provisioner, a duplicate definition, or an unresolved file,
+  module, provider or output still needs review. Strict coverage overrides this rule.
 * A changed file that the code names, or that can give the variables other values, is a place too. When a part of
   the code may read any file, the headline names the changed files that were not read. When only documents, lock
   files or code of other folders changed beside, it speaks only of the files that were read.

@@ -50,7 +50,9 @@ def test_the_topic_of_a_resource(type_, settings, topic):
     ("${var.source}", MODULE), (None, MODULE),
 ])
 def test_the_topic_of_a_module(source, topic):
-    assert topic_of(block("module", "module", {"source": source}), (), "") == topic
+    of = block("module", "module", {"source": source})
+    assert topic_of(of, (), "") == topic_of(of, ("version", "memory_size"), "") == topic
+    assert topic_of(of, ("version", "policy"), "") == PERMISSIONS and topic_of(of, ("subnet_ids",), "") == NETWORK
 
 
 def test_the_topic_of_the_rest():

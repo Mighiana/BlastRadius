@@ -323,7 +323,7 @@ def build_report(
     if decision.decision is Decision.BLOCK:
         lines.append("This infrastructure change introduces a security regression."
                      if diff.is_regression else "Repository security policy blocks this change.")
-    elif decision.decision is Decision.REVIEW:
+    elif decision.decision is Decision.REVIEW or (diff.places and decision.decision is Decision.SAFE):
         lines.append(decision.headline)
     elif diff.removed_critical_paths:
         lines.append("This infrastructure change removes an existing attack path.")

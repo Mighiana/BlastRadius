@@ -113,6 +113,7 @@ const REFERENCE: Guide[] = [
       <li>New public servers and new public networks.</li>
       <li>New permissions that the report says it did not check, for example of a private server.</li>
       <li>What a new version of your program does with the permissions it has.</li>
+      <li>Services outside AWS that your policy names as reviewed elsewhere, such as Fastly. The answer then names these parts.</li>
       <li>Your live AWS account, and changes made there by hand.</li>
       <li>Whether Terraform can apply the change, and whether everything still works after it.</li></ul>
     <p>SAFE TO MERGE is about the change. Problems from before the change can remain, and the score only counts those that were found. Read the notes in the report too: they name what could not be checked.</p>

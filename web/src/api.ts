@@ -26,11 +26,13 @@ export const reportSchema = z.object({
   schema_version: z.literal(1), decision: z.string(), passed: z.boolean(),
   analysis_complete: z.boolean().optional(),
   change_analysis_complete: z.boolean().optional(),
+  // The services outside AWS that the policy sends elsewhere, when the answer is SAFE only because of that.
+  reviewed_elsewhere: z.array(z.string()).optional(),
   nothing_to_analyze: z.boolean().optional(),
   new_findings: z.array(z.object({ kind: z.string(), severity: z.string(), resource: z.string(), title: z.string() })).optional(),
   new_public_ingress: z.array(z.object({ group: z.string(), outcome: z.string(), summary: z.string() })).optional(),
   // Absent from results saved before the places were named.
-  places_to_look: z.array(z.object({ address: z.string(), text: z.string(), source_file: z.string().optional(), topic: z.string().optional() })).optional(),
+  places_to_look: z.array(z.object({ address: z.string(), text: z.string(), source_file: z.string().optional(), provider: z.string().optional(), topic: z.string().optional() })).optional(),
   headline: z.string(), verdict: z.string(), score, before: snapshot, after: snapshot,
   new_attack_paths: z.array(path), removed_attack_paths: z.array(path),
   new_critical_paths: z.array(path), removed_critical_paths: z.array(path),
@@ -107,6 +109,8 @@ export const policySchema = z.object({
   trust: z.object({
     own_accounts: z.array(z.string()), trusted_accounts: z.array(z.string()), trusted_organizations: z.array(z.string()),
   }).optional(),
+  // Absent when no service is named.
+  reviewed_elsewhere: z.object({ services: z.array(z.string()) }).optional(),
   // Absent in policies stored before network limits existed; the server then uses the defaults.
   network: z.object({
     block_public_ipv4_prefix: z.number().int().min(8).max(32), review_public_ipv4_prefix: z.number().int().min(8).max(32).nullable(),

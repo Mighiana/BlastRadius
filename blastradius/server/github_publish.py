@@ -23,6 +23,7 @@ from blastradius.server.models import (
     RunStatus,
 )
 from blastradius.server.persistence import cutoff
+from blastradius.server.results import only_reviewed_elsewhere
 
 MARKER = "<!-- blastradius-app-result -->"
 CHECK_NAME = "BlastRadius"
@@ -86,6 +87,17 @@ def _review_passes(job: Analysis) -> bool:
     return isinstance(gate, dict) and gate.get("review_passes_check") is True
 
 
+def _policy_sends_elsewhere(job: Analysis, result: dict) -> bool:
+    """Whether the answer rests on services that the rules of this analysis really name."""
+    rules = (job.policy_snapshot or {}).get("rules")
+    section = rules.get("reviewed_elsewhere") if isinstance(rules, dict) else None
+    named = section.get("services") if isinstance(section, dict) else None
+    gate = rules.get("gate") if isinstance(rules, dict) else None
+    strict = isinstance(gate, dict) and gate.get("strict_coverage") is True
+    return (not strict and only_reviewed_elsewhere(result) and isinstance(named, list)
+            and set(result["reviewed_elsewhere"]) <= set(named))
+
+
 def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str, str, str]:
     with db.session() as session:
         connection = session.get(RepositoryConnection, run.connection_id)
@@ -116,7 +128,10 @@ def summary(db: Database, run: GitHubRun, settings: Settings) -> tuple[str, str,
                 partly = bool(result.get("analysis_complete") is False
                               and result.get("change_analysis_complete") is True
                               and gaps and all(d.get("inherited") is True for d in gaps))
-                complete = result.get("analysis_complete") is True or partly
+                if result.get("reviewed_elsewhere"):
+                    partly, complete = False, _policy_sends_elsewhere(job, result)
+                else:
+                    complete = result.get("analysis_complete") is True or partly
                 if title == Decision.SAFE.value and complete:
                     conclusion = "success"
                 details = (

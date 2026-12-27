@@ -96,6 +96,7 @@ class Policy:
     trusted_cidrs: tuple[str, ...] = ()
     # Require review whenever anything is outside coverage, even parts a change did not touch.
     strict_coverage: bool = False
+    reviewed_elsewhere: tuple[str, ...] = ()
 
     def network_limits(self) -> Dict[str, Any]:
         """The effective network settings, as written in a policy file."""
@@ -204,6 +205,24 @@ def _network_section(section: Any) -> Dict[str, Any]:
     return result
 
 
+def _reviewed_services(section: Any) -> tuple[str, ...]:
+    from blastradius.graph.places import _NO_PROVIDER
+
+    if not isinstance(section, dict):
+        raise PolicyError("reviewed_elsewhere must be a mapping")
+    if unknown := set(section) - {"services"}:
+        raise PolicyError(f"Unknown reviewed_elsewhere keys: {sorted(map(str, unknown))}")
+    services = section.get("services", [])
+    if not isinstance(services, list) or len(services) > 20:
+        raise PolicyError("reviewed_elsewhere.services must be a list of at most 20 provider prefixes")
+    for name in services:
+        if not isinstance(name, str) or not re.fullmatch("[a-z][a-z0-9]*", name):
+            raise PolicyError(f"reviewed_elsewhere.services expects lower-case provider prefixes, got {name!r}")
+        if name in ("aws", "awscc") or _NO_PROVIDER.fullmatch(name + "_"):
+            raise PolicyError(f"reviewed_elsewhere.services cannot include AWS or helper provider {name!r}")
+    return tuple(dict.fromkeys(services))
+
+
 def load_policy_data(data: Any, source: Optional[str] = None) -> Policy:
     """Build a `Policy` from an already-parsed mapping."""
     if data is None:
@@ -212,7 +231,7 @@ def load_policy_data(data: Any, source: Optional[str] = None) -> Policy:
         raise PolicyError(f"Policy must be a mapping, got {type(data).__name__}")
 
     warnings: List[str] = []
-    unknown = set(data) - {"version", "gate", "allowed", "thresholds", "terraform_dir", "trust", "network"}
+    unknown = set(data) - {"version", "gate", "allowed", "thresholds", "terraform_dir", "trust", "network", "reviewed_elsewhere"}
     if unknown:
         raise PolicyError(f"Unknown policy keys: {sorted(unknown)}")
 
@@ -245,6 +264,7 @@ def load_policy_data(data: Any, source: Optional[str] = None) -> Policy:
     defaults = DEFAULTS["gate"]
     return Policy(
         terraform_dir=terraform_dir,
+        reviewed_elsewhere=_reviewed_services(data.get("reviewed_elsewhere", {})),
         **_trust_section(data.get("trust")),
         **_network_section(data.get("network")),
         block_new_critical_paths=_coerce_bool(

@@ -2,6 +2,7 @@
   "decision": "REVIEW REQUIRED",
   "analysis_complete": false,
   "change_analysis_complete": false,
+  "reviewed_elsewhere": [],
   "analysis": {
     "before": {
       "complete": true,
