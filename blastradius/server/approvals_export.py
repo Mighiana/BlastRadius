@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
 from blastradius.server.approvals import ACTION
@@ -142,6 +142,7 @@ def approvals_export_router(db: Database, settings: Settings) -> APIRouter:
         until: float | None = Query(None, ge=0, le=LATEST),
         limit: int = Query(50, ge=1, le=EXPORT_LIMIT),
         offset: int = Query(0, ge=0),
+        after: str | None = Query(None, min_length=1, max_length=36),
     ):
         if since is not None and until is not None and since > until:
             raise HTTPException(422, "invalid_time_range")
@@ -155,15 +156,33 @@ def approvals_export_router(db: Database, settings: Settings) -> APIRouter:
             if until is not None:
                 wanted.append(AuditEvent.created_at < until)
             total = session.scalar(select(func.count()).select_from(AuditEvent).where(*wanted))
+            place = tuple_(AuditEvent.created_at, AuditEvent.id)
+            if after is not None:
+                # A place in the list. Unlike a number of records it stays right when others are added.
+                last = session.execute(
+                    select(AuditEvent.created_at, AuditEvent.id).where(
+                        AuditEvent.organization_id == org.id,
+                        AuditEvent.action == ACTION,
+                        AuditEvent.id == after,
+                    )
+                ).one_or_none()
+                if last is None:
+                    raise HTTPException(422, "invalid_after")
+                wanted.append(place > tuple_(*last))
             events = list(
                 session.scalars(
                     select(AuditEvent)
                     .where(*wanted)
                     .order_by(AuditEvent.created_at, AuditEvent.id)
-                    .limit(limit)
+                    .limit(limit + 1)
                     .offset(offset)
                 )
             )
+            more = len(events) > limit
+            events = events[:limit]
+            headers = {"X-Total-Count": str(total), "Cache-Control": "no-store"}
+            if more:
+                headers["X-Next-After"] = events[-1].id
             rows = _rows(session, org, events, settings.public_url.rstrip("/"))
         if format == "csv":
             return Response(
@@ -171,13 +190,12 @@ def approvals_export_router(db: Database, settings: Settings) -> APIRouter:
                 media_type="text/csv; charset=utf-8",
                 headers={
                     "Content-Disposition": 'attachment; filename="approvals.csv"',
-                    "X-Total-Count": str(total),
-                    "Cache-Control": "no-store",
+                    **headers,
                 },
             )
         return JSONResponse(
             {"approvals": rows, "total": total, "limit": limit, "offset": offset},
-            headers={"X-Total-Count": str(total), "Cache-Control": "no-store"},
+            headers=headers,
         )
 
     return router

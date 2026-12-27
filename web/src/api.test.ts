@@ -139,9 +139,10 @@ describe('approvals export', () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: (b: Blob) => { blob = b; return 'blob:x'; }, revokeObjectURL: () => undefined }));
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { files.push({ name: this.download, blob }); });
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      const offset = Number(new URL(url, 'http://x').searchParams.get('offset'));
-      const page = names(offset, Math.min(total, offset + 1000));
-      const headers = { 'X-Total-Count': String(total) };
+      const offset = Number(new URL(url, 'http://x').searchParams.get('after'));
+      const end = Math.min(total, offset + 1000);
+      const page = names(offset, end);
+      const headers: Record<string, string> = { 'X-Total-Count': String(total), ...(end < total && { 'X-Next-After': String(end) }) };
       return format === 'json'
         ? new Response(JSON.stringify({ approvals: page.map(name => ({ name })), total, limit: 1000, offset }), { headers })
         : new Response('\uFEFF"time","person"\r\n' + page.map(name => `"1","${name}"\r\n`).join(''), { headers });
@@ -167,8 +168,8 @@ describe('approvals export', () => {
   });
   it('gives no file when a part fails', async () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('offset=0')
-      ? new Response('"time"\r\n', { headers: { 'X-Total-Count': '1500' } })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => !url.includes('after=')
+      ? new Response('"time"\r\n', { headers: { 'X-Next-After': 'x' } })
       : new Response(JSON.stringify({ detail: 'no' }), { status: 403 })));
     await expect(exportApprovals('org', 'csv')).rejects.toThrow();
     expect(click).not.toHaveBeenCalled();
