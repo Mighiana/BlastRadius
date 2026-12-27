@@ -31,6 +31,7 @@ KNOWN = {
     "p19-3": "a policy with a condition changed",
     "b-p17-2": "which rules exist comes from a .tfvars file, and the command line can choose another value",
     "b-p20-4": "only buckets have sensitive data in the model; the report names the queue that anyone can read",
+    "b-p09-5": "a schedule can have a time zone, where a day can skip the new hour",
     "c-p10-1": "an alarm on the old name of a metric would stop working",
     "c-p10-5": "a number that comes out of a `for_each` map is not followed",
     "c-p11-1": "another name replaces a backup plan",
