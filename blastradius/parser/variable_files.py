@@ -12,7 +12,7 @@ import os
 import posixpath
 import re
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Container, Iterable, Mapping, Optional
 
 import hcl2
 
@@ -104,19 +104,21 @@ def all_modules_read(files: Mapping[str, str]) -> bool:
         for path, text in files.items() for source in _LOCAL_SOURCE.findall(text))
 
 
-def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str]) -> str:
+def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str], links: Container[str] = ()) -> str:
     """The first of the `changed` Terraform files that can give `directory` other values, or "".
 
     A folder that calls `directory` as a module chooses its variables. It can take them from its own
     callers and from the results of the modules that it calls. When one of these files names a `.tf` file
     or lists files, it can read any of them as a text, and every changed file counts. `sides` holds the text of the Terraform
     files outside `directory` by their path, before and after the change; for a link, the path that it leads to.
+    `links` holds the paths of all links in the repository. A module that is called through a linked folder is not
+    followed: then every changed file counts.
     """
     changed = list(changed)
     givers: set[str] = set()
     linked: set[str] = set()
     for side in sides:
-        texts, links = dict(side), dict[str, set[str]]()
+        texts, followed = dict(side), dict[str, set[str]]()
         for path, text in side.items():
             seen = [path]
             while len(seen) < 9 and _A_LINK.fullmatch(text):   # Terraform reads the other file as a part of this folder
@@ -125,12 +127,15 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
             if _A_LINK.fullmatch(text):   # too many links
                 return min(changed, default="")
             texts[path] = text
-            links.setdefault(posixpath.dirname(path) or ".", set()).update(seen[1:])
+            followed.setdefault(posixpath.dirname(path) or ".", set()).update(seen[1:])
         calls: dict[str, set[str]] = {}
         for path, text in texts.items():
             folder = posixpath.dirname(path) or "."
             calls.setdefault(folder, set()).update(
                 posixpath.normpath(posixpath.join(folder, source)) for source in _LOCAL_SOURCE.findall(text))
+        if any("/".join(steps[:n]) in links for called in set().union(*calls.values()) for steps in [called.split("/")]
+               for n in range(1, len(steps) + 1)):
+            return min(changed, default="")
         above = {directory}
         while more := {folder for folder, called in calls.items() if called & above} - above:
             above |= more
@@ -138,7 +143,7 @@ def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: It
         while more := {called for folder in reached for called in calls.get(folder, ())} - reached - {directory}:
             reached |= more
         givers |= reached
-        linked.update(*(links.get(folder, ()) for folder in reached))
+        linked.update(*(followed.get(folder, ()) for folder in reached))
         if any(_NAMES_TERRAFORM.search(text) for path, text in texts.items() if (posixpath.dirname(path) or ".") in reached):
             return min(changed, default="")
     return min((path for path in changed if (posixpath.dirname(path) or ".") in givers or path in linked), default="")

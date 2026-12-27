@@ -491,15 +491,17 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
         return ""
     same: dict[str, str] = {}   # the text of a file that the change does not touch is read once
     sides = []
+    all_links: set[str] = set()
     for sha in (base_sha, head_sha):
         links = [path for details, _, path in (entry.partition("\t") for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0"))
                  if details.startswith("120000")]   # `git grep` leaves them out
+        all_links.update(links)
         calling = [path for path in [*_searched(top, sha, LOCAL_SOURCE), *links]
                    if path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") != directory]
         texts = {path: same.get(path) or _run(top, ["show", f"{sha}:{path}"]) for path in calling}
         same = {path: text for path, text in texts.items() if path not in terraform}
         sides.append(texts)
-    return gives_values(sides, directory, terraform)
+    return gives_values(sides, directory, terraform, all_links)
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],

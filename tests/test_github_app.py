@@ -2107,7 +2107,7 @@ def _several_files(provider, sides):
             getattr(provider, "single", []).append(sha)   # some tests give a function
         if kind == "trees":
             return httpx.Response(200, json={"sha": sha, "truncated": False, "tree": [
-                {"path": path, "mode": "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
+                {"path": path, "mode": "120000" if data.startswith(b"../") else "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
                 for path, data in sides[sha].items()]})
         if kind == "blobs":
             data = blobs[sha]
@@ -2132,6 +2132,10 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
     ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../y.tf", "live/y.tf": b"../shared/z.tf"}, "shared/z.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf.json": b"../../shared/z.tf.json",
                      "shared/z.tf.json": b'{"module": {"s": {"source": "./names"}}}'}, "live/prod/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'module "n" {\n  source = "./names"\n}\n', "live/prod/names": b"../../shared/names"},
+     "shared/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/main.tf": b'module "a" {\n  source = "./all/app"\n}\n', "live/all": b"../modules"}, "live/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/names": b"../../shared/names"}, "shared/names/outputs.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": _APP, "x.tf": b"x.tf"}, "stage/main.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../shared/z.tf"}, "shared/other.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": b"../../shared/z.tf"}, "live/prod/x.tf", b"a", b"b", False),
@@ -2144,7 +2148,7 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
                      "modules/app/sub/main.tf": b'module "x" {\n  source = "../../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
     ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
     ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
-], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "linked-json", "link-to-itself", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "linked-json", "linked-folder", "caller-with-a-linked-folder", "unused-linked-folder", "link-to-itself", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
         "caller-of-the-caller", "module-of-the-module", "module-below-the-module", "terragrunt", "yaml"])
 def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
     provider = Provider()

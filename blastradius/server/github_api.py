@@ -581,7 +581,8 @@ class GitHubAPI:
         if not terraform:
             return ""
         sides = ({path: texts[entry.sha].decode("utf-8", "replace") for path, entry in side.items()} for side in elsewhere)
-        return gives_values(sides, directory, terraform)
+        links = {path for side in (before, after) for path, entry in side.items() if entry.mode == "120000"}
+        return gives_values(sides, directory, terraform, links)
 
     def _contents(self, token: str, repository: Repository, sizes: Mapping[str, int]) -> dict[str, bytes] | None:
         """The files with these digests, or None when that is too much to read."""
