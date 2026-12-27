@@ -373,8 +373,9 @@ the private analysis link and model/retention limitations. New heads update the 
 
 When the target branch has no `.tf` file in the project's folder yet, the App compares with an empty
 folder, so the first Terraform files get a normal answer and everything in them counts as new. When the
-same change also changes, moves or removes a Terraform file in another folder, it is not checked: parts may
-have moved, and the empty folder would hide what they lost.
+same change also changes, moves or removes a Terraform file in another folder, the answer is at least REVIEW:
+parts may have moved, and what they lost on the way is not shown. A folder whose last `.tf` file is removed is
+compared with an empty one too. `--repo` follows the same rules.
 
 When a change could not be checked, the comment says why and what helps: the file and line of a
 syntax error (and whether the target branch already had it), a folder without `.tf` files, a folder

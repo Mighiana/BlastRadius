@@ -805,7 +805,7 @@ def test_the_first_terraform_files_of_a_repository_get_a_real_answer(harness):
 
 
 @pytest.mark.parametrize("after", ["infra/main.tf", "old/main.tf"])
-def test_moved_terraform_files_are_not_compared_with_an_empty_folder(harness, after):
+def test_moved_terraform_files_say_what_cannot_be_seen(harness, after):
     """The parts came from another folder, so what they lost on the way must not stay hidden."""
     app, _, provider, _, _ = harness
     with app.state.db.session(write=True) as session:
@@ -815,10 +815,19 @@ def test_moved_terraform_files_are_not_compared_with_an_empty_folder(harness, af
         provider.more = {HEAD: [("old/main.tf", b"# moved")]}
     send(harness)
     drain(app)
-    assert run_record(app).error == "github_terraform_moved"
-    assert provider.checks[0]["conclusion"] == "failure"
+    assert run_record(app).error is None
     body = provider.comments[0]["body"]
-    assert "This change was not checked" in body and "parts may have moved" in body
+    assert "Parts may have moved from there" in body and "so everything counts as new" in body
+
+
+def test_removing_the_whole_folder_gets_an_answer(harness):
+    app, _, provider, _, _ = harness
+    provider.without_files = {HEAD}
+    send(harness)
+    drain(app)
+    assert run_record(app).error is None
+    body = provider.comments[0]["body"]
+    assert "REVIEW REQUIRED" in body and "removed" in body
 
 
 def test_a_github_limit_is_not_called_missing_access(harness, monkeypatch):

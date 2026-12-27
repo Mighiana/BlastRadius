@@ -8,6 +8,7 @@ Terraform loads a hidden `.x.auto.tfvars`.
 
 from __future__ import annotations
 
+import posixpath
 from pathlib import Path
 
 ENDINGS = (".tf", ".tf.json")
@@ -30,3 +31,16 @@ def configuration_path(path: str, endings: tuple[str, ...] = ENDINGS) -> bool:
     """
     *folders, name = path.split("/")
     return name.endswith(endings) and not ignored(name) and ".terraform" not in folders
+
+
+_DOCUMENTS = frozenset({"readme.md", "changelog.md", "contributing.md", "security.md", "license.md", "code_of_conduct.md",
+                        "support.md", "agents.md", "claude.md"})
+
+
+def is_document(path: str, mode: str) -> bool:
+    """A text for people, by its usual name or place. Any other `.md` file can be data for a program or a module.
+
+    It counts as a file like any other unless `reads_other_files_only` holds.
+    """
+    return (path.endswith(".md") and mode.startswith("100")
+            and (path.startswith(("docs/", ".github/")) or posixpath.basename(path).lower() in _DOCUMENTS))

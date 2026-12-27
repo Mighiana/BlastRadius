@@ -22,7 +22,7 @@ from blastradius.graph.places import UNREAD, VALUES, Place, edited_places, file_
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
-from blastradius.parser.file_names import configuration_path
+from blastradius.parser.file_names import is_document
 from blastradius.parser.local_modules import local_folder
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Relationship, Risk
 from blastradius.parser.program import aws_provider_major
@@ -31,7 +31,7 @@ from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
 from blastradius.parser.protection import (
     CHANGED_SETTING, SETTINGS, WEAKER_SETTING, explained, label, number, review_note, values, weaker, weaker_note, without_certain,
 )
-from blastradius.parser.other_files import beside_diagnostics, lock_diagnostics, shown
+from blastradius.parser.other_files import LOCK, beside_diagnostics, lock_diagnostics, shown
 from blastradius.parser.script_files import FileDigests, changed_names, command_reads, server_reads
 from blastradius.parser.tracked import changed_settings
 from blastradius.security import explain, network
@@ -105,6 +105,8 @@ class GraphDiff:
 
     # The edited parts that nothing here settled. Not a danger, but what a person still has to look at.
     places: List[Place] = field(default_factory=list)
+    # Other changed files, when a part of the code may read any file.
+    files_not_read: List[str] = field(default_factory=list)
 
     verdict: Verdict = Verdict.UNCHANGED
     summary: str = ""
@@ -1432,7 +1434,19 @@ def _changed_in_unread_modules(before: AnalysisResult, after: AnalysisResult, wa
             for block in (side.graph.graph.get("blocks") or {}).values() if block.source_file}
     folders = (_module_folders(before) | _module_folders(after)) - read
     return {path for path in was.keys() | now.keys()
-            if was.get(path) != now.get(path) and configuration_path(path, (".tf", ".tf.json")) and posixpath.dirname(path) in folders}
+            if was.get(path) != now.get(path) and posixpath.dirname(path) in folders and not path.endswith((".md", LOCK))}
+
+
+def _changed_beside(before: AnalysisResult, after: AnalysisResult, was: Mapping[str, str], now: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """Changed files that the code reads by name, and the others when a part of the code may read any file."""
+    readers = [block for side in (before, after) for block in (side.graph.graph.get("blocks") or {}).values() if block.outside]
+    if not readers:
+        return [], []
+    text = json.dumps([block.body for block in readers], default=str)
+    changed = sorted(path for path in was.keys() | now.keys()
+                     if was.get(path) != now.get(path) and not path.endswith((".tf", LOCK)) and posixpath.basename(path) not in (".", ".."))
+    named = [path for path in changed if posixpath.basename(path) in text]
+    return named, [path for path in changed if path not in named and not is_document(path, "100644")]
 
 
 def _block_names(side: AnalysisResult) -> set[str]:
@@ -1607,7 +1621,11 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         full_names = {short: real for real, short in _short_names(before, after).items()}
         diff.places = find_places(old_blocks, new_blocks, full_names)
         if old_files is not None and new_files is not None:
-            diff.places += file_places(_changed_in_unread_modules(before, after, old_files.digests, new_files.digests), UNREAD)
+            unread = _changed_in_unread_modules(before, after, old_files.digests, new_files.digests)
+            diff.places += file_places(unread, UNREAD)
+            if same_files is False:
+                named, diff.files_not_read = _changed_beside(before, after, old_files.digests, new_files.digests)
+                diff.places += file_places(path for path in named if path not in unread and path != values_file)
         if not same_values and values_file:
             diff.places += file_places([values_file], VALUES)
         elif not diff.places and same_files is False and old_files is not None and new_files is not None:

@@ -1,22 +1,29 @@
 """Resources that cannot give anybody access to AWS, whatever is changed in them.
 
-A DNS record, a dashboard or a monitor of another service can be wrong, but it opens no server
-and shows no data. A type belongs here only when that holds for every one of its settings.
+An address in DNS, a dashboard or a monitor of another service can be wrong, but it opens no server
+and shows no data. A type belongs here only when that holds for every one of its settings, and when
+no stored data is lost with it.
 """
 
 from __future__ import annotations
 
 import re
+from typing import Optional
 
 from blastradius.parser.blocks import Block
 
 _TYPES = frozenset({
-    "aws_acm_certificate_validation", "aws_athena_named_query", "aws_budgets_budget", "aws_cloudwatch_dashboard",
-    "aws_cloudwatch_query_definition", "aws_cloudwatch_log_stream", "aws_placement_group",
+    "aws_acm_certificate_validation", "aws_athena_named_query", "aws_cloudwatch_dashboard",
+    "aws_cloudwatch_query_definition", "aws_placement_group",
     "aws_resourcegroups_group", "aws_route53_health_check", "aws_route53_record",
 })
-# A record that hands a part of a domain to other name servers, or chooses who receives the mail.
-_DELEGATES = re.compile(r'"(?:NS|DS|MX)"', re.IGNORECASE)
+# Other records can give someone a right: NS and DS a part of the domain, MX the mail, CAA certificates, TXT and some
+# CNAME records the proof that a service may act for the domain. Such a proof has `_` or one of these words in it.
+_ADDRESS = re.compile(r'"(?:A|AAAA|CNAME)"', re.IGNORECASE)
+_PROOF = re.compile(r"(?:^|[.\"}])_|dkim|verif|validat|googlehosted|amazonses", re.IGNORECASE)
+# `api.${var.domain}`: what the record is for can be seen.
+_WRITTEN_NAME = re.compile(r'"(?:[a-z0-9*-]+(?:[.$][^"]*)?)?"', re.IGNORECASE)
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # Checks, charts and pauses of services that only watch. Their users, keys, webhooks and exports are not listed.
 _WATCHING = re.compile(
     r"(?:datadog|newrelic|statuscake|pingdom|uptimerobot|checkly|honeycombio|betteruptime|grafana|pagerduty)_"
@@ -25,13 +32,26 @@ _WATCHING = re.compile(
 _RECORDS = frozenset({"aws_route53_record", "netlify_dns_record", "google_dns_record_set"})
 
 
-def gives_no_access(block: Block) -> bool:
+def _texts(value: object) -> list[str]:
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _texts(item)]
+    return [text for item in value for text in _texts(item)] if isinstance(value, list) else [value] if isinstance(value, str) else []
+
+
+def gives_no_access(block: Block, before: Optional[Block] = None) -> bool:
+    """`before` is the same resource before the change, or itself when it is removed: a new address gets its messages."""
     if block.kind != "resource" or not isinstance(block.body, dict) or {"provisioner", "connection"} & block.body.keys():
         return False
     if any(name == "policy" or name.endswith("_policy") for name in block.body):   # it would be a type that gives rights after all
         return False
     if block.type in _RECORDS:
         kind = block.body.get("type")
-        # Written down, or the same for every record of a list whose types cannot be seen here.
-        return isinstance(kind, str) and not _DELEGATES.fullmatch(kind) and "${" not in kind
-    return block.type in _TYPES or bool(_WATCHING.fullmatch(block.type))
+        if not isinstance(kind, str) or not _ADDRESS.fullmatch(kind):
+            return False
+        return kind.upper() != '"CNAME"' or bool(_WRITTEN_NAME.fullmatch(str(block.body.get("name")))) and not any(
+            map(_PROOF.search, _texts(block.body)))
+    if block.type in _TYPES:
+        return True
+    known = {address for text in _texts(before.body) for address in _EMAIL.findall(text)} if before else set()
+    return bool(_WATCHING.fullmatch(block.type)) and all(
+        address in known for text in _texts(block.body) for address in _EMAIL.findall(text))
