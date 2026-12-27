@@ -119,7 +119,7 @@ describe('report evidence and graph', () => {
     expect(screen.getByRole('group', { name: 'Reviewed elsewhere' })).toHaveTextContent('fastly_service_vcl.cdn');
     unmount();
     for (const wrong of [{ reviewed_elsewhere: [] }, { reviewed_elsewhere: ['datadog'] }, { places_to_look: [] }, { places_to_look: [place, { ...place, provider: '' }] },
-      { newly_exposed: ['aws_lb.web'] }, { new_critical_paths: risky.new_critical_paths }, { nothing_to_analyze: true }, { score: { ...safe.score, delta: -1 } },
+      { newly_exposed: ['aws_lb.web'] }, { new_critical_paths: risky.new_critical_paths }, { nothing_to_analyze: true }, { change_analysis_complete: true }, { analysis_complete: true }, { decision: 'REVIEW REQUIRED' }, { score: { ...safe.score, delta: -1 } },
       { after: { ...safe.after, paths_truncated: true } }, { new_public_ingress: [{ group: 'g', outcome: 'review', summary: 's' }] }]) {
       const view = render(<ReportView report={{ ...sent, ...wrong }} />);
       expect(screen.getByRole('alert')).toHaveTextContent('The analysis result is inconsistent');

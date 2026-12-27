@@ -1928,11 +1928,12 @@ def test_publisher_accepts_safe_for_the_change_only_with_inherited_gaps(harness,
 @pytest.mark.parametrize("named, services, provider, expected", [
     (["fastly", "datadog"], ["fastly"], "fastly", ("SAFE TO MERGE", "success")),
     (["fastly", "strict"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
+    (["fastly", "truncated"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
     (["fastly"], ["fastly"], "", ("REVIEW REQUIRED", "failure")),
     (["fastly"], [], "fastly", ("REVIEW REQUIRED", "failure")),
     (["datadog"], ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
     (None, ["fastly"], "fastly", ("REVIEW REQUIRED", "failure")),
-], ids=["named", "strict", "an-aws-part", "no-reason", "another-service", "no-rule"])
+], ids=["named", "strict", "truncated", "an-aws-part", "no-reason", "another-service", "no-rule"])
 def test_publisher_accepts_services_reviewed_elsewhere_only_with_the_rule(harness, named, services, provider, expected):
     app, _, _, _, _ = harness
     send(harness)
@@ -1948,6 +1949,7 @@ def test_publisher_accepts_services_reviewed_elsewhere_only_with_the_rule(harnes
                 "headline": "The policy says fastly changes are reviewed elsewhere (fastly_service_vcl.x).",
                 "reviewed_elsewhere": services, "places_to_look": [{"address": "fastly_service_vcl.x", "text": "is new", "provider": provider}],
                 "new_findings": [], "new_attack_paths": [], "new_critical_paths": [], "newly_exposed": [], "newly_reachable_sensitive": [],
+                "after": {**job.result["after"], "paths_truncated": "truncated" in (named or [])},
                 "new_public_ingress": [], "score": {"before": 100, "after": 100, "delta": 0}}))
     title, conclusion, text, _ = summary(app.state.db, run, app.state.settings)
     assert (title, conclusion) == expected

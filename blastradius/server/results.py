@@ -96,7 +96,10 @@ def only_reviewed_elsewhere(result: dict) -> bool:
     if not isinstance(services, list) or not services or not isinstance(places, list) or not places:
         return False
     score, ingress = result.get("score"), result.get("new_public_ingress") or []
+    phases = (result.get("before"), result.get("after"))
     return (result.get("decision") == Decision.SAFE.value
+            and result.get("analysis_complete") is False and not result.get("change_analysis_complete")
+            and all(isinstance(phase, dict) and not phase.get("paths_truncated") for phase in phases)
             and result.get("nothing_to_analyze") is not True
             and isinstance(score, dict) and isinstance(score.get("delta"), int) and score["delta"] >= 0
             and all(isinstance(item, dict) and item.get("outcome") == "note" for item in ingress)
@@ -114,9 +117,7 @@ def validate_result(result: dict) -> None:
         or parsed.analysis_complete != complete
         or (complete and (parsed.before.paths_truncated or parsed.after.paths_truncated))
         or (decision is Decision.SAFE and not (complete or parsed.change_analysis_complete or only_reviewed_elsewhere(result)))
-        or (parsed.reviewed_elsewhere and (
-            complete or parsed.change_analysis_complete or not only_reviewed_elsewhere(result)
-            or parsed.before.paths_truncated or parsed.after.paths_truncated))
+        or (parsed.reviewed_elsewhere and not only_reviewed_elsewhere(result))
         or (parsed.change_analysis_complete and (
             parsed.before.paths_truncated or parsed.after.paths_truncated
             or any(d.get("blocks_analysis") is True and d.get("inherited") is not True for d in parsed.diagnostics)))
