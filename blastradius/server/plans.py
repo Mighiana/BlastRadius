@@ -1,4 +1,7 @@
+import os
+import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Literal
 
 from fastapi import HTTPException
@@ -55,6 +58,18 @@ PLANS = {
 }
 
 
+@lru_cache(maxsize=8)
+def more_checks(text: str) -> dict[str, int]:
+    """`BR_MORE_CHECKS`: checks for each month of single workspaces, as `<workspace id>=100,…`."""
+    found: dict[str, int] = {}
+    for part in filter(None, (item.strip() for item in text.split(","))):
+        match = re.fullmatch(r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})=([1-9][0-9]{0,5})", part)
+        if not match or match[1] in found:
+            raise ValueError("BR_MORE_CHECKS must be a list of <workspace id>=<checks a month>")
+        found[match[1]] = int(match[2])
+    return found
+
+
 def entitlements(org: Organization) -> Plan:
     plan = PLANS.get(org.plan, PLANS["free"])
     if org.plan == "enterprise" and org.plan_limits:
@@ -65,6 +80,10 @@ def entitlements(org: Organization) -> Plan:
             retention_days=org.plan_limits.get("retention_days", plan.retention_days),
             members=org.plan_limits.get("members", plan.members),
         )
+    # Only ever more than the plan has, and nothing but the number of checks.
+    checks = more_checks(os.environ.get("BR_MORE_CHECKS", "")).get(org.id, 0)
+    if checks > plan.analyses_per_month:
+        plan = replace(plan, analyses_per_month=checks)
     return plan
 
 

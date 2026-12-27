@@ -30,6 +30,11 @@ a request to provide card details. A workspace owner can inspect plan identity;
 even an owner cannot change the plan over HTTP. Only an operator with database
 access can run [beta administration](operations.md#beta-administration).
 
+The operator can also give single workspaces more checks a month, without access to the
+database: `BR_MORE_CHECKS=<workspace id>=100`, several separated by commas. It counts from the
+next start of the service. It changes nothing else, and a number below the plan's has no
+effect. The service does not start with a value that it cannot read.
+
 ## Metering
 
 Submitted analyses reserve monthly quota before enqueue, under an organization

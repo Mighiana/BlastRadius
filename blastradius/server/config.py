@@ -333,6 +333,10 @@ class Settings:
             error_webhook_url=env.get("BR_ERROR_WEBHOOK_URL", ""),
         )
         settings.validate()
+        # Imported here because the plans import the database models. A wrong value stops the start.
+        from blastradius.server.plans import more_checks
+
+        more_checks(env.get("BR_MORE_CHECKS", ""))
         return settings
 
 
