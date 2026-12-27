@@ -380,14 +380,15 @@ class _Reader:
                 other = option in _NAMES_NO_FILE and program in _ELSEWHERE
                 goes = option == "-chdir"   # `terraform -chdir=app apply`
                 option = ""
-                if word == "." and (number == first or program in ("jq", "yq")) or word in (".", "..") and named_only:
+                if word == "." and (number == first or program in ("jq", "yq")) or word in (".", "..") and named_only and program == "ls":
                     continue   # `. ./env.sh`, `jq .` and `ls ..`
                 if module and here and _PLAIN.fullmatch(word):   # `python -m app.main`
                     word = word.replace(".", "/")
                     yield Reads(words=frozenset(posixpath.normpath(posixpath.join(start, end)) for start in starts for end in (word, word + ".py")))
                     continue
                 runs = number == first or number == target and bool(_RUNS.fullmatch(program)) or file
-                plain = here and not named_only and (runs and number != first or local and number != first and not other or goes or "/" in word)
+                plain = here and (not named_only and (runs and number != first or local and number != first and not other or goes or "/" in word)
+                                  or program in ("pip", "pip3") and "/" in word)   # `pip install app/`, but `pip install app` is a package
                 for written in dict.fromkeys((word, word.replace("\\", "/"))):
                     yield self._word(written, folder, starts, runs, here, plain, here and not named_only)
 
