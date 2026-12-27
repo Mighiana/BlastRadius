@@ -25,6 +25,11 @@ The original compatibility example remains at
 The onboarding copy adds explicit action SHA pins and seven-day artifact
 retention; both files pin the same analyzer revision.
 
+## See what it would have said before
+
+[github-replay.yml](github-replay.yml) checks the changes that you already merged. You start it by hand and it
+blocks nothing. See [Replay](replay.md#in-github-without-installing-anything).
+
 ## Update the version
 
 The workflow never changes its version by itself. Update it in one of two ways:

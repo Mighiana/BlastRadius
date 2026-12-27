@@ -11,6 +11,12 @@ blastradius replay --repo . --policy reviewed.yml --format json > replay.json
 
 Replay reads local Git objects and uses temporary snapshots. It leaves your branch, index and working files alone. The selected ref defaults to HEAD. A shallow clone limits the available history.
 
+## In GitHub, without installing anything
+
+Copy [github-replay.yml](github-replay.yml) to `.github/workflows/blastradius-replay.yml` on the default branch. Open **Actions**, **BlastRadius replay**, **Run workflow**. The report is on the page of the run. The workflow starts only by hand, reads the repository and writes nothing to it.
+
+In a public repository everybody can read that page, and it can name risks that are still there. Use the command line there.
+
 ## Which changes count?
 
 Replay walks the first parents of the selected ref, newest first. It takes the last 50 commits that changed a `.tf` or `.tfvars` file. Set `--last` from 1 to 500. Each merge or squash counts once, compared with its first parent. A commit without a parent is skipped.

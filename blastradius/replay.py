@@ -334,7 +334,8 @@ def _render(data, md):
         f"The last {counts['changes']} Terraform change{'s' * (counts['changes'] != 1)} up to {data['ref'][:10]}:",
         "",
         f"- {counts['blocked']} would have been blocked",
-        f"- {counts['reviews']} would have asked for a look, {counts['named_reviews']} of them with the exact places",
+        f"- {counts['reviews']} would have asked for a look"
+        + (f", {counts['named_reviews']} of them with the exact places" if counts["reviews"] else ""),
         f"- {counts['safe']} needed no review",
     ]
     if counts["unchecked"]:

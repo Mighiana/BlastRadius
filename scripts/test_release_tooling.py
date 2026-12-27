@@ -173,6 +173,7 @@ def test_compose_applies_nonroot_readonly_and_bounded_resources() -> None:
         ".github/workflows/release-images.yml",
         "docs/github-action.yml",
         "docs/github-action-plan.yml",
+        "docs/github-replay.yml",
     ],
 )
 def test_workflow_actions_are_immutable_and_credentials_not_persisted(name: str) -> None:

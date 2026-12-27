@@ -1,4 +1,4 @@
-import { Ban, Bot, Check, CircleAlert, CircleCheck, FileCode2, GitPullRequest, ShieldCheck, UserRound } from 'lucide-react';
+import { Ban, Bot, Check, CircleAlert, CircleCheck, FileCode2, GitCommitHorizontal, GitPullRequest, ShieldCheck, UserRound } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { Report } from '../api';
 import { brand } from '../brand';
@@ -56,6 +56,20 @@ function TypicalProjects() {
   </section>;
 }
 
+/** The same two edits as in the example above, seen as history. */
+function PastChanges({ report }: { report: Report | undefined }) {
+  const after = report?.remediation.verification?.decision;
+  return <section className="container landing-section landing-pr landing-past" id="past-changes">
+    <div className="section-intro"><h2>Try it on changes you already merged.</h2>
+      <p>One command checks your last 50 Terraform changes and shows what it would have stopped. Nothing leaves your computer.</p>
+      <Link className="text-link" to="/guide#replay">Check your past changes</Link></div>
+    {report && after && <ol className="check-card" aria-label="Example history">
+      <li><GitCommitHorizontal size={20} aria-hidden="true" /><span><strong>Close SSH again</strong><Decision decision={after} /></span></li>
+      <li><GitCommitHorizontal size={20} aria-hidden="true" /><span><strong>Allow SSH for debugging</strong><Decision decision={report.decision} /></span></li>
+    </ol>}
+  </section>;
+}
+
 function PullRequest({ report }: { report: Report | undefined }) {
   const check = report?.remediation.verification;
   const lines = report?.remediation.diff.split('\n').filter(line => /^[+-][^+-]/.test(line)) ?? [];
@@ -110,6 +124,7 @@ export default function Landing() {
     </section>
     <Answers />
     <TypicalProjects />
+    <PastChanges report={demo.risky} />
     <PullRequest report={demo.risky} />
     <Assistant report={demo.risky} />
     <section className="trust-band"><div className="container"><div><h2>Your cloud stays untouched.</h2>

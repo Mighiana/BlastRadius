@@ -26,7 +26,8 @@ python -m blastradius.cli replay --repo /path/to/your/repository
 
 Run it on your main branch. It checks the last 50 Terraform changes of the branch and says which of them would
 have been stopped or sent to a review, and which findings are [still there](docs/replay.md). It runs on
-your computer, sends nothing and changes nothing.
+your computer, sends nothing and changes nothing. There is also a
+[GitHub workflow](docs/replay.md#in-github-without-installing-anything) that needs no installation.
 
 ## Quickstart
 
