@@ -63,7 +63,7 @@ function PastChanges({ report }: { report: Report | undefined }) {
     <div className="section-intro"><h2>Try it on changes you already merged.</h2>
       <p>One command checks your last 50 Terraform changes and shows what it would have stopped. Nothing leaves your computer.</p>
       <Link className="text-link" to="/guide#replay">Check your past changes</Link></div>
-    {report && after && <ol className="check-card" aria-label="Example history">
+    {report && after && <ol className="check-card" role="list" aria-label="Example history">
       <li><GitCommitHorizontal size={20} aria-hidden="true" /><span><strong>Close SSH again</strong><Decision decision={after} /></span></li>
       <li><GitCommitHorizontal size={20} aria-hidden="true" /><span><strong>Allow SSH for debugging</strong><Decision decision={report.decision} /></span></li>
     </ol>}
@@ -95,7 +95,7 @@ function Assistant({ report }: { report: Report | undefined }) {
     <div className="section-intro"><h2>Your AI writes. {brand.name} checks.</h2>
       <p>Claude Code, Codex or Cursor can ask for a check before they open a pull request. Fixed rules decide, not the AI.</p>
       <Link className="text-link" to="/guide#assistants">Connect your assistant</Link></div>
-    {report && fixed && <ol className="check-card" aria-label="Example with an AI assistant">
+    {report && fixed && <ol className="check-card" role="list" aria-label="Example with an AI assistant">
       <li><UserRound size={20} aria-hidden="true" /><span><strong>You</strong>Open SSH so I can debug.</span></li>
       <li><Bot size={20} aria-hidden="true" /><span><strong>Assistant</strong><code>{line('-')}</code></span></li>
       <li><ShieldCheck size={20} aria-hidden="true" /><span><strong>{brand.name}</strong><Decision decision={report.decision} /></span></li>

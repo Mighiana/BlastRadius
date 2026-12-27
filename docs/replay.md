@@ -13,9 +13,9 @@ Replay reads local Git objects and uses temporary snapshots. It leaves your bran
 
 ## In GitHub, without installing anything
 
-Copy [github-replay.yml](github-replay.yml) to `.github/workflows/blastradius-replay.yml` on the default branch. Open **Actions**, **BlastRadius replay**, **Run workflow**. The report is on the page of the run. The workflow starts only by hand, reads the repository and writes nothing to it.
+Copy [github-replay.yml](github-replay.yml) to `.github/workflows/blastradius-replay.yml` on the default branch. Open **Actions**, **BlastRadius replay**, **Run workflow**. It checks the default branch. The report is on the page of the run, and as a file under **Artifacts** for seven days. The workflow starts only by hand, reads the repository and writes nothing to it. For a newer version, copy the file again.
 
-In a public repository everybody can read that page, and it can name risks that are still there. Use the command line there.
+In a public repository everybody can read that report, and it can name risks that are still there. Use the command line there.
 
 ## Which changes count?
 
