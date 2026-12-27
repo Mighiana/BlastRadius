@@ -57,7 +57,7 @@ export function PlanCards({ currentPlan }: { currentPlan?: string }) {
             : <Link className="button secondary" aria-describedby={id} to="/beta">Request early access</Link>}
       </article>;
     })}</div>}
-    {catalog.data && <p className="plan-foot">One pull request counts once a month, however often you update it. Every plan includes the full analysis with JSON and Markdown reports. Starter, Team and Enterprise cannot be bought yet: we give access by hand during the beta, and a request does not guarantee it.</p>}
+    {catalog.data && <p className="plan-foot">One pull request counts once a month for up to 20 checks, so an update costs nothing. Every plan includes the full analysis with JSON and Markdown reports. Starter, Team and Enterprise cannot be bought yet: we give access by hand during the beta, and a request does not guarantee it.</p>}
   </>;
 }
 function History({ orgId, manager }: { orgId: string; manager: boolean }) {
