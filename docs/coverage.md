@@ -1042,8 +1042,8 @@ file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
 * any other `.tf` file, when the analyzed folder is called as a local module (`source = "../app"`).
 
 `.md` files do not count. Nor do files with one fixed meaning for Git, GitHub or a checking tool:
-`CODEOWNERS`, `.gitignore`, `.gitattributes`, `.dockerignore`, `.editorconfig`, `.secrets.baseline`, `.trivyignore`, `.tflint.hcl`,
-`.checkov.yml`, `.terraform-docs.yml` and `.tfsec.yml`. A file that a script reads without naming Terraform
+`CODEOWNERS`, `.gitignore`, `.gitattributes`, `.dockerignore`, `.editorconfig`, `.secrets.baseline`, `.trivyignore`
+and `.tflint.hcl`. A file that a script reads without naming Terraform
 (`config/prod.json`), and commands behind a name (`$(TF) apply $(ARGS)`), are not noticed.
 Nor is a reusable workflow that is called with `upgrade: true`, or `init` and `-upgrade` on two lines.
 The same is true for a data file that only a calling module reads

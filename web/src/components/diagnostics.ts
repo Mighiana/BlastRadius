@@ -15,7 +15,7 @@ export const CODE_LABEL: Record<string, string> = {
   UNMODELED_SG_HOP: 'Security-group-to-security-group traffic',
   INVALID_VARIABLE_FILE: 'Variable file not read',
   VARIABLE_DEFAULT_ASSUMED: 'Variable values assumed',
-  VARIABLE_VALUES_CAN_DIFFER: 'Another file can change the variables',
+  VARIABLE_VALUES_CAN_DIFFER: 'Another file can change the variables or the Terraform version',
   SCRIPT_FILE_NOT_SEEN: 'Script file not seen',
   OPENTOFU_FILE: 'OpenTofu file not read',
   TERRAGRUNT_FILE: 'Terragrunt file not read',

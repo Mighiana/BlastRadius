@@ -67,8 +67,8 @@ READ = {
     "tf-json": (None, {}, {"extra.tf.json": RULE_JSON}, REVIEW, "extra.tf.json", None),
     "override-tf-json": (None, {}, {"web_override.tf.json": RULE_JSON}, REVIEW, "web_override.tf.json", None),
     "override-tf": (None, {}, {"web_override.tf": OVERRIDE}, REVIEW, "web_override.tf", None),
-    "tool-settings": ("variable", {".gitignore": ".terraform/\n", ".checkov.yml": "framework: terraform\n"},
-                      {".gitignore": "*.tfvars\n.terraform/\n", ".checkov.yml": "framework: [terraform]\n", "CODEOWNERS": "/terraform/ @a\n",
+    "tool-settings": ("variable", {".gitignore": ".terraform/\n"},
+                      {".gitignore": "*.tfvars\n.terraform/\n", "CODEOWNERS": "/terraform/ @a\n",
                        ".tflint.hcl": 'plugin "terraform" {}\n', "ci/.secrets.baseline": '{"terraform": 1}\n'},
                       SAFE, None, "VALUES_CAN_DIFFER"),
     "auto-tfvars": ("variable", {}, {"x.auto.tfvars": OPEN_VAR}, BLOCK, "x.auto.tfvars", None),
@@ -267,6 +267,18 @@ def test_the_version_file_has_its_own_reason(tmp_path):
     place, = result["places_to_look"]
     assert (result["decision"], place["topic"], place["text"]) == (REVIEW, "Terraform setup", "changed, and chooses the Terraform version")
     assert "chooses the Terraform version" in json.dumps(result["coverage_diagnostics"]) and "other values" not in json.dumps(result)
+
+
+def test_terragrunt_can_read_inputs_from_the_settings_of_a_tool(tmp_path):
+    def side(value):
+        def change(repo):
+            _write(repo / "infra", VARIABLE_MAIN, {})
+            (repo / "terragrunt.hcl").write_text('inputs = yamldecode(file(".checkov.yaml"))\n')
+            (repo / ".checkov.yaml").write_text(value)
+        return change
+
+    result = _commits(tmp_path, side("a: 1\n"), side("a: 2\n"))
+    assert result["decision"] == REVIEW and ".checkov.yaml" in json.dumps(result["places_to_look"])
 
 
 def test_a_link_with_the_name_of_a_tool_file_counts(tmp_path):
