@@ -45,7 +45,7 @@ function Plans() {
   const result = useResource('/api/admin/plans', plansSchema);
   return <><ErrorNotice error={result.error} retry={result.reload} />{result.loading && <Loading>Loading plan catalog…</Loading>}
     <p>Plan assignment is a trusted operator CLI action. This view cannot upgrade a workspace or activate payments.</p>
-    {result.data?.plans.map(plan => <article className="operator-record" key={plan.code}><h3>{plan.code}</h3><dl className="facts">
+    {result.data?.plans.map(plan => <article className="operator-record" key={plan.code}><h3>{plan.name} ({plan.code})</h3><dl className="facts">
       <div><dt>Monthly price (USD)</dt><dd>{plan.monthly_price_usd === null ? 'Custom' : `$${plan.monthly_price_usd}`} · {plan.price_status}</dd></div>
       <div><dt>Assignment</dt><dd>{plan.assignment}</dd></div>
       <div><dt>Limits</dt><dd><pre>{JSON.stringify(plan.limits, null, 2)}</pre></dd></div>

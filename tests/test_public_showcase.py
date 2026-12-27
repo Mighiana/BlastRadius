@@ -63,6 +63,7 @@ def test_pricing_matches_platform_plan_catalog():
             assert plan.projects in numbers
             assert plan.analyses_per_month in numbers
             assert plan.retention_days in numbers
+            assert plan.members in numbers and tier.name == plan.name
         else:
             assert tier.features == (
                 "Custom limits",

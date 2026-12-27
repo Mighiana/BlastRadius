@@ -46,7 +46,7 @@ No client-supplied tenant ID or plan name is treated as authority.
 
 Owners/admins configure projects and entitled policies. Developers also submit
 analyses; viewers read retained evidence. Submission locks the organization,
-checks active-project state, reserves monthly quota, snapshots the effective
+checks active-project state, reserves monthly quota (a pull request once a month), snapshots the effective
 trusted policy and persists a queued analysis. A full queue or rejected request
 does not consume quota. Accepted failures and deleted jobs still count.
 

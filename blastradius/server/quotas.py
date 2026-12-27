@@ -3,20 +3,23 @@ from collections.abc import Collection, Iterable
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from blastradius.server.failures import FailureCode
 from blastradius.server.models import (
     Analysis,
     AuditEvent,
+    GitHubRun,
     Invitation,
     Membership,
     Organization,
     Project,
     Usage,
 )
-from blastradius.server.plans import entitlements
+from blastradius.server.plans import CHECKS_PER_CHANGE, entitlements
+
+QUOTA_EXCEEDED = "analysis_quota_exceeded"
 
 
 def period() -> str:
@@ -92,7 +95,7 @@ def quota(db: Session, org: Organization, kind: str) -> None:
     if kind == "analyses_per_month":
         usage = usage_row(db, org)
         if usage.analyses >= limits[kind]:
-            raise HTTPException(402, "analysis_quota_exceeded")
+            raise HTTPException(402, QUOTA_EXCEEDED)
         usage.analyses += 1
     else:
         current = counts(db, org)
@@ -101,6 +104,30 @@ def quota(db: Session, org: Organization, kind: str) -> None:
             count += current["pending_invitations"]
         if count >= limits[kind]:
             raise HTTPException(402, f"{kind}_quota_exceeded")
+
+
+def already_counted(db: Session, run: GitHubRun) -> bool:
+    """Was this pull request counted this month, so that its next check costs nothing?
+
+    Call with the workspace locked. A run that was refused for the quota did not count. It
+    is told apart by its error, because deleting a result also takes `analysis_id` away.
+    """
+    year, month = (int(part) for part in period().split("-"))
+    checks = db.scalar(
+        select(func.count())
+        .select_from(GitHubRun)
+        .outerjoin(Analysis, Analysis.id == GitHubRun.analysis_id)
+        .where(
+            GitHubRun.connection_id == run.connection_id,
+            GitHubRun.pull_number == run.pull_number,
+            GitHubRun.id != run.id,
+            # A check from the end of last month that ran again this month was counted again.
+            func.coalesce(Analysis.created_at, GitHubRun.created_at)
+            >= datetime(year, month, 1, tzinfo=timezone.utc).timestamp(),
+            or_(GitHubRun.error.is_(None), GitHubRun.error != QUOTA_EXCEEDED),
+        )
+    )
+    return bool(checks and checks % CHECKS_PER_CHANGE)
 
 
 # The service failed, not the submitted input. Timeouts and worker crashes stay

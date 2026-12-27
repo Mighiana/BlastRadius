@@ -26,8 +26,8 @@ _NO_ANSWER = "GitHub did not answer as expected. Push a new commit in a few minu
 
 FAILURE_DETAILS: dict[str, str] = {
     "analysis_quota_exceeded": (
-        "This workspace has used all checks of its plan for this month. New checks are possible again on the first "
-        "day of next month (UTC). See [Usage and plans]({url}/billing)."
+        "This workspace has used all changes of its plan for this month. Push a new commit on or after "
+        "the first day of next month (UTC) to check this pull request. See [Usage and plans]({url}/billing)."
     ),
     "github_no_terraform": (
         "This change has no `.tf` file in {root}. If your Terraform files are in another folder, change "

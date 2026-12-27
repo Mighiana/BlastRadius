@@ -23,7 +23,8 @@ member before demoting the old owner. Role/quota mutations serialize through the
 workspace lock. Membership is checked on every request; removal revokes access
 without waiting for session expiration. A foreign tenant ID returns 404.
 
-Invitations require Team/Enterprise and reserve a seat for seven days. The
+Invitations are part of every plan, up to its number of members (Free 3, Starter 5, Team 25),
+and reserve a seat for seven days. The
 creator receives a copyable link once and manually delivers it; there is no
 email provider integration. Store only SHA-256 of a 32-byte cryptographic random
 token. Subsequent list/audit reads never reveal it. A link can be revoked and

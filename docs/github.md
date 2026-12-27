@@ -353,7 +353,8 @@ GitHub does not give a group, the answer is REVIEW and names a file that changed
 in a group are read one by one. When GitHub fails there, the check stops and requires review, as for any other file.
 
 Admission and quota accounting use the existing workspace lock and monthly quota.
-Accepted analysis attempts count even on failure. Policy is captured from trusted
+A pull request counts once a month, not once for each push (see [metering](billing.md#metering)),
+even when its analysis fails. Policy is captured from trusted
 workspace/project/default settings at admission, never from candidate files.
 The existing isolated subprocess receives only bounded source and policy data.
 PR identity and run state stay in the control process. Worker timeout/resource

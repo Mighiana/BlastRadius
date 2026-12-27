@@ -3,7 +3,7 @@
 ## Enforced retention
 
 Analysis metadata, JSON results, findings, paths/hops and report artifacts share
-the current workspace retention window: Free 7 days, Pro 90 days, Team 365 days;
+the current workspace retention window: Free 30 days, Starter 90 days, Team 365 days;
 Enterprise is configurable. Age is measured from analysis creation in UTC,
 including queued or failed jobs. At the exact cutoff the analysis is expired.
 

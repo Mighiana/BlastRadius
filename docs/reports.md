@@ -29,7 +29,7 @@ See [decision semantics](security-model.md) and [coverage](coverage.md).
   retention and format entitlement checks.
 
 All persisted evidence requires workspace membership. JSON/Markdown are available
-on every plan. Saved SARIF requires Pro/Team/Enterprise and is removed from nested
+on every plan. Saved SARIF requires Starter/Team/Enterprise and is removed from nested
 JSON on Free, so alternate download paths cannot bypass the entitlement.
 Public synthetic demo reports remain available in every format.
 Plan retention changes take effect immediately on reads and exports.

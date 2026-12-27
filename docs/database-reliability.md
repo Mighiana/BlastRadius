@@ -154,9 +154,11 @@ Measured on 2026-12-24 on a disposable PostgreSQL 14 with 40 analyses of the
 small bundled example: about 52 KB per stored analysis, all tables and
 indexes included. Real inputs are larger, so the estimates use 150 KB.
 
-Stored analyses per workspace at full use of the plan are the monthly quota
-times the retention period: Free 18, Pro 1,500, Team 60,000. The table assumes
-70% Free, 25% Pro and 5% Team workspaces, each using 20% of its quota. These
+Stored changes per workspace at full use of the plan are the monthly quota
+times the retention period: Free 75, Starter 1,500, Team 60,000. The table assumes
+70% Free, 25% Starter and 5% Team workspaces, each using 20% of its quota, and
+one stored analysis for each change. A pull request stores one more analysis for each
+update, up to 20 for one counted change, so multiply by the real average. These
 shares are assumptions, not measurements; replace them with real numbers when
 there are customers.
 

@@ -53,7 +53,7 @@ Real accounts require the operator-configured OIDC provider.
 | --- | --- |
 | `/` | Product, real SSH preview, workflow guidance and FAQ |
 | `/demo` | Three engine comparisons, before/after, evidence and public exports |
-| `/pricing` | Public API-backed Free/Pro/Team/Enterprise catalog |
+| `/pricing` | Public API-backed Free/Starter/Team/Enterprise catalog |
 | `/beta` | Anonymous beta-interest form, explicit privacy consent and persistence acknowledgement |
 | `/operator` | Read-only platform inspection; verified OIDC plus server UUID allowlist required |
 | `/guide` | Upload, CLI, Actions/App, model and data guidance |
@@ -78,8 +78,10 @@ need additional project-list pagination.
 ## Commercial beta and permissions
 
 `GET /api/plans` supplies prices, limits and feature flags; no prices or quota
-values are hardcoded in rendering. Current catalog defaults are Free $0, Pro $19
-proposed/month, Team $99 proposed/month and Enterprise configurable/contact.
+values are hardcoded in the plan cards. Current catalog defaults are Free $0, Starter $29
+proposed/month, Team $99 proposed/month and Enterprise configurable/contact. Workspaces store
+the code (`pro` for Starter); `web/src/plans.ts` has the names, and `tests/test_plan_names.py`
+compares them, the counting rule and the offer for the first teams with the server.
 Free onboarding goes to the real configured sign-in/demo entry. Primary proposed
 paid-plan actions open the beta-interest form; checkout remains disabled.
 
@@ -100,7 +102,7 @@ There is no web plan assignment or cleanup action. See the
 members, pending invitations, exports, limits, what is left, the reset time and
 entitlements. The Usage and plans page also lists earlier months and, for owners
 and admins, plan changes (see [metering](billing.md#metering)). Read-time
-evidence retention defaults to 7/90/365 days for Free/Pro/Team and is configurable
+evidence retention defaults to 30/90/365 days for Free/Starter/Team and is configurable
 for Enterprise. Physical cleanup and backups remain operator responsibilities.
 Accepted jobs count toward UTC monthly usage even if they fail, except uploads
 that the service itself interrupted (see [metering](billing.md#metering)); rejected requests
@@ -114,7 +116,7 @@ feature gates govern policy editing and invitation creation.
 
 Persisted Free reports omit `result.reports.sarif` server-side. The export view
 uses that omission to disable SARIF and explain the restriction. JSON/Markdown
-remain available. Operator-granted Pro/Team/Enterprise reports and public demos
+remain available. Operator-granted Starter/Team/Enterprise reports and public demos
 retain their engine-generated SARIF. Every persisted download still calls the
 server’s authorization/retention/entitlement-checked export route.
 
@@ -238,13 +240,13 @@ The Playwright harness starts a real API on 8000 and Vite on 5173; neither port
 may be occupied. It uses isolated SQLite/data under ignored `web/.e2e/`, demo
 auth, no GitHub provider credentials and raised local test request-rate limits.
 A database locator under that ignored directory lets the test call the actual
-operator `assign-plan` CLI for Pro/Team fixtures. The helper rejects database
+operator `assign-plan` CLI for Starter/Team fixtures. The helper rejects database
 locations outside that isolated harness. Never point these tests at a shared
 workspace. No payment endpoint or browser-only entitlement is substituted.
 
 Definitions preserve real demo/report/upload/history/deletion/logout and
-seven-width containment coverage, and add archive/restore, Free policy/team
-gates, unavailable GitHub, account sessions, trust pages, operator-granted Pro
+seven-width containment coverage, and add archive/restore, Free policy
+gates, unavailable GitHub, account sessions, trust pages, operator-granted Starter
 SARIF, Team policy save, invitation creation/revocation and demo-acceptance
 rejection. Successful OIDC invite acceptance and live GitHub publication still
 need separate configured-provider acceptance. Failure artifacts stay ignored.
@@ -257,7 +259,7 @@ static mount; they return 404, while unsupported methods on existing API routes
 retain 405. Regressions run with production assets present.
 
 History supports `input_type=hcl|plan|github`; the UI exposes all three filters.
-GitHub filtering is verified with real worker results under Free/Pro/Team plans.
+GitHub filtering is verified with real worker results under Free/Starter/Team plans.
 
 Invitations/audit lists expose limit/offset but no total; those pagers use
 returned row count, so an exact multiple can lead to one empty final page.

@@ -103,8 +103,8 @@ function Quota({ org }: { org: Organization }) {
   const { analyses, limits, projects } = org.usage;
   const left = Math.max(0, limits.analyses_per_month - analyses);
   return <section className="panel" aria-labelledby="overview-quota"><h2 id="overview-quota">Usage this month</h2>
-    <p><strong>{plural(left, 'check')} left</strong> of {limits.analyses_per_month.toLocaleString()}</p>
-    <progress max={limits.analyses_per_month} value={analyses} aria-label="Checks used this month" />
+    <p><strong>{plural(left, 'change')} left</strong> of {limits.analyses_per_month.toLocaleString()}</p>
+    <progress max={limits.analyses_per_month} value={analyses} aria-label="Changes used this month" />
     <p className="muted">{projects} of {plural(limits.projects, 'project')} used. Results are kept for {plural(limits.retention_days, 'day')}.</p>
     <Link className="text-link" to={link('/billing', org)}>See usage and plans</Link>
   </section>;

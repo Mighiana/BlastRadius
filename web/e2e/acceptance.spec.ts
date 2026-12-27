@@ -235,8 +235,7 @@ for (const width of widths) {
       await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
       await contained(page);
       await workspaceNav.getByRole('link', { name: 'Team', exact: true }).click();
-      await expect(page.getByText(/Team invitations and role changes are part of the Team plan/)).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Create invitation' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Create invitation' })).toBeVisible();
       await contained(page);
       await workspaceNav.getByRole('link', { name: 'GitHub', exact: true }).click();
       await expect(page.getByText(/The GitHub App is not set up on this server yet/)).toBeVisible();
@@ -264,7 +263,7 @@ test('alternate origin offers an actionable configuration message instead of a b
   await page.getByRole('link', { name: 'Try the public demo', exact: true }).click();
   await expect(page.getByLabel('Analysis decision')).toBeVisible();
 });
-test('operator-granted Pro exports and Team policies/invitations use real workspace APIs', async ({ page }) => {
+test('operator-granted Starter exports and Team policies/invitations use real workspace APIs', async ({ page }) => {
   await page.goto('/dashboard');
   await page.getByRole('button', { name: 'Create local demo workspace' }).click();
   await page.getByLabel('Project name').fill('Beta entitlements');

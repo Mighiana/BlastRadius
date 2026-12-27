@@ -33,7 +33,7 @@ for (const width of WIDTHS) {
       // Proposal 4 & 6: signed-out /billing shows plans first, sign-in below
       await page.goto('/billing');
       await expect(page.getByRole('heading', { name: 'Plans and pricing' })).toBeVisible();
-      await expect(page.getByText('Same analysis engine and default checks as every other plan.')).toBeVisible();
+      await expect(page.getByText('The same analysis as every other plan')).toBeVisible();
       const freeY = (await page.getByRole('heading', { name: 'free' }).boundingBox())!.y;
       const signInY = (await page.getByRole('heading', { name: 'Sign in to your workspace' }).boundingBox())!.y;
       expect(freeY).toBeLessThan(signInY);

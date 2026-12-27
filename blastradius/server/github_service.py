@@ -49,7 +49,7 @@ from blastradius.server.models import (
 )
 from blastradius.server.observability import log_event
 from blastradius.server.persistence import audit, effective_policy
-from blastradius.server.quotas import lock_org, period, quota
+from blastradius.server.quotas import QUOTA_EXCEEDED, already_counted, lock_org, period, quota
 from blastradius.server.schemas import AnalysisInput
 
 LOGGER = logging.getLogger(__name__)
@@ -788,11 +788,11 @@ class GitHubService:
                     )
                     session.add(run)
                 if run.status == RunStatus.PENDING and run.analysis_id is None:
-                    if run.error != FailureCode.SERVER_RESTARTED:
+                    if run.error != FailureCode.SERVER_RESTARTED and not already_counted(session, run):
                         try:
                             quota(session, org, "analyses_per_month")
                         except HTTPException:
-                            run.status, run.error = RunStatus.READY, "analysis_quota_exceeded"
+                            run.status, run.error = RunStatus.READY, QUOTA_EXCEEDED
                     if run.status == RunStatus.PENDING:
                         job = Analysis(
                             project_id=project.id,
@@ -851,7 +851,8 @@ class GitHubService:
                 with self.db.session(write=True) as session:
                     run = session.get(GitHubRun, run_id)
                     if run:
-                        run.error = exc.code
+                        if run.error != QUOTA_EXCEEDED:   # it says that this run did not count
+                            run.error = exc.code
                         if exc.code == "github_analysis_expired":
                             run.status = RunStatus.EXPIRED
                 if attempt or not (exc.retryable or exc.uncertain):

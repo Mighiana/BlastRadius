@@ -889,13 +889,6 @@ def test_role_enforcement_and_no_owner_grant(client, app):
     user_id = viewer["user"]["id"]
     member_url = f"/api/organizations/{org_id}/members"
     assert client.post(member_url, json={"user_id": user_id, "role": "owner"}).status_code == 405
-    assert (
-        client.post(
-            f"/api/organizations/{org_id}/invitations",
-            json={"email": "viewer@example.test", "role": "viewer"},
-        ).status_code
-        == 402
-    )
     with app.state.db.session(write=True) as db:
         db.get(Organization, org_id).plan = "team"
         db.add(Membership(user_id=user_id, organization_id=org_id, role="viewer"))
@@ -1555,16 +1548,26 @@ def test_payments_cannot_be_activated_and_catalog_is_authoritative(client, monke
     }
     assert [(p["code"], p["monthly_price_usd"]) for p in public["plans"]] == [
         ("free", 0),
-        ("pro", 19),
+        ("pro", 29),
         ("team", 99),
         ("enterprise", None),
     ]
-    assert [(p.projects, p.analyses_per_month, p.retention_days) for p in PLANS.values()] == [
-        (1, 75, 7),
-        (5, 500, 90),
-        (25, 5000, 365),
-        (25, 5000, 365),
+    assert [(p["name"], p["yearly_price_usd"]) for p in public["plans"]] == [
+        ("Free", None),
+        ("Starter", 290),
+        ("Team", 990),
+        ("Enterprise", None),
     ]
+    assert [(p.projects, p.analyses_per_month, p.retention_days, p.members) for p in PLANS.values()] == [
+        (1, 75, 30, 3),
+        (5, 500, 90, 5),
+        (25, 5000, 365, 25),
+        (25, 5000, 365, 25),
+    ]
+    features = {p["code"]: {name for name, given in p["features"].items() if given} for p in public["plans"]}
+    assert features["free"] == {"team", "json", "markdown"}
+    assert features["pro"] - features["free"] == {"advanced_policy", "sarif"}
+    assert features["team"] - features["pro"] == {"organization_policy", "audit"}
     assert not any(
         p["features"]["payments"] or p["features"]["priority_queue"] or p["features"]["saml"]
         for p in public["plans"]
@@ -1794,15 +1797,23 @@ def create_invitation(client, org_id, email="invited@example.test", role="develo
     return invite, invite["invitation_url"].split("#token=")[1]
 
 
+@pytest.mark.parametrize(("plan", "seats"), [("free", 3), ("pro", 5)])
+def test_a_small_plan_has_invitations_up_to_its_seats(client, app, plan, seats):
+    org_id = login(client)["organizations"][0]["id"]
+    assign_plan(app.state.db, org_id, plan)
+    tokens = [create_invitation(client, org_id, f"person{n}@example.test")[1] for n in range(1, seats)]
+    full = client.post(f"/api/organizations/{org_id}/invitations", json={"email": "more@example.test"})
+    assert (full.status_code, full.json()["detail"]) == (402, "members_quota_exceeded")
+    actor, user_id = identity_client(app, "person1@example.test")
+    assert actor.post("/api/invitations/accept", json={"token": tokens[0]}).json()["role"] == "developer"
+    changed = client.patch(f"/api/organizations/{org_id}/members/{user_id}", json={"role": "viewer"})
+    assert changed.json() == {"user_id": user_id, "role": "viewer"}
+    assert client.get(f"/api/organizations/{org_id}/audit").status_code == 402
+
+
 def test_invitation_hash_single_use_verified_binding_and_manual_delivery(client, app, caplog):
     me = login(client)
     org_id = me["organizations"][0]["id"]
-    assert (
-        client.post(
-            f"/api/organizations/{org_id}/invitations", json={"email": "invited@example.test"}
-        ).status_code
-        == 402
-    )
     assign_plan(app.state.db, org_id, "team")
     caplog.set_level(logging.INFO)
     invite, token = create_invitation(client, org_id, "INVITED@example.test")
@@ -1899,6 +1910,9 @@ def test_invitation_unavailable_states(client, app, state):
         with app.state.db.session(write=True) as session:
             session.get(Invitation, invite["id"]).expires_at = time.time() - 1
     else:
+        # Four seats are taken or promised, and Free has three.
+        for name in ("second", "third"):
+            create_invitation(client, org_id, f"{name}@example.test")
         assign_plan(app.state.db, org_id, "free")
     actor, _ = identity_client(app)
     response = actor.post("/api/invitations/accept", json={"token": token})
@@ -2062,7 +2076,7 @@ def test_expiration_read_gates_cleanup_cascades_and_usage_survives(client, app):
     analysis_id = job["id"]
     artifact_id = client.get(f"/api/analyses/{analysis_id}/artifacts").json()["artifacts"][0]["id"]
     with app.state.db.session(write=True) as session:
-        session.get(Analysis, analysis_id).created_at = time.time() - 8 * 86400
+        session.get(Analysis, analysis_id).created_at = time.time() - 31 * 86400
     for suffix in (
         "",
         "/findings",
@@ -2294,7 +2308,7 @@ def test_retention_sweep_removes_expired_analysis_and_children(client, app):
     fresh_job = terminal(client, submit(client, proj["id"]).json()["id"])
     with app.state.db.session(write=True) as session:
         old = session.get(Analysis, old_job["id"])
-        old.created_at = time.time() - 8 * 86400
+        old.created_at = time.time() - 31 * 86400
         user_id = session.scalar(select(User.id))
         session.add(
             AnalysisFeedback(

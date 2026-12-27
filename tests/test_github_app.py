@@ -213,7 +213,7 @@ class Provider:
             return httpx.Response(200, json=self.closed[page - 1], headers=headers)
         if path.startswith(f"{prefix}/pulls/") and path in self.details:
             return httpx.Response(200, json=self.details[path])
-        if path == f"{prefix}/pulls/1":
+        if path == f"{prefix}/pulls/{self.pull['number']}":
             self.pull_reads += 1
             pull = copy.deepcopy(self.pull)
             if self.stale_at_pull and self.pull_reads >= self.stale_at_pull:
@@ -271,7 +271,7 @@ class Provider:
             check = next(c for c in self.checks if str(c["id"]) == path.rsplit("/", 1)[1])
             check.update(body)
             return httpx.Response(200, json=check)
-        if path == f"{prefix}/issues/1/comments":
+        if path == f"{prefix}/issues/{self.pull['number']}/comments":
             if method == "GET":
                 return httpx.Response(200, json=[] if self.hidden_comment else self.comments)
             comment = {
@@ -780,10 +780,103 @@ def test_quota_failure_publishes_review_and_does_not_charge(harness):
     assert not any("/git/" in path for _, path in provider.requests)
 
 
+def push(harness, number, commit):
+    """A new commit on pull request `number`, checked and published."""
+    app, _, provider, _, _ = harness
+    sha = f"{commit:040x}"
+    provider.pull["number"], provider.pull["head"]["sha"] = number, sha
+    provider.files[sha] = provider.files[HEAD]
+    send(harness, delivery=f"delivery-{number}-{commit}")
+    drain(app)
+
+
+def counted(harness, value=None):
+    app, _, _, project, _ = harness
+    with app.state.db.session(write=True) as session:
+        row = session.get(Usage, (project["organization_id"], period()))
+        if value is not None:
+            row.analyses = value
+        return row.analyses
+
+
+def runs(harness):
+    with harness[0].state.db.session() as session:
+        return [
+            (run.pull_number, run.analysis_id is not None, run.error)
+            for run in session.scalars(select(GitHubRun).order_by(GitHubRun.created_at))
+        ]
+
+
+def test_a_pull_request_counts_once_a_month_however_often_it_is_updated(harness):
+    for commit in (1, 2, 3):
+        push(harness, 1, commit)
+    assert counted(harness) == 1 and runs(harness) == [(1, True, None)] * 3
+    push(harness, 2, 4)
+    assert counted(harness) == 2
+    push(harness, 1, 5)
+    assert counted(harness) == 2 and len(runs(harness)) == 5
+
+
+def test_at_the_limit_only_new_pull_requests_are_refused(harness):
+    push(harness, 1, 1)
+    counted(harness, PLANS["free"].analyses_per_month)
+    push(harness, 2, 2)
+    push(harness, 1, 3)
+    push(harness, 2, 4)   # a refused run did not count, so the next one is refused too
+    assert runs(harness) == [
+        (1, True, None), (2, False, "analysis_quota_exceeded"),
+        (1, True, None), (2, False, "analysis_quota_exceeded"),
+    ]
+    assert counted(harness) == PLANS["free"].analyses_per_month
+
+
+def test_a_refused_run_stays_refused_when_github_does_not_take_its_result(harness):
+    push(harness, 1, 1)
+    counted(harness, PLANS["free"].analyses_per_month)
+    harness[2].denied_prefix = "/repos/acme/infra/commits"
+    push(harness, 2, 2)
+    harness[2].denied_prefix = ""
+    push(harness, 2, 3)
+    assert [run for run in runs(harness) if run[0] == 2] == [(2, False, "analysis_quota_exceeded")] * 2
+
+
+@pytest.mark.parametrize(("checked_last_month", "total"), [(True, 2), (False, 1)])
+def test_a_pull_request_counts_again_in_a_new_month(harness, checked_last_month, total):
+    # The other case: it came last month, was interrupted, and was checked and counted this month.
+    push(harness, 1, 1)
+    with harness[0].state.db.session(write=True) as session:
+        first = session.scalar(select(GitHubRun))
+        first.created_at -= 40 * 86400
+        if checked_last_month:
+            session.get(Analysis, first.analysis_id).created_at -= 40 * 86400
+    push(harness, 1, 2)
+    assert counted(harness) == total
+
+
+def test_a_deleted_result_does_not_count_its_pull_request_again(harness):
+    push(harness, 1, 1)
+    app, client, _, _, _ = harness
+    with app.state.db.session() as session:
+        analysis_id = session.scalar(select(GitHubRun.analysis_id))
+    assert client.delete(f"/api/analyses/{analysis_id}").status_code == 204
+    assert runs(harness) == [(1, False, None)]
+    push(harness, 1, 2)
+    assert counted(harness) == 1
+
+
+def test_a_very_long_pull_request_counts_once_more_for_each_further_twenty_checks(harness, monkeypatch):
+    monkeypatch.setattr("blastradius.server.quotas.CHECKS_PER_CHANGE", 3)
+    totals = []
+    for commit in range(1, 8):
+        push(harness, 1, commit)
+        totals.append(counted(harness))
+    assert totals == [1, 1, 1, 2, 2, 2, 3]
+
+
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
-        ("analysis_quota_exceeded", "New checks are possible again on the first day of next month (UTC). See [Usage and plans]("),
+        ("analysis_quota_exceeded", "the first day of next month (UTC) to check this pull request. See [Usage and plans]("),
         ("github_no_terraform", "This change has no `.tf` file in the top folder of the repository. If your"),
         ("unknown_failure", "The check could not be finished. Push a new commit to try again."),
         ("github_source_limit", "There are too many files in the top folder of the repository, or they are too large,"),
@@ -1173,8 +1266,8 @@ def test_retention_prevents_late_publication_and_run_visibility(harness):
     run = run_record(app)
     writes = len(provider.writes)
     with app.state.db.session(write=True) as session:
-        session.get(Analysis, run.analysis_id).created_at = time.time() - 8 * 86400
-        session.get(GitHubRun, run.id).created_at = time.time() - 8 * 86400
+        session.get(Analysis, run.analysis_id).created_at = time.time() - 31 * 86400
+        session.get(GitHubRun, run.id).created_at = time.time() - 31 * 86400
     with app.state.github.api_factory() as api:
         with pytest.raises(GitHubError, match="github_analysis_expired"):
             publish(api, app.state.db, run.id, app.state.settings)
@@ -1981,7 +2074,7 @@ def test_expired_run_with_deleted_analysis_cannot_publish(harness):
     run = run_record(app)
     with app.state.db.session(write=True) as session:
         session.delete(session.get(Analysis, run.analysis_id))
-        session.get(GitHubRun, run.id).created_at = time.time() - 8 * 86400
+        session.get(GitHubRun, run.id).created_at = time.time() - 31 * 86400
     provider.writes.clear()
     with app.state.github.api_factory() as api:
         with pytest.raises(GitHubError, match="github_analysis_expired"):
@@ -2530,7 +2623,7 @@ def test_a_missed_delivery_is_asked_for_again_and_runs_once(harness, redelivery_
     drain(app)
     with app.state.db.session() as session:
         assert session.scalar(select(func.count()).select_from(GitHubRun)) == 2
-        assert session.get(Usage, (project["organization_id"], period())).analyses == 2
+        assert session.get(Usage, (project["organization_id"], period())).analyses == 1
 
     provider.delivery_pages[0].insert(0, provider.attempt("lost-1", 202, 1, redelivery=True))
     provider.requests.clear()

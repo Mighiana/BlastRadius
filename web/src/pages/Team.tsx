@@ -26,7 +26,7 @@ function Management({ org }: { org: Organization }) {
   const ownerCount = members.data?.members.filter(item => item.role === 'owner').length ?? 0;
   return <div className="report-stack"><section className="panel"><h2>Workspace members</h2>
     <p>Owners manage ownership. Admins manage projects and all other members. Developers run checks. Viewers can only read results.</p>
-    {!entitled && <p className="notice">Team invitations and role changes are part of the Team plan. <Link to="/beta">Request early access</Link>.</p>}
+    {!entitled && <p className="notice">Invitations and role changes are not part of the plan of this workspace. See <Link to="/billing">Usage and plans</Link>.</p>}
     <ErrorNotice error={action.error} />{action.notice && <p role="status" className="notice">{action.notice}</p>}
     <ErrorNotice error={members.error} retry={members.reload} />{members.loading && <Loading>Loading members…</Loading>}
     <div className="management-list">{members.data?.members.map(member => {
@@ -39,7 +39,7 @@ function Management({ org }: { org: Organization }) {
       </article>;
     })}</div>
   </section><section className="panel"><h2>Invitations</h2>
-    {!entitled ? <p>Team invitations are part of the Team plan. <Link to="/beta">Request early access</Link>.</p> : <>
+    {!entitled ? <p>Invitations are not part of the plan of this workspace. See <Link to="/billing">Usage and plans</Link>.</p> : <>
       <p>Links expire after seven days. Deliver the one-time link privately to the invited email address; the service does not send email.</p>
       <form className="inline-form" onSubmit={e => {
         e.preventDefault(); setInvitationLink('');

@@ -94,7 +94,7 @@ The report's **Why this needs review** box summarises these for each analysis. T
 - BlastRadius **does not need AWS credentials** and never asks for them.
 - Nothing is executed. Terraform, providers, modules and your code are read as
   text only.
-- Free-plan results are kept **7 days**, then hidden and deleted by cleanup.
+- Free-plan results are kept **30 days**, then hidden and deleted by cleanup.
   You can delete any analysis yourself from the history list; workspace owners
   can archive projects in settings, and the operator can delete a workspace on
   request. Feedback text is kept for 90 days for the operator to read.

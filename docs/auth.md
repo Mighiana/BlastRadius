@@ -192,7 +192,7 @@ entitled, nonexpired evidence. Developers can analyze; admins manage settings,
 projects and nonowner members; only owners manage owners and delete workspaces.
 No HTTP endpoint can assign a plan.
 
-Users can create up to five owned Free workspaces. Team-only invitations replace
+Users can create up to five owned Free workspaces. Invitations replace
 arbitrary user-ID grants. Links contain 256-bit random tokens; only hashes are
 stored. Acceptance is atomic, email-bound and requires the OIDC provider's
 `email_verified: true`. Reauthentication refreshes email and verification state.

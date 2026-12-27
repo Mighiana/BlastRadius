@@ -654,7 +654,7 @@ fieldset .check-field+.check-field{margin-top:-8px}
 .plan-sheet article{display:grid;grid-row:span 6;grid-template-rows:subgrid;row-gap:0;padding:28px 24px}
 .plan-sheet article+article{border-left:1px solid var(--line)}
 .plan-sheet article:first-child{background:var(--brand-soft)}
-.plan-sheet h2{font-size:1.25rem;text-transform:capitalize;margin:0}
+.plan-sheet h2{font-size:1.25rem;margin:0}
 .plan-price{margin:14px 0 0}
 .plan-price strong{display:block;font-family:"Space Grotesk Variable","Space Grotesk",sans-serif;font-size:2rem;line-height:1.15;font-weight:600;letter-spacing:-.02em}
 .plan-price span{color:var(--muted);font-size:.9375rem}
@@ -666,7 +666,6 @@ fieldset .check-field+.check-field{margin-top:-8px}
 .plan-sheet ul{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:10px;align-content:start}
 .plan-sheet li{display:flex;gap:9px;font-size:.9375rem;line-height:1.45}
 .plan-sheet li svg{color:var(--ok);flex:none;margin-top:2px}
-.plan-basic{margin:18px 0 0;font-size:.9375rem;color:var(--muted)}
 .plan-sheet .button{margin-top:26px;font-size:1rem}
 .plan-foot{margin:18px 0 0;max-width:78ch;color:var(--muted);font-size:.9375rem}
 .plan-local{margin-top:64px;max-width:70ch}

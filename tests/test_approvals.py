@@ -341,7 +341,7 @@ def test_unknown_expired_and_deleted_analysis(backend_client):
     path = f"/api/analyses/{analysis_id}/approvals"
     assert client.post(path, json={"reason": "Looked."}).status_code == 201
     with app.state.db.session(write=True) as session:
-        session.get(Analysis, analysis_id).created_at = time.time() - 8 * 86400
+        session.get(Analysis, analysis_id).created_at = time.time() - 31 * 86400
     assert client.get(path).status_code == 404
     assert client.post(path, json={"reason": "Looked."}).status_code == 404
     with app.state.db.session(write=True) as session:

@@ -24,11 +24,11 @@ function serve(role: string, calls: string[] = []) {
 describe('usage and plan history', () => {
   it('shows what is left, the reset date, earlier months and plan changes to an owner', async () => {
     serve('owner');
-    expect(await screen.findByText(/5 checks left this month\. Resets 1 January 2027 \(UTC\)\. You can still add 0 projects and 1 member\./)).toBeInTheDocument();
+    expect(await screen.findByText(/5 changes left this month\. Resets 1 January 2027 \(UTC\)\. You can still add 0 projects and 1 member\./)).toBeInTheDocument();
     const months = within(await screen.findByRole('table', { name: 'Usage by month (UTC)' }));
     expect(months.getByRole('row', { name: '2026-11 1,200 0' })).toBeInTheDocument();
     const plans = within(await screen.findByRole('table', { name: 'Plan changes' }));
-    expect(plans.getByRole('row', { name: '2 December 2026 free pro' })).toBeInTheDocument();
+    expect(plans.getByRole('row', { name: '2 December 2026 Free Starter' })).toBeInTheDocument();
   });
   it('does not request the plan history for a member who may not read it', async () => {
     const calls = serve('viewer');
@@ -40,7 +40,7 @@ describe('usage and plan history', () => {
 
 describe('plan limit messages', () => {
   it.each([
-    ['analysis_quota_exceeded', /used all checks of its plan for this month/],
+    ['analysis_quota_exceeded', /used all changes of its plan for this month/],
     ['projects_quota_exceeded', /project limit/],
     ['members_quota_exceeded', /pending invitations share the seat limit/],
     ['member_limit_reached', /All seats of this workspace are taken\. Ask an owner to free a seat\./],
