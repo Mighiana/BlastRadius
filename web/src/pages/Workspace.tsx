@@ -183,9 +183,10 @@ function WorkspaceContent() {
     finally { setBusy(false); }
   }
   // The files of the last checks, only in this page, so that a check that an update stopped can start again by itself.
-  const sent = useRef(new Map<string, { body: string; again: boolean }>());
+  const sent = useRef(new Map<string, string>());
   function submitted(job: Job, body: string, again = false) {
-    sent.current.set(job.id, { body, again }); setDeletedIn('');
+    if (!again) sent.current.set(job.id, body);   // each check starts again only once
+    setDeletedIn('');
     for (const id of [...sent.current.keys()].slice(0, -KEPT_CHECKS)) sent.current.delete(id);
     setNotice(again ? 'The service was updated during your check, so we started the check again. It counts once.' : '');
     setParams({ organization: job.organization_id, project: job.project_id, analysis: job.id }); history.reload(); void refresh();
@@ -193,12 +194,12 @@ function WorkspaceContent() {
   const latest = useRef(submitted);
   latest.current = submitted;
   const sendAgain = useCallback(async (id: string, signal: AbortSignal) => {
-    const last = sent.current.get(id);
-    if (!last || last.again) return false;
-    last.again = true;
+    const body = sent.current.get(id);
+    if (!body) return false;
+    sent.current.delete(id);
     try {
-      const job = await request('/api/analyses', jobSchema, { method: 'POST', body: last.body, signal });
-      if (!signal.aborted) latest.current(job, last.body, true);   // else the person looks at something else now
+      const job = await request('/api/analyses', jobSchema, { method: 'POST', body, signal });
+      if (!signal.aborted) latest.current(job, body, true);   // else the person looks at something else now
       return true;
     } catch { return false; }
   }, []);

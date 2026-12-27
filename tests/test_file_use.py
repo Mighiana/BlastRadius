@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from blastradius.gitsource import prepare_comparison
+from blastradius.graph.inherited import _same_policy
 from blastradius.parser.code_only import code_only, same_code
 from blastradius.parser.file_use import _uses, files_beside, programs_read_none
 from blastradius.parser.links import linked_files
@@ -21,7 +22,7 @@ def _code(value):
 
 def _used(code, path, root="infra", values_only=False):
     uses = _uses(_code(code), root, values_only)
-    return bool(uses.everything) or uses.path(path)
+    return bool(uses.everything or uses.given) or uses.path(path)
 
 
 CALLED = {MAIN: 'module "m" {\n  source = "./m"\n  f      = "${path.module}/p.json"\n}\n', "infra/m/a.tf": "x = file(var.f)\n"}
@@ -196,6 +197,43 @@ def test_a_change_of_other_files(tmp_path, change, base, links, same):
     assert _compared(tmp_path, change, base, links).same_files is same
 
 
+@pytest.mark.parametrize("value, same", [
+    ("file(var.a)", True),
+    ("[for f in var.l : filebase64sha256(f)]", True),
+    ('[for f in fileset(path.module, "p/*.json") : file(f)]', True),
+    ('"${file(var.a)}${var.a}/infra"', True),
+    # these can read a Terraform file
+    ('[for f in fileset(path.module, "**") : filesha1("${path.module}/${f}")]', False),
+    ('[for f in fileset(var.folder, "**") : filesha1("${var.folder}/${f}")]', False),
+    ('[for f in fileset(var.folder, var.names) : filesha1("${var.folder}/${f}")]', False),
+    ('[for f in fileset("${var.a}/infra", "**") : filesha1(f)]', False),
+    ('file("${path.module}/${var.a}")', False),
+    ('file("${var.a}.tf")', False),
+    ('[for n in ["main.tf"] : file(n)]', False),
+    ('"${templatefile(var.a, {})}${file("t.tpl")}"', False),   # `t.tpl` can be that template, and it reads a file
+], ids=range(12))
+def test_a_name_that_a_person_gives_is_not_a_terraform_file(tmp_path, value, same):
+    """`file(var.certificate)`: any file can be meant, but a `.tf` file holds no value for anybody."""
+    code = CODE % value
+    assert _compared(tmp_path, {MAIN: code + "# b\n"}, {MAIN: code, "t.tpl": '${file("main.tf")}'}).same_files is same
+    if value == "file(var.a)":
+        _git(tmp_path / "repo", "checkout", "-q", "HEAD~1")
+        (tmp_path / "again").mkdir()
+        assert _compared(tmp_path / "again", {"README.md": "b"}, {MAIN: code}).same_files is False
+
+
+@pytest.mark.parametrize("change, value, same", [
+    ({MAIN: "# b\n"}, '"${var.a}-app"', True),
+    ({"app/x.json": "2"}, '"${var.a}-app"', False),
+    ({"app/x.json": "2"}, 'file("${path.module}/../app/app/x.json")', False),
+], ids=["nothing-there", "perhaps-used", "used"])
+def test_a_link_to_its_own_folder(tmp_path, change, value, same):
+    """`docs/docs -> .`: what is behind the link is known, it is the folder."""
+    code = CODE % value
+    change = {name: code + text if name == MAIN else text for name, text in change.items()}
+    assert _compared(tmp_path, change, {MAIN: code, "app/x.json": "1"}, {"app/app": "."}).same_files is same
+
+
 def test_only_files_that_may_be_used_are_named(tmp_path):
     comparison = _compared(tmp_path, {"app/main.py": "b", "infra/policies/topic.json": "[]"})
     assert "../app/main.py" not in comparison.head_digests.digests
@@ -228,6 +266,8 @@ def test_too_many_files_are_not_looked_at():
     ('a = "x"\n', '# why\n\na   =  "x"   \n', True),
     ('a = "x"\n', 'a = "x" # why\n', False),   # not certain enough
     ('a = "x"\n', 'a = "x  "\n', False),
+    ('a = [\n  "FOO = bar; run",\n]\n', 'a = [\n  "FOO=bar; run",\n]\n', False),   # a line of a script
+    ('a = {\n  "x-y" = 1\n}\n', 'a = {\n  "x-y"=1\n}\n', True),
     ("a = <<EOF\n# x\nEOF\n", "a = <<EOF\n# y\nEOF\n", False),
     ("a = <<EOF\nx\nEOF\n# b\n", "a = <<EOF\nx\nEOF\n", True),
     ("a = <<-EOF\n  x\n  EOF\n# b\n", "a = <<-EOF\n  x\n  EOF\n# c\n", True),
@@ -235,7 +275,7 @@ def test_too_many_files_are_not_looked_at():
     ("/*\n# a */ b = 1\n", "/*\n# a */ b = 2\n", False),
     ("a == b\n", "a = = b\n", False),
     ("a = 1\r\n", "a = 1\n", True),
-], ids=range(10))
+], ids=range(12))
 def test_the_same_code(old, new, same):
     assert same_code(old, new) is same
 
@@ -300,3 +340,37 @@ def test_edits_that_mean_nothing(tmp_path, after, safe):
     run(["--repo", str(comparison.repo), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "infra", "--format", "json"], out)
     result = json.loads(out.getvalue())
     assert result["decision"] == ("SAFE TO MERGE" if safe else "REVIEW REQUIRED") and not result["analysis_complete"]
+
+
+POLICIES = {
+    "heredoc": 'policy = <<EOF\n{"Statement": [{"Effect": "Allow", "Action": [%s], "Resource": "arn:aws:sqs:eu-west-1:${var.a}:q"}]}\nEOF\n',
+    "computed": 'policy = jsonencode({ Statement = concat([{ Effect = "Allow", Action = [%s], Resource = var.b }], var.c) })\n',
+    "indexed": 'policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s][0], Resource = var.b }] })\n',
+    "not-a-policy": 'name = jsonencode({ Action = [%s], Resource = var.b })\n',
+}
+
+
+@pytest.mark.parametrize("policy, now, same", [
+    ("heredoc", '"sqs:B",\n "sqs:A"', True),
+    ("computed", '"sqs:B", "sqs:A",', True),
+    ("heredoc", '"sqs:B", "sqs:C"', False),
+    ("computed", '"sqs:A", "sqs:B", "sqs:*"', False),
+    ("computed", '"sqs:B", var.d', False),
+    ("indexed", '"sqs:B", "sqs:A"', False),
+    ("not-a-policy", '"sqs:B", "sqs:A"', False),
+], ids=["heredoc", "computed", "other-heredoc", "one-more", "a-variable", "indexed", "not-a-policy"])
+def test_the_order_of_actions_in_the_text_of_a_policy(policy, now, same):
+    was, now = (POLICIES[policy] % actions for actions in ('"sqs:A", "sqs:B"', now))
+    name, was = was.split(" = ", 1)
+    assert _same_policy(name, was, now.split(" = ", 1)[1]) is same
+
+
+@pytest.mark.parametrize("name", ["deploy/a [b]*.sh", "deploy/:(top)x.sh", b"deploy/caf\xe9.sh"], ids=["wildcards", "magic", "not-utf-8"])
+def test_a_changed_script_is_searched_by_its_name(tmp_path, name):
+    """The search for `-var` looks at the changed files only, whatever they are called."""
+    if isinstance(name, bytes):
+        name = name.decode("utf-8", "surrogateescape")
+    code = {MAIN: 'variable "a" {}\n', "deploy/a b.sh": "terraform apply -var a=1"}
+    assert _compared(tmp_path, {name: "terraform apply -var a=2"}, {**code, name: "terraform apply -var a=1"}).values_can_differ
+    (tmp_path / "again").mkdir()
+    assert not _compared(tmp_path / "again", {name: "echo 2"}, {**code, name: "echo 1"}).values_can_differ

@@ -113,10 +113,20 @@ def _mentions(blocks: Mapping[str, Block], pattern: re.Pattern, skip: tuple[str,
 _IMAGE_RULES = "aws_ecr_lifecycle_policy"
 
 
+# `Action = ["s3:Get*", "s3:Put*"]` in the text of a policy, with only written actions in the list.
+_WRITTEN_ACTIONS = re.compile(r"""(?<![\w.$-])"?((?:Not)?Action)"?\s*[=:]\s*\[((?:\s*"[\w:*?-]+"\s*,)*\s*"[\w:*?-]+"\s*,?)\s*\](?!\s*\[)""")
+
+
+def _sorted_actions(policy: str) -> str:
+    return _WRITTEN_ACTIONS.sub(lambda found: found[1] + ": " + " ".join(sorted(found[2].replace(",", " ").split())), policy)
+
+
 def _same_policy(name: str, was: Any, now: Any) -> bool:
-    """Two policies that are written out, in which only the order of actions, resources, principals or values differs."""
+    """Two policies in which only the order of actions differs, or of any set when they are written out as a whole."""
     if name not in ("policy", "assume_role_policy"):
         return False
+    if isinstance(was, str) and isinstance(now, str) and _sorted_actions(was) == _sorted_actions(now):
+        return True   # all other text is the same, also where it is computed
     old, new = _written_policy({"policy": was}), _written_policy({"policy": now})
     return old is not None and new is not None and in_any_order(old) == in_any_order(new)
 

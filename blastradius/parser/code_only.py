@@ -10,8 +10,7 @@ from __future__ import annotations
 import re
 
 _HEREDOC = re.compile(r"<<[-~]?[ \t]*([^\s\"'(){}\[\],]+)$")
-_SETTING = re.compile(r'^("?[\w.-]+"?)[ \t]*=[ \t]*(?![=>~])')
-
+_SETTING = re.compile(r'^([\w.-]+|"[\w.-]+")[ \t]*=[ \t]*(?![=>~])')   # and not `"a = b",`, a text in a list
 
 _VARIABLE = re.compile(r'variable[ \t]+"?[\w-]+"?[ \t]*\{')
 _DESCRIPTION = re.compile(r'description="(?:[^"\\$%]|\\.)*"')

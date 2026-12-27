@@ -115,3 +115,43 @@ def test_a_module_above_the_folder_is_named_by_its_own_path(tmp_path):
     run(["--repo", str(tmp_path), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live", "--format", "pr"], out)
     assert "../modules/m/main.tf: 1 line removed, 4 lines added" in out.getvalue()
     assert ".blastradius-above" not in out.getvalue()
+
+
+def test_an_output_of_a_module_that_can_no_longer_be_read_is_not_called_removed(tmp_path):
+    out = 'output "group" {\n  value = module.sg.id\n}\noutput "other" {\n  value = "%s"\n}\n'
+    before, after = CALL % "./m" + out % "a", CALL.replace("\n}", "\n  count = local.many\n}") % "./m" + out % "b"
+    result = _report(tmp_path, {"main.tf": before, "m/main.tf": MODULE}, {"main.tf": after, "m/main.tf": MODULE})
+    places = {place["address"]: place["text"] for place in result["places_to_look"]}
+    assert result["decision"] == "REVIEW REQUIRED" and "removed" not in str(places)
+    assert places["module.sg"].startswith("what is in this module can no longer be compared: it uses count")
+    assert "output.group" not in places
+
+
+def test_only_changed_files_of_a_module_are_called_changed(tmp_path):
+    def git(*words):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *words], cwd=tmp_path, check=True, capture_output=True)
+    (tmp_path / "m").mkdir()
+    git("init", "-q", "-b", "main")
+    for call, inner in ((CALL, "x"), (CALL.replace("\n}", "\n  count = local.many\n}"), "y")):
+        (tmp_path / "main.tf").write_text(call % "./m", encoding="utf-8")
+        (tmp_path / "m" / "main.tf").write_text(MODULE, encoding="utf-8")
+        (tmp_path / "m" / "more.tf").write_text(f'locals {{\n  v = "{inner}"\n}}\n', encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "c")
+    out = io.StringIO()
+    run(["--repo", str(tmp_path), "--base", "main~1", "--head", "main", "--terraform-dir", ".", "--format", "json"], out)
+    unread = [place["address"] for place in json.loads(out.getvalue())["places_to_look"] if place["change"] == "unread"]
+    assert unread == ["m/more.tf"]
+
+
+@pytest.mark.parametrize("before, after, says", [
+    ({}, {"db": (5432, "0.0.0.0/0")}, "now holds 0.0.0.0/0, the whole internet (port 5432)"),
+    ({"web": (443, "0.0.0.0/0")}, {"db": (5432, "0.0.0.0/0")}, "holds 0.0.0.0/0, the whole internet, in one more place (port 5432)"),
+    ({"web": (443, "0.0.0.0/0")}, {"db": (5432, "10.0.0.0/8")}, "rules changed"),
+], ids=["first", "one-more", "private"])
+def test_the_port_that_the_whole_internet_gets_is_named(tmp_path, before, after, says):
+    def rules(ports):
+        return "  rules = {\n" + "".join(
+            f'    {name} = {{ from_port = {port}, to_port = {port}, cidr_ipv4 = "{cidr}" }}\n' for name, (port, cidr) in ports.items()) + "  }\n"
+    result = _report(tmp_path, {"main.tf": FAR % rules(before)}, {"main.tf": FAR % rules({**before, **after})})
+    assert f"module.far: {'rules ' if says != 'rules changed' else ''}{says}" in result["headline"]

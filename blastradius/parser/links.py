@@ -52,8 +52,8 @@ def linked_files(
     """`{link: (where it leads to, digest of what is there)}` for the symbolic `links` of a commit.
 
     Two digests are the same only when the link leads to the same, unchanged file or folder. A link that leads to nothing
-    in this commit is left out, and so is one to a folder with more links in it. `entries` has the mode and the Git name
-    of every path; `read` gives the text of a link by its Git name, None when it was not read.
+    in this commit is left out, and so is one to a folder with more links in it, other than the link itself (`docs/docs`,
+    which leads to `docs`). `entries` has the mode and the Git name of every path; `read` gives the text of a link by its Git name, None when it was not read.
     """
     if not links:
         return {}
@@ -68,7 +68,7 @@ def linked_files(
             continue
         there = [path] if path in entries else [entry for entry in entries if path == "." or entry.startswith(path + "/")]
         inside = [f"{' '.join(entries[entry])} {entry}" for entry in there]
-        if path in entries or not any(entry.startswith(("120000", "160000")) for entry in inside):
+        if path in entries or not any(entries[entry][0] in ("120000", "160000") and entry != link for entry in there):
             found[link] = path, "link to " + hashlib.sha256("\0".join([path, *sorted(inside)]).encode("utf-8", "surrogateescape")).hexdigest()
     return found
 

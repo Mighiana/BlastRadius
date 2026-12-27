@@ -18,8 +18,9 @@ from blastradius.security.resource_policy import Grant, access_policies, role_tr
 ServiceGrants = Mapping[tuple[str, str], Optional[tuple[Grant, ...]]]
 
 _NARROWING = {"stringequals", "stringlike", "arnequals", "arnlike"}
-_OF_ONE_CUSTOMER = {"aws:sourcearn", "aws:sourceaccount", "aws:sourceowner", "aws:sourceorgid", "aws:sourceorgpaths",
-                    "aws:principalorgid", "kms:calleraccount"}
+_OF_ONE_CUSTOMER = {name.lower(): name for name in (
+    "aws:SourceArn", "aws:SourceAccount", "aws:SourceOwner", "aws:SourceOrgID", "aws:SourceOrgPaths", "aws:PrincipalOrgID",
+    "kms:CallerAccount")}
 _CLOUDFRONT = "cloudfront.amazonaws.com"
 _A_WHOLE_BUCKET = re.compile(r"(?:\$\{[^{}]+\}|arn:aws[\w-]*:s3:::[^/*]+)/\*")
 
@@ -67,6 +68,16 @@ def _limits(old: Grant, new: Grant) -> list[str]:
     return lost
 
 
+def _still_there(key: str, new: Grant) -> bool:
+    """Whether a condition on `key` stays, with another value that still says something."""
+    return any(name == key and op in _NARROWING and now and not any(re.fullmatch(r"[*?]+", value) for value in now)
+               for op, name, now in new.conditions)
+
+
+def _named(keys: Iterable[str]) -> str:
+    return _shown(", ".join(_OF_ONE_CUSTOMER.get(key, key) for key in keys))
+
+
 def _reaches(kind: str, old: Grant, new: Grant) -> bool:
     """Whether `old` was for the same things. Only a bucket has parts: another policy belongs to one thing."""
     if kind != "s3" or any(map(_A_WHOLE_BUCKET.fullmatch, old.resources)):
@@ -96,10 +107,15 @@ def wider_service_access(before: ServiceGrants, after: ServiceGrants, renamed: M
             anybody = [grant for grant in now if not any(key in _OF_ONE_CUSTOMER for _, key, _ in grant.conditions)]
             detail = f"The policy lets in the AWS service {service}, which works for every AWS customer."
             if earlier:
-                lost, more, wide = _more(kind, earlier, now)
+                lost, changed, more, wide = _more(kind, earlier, now)
                 if lost:
-                    findings.append(_finding(subject, service, f"the AWS service {service} is no longer limited by {_shown(', '.join(lost))}",
-                                             detail + " A condition that limited it was removed or is wider now.", _ONLY_YOURS))
+                    findings.append(_finding(subject, service, f"the AWS service {service} is no longer limited by {_named(lost)}",
+                                             detail + " A condition that limited it was removed or lets in everything now.", _ONLY_YOURS))
+                elif changed:
+                    findings.append(_finding(
+                        subject, service, f"the AWS service {service} is limited by another value of {_named(changed)}",
+                        detail + " The condition that limits it has another value now, so it can let in what it did not let in before.",
+                        "Check that the new value is yours and names no more than this service needs."))
                 elif more or wide:
                     findings.append(_finding(
                         subject, service, f"the AWS service {service} may "
@@ -114,10 +130,11 @@ def wider_service_access(before: ServiceGrants, after: ServiceGrants, renamed: M
     return findings
 
 
-def _more(kind: str, earlier: Iterable[Grant], now: Iterable[Grant]) -> tuple[list[str], list[str], bool]:
-    """What the service may do now and could not before: conditions that are gone, new actions, more of a bucket."""
+def _more(kind: str, earlier: Iterable[Grant], now: Iterable[Grant]) -> tuple[list[str], list[str], list[str], bool]:
+    """What the service may do now and could not before: conditions that are gone, or changed, new actions, more of a bucket."""
     earlier = list(earlier)
     lost: set[str] = set()
+    changed: set[str] = set()
     more: set[str] = set()
     wide = False
     for grant in now:
@@ -129,7 +146,8 @@ def _more(kind: str, earlier: Iterable[Grant], now: Iterable[Grant]) -> tuple[li
                 more.add(action)
             elif not any(not _limits(old, grant) for old in had):
                 closest: list[str] = min((_limits(old, grant) for old in had), key=len)
-                lost.update(closest)
+                changed.update(key for key in closest if _still_there(key, grant))
+                lost.update(key for key in closest if not _still_there(key, grant))
             else:
                 wide = True
-    return sorted(lost), sorted(more), wide
+    return sorted(lost), sorted(changed), sorted(more), wide

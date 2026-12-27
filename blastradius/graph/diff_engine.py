@@ -1677,6 +1677,9 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         diff.places = find_places(old_blocks, new_blocks, full_names)
         if old_files is not None and new_files is not None:
             unread = _changed_in_unread_modules(before, after, old_files.digests, new_files.digests)
+            # A file of a module that was read before, or is read now, has only one side: its digest tells whether it changed.
+            changed = {*_changed_files(old_files.digests, new_files.digests)}
+            diff.places = [place for place in diff.places if place.change != UNREAD or place.source_file in changed]
             diff.places += file_places(unread, UNREAD)
             if any(f"/{values_file}".endswith("/" + path.lstrip("./")) for path in unread):
                 values_file = ""   # it is named already
@@ -1696,7 +1699,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
             diff.places = file_places(others)
         if not diff.places and old_blocks is not None and new_blocks is not None:
             diff.places = edited_places(old_blocks, new_blocks, full_names)
-        diff.places = without_unread(diff.places or file_places(others), modules_not_read(after.diagnostics))
+        diff.places = without_unread(diff.places or file_places(others), modules_not_read(after.diagnostics), new_blocks or {})
         diff.places.sort(key=lambda place: (place.rank, place.address))
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(

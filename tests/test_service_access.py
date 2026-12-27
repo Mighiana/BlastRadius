@@ -51,7 +51,7 @@ def test_a_condition_that_is_gone(tmp_path, kind):
     diff = _diff(tmp_path, _config(kind, _allow(KINDS[kind], condition=BY_ARN)), _config(kind, _allow(KINDS[kind])))
     assert decide(diff).decision is Decision.REVIEW
     assert [title.partition(": ")[2] for title in _titles(diff)] == [
-        "the AWS service events.amazonaws.com is no longer limited by aws:sourcearn"]
+        "the AWS service events.amazonaws.com is no longer limited by aws:SourceArn"]
 
 
 @pytest.mark.parametrize("kind", [kind for kind in KINDS if kind != "aws_iam_role"])
@@ -94,6 +94,21 @@ def test_what_a_service_may_do_now(tmp_path, before, after, asked):
     assert decide(diff).decision is (Decision.REVIEW if asked else Decision.SAFE)
 
 
+@pytest.mark.parametrize("condition, title", [
+    (OTHER_ARN, "is limited by another value of aws:SourceArn"),
+    (WIDER_ARN, "is limited by another value of aws:SourceArn"),
+    ({"ArnLike": {"aws:SourceArn": [ARN, OTHER_ARN["ArnLike"]["aws:SourceArn"]]}}, "is limited by another value of aws:SourceArn"),
+    ({"ArnLike": {"aws:SourceArn": "*"}}, "is no longer limited by aws:SourceArn"),
+    ({"ArnLikeIfExists": BY_ARN["ArnLike"]}, "is no longer limited by aws:SourceArn"),
+    ({"StringEquals": {"aws:SourceAccount": "111122223333"}}, "is no longer limited by aws:SourceArn"),
+], ids=["another", "a-wildcard", "one-more", "everything", "if-exists", "another-key"])
+def test_a_changed_condition_is_not_called_removed(tmp_path, condition, title):
+    diff = _diff(tmp_path, _config("aws_sns_topic", _allow("sns:Publish", condition=BY_ARN)),
+                 _config("aws_sns_topic", _allow("sns:Publish", condition=condition)))
+    assert _titles(diff) == [f"aws_sns_topic.x: the AWS service events.amazonaws.com {title}"]
+    assert decide(diff).decision is Decision.REVIEW
+
+
 def test_a_condition_with_a_reference(tmp_path):
     text = """resource "aws_cloudfront_distribution" "d" {
   enabled = true
@@ -119,7 +134,7 @@ data "aws_iam_policy_document" "p" {
     }
 """
     diff = _diff(tmp_path, text % condition, text % "")
-    assert _titles(diff) == ["aws_kms_key.k: the AWS service cloudfront.amazonaws.com is no longer limited by aws:sourcearn"]
+    assert _titles(diff) == ["aws_kms_key.k: the AWS service cloudfront.amazonaws.com is no longer limited by aws:SourceArn"]
 
 
 @pytest.mark.parametrize("condition, asked", [(None, True), (BY_ARN, False)])

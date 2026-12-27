@@ -566,6 +566,13 @@ condition value in a policy document gives unknown, never "no relevant action".
 A public trust finding is identified by its principals and condition values too,
 so removing a condition from a trust that already counted as public is new.
 
+Each finding is identified by the role and by the exact principals and
+condition values of its statement, so a wider grant to a party that was already
+trusted (a role to its whole account, one repository to the owner) is a new
+finding. A trusted account or organization accepts a finding only when every
+principal in that statement that is not your own is trusted. A role with a
+`provider` alias has no known own account.
+
 ### More access for an AWS service
 
 An AWS service such as `events.amazonaws.com` counts as your own, so that it is let in is no finding. It works for every
@@ -575,13 +582,6 @@ value, an action was added, or (S3) more of the bucket can be used. This holds f
 Secrets Manager and ECR policies. A statement that newly lets in `cloudfront.amazonaws.com` on a bucket or a key without such
 a condition is reported too, because every CloudFront distribution then counts. Another service that is let in for the first
 time gives no finding, with or without a condition.
-
-Each finding is identified by the role and by the exact principals and
-condition values of its statement, so a wider grant to a party that was already
-trusted (a role to its whole account, one repository to the owner) is a new
-finding. A trusted account or organization accepts a finding only when every
-principal in that statement that is not your own is trusted. A role with a
-`provider` alias has no known own account.
 
 ### Access that only becomes narrower
 
@@ -793,7 +793,7 @@ decision for each affected setting and leaves its values out.
 These count as no change at all, also beside parts that are not read: a comment or an empty line, spaces
 around the first `=` of a line, the `description` of a variable, and the order of `actions`, `resources`,
 `identifiers` and condition `values` in a policy (`data "aws_iam_policy_document"` or `jsonencode` that is written
-out). A new or removed variable counts as nothing when its name is nowhere else in the code, no variable file sets
+out). In a policy with computed parts it is only the order in an `Action` list that is written out. A new or removed variable counts as nothing when its name is nowhere else in the code, no variable file sets
 it and it has no `validation`. The order of whole statements still counts.
 
 ### Changes that cannot affect what is reachable
@@ -1066,6 +1066,8 @@ file that can give the variables other values (`VARIABLE_VALUES_CAN_DIFFER`):
 `CODEOWNERS`, `.gitignore`, `.gitattributes`, `.dockerignore`, `.editorconfig`, `.secrets.baseline`, `.trivyignore`
 and `.tflint.hcl`. A file that a script reads without naming Terraform
 (`config/prod.json`), and commands behind a name (`$(TF) apply $(ARGS)`), are not noticed.
+In a project without variables, a change of `.terraformrc`, `.terraform-version` or `atlantis.yaml` alone does not ask
+for a review, although it can choose another Terraform version or another place that providers come from.
 Nor is a reusable workflow that is called with `upgrade: true`, or `init` and `-upgrade` on two lines.
 The same is true for a data file that only a calling module reads
 (`yamldecode(file("env.yaml"))`). The GitHub App can read about 2,000 such files, but none above
@@ -1078,6 +1080,8 @@ name, an ending (`"rules/${name}.json"`) or a folder, written out, in a variable
 YAML or JSON file that the code decodes; the names in a template that it fills in; and the folder of an archive or a
 command. A changed file with none of these names does not count. When one name can be anything (`file(var.name)`, a name put
 together by a function such as `join`), or a template or program that is used reads files itself, every changed file counts.
+A changed `.tf` file is an exception: nobody gives it as the file for a certificate or a policy, so `file(var.name)` alone
+does not make it count. It counts when the code has the name of such a file or lists a folder (`fileset(path.module, "**")`).
 A Terraform folder with a `.tf.json` file also makes every file count.
 
 A document does not count when Terraform certainly does not read it. Documents are `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE.md`,

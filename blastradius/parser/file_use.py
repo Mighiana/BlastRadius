@@ -44,7 +44,8 @@ _QUOTED = re.compile(r'(?="([^"\n]*)")')   # quotes inside `${...}` would hide t
 _THIS_FOLDER = re.compile(r'(?:[=\[]|\b(?:abspath|dirname|fileset|pathexpand)\s*\()\s*"\."')   # and not `split(".", name)`
 _COMPUTED = re.compile(r"\$\{[^{}]*\}|%\{[^{}]*\}|%[-+ #0]*(?:\[\d+\])?\d*(?:\.\d+)?(?:\[\d+\])?[a-zA-Z]|[*?]")
 _ESCAPE = re.compile(r"(?<!\\)((?:\\\\)*)\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8}))")
-_READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|md5|sha\w+)?)\s*(?=[(#/])")
+_READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|list|md5|sha\w+)?)\s*(?=[(#/])")   # `filelist`: see `listed`
+_NAMES_TERRAFORM = re.compile(r"\.(?:tf|tofu|tfvars|hcl)\b")
 _READS_A_TEXT = re.compile(r'\b(?:templatefile|file(?:base64\w*|exists|md5|sha\w+)?)\s*\(\s*"')
 _LISTS = re.compile(r'\bfileset\s*\(\s*("[^"\n]*"|[^(),"\n]*(?:\([^()\n]*\))?)\s*,\s*"([^"\n]*)"\s*\)')
 _AN_ENDING = re.compile(r"[\w${}.*/-]*?\*?(\.\w+)")
@@ -95,11 +96,14 @@ Read = Callable[[Collection[str]], Mapping[str, str]]   # the texts of files by 
 @dataclass
 class _Uses:
     everything: str = ""                                        # why every file counts, or ""
+    given: str = ""                                             # the same, but a person gives the name: never that of a Terraform file
     paths: set[str] = field(default_factory=set)                # a file, or a folder with all that is in it
     tails: set[str] = field(default_factory=set)                # `../policies`, from a folder that is not known here
     parts: set[tuple[Optional[str], str]] = field(default_factory=set)   # how a computed path begins and ends
+    lists: bool = False                                         # `fileset` gives the names of files in a folder
 
-    def path(self, path: str) -> bool:
+    def path(self, path: str, whole: bool = False) -> bool:
+        """Whether one of these uses leads to the file `path`. `whole`: a computed name is not that of a folder above it."""
         steps = path.split("/")
         holders = ["/".join(steps[:n]) for n in range(1, len(steps) + 1)]
         if "." in self.paths or not self.paths.isdisjoint(holders):
@@ -109,7 +113,7 @@ class _Uses:
         return any(
             f"/{holder}".endswith(end) if start is None
             else holder.startswith(start) and holder.endswith(end) and len(holder) >= len(start) + len(end)
-            for start, end in self.parts for holder in holders)
+            for start, end in self.parts for holder in (holders[-1:] if whole else holders))
 
 
 def _without_spaces(found: re.Match[str]) -> str:
@@ -271,7 +275,7 @@ def _uses(files: Mapping[str, str], root: str, values_only: bool) -> _Uses:
             if re.search(r"[\[{\\]", found[2].replace("${", "")):   # `{a,b}.json`
                 uses.everything = uses.everything or "a file name that is computed"
             if ending is None:
-                return found[0] if found[1].startswith('"') else found[0].replace("fileset", "file", 1)
+                return found[0] if found[1].startswith('"') else found[0].replace("fileset", "filelist", 1)
             folder = found[1].strip('"')
             place = _PLACE_IN_TEXT.match(folder + "/")
             literal = folder[place.end():].lstrip("/") if place else folder
@@ -283,8 +287,12 @@ def _uses(files: Mapping[str, str], root: str, values_only: bool) -> _Uses:
 
         text = _LISTS.sub(listed, text)
         for found in _READS.finditer(text):
+            uses.lists |= found[0].startswith(("fileset", "filelist"))
             if text[found.end():found.end() + 1] != "(" or not values.known(_value_at(text, found.end() + 1), here):
-                uses.everything = uses.everything or "a file name that is computed"
+                if found[0].startswith(("fileset", "filelist")):   # all that is in a folder
+                    uses.everything = uses.everything or "a file name that is computed"
+                else:
+                    uses.given = uses.given or "a file name that is computed"
         for found in _READS_A_TEXT.finditer(text):
             name = text[found.end():].partition('"')[0]
             if not _PLACE_IN_TEXT.match(name):
@@ -319,6 +327,8 @@ def _uses(files: Mapping[str, str], root: str, values_only: bool) -> _Uses:
                 if place != "module":
                     _add(uses, "${}/" + name, folders, None)
     uses.parts.update((None, end) for end in values.ends)
+    if uses.given and any(map(_NAMES_TERRAFORM.search, cleaned.values())):
+        uses.everything = uses.everything or uses.given
     return uses
 
 
@@ -338,7 +348,7 @@ def _templates(files: Mapping[str, str], root: str, known: Collection[str]) -> l
         return sorted(known)
     uses = _uses({path: "" for path in files} | {f"{folder}/_": "\n".join(f'file("{name}")' for name in names)
                                                  for folder in {posixpath.dirname(path) or "." for path in files}}, root, True)
-    return sorted(known) if uses.everything else sorted(path for path in known if uses.path(path))
+    return sorted(known) if uses.everything or uses.given else sorted(path for path in known if uses.path(path))
 
 
 def _templates_read_none(files: Mapping[str, str], root: str, known: Collection[str], read: Read) -> bool:
@@ -431,12 +441,12 @@ class Beside:
     harmless_links: Container[str] = frozenset()   # links that lead to no Terraform file
 
 
-def _matching(uses: _Uses, paths: Mapping[str, bool]) -> set[str]:
+def _matching(uses: _Uses, paths: Mapping[str, bool], terraform: bool = False) -> set[str]:
     """Those of the `paths` that these uses can lead to. True: a link or a submodule, with something else behind it."""
-    if uses.everything:
+    if uses.everything or uses.given and not terraform:
         return set(paths)
     through = [path for path in uses.paths | uses.tails if "/" in path]
-    return {path for path, link in paths.items() if uses.path(path) or link and (
+    return {path for path, link in paths.items() if uses.path(path, terraform and not uses.lists) or link and (
         # `config/x.json`, where `config` is a link to another folder.
         any(f"/{path}/" in f"/{name}/" for name in through)
         or any(start is None or start.startswith(path) for start, _ in uses.parts))}
@@ -488,7 +498,7 @@ def files_beside(code: Iterable[Mapping[str, str]], root: str, trees: Iterable[M
         if values - used and any(map(_ASKS_A_PROGRAM.search, files.values())):   # a program that names a document reads it
             said, _ = _program_texts(files, posixpath.normpath(root), tree, texts)
             used |= {path for path in values if any(posixpath.basename(path).lower() in text.lower() for text in said)}
-        no_code_read &= certain and not _matching(by_value, dict.fromkeys(terraform, False))
+        no_code_read &= certain and not _matching(by_value, dict.fromkeys(terraform, False), terraform=True)
         programs &= programs_read_none(files, root, terraform, tree, texts)
         if rest.keys() - used:
             known = certain and programs_read_none(files, root, rest, tree, texts)

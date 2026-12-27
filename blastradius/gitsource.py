@@ -34,6 +34,7 @@ from blastradius.parser.variable_files import TERRAFORM, all_modules_read, reads
 
 GIT_TIMEOUT_SECONDS = 30
 MAX_COMPARED = 100   # changed Terraform files of other folders whose code is compared
+MAX_NAMED = 500      # changed files that a search names one by one
 
 
 class GitAnalysisError(Exception):
@@ -505,10 +506,12 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
             terraform.add(path)
         elif by_name is None:
             unsure.add(path)
+    # A name that is not UTF-8 is not the one that Git knows.
+    among = ["."] if len(unsure) > MAX_NAMED or any("\ufffd" in path for path in unsure) else [f":(literal){path}" for path in sorted(unsure)]
     for sha in (base_sha, head_sha):
         if unsure and read_by_terragrunt(unsure, _run(top, ["ls-tree", "-rz", "--name-only", sha]).split("\0")):
             return sorted(unsure)[0]
-        mentioning = sorted(unsure.intersection(_searched(top, sha, MENTIONS_VALUES))) if unsure else []
+        mentioning = sorted(unsure.intersection(_searched(top, sha, MENTIONS_VALUES, among))) if unsure else []
         if mentioning:
             return mentioning[0]
     if not terraform:
@@ -520,7 +523,7 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
         links = [path for details, _, path in (entry.partition("\t") for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0"))
                  if details.startswith("120000")]   # `git grep` leaves them out
         all_links.update(links)
-        calling = [path for path in [*_searched(top, sha, LOCAL_SOURCE), *links]
+        calling = [path for path in [*_searched(top, sha, LOCAL_SOURCE, [f"*{ending}" for ending in TERRAFORM]), *links]
                    if path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") != directory]
         texts = {path: same.get(path) or _run(top, ["show", f"{sha}:{path}"]) for path in calling}
         same = {path: text for path, text in texts.items() if path not in terraform}
@@ -781,9 +784,12 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
     return all(map(certain, texts))
 
 
-def _searched(top: Path, sha: str, pattern: str) -> list[str]:
-    """The files at `sha` that contain `pattern`."""
-    found = _run(top, ["grep", "-l", "-z", "-i", "--full-name", "-E", "-e", pattern, sha]).split("\0")
+def _searched(top: Path, sha: str, pattern: str, among: Sequence[str]) -> list[str]:
+    """The files at `sha` that contain `pattern`, among those that these path patterns of Git name.
+
+    To search the whole of a large repository takes many seconds.
+    """
+    found = _run(top, ["grep", "-l", "-z", "-i", "--full-name", "-E", "-e", pattern, sha, "--", *among]).split("\0")
     return [entry.partition(":")[2] for entry in found if entry]
 
 
