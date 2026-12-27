@@ -17,7 +17,7 @@ from lark.exceptions import UnexpectedInput
 
 from blastradius import gitsource as git
 from blastradius.cli import git_report
-from blastradius.parser.limits import MAX_INPUT_BYTES, check_text_depth
+from blastradius.parser.limits import MAX_INPUT_BYTES, InputLimitError, check_text_depth
 from blastradius.parser.local_modules import local_folder
 from blastradius.parser.terraform_parser import _load_hcl, TerraformSyntaxError
 from blastradius.policy import PolicyError, load_policy_file
@@ -28,6 +28,7 @@ SHALLOW = "the history ends here: this is a shallow clone"
 STILL, GONE, UNKNOWN = "still there", "no longer there", "not known"
 BLOCK, REVIEW, SAFE = Decision.BLOCK.value, Decision.REVIEW.value, Decision.SAFE.value
 UNCHECKED = "UNCHECKED"
+EMPTY = dict(new_findings=[], new_critical_path_details=[], analysis_complete=True)
 
 
 def _worker():
@@ -46,6 +47,10 @@ def _worker():
 
 def _plain(text):
     return "".join(c for c in text if c.isprintable())
+
+
+def _cut(text, limit):
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _history(args):
@@ -92,7 +97,7 @@ def _history(args):
                     sha=sha,
                     base=parents.split()[0],
                     date=date,
-                    subject=_plain(subject)[:160],
+                    subject=_cut(_plain(subject), 160),
                     files=paths,
                 )
             )
@@ -108,10 +113,10 @@ def _sources(repo, oid):
     text = git._run(repo, ["cat-file", "blob", oid])
     if "module" not in text:
         return ()
-    check_text_depth(text)
     try:
+        check_text_depth(text)
         doc = _load_hcl(text.removeprefix("\ufeff"), oid)
-    except (UnexpectedInput, TerraformSyntaxError):
+    except (UnexpectedInput, TerraformSyntaxError, InputLimitError):
         # Let the gate report syntax errors in the selected configuration.
         return ()
     return tuple(
@@ -123,15 +128,14 @@ def _sources(repo, oid):
 
 
 def _roots(repo, change):
+    # Each side on its own: the change can add or remove a folder, or turn around which module calls which.
+    return sorted({root for sha in (change["base"], change["sha"]) for root in _roots_at(repo, sha, change["files"])})
+
+
+def _roots_at(repo, sha, files):
     folders = set()
     callers = defaultdict(set)
-    # Both sides, because the change can add or remove a whole folder.
-    entries = {
-        entry
-        for sha in (change["base"], change["sha"])
-        for entry in git._run(repo, ["ls-tree", "-rzl", sha]).split("\0")
-    }
-    for entry in sorted(entries):
+    for entry in git._run(repo, ["ls-tree", "-rzl", sha]).split("\0"):
         meta, _, path = entry.partition("\t")
         if not path.endswith(".tf"):
             continue
@@ -146,7 +150,7 @@ def _roots(repo, change):
                 callers[target].add(folder)
 
     pending = set()
-    for path in change["files"]:
+    for path in files:
         folder = _folder(path)
         # Variable files may live below the root, e.g. infra/env/prod.tfvars.
         if path.endswith(".tfvars"):
@@ -162,7 +166,8 @@ def _roots(repo, change):
             pending.update(callers[folder] - seen)
         elif folder in folders:
             roots.add(folder)
-    return sorted(roots)
+    # Modules that call each other in a circle have no root. Then the changed folders are checked.
+    return roots or {_folder(path) for path in files} & folders
 
 
 def _items(report):
@@ -197,8 +202,9 @@ def _track(result, repo, tip, policy, change):
     if tip != change["sha"]:
         try:
             current = git_report(repo, change["base"], tip, result["root"], policy)
-        except Exception:
-            current = None
+        except Exception as exc:
+            # No such folder before the change and none now: what the change added is gone.
+            current = EMPTY if str(exc).startswith("No .tf files in ") else None
     ids = {item["id"] for item in _items(current)} if current else set()
     absent = GONE if current and current["analysis_complete"] else UNKNOWN
     for item in _items(result):
@@ -207,7 +213,7 @@ def _track(result, repo, tip, policy, change):
 
 
 def _error(exc):
-    return _plain(str(exc))[:300] or type(exc).__name__
+    return _cut(_plain(str(exc)), 300) or type(exc).__name__
 
 
 def _change(change, *, repo, tip, policy, only):
@@ -265,16 +271,16 @@ def _summary(changes):
 
 
 def _first(texts, limit=3):
-    """The first few, each cut to a readable length."""
+    """The first few, each cut to a readable length. A text comes with what follows it uncut."""
     texts = list(dict.fromkeys(texts))
-    shown = [text if len(text) <= 110 else text[:109] + "…" for text in texts[:limit]]
+    shown = [_cut(text, 110) + end for text, end in texts[:limit]]
     return "; ".join(shown) + (f"; and {len(texts) - limit} more" if len(texts) > limit else "")
 
 
 def _since(title, status):
     """What became of a risk. One that is an event, such as a removal, is not "still there"."""
     if re.search(r"\b(?:was|were) removed|is replaced|different startup script", title):
-        return " (undone since)" if status == GONE else ""
+        return " (not reported today)" if status == GONE else ""
     return f" ({status})"
 
 
@@ -283,14 +289,14 @@ def _found(root):
     items = _items(root)
     if items:
         return _first(
-            f"{title}{_since(title, item['status'])}"
+            (title, _since(title, item["status"]))
             for item in items
             for title in [item["title"] if "title" in item else " → ".join(item["nodes"])]
         )
     places = root["places_to_look"]
     if places and root["decision"] == REVIEW:
         return f"look at {len(places)} place{'s' * (len(places) != 1)}: " + _first(
-            (f"{place['address']}: {place['text']}" for place in places), 2
+            ((f"{place['address']}: {place['text']}", "") for place in places), 2
         )
     return root["headline"]
 
@@ -337,7 +343,11 @@ def _render(data, md):
         lines.extend(["", SHALLOW])
 
     def clean(value):
-        return _safe_markdown(_plain(value)) if md else _plain(value)
+        if not md:
+            return _plain(value)
+        # No strikethrough and no link from a text that somebody else wrote.
+        text = _safe_markdown(_plain(value)).replace("~", "\\~")
+        return text.replace("://", ":\u200b//").replace("www.", "www\u200b.")
 
     for title, changes in _sections(data["changes"]):
         if not changes:

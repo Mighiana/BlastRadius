@@ -24,8 +24,8 @@ take about a minute. The multi-user platform is currently in private beta.
 python -m blastradius.cli replay --repo /path/to/your/repository
 ```
 
-It checks the last 50 Terraform changes of the repository and says which of them would have been
-stopped or sent to a review, and which findings are [still there today](docs/replay.md). It runs on
+Run it on your main branch. It checks the last 50 Terraform changes of the branch and says which of them would
+have been stopped or sent to a review, and which findings are [still there](docs/replay.md). It runs on
 your computer, sends nothing and changes nothing.
 
 ## Quickstart

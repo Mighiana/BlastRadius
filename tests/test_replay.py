@@ -233,3 +233,49 @@ def test_a_removal_is_not_called_still_there(repo):
     commit(repo, "remove the files")
     text = replay(repo, fmt="summary")
     assert "aws_efs_file_system.f was removed" in text and "still there" not in text
+
+
+def test_modules_that_change_places(repo):
+    """Before the change `a` calls `b`, after it `b` calls `a`."""
+    call = 'module "m" {\n  source = "../%s"\n}\n'
+    write(repo, "a", SAFE + call % "b")
+    write(repo, "b", "")
+    commit(repo, "start")
+    write(repo, "a", OPEN)
+    write(repo, "b", call % "a")
+    commit(repo, "turn around")
+    data = replay(repo)
+    assert data["summary"]["blocked"] == 1 and {r["root"] for r in data["changes"][0]["roots"]} == {"a", "b"}
+
+
+def test_a_file_beside_that_cannot_be_read_stops_nothing(repo):
+    write(repo, "z", "# module\nlocals {\n  x = " + "[" * 65 + "]" * 65 + "\n}\n")
+    write(repo, "a", SAFE)
+    commit(repo, "start")
+    write(repo, "a", OPEN)
+    commit(repo, "open")
+    for more in ((), ("--terraform-dir", "a")):
+        assert replay(repo, *more)["summary"]["blocked"] == 1
+
+
+def test_a_new_folder_that_is_gone_again(repo):
+    write(repo, "app", SAFE)
+    commit(repo, "start")
+    write(repo, "new", OPEN)
+    commit(repo, "add a risky folder")
+    (repo / "new/main.tf").unlink()
+    commit(repo, "remove it")
+    data = replay(repo)
+    assert data["changes"][1]["decision"] == "BLOCK CHANGE" and data["changes"][1]["status"] == "no longer there"
+
+
+def test_what_is_cut_can_be_seen_and_no_text_is_a_link(repo):
+    write(repo, "app", SAFE)
+    commit(repo, "start")
+    write(repo, "app", OPEN)
+    commit(repo, "~~open~~ https://example.org www.example.org " + "x" * 200)
+    assert replay(repo)["changes"][0]["subject"].endswith("x…")
+    for fmt in ("summary", "markdown"):
+        text = replay(repo, fmt=fmt)
+        assert "… (still there)" in text   # the long path, with what became of it
+    assert "~~" not in text and "://" not in text and "www." not in text

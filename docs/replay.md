@@ -17,13 +17,15 @@ Replay walks the first parents of the selected ref, newest first. It takes the l
 
 Within that window, replay looks for folders containing Terraform files before or after each commit. A nested `.tfvars` file belongs to its nearest enclosing Terraform folder. Replay follows local module calls back to the roots that use them, including indirect calls. Use `--terraform-dir` to keep only changes concerning one repository-relative root. Otherwise it checks up to five roots in path order and reports how many it skipped.
 
-Each root uses the Git check and the policy from the parent commit. An explicit `--policy` file overrides that policy for every comparison. The strictest decision wins. Missing baselines, unreadable roots and skipped roots count toward changes that could not be checked in full. A partially checked change can still have a block or review. Replay uses one worker by default and accepts up to four with `--jobs`.
+Each root uses the Git check and the policy from the parent commit. An explicit `--policy` file overrides that policy for every comparison. The strictest decision wins. A module call in a file that cannot be read is not followed. Missing baselines, unreadable roots and skipped roots count toward changes that could not be checked in full. A partially checked change can still have a block or review. Replay uses one worker by default and accepts up to four with `--jobs`.
 
 ## Reading the report
 
-A block means the rules would have stopped the change. The team may have intended it. The report shows blocks first, then new risks, then the other changes with the places to look at. It names the first ones; the JSON report has them all.
+A block means the rules would have stopped the change. The team may have intended it. See `--ref main` above: on another branch, changes that are not merged count too.
 
-For a block or a new risk, replay compares the same parent and root with the selected ref. It matches stable finding and critical path IDs. **Still there** means a match exists. **No longer there** means a complete comparison found no match. A folder that was removed counts as empty. For something that was removed or replaced, the text report says **undone since** when that no longer holds, and nothing otherwise. **Not known** covers unreadable inputs, absence under incomplete coverage and blocks without a trackable ID. A block with several findings is still there if any of its blocked roots has a match. This comparison cannot tell whether someone fixed and later reintroduced the same finding.
+The report shows blocks first, then new risks, then the other changes with the places to look at. It names the first ones; the JSON report has them all.
+
+For a block or a new risk, replay compares the same parent and root with the selected ref. It matches stable finding and critical path IDs. **Still there** means a match exists. **No longer there** means a complete comparison found no match. A folder that was removed counts as empty. For something that was removed or replaced, the text report says **not reported today** when that is no longer found, and nothing otherwise. **Not known** covers unreadable inputs, absence under incomplete coverage and blocks without a trackable ID. A block with several findings is still there if any of its blocked roots has a match. This comparison cannot tell whether someone fixed and later reintroduced the same finding.
 
 JSON contains `schema_version` 1, the resolved `ref`, a `shallow` flag, a `summary` and ordered `changes`. Each change includes its commit and base SHAs, date, subject, changed files, decision, roots and omitted root count. Look for `error` on a change or root and `status` on tracked findings. Progress goes to stderr.
 
