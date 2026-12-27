@@ -2203,9 +2203,11 @@ def test_a_large_repository_is_read_in_groups(settings):
     lambda files: [],
 ], ids=["error", "missing", "not-whole", "shape"])
 def test_files_that_a_group_does_not_give_are_not_known(settings, group_answer):
-    before = _many(60)
+    before = _many(160)
     found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}}, group_answer=group_answer)
-    assert found == "m7/main.tf" and provider.groups and not provider.single
+    assert found == "m7/main.tf" and not provider.single
+    limited = isinstance(group_answer({}), dict) and "errors" in group_answer({})
+    assert len(provider.groups) == (1 if limited else 2)   # after a limit the next question would get the same answer
 
 
 def test_a_few_files_that_a_group_does_not_give_are_read_one_by_one(settings):
