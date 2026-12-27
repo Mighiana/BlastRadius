@@ -13,30 +13,36 @@ Every line in a list or table below is held by a test in `tests/test_what_is_che
 
 ## What is checked
 
-BlastRadius looks for a change that makes something easier to reach or easier to lose.
+BlastRadius looks for a change that makes something easier to reach or easier to lose. The table shows examples:
+each change on its own, with the default rules. Another finding beside it, or your own policy file, can change the
+answer. See [policy](policy.md).
 
 | The change | Answer |
 |---|---|
 | Opens a new path from the internet to a bucket that is marked as sensitive | BLOCK |
+| Lets everyone read a bucket that is marked as sensitive | BLOCK |
+| Lets everyone read another bucket | REVIEW |
 | Lets anyone assume an IAM role | BLOCK |
-| Opens SSH or another sensitive port to the whole internet | REVIEW |
-| Makes a database publicly accessible | REVIEW |
-| Lets everyone read a bucket | REVIEW |
+| Opens SSH to the whole internet, without a path to sensitive data | REVIEW |
+| Makes a database publicly accessible, and its port is open to everyone | BLOCK |
+| Makes a database publicly accessible, and no open port is known | REVIEW |
 | Gives full administrator access | REVIEW |
 | Switches off a protection, such as deletion protection of a database | REVIEW |
-| Changes a setting that BlastRadius cannot read | REVIEW |
+| Deletes a database | REVIEW |
+| Changes a part that BlastRadius does not know | REVIEW |
 
-Your own policy file can make these rules stricter. See [policy](policy.md).
+A bucket is marked as sensitive by a tag that you write, for example `DataClassification = "confidential"`.
+BlastRadius never looks into the bucket. The tags are listed in [coverage](coverage.md#tags-that-mark-a-bucket-as-sensitive).
 
 ## What is not checked
 
 - BlastRadius does not look at your real AWS account. It knows only what the files or the plan say.
-- A module from a registry is not downloaded, so a changed input of such a module needs a person.
-- A value that is known only when Terraform runs is not guessed. The change then needs a person.
+- A module from a registry is not downloaded. Most changed inputs of such a module need a person.
+- A value that is known only when Terraform runs is not guessed. A change needs a person when that value could matter for security.
 - A policy outside the input can still choose by a tag that you change, and BlastRadius cannot see that.
 - Many AWS resource types are not in the model. The report names them.
-- The code of your programs is not checked. A new version of a Lambda function is SAFE.
-- A changed script that Terraform runs needs a person, but what that script itself reads or downloads is not followed.
+- The code of your programs is not checked. A Lambda function that gets only new code is SAFE.
+- A changed script beside your Terraform files needs a person when Terraform runs it. What the script itself reads or downloads is not followed.
 
 The full lists are in [coverage](coverage.md), [AWS services](aws-services.md) and
 [limitations](limitations.md).
@@ -45,23 +51,24 @@ The full lists are in [coverage](coverage.md), [AWS services](aws-services.md) a
 
 | Answer | Meaning | Exit code of the command |
 |---|---|---|
-| SAFE | BlastRadius found nothing in your change that needs a person. | 0 |
+| SAFE | BlastRadius found nothing in your change that needs a person under your rules. | 0 |
 | REVIEW | A person should look at the named places before merging. | 0, or 1 with `--fail-on-review` |
 | BLOCK | The change breaks a rule and should not be merged as it is. | 1 |
 
 - SAFE is an answer about your change, not about the whole project.
-- Parts that were already there and could not be checked do not stop SAFE. The report lists them.
+- Parts that were already there and could not be checked do not stop SAFE when your change cannot affect them. The report lists them.
+- When your change can affect such a part, the answer is REVIEW.
 - REVIEW does not mean that the change is wrong. It means that BlastRadius cannot say that it is harmless.
 - When BlastRadius cannot read the input at all, it gives no answer and the command ends with exit code 2.
 
 ## What the score is not
 
-Each report has a score from 0 to 100.
+Most reports show a score from 0 to 100.
 
-- The score does not decide the answer. A change can keep the score 100 and still get REVIEW.
+- The score alone does not tell you the answer. A change can keep the score 100 and still get REVIEW.
 - A score of 100 is not proof that the infrastructure is safe.
 
-The [security model](security-model.md) explains how the score is counted.
+The [security model](security-model.md) explains what the score means and what it does not mean.
 
 ## Three examples
 
@@ -76,7 +83,7 @@ The [security model](security-model.md) explains how the score is counted.
 
 - The size of a server changes nothing about who can reach it, so the answer is SAFE.
 
-### 2. A database opened to the internet: REVIEW
+### 2. A database that is made publicly accessible: REVIEW
 
 ```diff
  resource "aws_db_instance" "ledger" {
@@ -86,6 +93,7 @@ The [security model](security-model.md) explains how the score is counted.
 ```
 
 - The answer is REVIEW, and the report names the database.
+- When the security group of the database also lets everyone reach its port, the answer is BLOCK.
 
 ### 3. One line that opens a path to sensitive data: BLOCK
 
@@ -101,7 +109,7 @@ python -m blastradius.cli --before examples/safe --after examples/vulnerable
 
 ## Read more
 
-- [Getting started](getting-started.md): the first check on your own project.
+- [Getting started](getting-started.md): install it and run the first check.
 - [Command line](cli.md): inputs, formats and exit codes.
 - [Reports](reports.md) and [plain explanations](explanations.md): how to read an answer.
-- [Coverage](coverage.md): every rule in detail.
+- [Coverage](coverage.md): the resources, the rules and the exceptions in detail.

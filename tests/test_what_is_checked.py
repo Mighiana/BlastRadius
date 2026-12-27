@@ -32,6 +32,7 @@ OPEN = '''resource "aws_security_group" "desk" {
 }
 '''
 DATABASE = 'resource "aws_db_instance" "ledger" {\n  publicly_accessible = false\n  deletion_protection = true\n}\n'
+PUBLIC = DATABASE.replace("publicly_accessible = false", "publicly_accessible = true")
 BUCKET = 'resource "aws_s3_bucket" "site" { bucket = "site" }\n'
 EVERYONE = '''resource "aws_s3_bucket_policy" "site" {
   bucket = aws_s3_bucket.site.id
@@ -55,41 +56,64 @@ ADMIN = '''resource "aws_iam_role_policy_attachment" "admin" {
 MODULE = 'module "network" {\n  source = "terraform-aws-modules/vpc/aws"\n  version = "5.1.0"\n  cidr = "%s"\n}\n'
 FUNCTION = 'resource "aws_lambda_function" "job" {\n  function_name = "job"\n  filename = "job.zip"\n  source_code_hash = "%s"\n}\n'
 OLD_GAP = 'resource "aws_lb" "portal" { internal = true }\n'
-CHANGES: dict[str, tuple[str, str, Decision]] = {
-    "It compares the Terraform files before the change with the files after the change.": (GROUP, OPEN, Decision.REVIEW),
-    "Lets anyone assume an IAM role | BLOCK": (SERVICE, TRUST % '"*"', Decision.BLOCK),
-    "Opens SSH or another sensitive port to the whole internet | REVIEW": (GROUP, OPEN, Decision.REVIEW),
-    "Makes a database publicly accessible | REVIEW": (
-        DATABASE, DATABASE.replace("publicly_accessible = false", "publicly_accessible = true"), Decision.REVIEW),
-    "Lets everyone read a bucket | REVIEW": (BUCKET, BUCKET + EVERYONE, Decision.REVIEW),
-    "Gives full administrator access | REVIEW": (SERVICE, SERVICE + ADMIN, Decision.REVIEW),
+PORTAL = 'resource "aws_lb" "portal" {\n  internal = true\n  subnets = ["%s"]\n}\n'
+SENSITIVE = 'resource "aws_s3_bucket" "site" {\n  bucket = "site"\n  tags = { DataClassification = "confidential" }\n}\n'
+POSTGRES = OPEN.replace("22", "5432") + '''resource "aws_db_instance" "ledger" {
+  port = 5432
+  publicly_accessible = %s
+  vpc_security_group_ids = [aws_security_group.desk.id]
+}
+'''
+# The change, the answer, and a text that the report must give as the reason.
+CHANGES: dict[str, tuple[str, str, Decision, str]] = {
+    "It compares the Terraform files before the change with the files after the change.": (
+        GROUP, OPEN, Decision.REVIEW, "SSH access is open to the whole internet on aws_security_group.desk"),
+    "Lets everyone read a bucket that is marked as sensitive | BLOCK": (
+        SENSITIVE, SENSITIVE + EVERYONE, Decision.BLOCK, "1 new path from the internet to data marked sensitive"),
+    "Lets everyone read another bucket | REVIEW": (BUCKET, BUCKET + EVERYONE, Decision.REVIEW, '"newly_exposed": ["aws_s3_bucket.site"]'),
+    "Lets anyone assume an IAM role | BLOCK": (
+        SERVICE, TRUST % '"*"', Decision.BLOCK, "aws_iam_role.worker can be assumed by anyone with AWS credentials"),
+    "Opens SSH to the whole internet, without a path to sensitive data | REVIEW": (
+        GROUP, OPEN, Decision.REVIEW, "SSH access is open to the whole internet on aws_security_group.desk"),
+    "Makes a database publicly accessible, and its port is open to everyone | BLOCK": (
+        POSTGRES % "false", POSTGRES % "true", Decision.BLOCK, "Database aws_db_instance.ledger is open to the whole internet"),
+    "Makes a database publicly accessible, and no open port is known | REVIEW": (
+        DATABASE, PUBLIC, Decision.REVIEW, "Database aws_db_instance.ledger is set to be publicly accessible"),
+    "Gives full administrator access | REVIEW": (
+        SERVICE, SERVICE + ADMIN, Decision.REVIEW, "aws_iam_role_policy_attachment.admin gives full administrator access"),
     "Switches off a protection, such as deletion protection of a database | REVIEW": (
-        DATABASE, DATABASE.replace("deletion_protection = true", "deletion_protection = false"), Decision.REVIEW),
-    "Changes a setting that BlastRadius cannot read | REVIEW": (
-        OLD_GAP, OLD_GAP.replace("internal = true", "internal = false"), Decision.REVIEW),
-    "A module from a registry is not downloaded, so a changed input of such a module needs a person.": (
-        MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW),
-    "A value that is known only when Terraform runs is not guessed. The change then needs a person.": (
+        DATABASE, DATABASE.replace("deletion_protection = true", "deletion_protection = false"), Decision.REVIEW,
+        "aws_db_instance.ledger: deletion protection is switched off"),
+    "Deletes a database | REVIEW": (DATABASE + SERVER, SERVER, Decision.REVIEW, "aws_db_instance.ledger was removed"),
+    "Changes a part that BlastRadius does not know | REVIEW": (
+        PORTAL % "one", PORTAL % "two", Decision.REVIEW, "aws_lb.portal"),
+    "A module from a registry is not downloaded. Most changed inputs of such a module need a person.": (
+        MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW, "module.network"),
+    "A value that is known only when Terraform runs is not guessed. A change needs a person when that value could matter for security.": (
         'variable "office" {}\n' + GROUP, 'variable "office" {}\n' + OPEN.replace('"0.0.0.0/0"', "var.office"),
-        Decision.REVIEW),
-    "Many AWS resource types are not in the model. The report names them.": (SERVER, SERVER + OLD_GAP, Decision.REVIEW),
-    "The code of your programs is not checked. A new version of a Lambda function is SAFE.": (
-        FUNCTION % "one", FUNCTION % "two", Decision.SAFE),
-    "SAFE | BlastRadius found nothing in your change that needs a person. | 0": (SERVER, SERVER.replace("micro", "small"), Decision.SAFE),
+        Decision.REVIEW, "aws_security_group.desk"),
+    "Many AWS resource types are not in the model. The report names them.": (SERVER, SERVER + OLD_GAP, Decision.REVIEW, "aws_lb"),
+    "The code of your programs is not checked. A Lambda function that gets only new code is SAFE.": (
+        FUNCTION % "one", FUNCTION % "two", Decision.SAFE, ""),
+    "SAFE | BlastRadius found nothing in your change that needs a person under your rules. | 0": (
+        SERVER, SERVER.replace("micro", "small"), Decision.SAFE, ""),
     "REVIEW | A person should look at the named places before merging. | 0, or 1 with `--fail-on-review`": (
-        GROUP, OPEN, Decision.REVIEW),
+        GROUP, OPEN, Decision.REVIEW, "aws_security_group.desk"),
     "SAFE is an answer about your change, not about the whole project.": (
-        OPEN + SERVER, OPEN + SERVER.replace("micro", "small"), Decision.SAFE),
-    "Parts that were already there and could not be checked do not stop SAFE. The report lists them.": (
-        OLD_GAP + SERVER, OLD_GAP + SERVER.replace("micro", "small"), Decision.SAFE),
+        OPEN + SERVER, OPEN + SERVER.replace("micro", "small"), Decision.SAFE, ""),
+    "Parts that were already there and could not be checked do not stop SAFE when your change cannot affect them. The report lists them.": (
+        OLD_GAP + SERVER, OLD_GAP + SERVER.replace("micro", "small"), Decision.SAFE, "aws_lb"),
+    "When your change can affect such a part, the answer is REVIEW.": (OLD_GAP, OLD_GAP + SERVER, Decision.REVIEW, "aws_lb"),
     "REVIEW does not mean that the change is wrong. It means that BlastRadius cannot say that it is harmless.": (
-        MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW),
-    "The score does not decide the answer. A change can keep the score 100 and still get REVIEW.": (
-        MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW),
+        MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW, "module.network"),
+    "The score alone does not tell you the answer. A change can keep the score 100 and still get REVIEW.": (
+        MODULE % "10.0.0.0/16", MODULE % "10.1.0.0/16", Decision.REVIEW, "module.network"),
     "The size of a server changes nothing about who can reach it, so the answer is SAFE.": (
-        SERVER, SERVER.replace("micro", "small"), Decision.SAFE),
+        SERVER, SERVER.replace("micro", "small"), Decision.SAFE, ""),
     "The answer is REVIEW, and the report names the database.": (
-        DATABASE, DATABASE.replace("publicly_accessible = false", "publicly_accessible = true"), Decision.REVIEW),
+        DATABASE, PUBLIC, Decision.REVIEW, "Database aws_db_instance.ledger is set to be publicly accessible"),
+    "When the security group of the database also lets everyone reach its port, the answer is BLOCK.": (
+        POSTGRES % "false", POSTGRES % "true", Decision.BLOCK, "Database aws_db_instance.ledger is open to the whole internet"),
 }
 DEMO = (
     "Opens a new path from the internet to a bucket that is marked as sensitive | BLOCK",
@@ -106,16 +130,16 @@ POINTERS = {
     "The same input always gives the same answer.": "tests/test_what_is_checked.py::test_the_same_input_gives_the_same_report",
     "A policy outside the input can still choose by a tag that you change, and BlastRadius cannot see that.":
         "tests/test_what_is_checked.py::test_a_changed_role_tag_is_safe_and_the_limit_is_written",
-    "A changed script that Terraform runs needs a person, but what that script itself reads or downloads is not followed.":
+    "A changed script beside your Terraform files needs a person when Terraform runs it. What the script itself reads or downloads is not followed.":
         "tests/test_what_is_checked.py::test_a_changed_script_needs_a_person_and_the_limit_is_written",
     "When BlastRadius cannot read the input at all, it gives no answer and the command ends with exit code 2.":
         "tests/test_what_is_checked.py::test_unreadable_input_ends_with_exit_two",
     "A score of 100 is not proof that the infrastructure is safe.":
         "tests/test_what_is_checked.py::test_a_review_can_keep_the_score_at_100",
-    "[Getting started](getting-started.md): the first check on your own project.": "",
+    "[Getting started](getting-started.md): install it and run the first check.": "",
     "[Command line](cli.md): inputs, formats and exit codes.": "",
     "[Reports](reports.md) and [plain explanations](explanations.md): how to read an answer.": "",
-    "[Coverage](coverage.md): every rule in detail.": "",
+    "[Coverage](coverage.md): the resources, the rules and the exceptions in detail.": "",
 }
 
 
@@ -171,9 +195,9 @@ def test_a_named_test_exists(pointer: str) -> None:
 
 @pytest.mark.parametrize("quote", CHANGES, ids=range(len(CHANGES)))
 def test_the_answer_on_the_page(quote: str, tmp_path: Path) -> None:
-    before, after, decision = CHANGES[quote]
+    before, after, decision, reason = CHANGES[quote]
     code, report = check(tmp_path, before, after)
-    assert report["decision"] == decision.value
+    assert report["decision"] == decision.value and reason in json.dumps(report)
     assert code == (1 if decision is Decision.BLOCK else 0)
 
 
@@ -194,6 +218,7 @@ def test_the_example_of_the_repository_is_blocked_for_a_path_to_sensitive_data()
     assert code == 1 and report["decision"] == Decision.BLOCK.value
     assert report["new_critical_paths"]
     assert report["new_critical_paths"][0][0] == "Internet" and report["new_critical_paths"][0][-1] == "Sensitive Data"
+    assert "aws_s3_bucket.customer_data" in json.dumps(report["new_critical_path_details"])
 
 
 def test_review_fails_the_command_only_when_asked(tmp_path: Path) -> None:
@@ -202,8 +227,7 @@ def test_review_fails_the_command_only_when_asked(tmp_path: Path) -> None:
 
 
 def test_the_report_names_the_place(tmp_path: Path) -> None:
-    public = DATABASE.replace("publicly_accessible = false", "publicly_accessible = true")
-    assert "aws_db_instance.ledger" in json.dumps(check(tmp_path, DATABASE, public)[1]["new_findings"])
+    assert "aws_db_instance.ledger" in json.dumps(check(tmp_path, DATABASE, PUBLIC)[1]["new_findings"])
     report = check(tmp_path, OLD_GAP + SERVER, OLD_GAP + SERVER.replace("micro", "small"))[1]
     assert report["change_analysis_complete"] is True and report["analysis_complete"] is False
     assert any(d["inherited"] and "aws_lb" in d["message"] for d in report["coverage_diagnostics"])
@@ -232,7 +256,7 @@ def test_unreadable_input_ends_with_exit_two(tmp_path: Path) -> None:
         (tmp_path / name / "main.tf").write_text("unfinished {", encoding="utf-8")
     out = io.StringIO()
     assert run(["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after")], stream=out) == 2
-    assert "SAFE" not in out.getvalue()
+    assert not any(decision.value in out.getvalue() for decision in Decision)
 
 
 def test_a_changed_role_tag_is_safe_and_the_limit_is_written(tmp_path: Path) -> None:
@@ -256,7 +280,8 @@ def test_a_changed_script_needs_a_person_and_the_limit_is_written(tmp_path: Path
 def test_a_saved_plan_is_read() -> None:
     out = io.StringIO()
     code = run(["--plan", str(ROOT / "examples/plans/ssh_open_plan.json"), "--format", "json"], stream=out)
-    assert code in (0, 1) and json.loads(out.getvalue())["decision"] != Decision.SAFE.value
+    report = json.loads(out.getvalue())
+    assert code == 1 and report["decision"] == Decision.BLOCK.value and report["new_critical_paths"]
 
 
 def test_a_check_starts_no_program_and_opens_no_connection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

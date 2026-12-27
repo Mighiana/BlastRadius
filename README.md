@@ -127,12 +127,13 @@ See [architecture](docs/architecture.md), [deployment](docs/deployment.md) and
 ## Security and model limits
 
 “SAFE TO MERGE” means no new modeled blocking findings under the selected policy.
-It does **not** prove infrastructure is secure. Incomplete coverage requires
-review even when no path is found. Scores are heuristics, not exploit probabilities.
+It does **not** prove infrastructure is secure. Incomplete coverage that the
+change can affect requires review even when no path is found. Scores are heuristics, not exploit probabilities.
 
 [What is checked](docs/what-is-checked.md) says it in simple words. Only the
-documented [AWS resources and relationships](docs/coverage.md) are modeled. No live cloud discovery, effective IAM authorization, full routing,
-provider execution, multi-cloud coverage or compliance certification is claimed.
+documented [AWS resources and relationships](docs/coverage.md) are modeled.
+No live cloud discovery, effective IAM authorization, full routing, provider
+execution, multi-cloud coverage or compliance certification is claimed.
 Terraform plans and reports can expose private architecture; use authorized
 inputs and protected storage. See [security model](docs/security-model.md),
 [limitations](docs/limitations.md) and [security reporting](SECURITY.md).
