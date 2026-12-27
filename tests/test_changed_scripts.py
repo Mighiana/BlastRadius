@@ -297,13 +297,13 @@ def test_a_very_long_command_is_read_quickly():
 
     from blastradius.parser.script_files import FileDigests, _Reader, changed_names
     old, new = (FileDigests({"app/x.py": digest}, outside=True) for digest in "12")
-    for ending in (".sh", ""):
-        names = [f"x{n}{ending}" for n in range(8_000)]
+    for name in ("x{}.sh", "x{}", "app/x{}", "app/x{}/run", "@x{}"):
+        names = [name.format(n) for n in range(8_000)]
         sides = [FileDigests(dict.fromkeys(names, digest), outside=True) for digest in "12"]
         start = process_time()
-        assert changed_names(_Reader({}).command("zip x.zip " + " ".join(names), ".", "."), ["."], *sides) == (sorted(names), [], [])
+        assert changed_names(_Reader({}).command("zip x.zip " + " ".join(names), ".", "."), ["."], *sides) == (sorted(names), [], []), name
         assert process_time() - start < 2
-    for command in ("zip x.zip " + " ".join(f"a{n}" for n in range(12_000)), "cd app && " * 5_000, "${" * 20_000, "\"" * 50_000):
+    for command in ("zip x.zip " + " ".join(f"a{n}" for n in range(12_000)), "cd app && " * 5_000, "." * 200_000, "a." * 100_000, "${" * 20_000, "\"" * 50_000):
         start = process_time()
         changed_names(_Reader({}).command(command, ".", "."), ["."], old, new)
         assert process_time() - start < 3

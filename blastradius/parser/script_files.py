@@ -23,6 +23,7 @@ from blastradius.parser.limits import MAX_INPUT_BYTES
 LINK = "link"
 TOO_LARGE = "too-large"
 MAX_FOLLOWED = 64   # links of one commit whose target is read
+LONGEST_NAME = 255
 MAX_STEPS = 16   # `cd` in one command
 MAX_LISTED = 4096
 MAX_SEEN = 100_000
@@ -537,10 +538,10 @@ _GOES_ON = re.compile(r"[\w-]|\.\w")
 
 
 def _runs(text: str) -> dict[str, list[int]]:
-    """Where each word of a text begins, also without what follows a point (`x.sh.`): a name in the text begins with one."""
+    """Where each word of a text begins, also without what follows a point (`x.sh.`). No name of a file is longer than `LONGEST_NAME`."""
     found: dict[str, list[int]] = {}
     for run in _RUN.finditer(text):
-        for end in [len(run[0]), *(at for at, letter in enumerate(run[0]) if letter == ".")]:
+        for end in {len(run[0]), *(at for at, letter in enumerate(run[0][:LONGEST_NAME]) if letter == ".")}:
             found.setdefault(run[0][:end], []).append(run.start())
     return found
 
@@ -549,12 +550,14 @@ def _named_in(path: str, texts: Iterable[tuple[str, str, str, dict[str, list[int
     """Whether `path`, from the analyzed folder or from a command's own folder, is a part of a command text (with its `_runs`)."""
     for text, base, folder, runs in texts:
         for form in {path, posixpath.relpath(path, base), posixpath.relpath(path, folder)} if folder else {posixpath.relpath(path, base)}:
-            begins = _RUN.match(form)
-            if begins is None:   # `@scope/x`
-                if form in text and re.search(r"(?<![\w.-])" + re.escape(form) + r"(?![\w-]|\.\w)", text):
+            # The word of the name that is the least often in the text: `x7` of `app/x7`. A name such as `@` has none.
+            words = [(runs.get(word[0], []), word.start()) for word in _RUN.finditer(form)] or [
+                ([found.start() for found in re.finditer(f"(?={re.escape(form)})", text)], 0)]
+            places, offset = min(words, key=lambda found: len(found[0]))
+            for place in places:
+                at, end = place - offset, place - offset + len(form)
+                if at >= 0 and text.startswith(form, at) and not _GOES_ON.match(text, end) and not (at and _RUN.match(text[at - 1])):
                     return True
-            elif any(text.startswith(form, at) and not _GOES_ON.match(text, at + len(form)) for at in runs.get(begins[0], ())):
-                return True
     return False
 
 
