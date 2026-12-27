@@ -8,6 +8,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import HTTPException
@@ -24,10 +25,13 @@ from blastradius.server.results import worker_response
 
 LOGGER = logging.getLogger(__name__)
 WAIT_SECONDS = 300
-EMPTY = dict(status="none", reason=None, branch=None, root=None, started_at=None,
-             finished_at=None, next_allowed_at=None, all_inspected=False, rows=[])
-SHA = TypeAdapter(Sha)
-NUMBER = TypeAdapter(Id)
+PAGE = 20
+SHOWN = 5
+LOOKED_AT = 15   # merged pull requests, to find five that changed the Terraform of the project
+EMPTY: dict[str, Any] = dict(status="none", reason=None, branch=None, root=None, started_at=None,
+             finished_at=None, next_allowed_at=None, all_inspected=False, skipped=0, rows=[])
+SHA: TypeAdapter[str] = TypeAdapter(Sha)
+NUMBER: TypeAdapter[int] = TypeAdapter(Id)
 
 
 class Unchecked(Exception):
@@ -39,13 +43,14 @@ class Stopped(Exception):
 
 
 def recent(api, token, repo):
-    merged = {}
-    for page in (1, 2):
+    merged: dict[int, dict] = {}
+    # Descriptions can be long: 20 on a page stay below the size limit for one answer.
+    for page in range(1, 6):
         query = urlencode(dict(state="closed", base=repo.default_branch, sort="updated",
-                               direction="desc", per_page=50, page=page))
-        links = []
+                               direction="desc", per_page=PAGE, page=page))
+        links: list[str] = []
         pulls = api.request("GET", f"/repos/{repo.full_name}/pulls?{query}", token, links=links)
-        if not isinstance(pulls, list) or len(pulls) > 50:
+        if not isinstance(pulls, list) or len(pulls) > PAGE:
             raise GitHubError("github_response_invalid")
         for pull in pulls:
             if not isinstance(pull, dict) or not isinstance(pull.get("merged_at"), str):
@@ -58,16 +63,19 @@ def recent(api, token, repo):
                 continue
             merged[number] = pull
         more = any('rel="next"' in link for link in links)
+        # GitHub returns UTC ISO timestamps. Updating an old PR can put it on page one.
+        newest = sorted(merged.values(), key=lambda p: p["merged_at"], reverse=True)[:LOOKED_AT]
+        last = pulls[-1] if pulls and isinstance(pulls[-1], dict) else {}
+        if len(newest) == LOOKED_AT and str(last.get("updated_at", "~")) <= newest[-1]["merged_at"]:
+            more = False   # everything on later pages was updated, so also merged, earlier than these
         if not more:
             break
-    # GitHub returns UTC ISO timestamps. Updating an old PR can put it on page one.
-    newest = sorted(merged.values(), key=lambda p: p["merged_at"], reverse=True)[:5]
     rows = []
     for pull in newest:
         try:
             commit = SHA.validate_python(pull.get("merge_commit_sha"))
         except ValidationError:
-            commit = ""  # Keep this row in the five, even when it cannot be checked.
+            commit = ""  # Keep this row, even when it cannot be checked.
         rows.append(dict(
             number=pull["number"], title=str(pull.get("title", ""))[:200], merged_at=pull["merged_at"],
             url=f"https://github.com/{repo.full_name}/pull/{pull['number']}", commit=commit,
@@ -81,7 +89,8 @@ def parent(api, token, repo, row):
     sha = row["commit"]
     if not sha:
         raise Unchecked("GitHub did not identify the landed commit.")
-    landed = api.request("GET", f"{prefix}/commits/{sha}", token)
+    # The Git endpoint has no file list, so a large commit stays a small answer.
+    landed = api.request("GET", f"{prefix}/git/commits/{sha}", token)
     if landed.get("sha") != sha or not isinstance(landed.get("parents"), list):
         raise GitHubError("github_response_invalid")
     parents = landed["parents"]
@@ -93,14 +102,23 @@ def parent(api, token, repo, row):
             raise GitHubError("github_pull_mismatch")
         if NUMBER.validate_python(pull["commits"]) > 1:
             head = SHA.validate_python(pull["head"]["sha"])
-            original = api.request("GET", f"{prefix}/commits/{head}", token)
+            original = api.request("GET", f"{prefix}/git/commits/{head}", token)
             if original.get("sha") != head or not all(
-                isinstance(item["commit"]["message"], str) for item in (landed, original)
+                isinstance(item["message"], str) for item in (landed, original)
             ):
                 raise GitHubError("github_response_invalid")
-            if landed["commit"]["message"] == original["commit"]["message"]:
+            if landed["message"] == original["message"]:
                 raise Unchecked("This pull request was rebased, so its full change cannot be identified.")
     return SHA.validate_python(parents[0]["sha"])
+
+
+def same_terraform(inputs):
+    return (inputs.before_files == inputs.after_files and inputs.before_lock == inputs.after_lock
+            and not (inputs.before_diagnostics or inputs.after_diagnostics or inputs.values_can_differ))
+
+
+def no_other_file(inputs):
+    return inputs.file_digests_complete and not inputs.before_file_digests and not inputs.after_file_digests
 
 
 def outcome(response):
@@ -167,7 +185,7 @@ class Replays:
         service = self.service
         slots = service.jobs.slots
         root = record["root"]
-        remaining = WAIT_SECONDS
+        remaining: float = WAIT_SECONDS
 
         def save(*, check_only=False):
             with self.lock:
@@ -217,8 +235,20 @@ class Replays:
                 token = api.installation_token(installation.id, link.repository_id)
                 repo = api.repository(token, link.repository_id, installation.account_id)
                 record["branch"] = repo.default_branch
-                record["rows"], record["all_inspected"] = recent(api, token, repo)
-            for row in record["rows"]:
+                queue, record["all_inspected"] = recent(api, token, repo)
+            rows = record["rows"] = queue[:SHOWN]
+            queue = queue[SHOWN:]
+            blobs: dict[str, str] = {}
+            at = 0
+
+            def skip():
+                record["skipped"] += 1
+                rows[at:at + 1] = []
+                rows.extend(queue[:1])
+                del queue[:1]
+
+            while at < len(rows):
+                row = rows[at]
                 wait()
                 save()
                 active(service.db, connection)
@@ -226,27 +256,36 @@ class Replays:
                     with service.api_factory() as api:
                         base = parent(api, token, repo, row)
                         inputs = service.inputs(api, token, repo, project, root, base, row["commit"],
-                                                repo.default_branch, row["commit"])
-                    row.update(analyze(inputs))
+                                                repo.default_branch, row["commit"], blobs)
+                    same = same_terraform(inputs)
+                    answer = None if same and no_other_file(inputs) else analyze(inputs)
+                    # A script that Terraform runs can matter while the Terraform is the same: then the row stays.
+                    if answer is None or same and answer["decision"] == "SAFE TO MERGE":
+                        skip()
+                        continue
+                    row.update(answer)
                 except Unchecked as exc:
                     row.update(status="unchecked", reason=str(exc))
                 except Stopped:
                     raise
                 except GitHubError as exc:
                     if exc.code == "github_no_terraform":
-                        row.update(status="no_terraform")
-                    else:
-                        code = "github_rate_limited" if exc.rate_limited else exc.code
-                        row.update(status="unchecked", reason=reason(code, root, service.settings))
-                except Exception:
+                        skip()
+                        continue
+                    code = "github_rate_limited" if exc.rate_limited else exc.code
+                    row.update(status="unchecked", reason=reason(code, root, service.settings))
+                except Exception as exc:
+                    log_event(LOGGER, logging.ERROR, "replay.failed", project_id=project, error=type(exc).__name__)
                     row.update(status="unchecked", reason="This pull request could not be checked.")
+                at += 1
             record["status"] = "finished"
         except Stopped as exc:
             record.update(status="stopped", reason=str(exc))
         except GitHubError as exc:
             code = "github_rate_limited" if exc.rate_limited else exc.code
             record.update(status="stopped", reason=reason(code, root, service.settings))
-        except Exception:
+        except Exception as exc:
+            log_event(LOGGER, logging.ERROR, "replay.failed", project_id=project, error=type(exc).__name__)
             record.update(status="stopped", reason="The replay could not finish.")
         finally:
             record["finished_at"] = time.time()

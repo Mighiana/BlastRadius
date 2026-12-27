@@ -205,15 +205,10 @@ class Provider:
         if path == f"{prefix}/pulls":
             assert request.url.params["base"] == self.repository["default_branch"]
             assert request.url.params["state"] == "closed"
-            assert request.url.params["per_page"] == "50"
+            assert request.url.params["per_page"] == "20"
             page = int(request.url.params["page"])
             headers = {"link": '<https://api.github.com/next>; rel="next"'} if len(self.closed) > page else {}
             return httpx.Response(200, json=self.closed[page - 1], headers=headers)
-        if path.startswith(f"{prefix}/commits/") and not path.endswith("/check-runs"):
-            sha = path.rsplit("/", 1)[1]
-            if sha not in self.commits:
-                return httpx.Response(404, json={"message": TOKEN})
-            return httpx.Response(200, json=self.commits[sha])
         if path.startswith(f"{prefix}/pulls/") and path in self.details:
             return httpx.Response(200, json=self.details[path])
         if path == f"{prefix}/pulls/1":
@@ -224,7 +219,7 @@ class Provider:
             return httpx.Response(200, json=pull)
         if "/git/commits/" in path:
             sha = path.rsplit("/", 1)[1]
-            return httpx.Response(200, json={"sha": sha, "tree": {"sha": sha}})
+            return httpx.Response(200, json={"sha": sha, "tree": {"sha": sha}, **self.commits.get(sha, {})})
         if "/git/trees/" in path:
             sha = path.rsplit("/", 1)[1]
             data = self.files[sha]
@@ -2437,7 +2432,7 @@ def test_the_service_asks_for_missed_deliveries_when_it_starts(redelivery_round,
 def landed(provider, number=1, sha=HEAD, parents=(BASE, HEAD), commits=1, message="landed"):
     provider.files[sha] = provider.files[HEAD]
     provider.commits[sha] = {"sha": sha, "parents": [{"sha": p} for p in parents],
-                             "commit": {"message": message}}
+                             "message": message}
     provider.details[f"/repos/acme/infra/pulls/{number}"] = {
         "commits": commits, "head": {"sha": "f" * 40}}
     return {"number": number, "base": {"ref": "main"}, "title": "x" * 250,
@@ -2452,13 +2447,13 @@ def replay_result(harness):
 
 def test_project_replay_landings_and_limit(harness):
     app, client, provider, project, _ = harness
-    provider.commits["f" * 40] = {"sha": "f" * 40, "commit": {"message": "original"}}
+    provider.commits["f" * 40] = {"sha": "f" * 40, "message": "original"}
     provider.closed = [
         [landed(provider, 1, "1" * 40), landed(provider, 4, "4" * 40, (BASE,), 2, "original\n"),
          landed(provider, 6, "6" * 40, ()), dict(landed(provider, 7, "7" * 40), merged_at=None)],
         [landed(provider, 2), landed(provider, 5, "5" * 40, (BASE,), 2, "original"),
          landed(provider, 3, "3" * 40, (BASE,)), dict(landed(provider, 8, "8" * 40), base={"ref": "other"})],
-        [landed(provider, 9, "9" * 40)],
+        [], [], [], [landed(provider, 9, "9" * 40)],
     ]
     path = f"/api/projects/{project['id']}/replay"
     assert client.get(path).json()["status"] == "none"
@@ -2485,6 +2480,46 @@ def test_project_replay_landings_and_limit(harness):
     assert 0 < int(denied.headers["Retry-After"]) <= 3600
 
 
+def test_project_replay_stops_when_later_pages_must_be_older(harness):
+    _, client, provider, project, _ = harness
+    first = [dict(landed(provider, n, f"{n:040x}", ()), updated_at=f"2026-01-{n:02}T00:00:09Z") for n in range(15, 0, -1)]
+    first.append(dict(landed(provider, 30, "9" * 40), merged_at=None, updated_at="2026-01-01T00:00:01Z"))
+    provider.closed = [first, [landed(provider, 16, "0" * 40, ())], []]
+    path = f"/api/projects/{project['id']}/replay"
+    assert client.post(path).status_code == 202
+    record = replay_result(harness)
+    # The last one was touched after #1 was merged, so page two can still hold a newer merge.
+    assert [row["number"] for row in record["rows"]] == [16, 15, 14, 13, 12] and record["all_inspected"]
+    pages = [url for _, url in provider.requests if url == "/repos/acme/infra/pulls"]
+    assert len(pages) == 3
+
+
+def test_project_replay_reads_one_page_when_it_is_certain(harness):
+    _, client, provider, project, _ = harness
+    provider.closed = [[dict(landed(provider, n, f"{n:040x}", ()), updated_at=f"2026-01-{n:02}T00:00:00Z")
+                        for n in range(16, 0, -1)], [landed(provider, 20)]]
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    record = replay_result(harness)
+    assert [row["number"] for row in record["rows"]] == [16, 15, 14, 13, 12] and record["all_inspected"]
+    assert len([url for _, url in provider.requests if url == "/repos/acme/infra/pulls"]) == 1
+
+
+def test_project_replay_shows_the_changes_of_terraform_and_counts_the_others(harness):
+    _, client, provider, project, _ = harness
+    same = [landed(provider, n, f"{n:040x}", (f"{n:040x}",)) for n in range(15, 0, -1)]
+    provider.closed = [same]
+    # #13 and #2 changed something: the parent has the other files.
+    for n in (13, 2):
+        provider.commits[f"{n:040x}"]["parents"] = [{"sha": BASE}]
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    record = replay_result(harness)
+    assert [row["number"] for row in record["rows"]] == [13, 2] and record["skipped"] == 13
+    assert {row["decision"] for row in record["rows"]} == {"BLOCK CHANGE"}
+    # Equal files are read from GitHub once for the whole run.
+    assert len({url for _, url in provider.requests if "/git/blobs/" in url}) == len(
+        [url for _, url in provider.requests if "/git/blobs/" in url])
+
+
 @pytest.mark.parametrize("custom_policy", [False, True])
 def test_project_replay_matches_live_and_continues(harness, custom_policy):
     app, client, provider, project, _ = harness
@@ -2507,8 +2542,8 @@ def test_project_replay_matches_live_and_continues(harness, custom_policy):
     provider.without_files.update({"3" * 40, "4" * 40})
     assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
     record = replay_result(harness)
-    empty, bad, good = record["rows"]
-    assert record["all_inspected"] and empty["status"] == "no_terraform"
+    bad, good = record["rows"]
+    assert record["all_inspected"] and record["skipped"] == 1
     assert bad["status"] == "unchecked" and bad["reason"]
     assert good["decision"] == result["decision"] and good["headline"] == result["headline"]
     assert good["places_total"] == len(result["places_to_look"])

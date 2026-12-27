@@ -9,7 +9,7 @@ import { Decision, ErrorNotice, Loading } from './UI';
 
 const rowSchema = z.object({
   number: z.number().int(), title: z.string(), url: z.string(), merged_at: z.string(), commit: z.string(),
-  status: z.enum(['waiting', 'checked', 'unchecked', 'no_terraform']),
+  status: z.enum(['waiting', 'checked', 'unchecked']),
   decision: z.string().nullable(), headline: z.string().nullable(), topics: z.array(z.string()),
   places: z.array(z.object({ address: z.string(), text: z.string(), topic: z.string() })), places_total: z.number().int(),
   reason: z.string().nullable(),
@@ -18,7 +18,7 @@ export const replaySchema = z.object({
   status: z.enum(['none', 'waiting', 'running', 'finished', 'stopped']), reason: z.string().nullable(),
   branch: z.string().nullable(), root: z.string().nullable(),
   started_at: z.number().nullable(), finished_at: z.number().nullable(), next_allowed_at: z.number().nullable(),
-  all_inspected: z.boolean(), rows: z.array(rowSchema),
+  all_inspected: z.boolean(), skipped: z.number().int(), rows: z.array(rowSchema),
 });
 type Replay = z.infer<typeof replaySchema>;
 type Row = z.infer<typeof rowSchema>;
@@ -36,7 +36,7 @@ function Change({ row, over }: { row: Row; over: boolean }) {
   return <li>
     <div className="replay-head"><strong>{link ? <a href={link} target="_blank" rel="noreferrer">{name}</a> : name}</strong>
       {row.status === 'checked' && row.decision ? <Decision decision={row.decision} />
-        : <span className="tag">{row.status === 'waiting' ? over ? 'Not reached' : 'Waiting' : row.status === 'no_terraform' ? 'No Terraform change' : 'Not checked'}</span>}</div>
+        : <span className="tag">{row.status === 'waiting' ? over ? 'Not reached' : 'Waiting' : 'Not checked'}</span>}</div>
     <p className="muted">Merged {new Date(row.merged_at).toLocaleDateString()}</p>
     {row.headline && <p>{shortHeadline(row.headline, row.places)}</p>}
     {row.status === 'unchecked' && row.reason && <p>{row.reason}</p>}
@@ -51,12 +51,15 @@ function Result({ replay }: { replay: Replay }) {
   const missed = replay.rows.filter(row => row.status === 'unchecked' || row.status === 'waiting').length;
   const counts = ORDER.map(decision => [NAMES[decision], checked.filter(row => row.decision === decision).length] as const);
   const over = !active(replay);
+  const folder = !replay.root || replay.root === '.' ? 'the top folder' : `the folder ${replay.root}`;
+  if (over && !replay.rows.length && replay.skipped) return <p>None of the last {replay.skipped} merged pull requests changed Terraform in {folder}. If your Terraform is in another folder, change “Terraform root” in Settings.</p>;
   if (over && !replay.rows.length) return replay.status === 'finished'
     ? <p>No merged pull request was found for the branch {replay.branch}{replay.all_inspected ? '.' : ' among the last 100 that were closed.'}</p> : null;
   return <>
     {over && checked.length > 0 && <p className="replay-counts">{counts.map(([name, count]) => <span key={name}><strong>{count}</strong> {name}</span>)}{missed > 0 && <span><strong>{missed}</strong> not checked</span>}</p>}
     <ul className="replay-list">{replay.rows.map(row => <Change key={row.number} row={row} over={over} />)}</ul>
-    {over && checked.length > 0 && <p className="muted">These are today’s rules on the pull requests as they were merged into {replay.branch}, in {!replay.root || replay.root === '.' ? 'the top folder' : `the folder ${replay.root}`}. A block may have been intended. SAFE means that no reason to stop was found in what {brand.name} covers. It is no proof that a change was secure.</p>}
+    {over && replay.skipped > 0 && <p className="muted">{replay.skipped} other merged pull request{replay.skipped === 1 ? '' : 's'} changed no Terraform there and {replay.skipped === 1 ? 'is' : 'are'} not listed.</p>}
+    {over && checked.length > 0 && <p className="muted">These are today’s rules on the pull requests as they were merged into {replay.branch}, in {folder}. A block may have been intended. SAFE means that no reason to stop was found in what {brand.name} covers. It is no proof that a change was secure.</p>}
   </>;
 }
 
@@ -97,7 +100,7 @@ export function ReplayPanel({ projectId, role }: { projectId: string; role?: Rol
   const again = !!replay && replay.status !== 'none';
   if (replay && !again && !canAnalyze(role)) return null;
   return <section className="panel" aria-labelledby="replay-title"><h2 id="replay-title">Check your last merged changes</h2>
-    <p>See what {brand.name} would have said about the last five pull requests that you merged. This uses none of your monthly checks and writes nothing to GitHub.</p>
+    <p>See what {brand.name} would have said about your last merged pull requests, up to five that changed Terraform. This uses none of your monthly checks and writes nothing to GitHub.</p>
     <ErrorNotice error={error} retry={() => setRound(n => n + 1)} /><ErrorNotice error={action.error} />
     {!replay && !error && <Loading>Looking for an earlier result…</Loading>}
     {working && <Loading>{replay?.status === 'waiting' ? 'Waiting until the checks of open pull requests are done…' : `Checked ${done} of ${replay?.rows.length || 5}…`}</Loading>}

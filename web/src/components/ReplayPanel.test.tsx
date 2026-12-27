@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReplayPanel } from './ReplayPanel';
 
-const none = { status: 'none', reason: null, branch: null, root: null, started_at: null, finished_at: null, next_allowed_at: null, all_inspected: true, rows: [] };
+const none = { status: 'none', reason: null, branch: null, root: null, started_at: null, finished_at: null, next_allowed_at: null, all_inspected: true, skipped: 0, rows: [] };
 const row = {
   number: 41, title: 'Open the database', url: 'https://github.com/example/infra/pull/41', merged_at: '2026-12-20T10:00:00Z', commit: 'a'.repeat(40), status: 'checked',
   decision: 'BLOCK CHANGE', headline: 'This change opens a database to the internet.', topics: ['network'], places: [], places_total: 0, reason: null,
@@ -13,8 +13,8 @@ const review = { ...row, number: 40, title: 'New role', decision: 'REVIEW REQUIR
   headline: 'Look at 3 places before merging (permissions): aws_iam_role.app: assume_role_policy changed; b: is new; c: is new.' };
 const empty = { ...row, decision: null, headline: null, topics: [] };
 const missed = { ...empty, number: 39, title: 'Big move', status: 'unchecked', reason: 'This change has too many Terraform files.' };
-const other = { ...empty, number: 38, title: 'Docs', status: 'no_terraform', url: 'https://evil.example/x' };
-const finished = { ...none, status: 'finished', branch: 'main', root: 'infra', started_at: 1, finished_at: 2, next_allowed_at: Date.now() / 1000 + 3000, rows: [row, review, missed, other] };
+const other = { ...row, number: 38, title: 'Smaller disk', decision: 'SAFE TO MERGE', headline: 'Nothing new.', url: 'https://evil.example/x' };
+const finished = { ...none, status: 'finished', branch: 'main', root: 'infra', started_at: 1, finished_at: 2, next_allowed_at: Date.now() / 1000 + 3000, skipped: 3, rows: [row, review, missed, other] };
 
 function serve(...answers: (object | number)[]) {
   const fetcher = vi.fn<(url: string, options?: RequestInit) => Promise<Response>>(async () => {
@@ -38,7 +38,7 @@ describe('the last merged changes', () => {
     expect(await screen.findByText('Checked 1 of 2…')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(4100));
     const counts = (await screen.findByText('BLOCK')).closest('p')!;
-    expect(counts).toHaveTextContent('1 BLOCK1 REVIEW0 SAFE1 not checked');
+    expect(counts).toHaveTextContent('1 BLOCK1 REVIEW1 SAFE1 not checked');
     expect(screen.queryByText(/^Checked/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();   // an hour between two starts
     const calls = fetcher.mock.calls.length;
@@ -56,7 +56,7 @@ describe('the last merged changes', () => {
     expect(items[1]).toHaveTextContent('And 2 more.');
     expect(items[2]).toHaveTextContent('Not checked');
     expect(items[2]).toHaveTextContent('too many Terraform files');
-    expect(items[3]).toHaveTextContent('No Terraform change');
+    expect(screen.getByText('3 other merged pull requests changed no Terraform there and are not listed.')).toBeVisible();
     expect(within(items[0]!).getByRole('link')).toHaveAttribute('href', row.url);
     expect(within(items[3]!).queryByRole('link')).not.toBeInTheDocument();   // only github.com
     expect(screen.getByText(/It is no proof that a change was secure/)).toBeVisible();
@@ -69,9 +69,14 @@ describe('the last merged changes', () => {
     expect(screen.getByRole('button', { name: 'Check them again' })).toBeEnabled();
   });
   it('says when nothing was merged', async () => {
-    serve({ ...finished, rows: [], all_inspected: false });
+    serve({ ...finished, rows: [], skipped: 0, all_inspected: false });
     render(<ReplayPanel projectId="p" role="owner" />);
     expect(await screen.findByText(/No merged pull request was found for the branch main among the last 100/)).toBeVisible();
+  });
+  it('says which folder had no change', async () => {
+    serve({ ...finished, rows: [], skipped: 15 });
+    render(<ReplayPanel projectId="p" role="owner" />);
+    expect(await screen.findByText(/None of the last 15 merged pull requests changed Terraform in the folder infra/)).toBeVisible();
   });
   it('is not there when it is switched off, or for a viewer without a result', async () => {
     const first = serve(404);

@@ -682,8 +682,9 @@ class GitHubService:
                 self.jobs.slots.release()
 
     def inputs(self, api, token, repository, project_id, root, base, head,
-               base_label, candidate_label) -> AnalysisInput:
-        blobs: dict[str, str] = {}
+               base_label, candidate_label, blobs: dict[str, str] | None = None) -> AnalysisInput:
+        """What the worker reads. `blobs` keeps texts by their Git name, for several changes of one repository."""
+        blobs = {} if blobs is None else blobs
         before_diags: list[dict[str, str]] = []
         after_diags: list[dict[str, str]] = []
         after: dict[str, str] | None = None
