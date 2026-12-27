@@ -52,6 +52,16 @@ def says_sensitive(key: str, value: Any) -> bool:
     return any(word in meant and before not in _NOT for before, word in zip(["", *words], words))
 
 
+def decisive(tags: Any) -> Any:
+    """The part of a bucket's tags that decides whether its data is sensitive: the only part that has to be known."""
+    if not isinstance(tags, dict):
+        return tags
+    if any("${" not in f"{key}{value}" and says_sensitive(str(key), str(value).strip('"')) for key, value in tags.items()):
+        return {}
+    return {key: value for key, value in tags.items()
+            if marks_data(str(key)) or not re.fullmatch(r"[\w .:/=+@-]*", str(key).strip('"'))}
+
+
 def provider_name(value: Any) -> str:
     """The provider that a resource names: `aws.other`, or `aws` when it names none."""
     return value.strip('"').removeprefix("${").removesuffix("}").strip() if isinstance(value, str) else "aws"

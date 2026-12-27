@@ -1,12 +1,12 @@
-"""Two sets of twenty small projects with five edits each, and the answer that a careful reader would give.
+"""Three sets of twenty small projects with five edits each, and the answer that a careful reader would give.
 
 Codex wrote the projects, the edits and the `expected` answers without looking at the checker. Where the
 checker gives another answer, `answer` holds it and `KNOWN` says why. An edit that stops matching, or that
 starts to match, has to be looked at.
 
-The checker was improved with both sets, so neither says how often it is right about other projects. Before
-that, the first set had 74 of 100 expected answers and the second one 83, with no dangerous edit called safe
-in the second.
+The checker was improved with all three, so none says how often it is right about other projects. Before
+that, the first set had 74 of 100 expected answers, the second one 83 and the third one 74. No dangerous edit
+was called safe in the second and the third.
 """
 
 import json
@@ -19,7 +19,7 @@ from blastradius.security.decision import decide
 from tests.conftest import ROOT
 
 PROJECTS = {
-    mark + name: project for mark, file in (("", "everyday_projects.json"), ("b-", "everyday_projects_2.json"))
+    mark + name: project for mark, file in (("", "everyday_projects.json"), ("b-", "everyday_projects_2.json"), ("c-", "everyday_projects_3.json"))
     for name, project in json.loads((ROOT / "tests/data" / file).read_text(encoding="utf-8")).items()}
 KNOWN = {
     "p04-5": "a second AWS service may use a role: AWS services count as the owner's own",
@@ -31,7 +31,10 @@ KNOWN = {
     "p19-3": "a policy with a condition changed",
     "b-p17-2": "which rules exist comes from a .tfvars file, and the command line can choose another value",
     "b-p20-4": "only buckets have sensitive data in the model; the report names the queue that anyone can read",
-    "b-p09-5": "when something runs is not on the list of harmless settings",
+    "b-p09-5": "a schedule can have a time zone, where a day can skip the new hour",
+    "c-p10-1": "an alarm on the old name of a metric would stop working",
+    "c-p10-5": "a number that comes out of a `for_each` map is not followed",
+    "c-p11-1": "another name replaces a backup plan",
 }
 ORDER = ["SAFE", "REVIEW", "BLOCK"]
 CASES = [(f"{name}-{number}", project["files"], edit)
@@ -64,4 +67,4 @@ def test_every_other_answer_has_a_reason():
     assert {name for name, _, edit in CASES if "answer" in edit} == set(KNOWN)
     milder = {name for name, _, edit in CASES if ORDER.index(edit.get("answer", edit["expected"])) < ORDER.index(edit["expected"])}
     assert milder == {"p04-5", "p05-5", "p20-4", "b-p20-4"}
-    assert len(CASES) == 200
+    assert len(CASES) == 300

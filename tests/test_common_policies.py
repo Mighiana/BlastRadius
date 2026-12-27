@@ -6,7 +6,9 @@ import pytest
 
 from blastradius.graph.diff_engine import compare
 from blastradius.graph.graph_builder import build_graph
+from blastradius.parser.provider_tags import decisive
 from blastradius.parser.terraform_parser import parse_directory
+from blastradius.parser.variables import merged_tags
 from blastradius.security.decision import Decision, decide
 from blastradius.graph import analyze, build_graph, compare
 
@@ -152,3 +154,52 @@ def test_a_review_names_what_became_reachable(tmp_path, in_module, name):
             'resource "aws_instance" "i" {\n  ami = "x"\n  vpc_security_group_ids = [aws_security_group.%s.id]\n}\n')
     assert _headline(tmp_path, text % "h", text % "g", in_module) == (
         f"{name} can now be reached from the internet. Review this before merging.")
+
+
+@pytest.mark.parametrize(("tags", "known"), [
+    ('merge(var.t, { Sensitive = "true" })', True),
+    ('merge({ Sensitive = "true" }, var.t)', False),
+    ('merge({ Sensitive = "true" }, { Team = var.team })', True),
+    ('merge({ Sensitive = "true" }, { Sensitive = var.team })', False),
+    ('merge({ Sensitive = "true" }, { (var.team) = "x" })', False),
+    ('merge(local.tags, { Sensitive = "true" }, { Sensitive = "false", Team = var.team })', None),
+    ('{ Team = var.team, Sensitive = "true" }', True),
+    ('{ Team = var.team, DataClassification = var.team }', False),
+    ('{ (var.team) = "true" }', False),
+    ('{ Team = var.team }', None),
+], ids=range(10))
+def test_other_tags_hide_no_sensitive_data(tmp_path, tags, known):
+    """True: the bucket is sensitive. None: it is not. False: a person has to look."""
+    more = 'variable "t" {}\nvariable "team" {}\nlocals {\n  tags = { Team = var.team }\n}\n' + policy(False, "objects")
+    closed, opened = (BASE % (tags, cidr) + more for cidr in ("10.0.0.0/8", "0.0.0.0/0"))
+    plain = {True: '{ Sensitive = "true" }', None: '{ Team = "a" }'}.get(known)
+    if plain:
+        written = [BASE % (plain, cidr) + more for cidr in ("10.0.0.0/8", "0.0.0.0/0")]
+        assert answer(tmp_path / "a", closed, opened) is answer(tmp_path / "b", *written)
+        assert (answer(tmp_path / "c", closed, opened) is Decision.BLOCK) is (known is True)
+    else:
+        assert answer(tmp_path / "a", closed, opened) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("value, expected", [
+    ('${merge(var.t, {Sensitive = "1"})}', {"Sensitive": '"1"'}), ("${merge(var.t, {Sensitive = 1})}", {"Sensitive": "1"}),
+    ("${merge(var.t, {Sensitive = true})}", {"Sensitive": True}), ("${merge(var.t, {Sensitive = 0})}", None),
+    ("${merge({Team = var.t}, {A = 2})}", {"Team": "${var.t}", "A": "2"}), ("${merge({Sensitive = 1}, var.t)}", None),
+    ('${merge(var.t, {A = "x"}, {Sensitive = "1"})}', {"A": '"x"', "Sensitive": '"1"'}),
+])
+def test_the_map_behind_merged_tags(value, expected):
+    assert merged_tags(value) == (value if expected is None else expected)
+
+
+@pytest.mark.parametrize("tags, expected", [
+    ({"Sensitive": '"true"', "Team": "${var.t}"}, {}), ({"Sensitive": "true"}, {}), ({"Sensitive": 1}, {}),
+    ({'"Team"': "${var.t}"}, {}), ({"Sensitive": "${var.t}", "Team": '"a"'}, {"Sensitive": "${var.t}"}), ("${var.t}", "${var.t}"),
+])
+def test_the_tags_that_decide(tags, expected):
+    assert decisive(tags) == expected
+
+
+def test_the_team_of_a_sensitive_bucket_changes(tmp_path):
+    more = 'variable "team" {\n  default = "a"\n}\nlocals {\n  tags = { Team = %s, Stage = "x" }\n}\n' + policy(False, "objects")
+    before, after = (BASE % ('merge(local.tags, { Sensitive = "true" })', "0.0.0.0/0") + more % team for team in ("var.team", '"b"'))
+    assert answer(tmp_path, before, after) is Decision.SAFE
