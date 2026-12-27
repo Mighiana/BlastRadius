@@ -67,6 +67,10 @@ READ = {
     "tf-json": (None, {}, {"extra.tf.json": RULE_JSON}, REVIEW, "extra.tf.json", None),
     "override-tf-json": (None, {}, {"web_override.tf.json": RULE_JSON}, REVIEW, "web_override.tf.json", None),
     "override-tf": (None, {}, {"web_override.tf": OVERRIDE}, REVIEW, "web_override.tf", None),
+    "tool-settings": ("variable", {".gitignore": ".terraform/\n", ".checkov.yml": "framework: terraform\n"},
+                      {".gitignore": "*.tfvars\n.terraform/\n", ".checkov.yml": "framework: [terraform]\n", "CODEOWNERS": "/terraform/ @a\n",
+                       ".tflint.hcl": 'plugin "terraform" {}\n', "ci/.secrets.baseline": '{"terraform": 1}\n'},
+                      SAFE, None, "VALUES_CAN_DIFFER"),
     "auto-tfvars": ("variable", {}, {"x.auto.tfvars": OPEN_VAR}, BLOCK, "x.auto.tfvars", None),
     "hidden-auto-tfvars": ("variable", {}, {".x.auto.tfvars": OPEN_VAR}, BLOCK, ".x.auto.tfvars", None),
     "tfvars-json": ("variable", {}, {"terraform.tfvars.json": json.dumps({"ssh_cidr": "0.0.0.0/0"})}, BLOCK,
@@ -253,6 +257,27 @@ def test_a_file_that_can_give_the_variables_other_values_is_named(tmp_path, name
     named = [item["message"] for item in result["coverage_diagnostics"] if item["code"] == "VARIABLE_VALUES_CAN_DIFFER"]
     assert result["decision"] == REVIEW and named
     assert any(path in named[0] for path in files), named
+
+
+def test_the_version_file_has_its_own_reason(tmp_path):
+    def side(version):
+        return lambda repo: _write(repo / "infra", VARIABLE_MAIN, {".terraform-version": version})
+
+    result = _commits(tmp_path, side("1.9.8"), side("1.10.0"))
+    place, = result["places_to_look"]
+    assert (result["decision"], place["topic"], place["text"]) == (REVIEW, "Terraform setup", "changed, and chooses the Terraform version")
+    assert "chooses the Terraform version" in json.dumps(result["coverage_diagnostics"]) and "other values" not in json.dumps(result)
+
+
+def test_a_link_with_the_name_of_a_tool_file_counts(tmp_path):
+    def side(link):
+        def change(repo):
+            _write(repo / "infra", VARIABLE_MAIN, {})
+            if link:
+                (repo / ".gitignore").symlink_to("values")
+        return change
+
+    assert _commits(tmp_path, side(False), side(True))["decision"] == REVIEW
 
 
 def test_an_upload_says_that_only_the_tf_files_were_read(tmp_path):
@@ -467,7 +492,7 @@ except ImportError:
 
 
 @pytest.mark.skipif(not _SERVER_APP, reason="install .[server,dev] for GitHub App tests")
-@pytest.mark.parametrize("name", ["hidden-tf", "backup-tilde", "tofu-added", "tofu-same", "terragrunt-changed", "auto-tfvars",
+@pytest.mark.parametrize("name", ["hidden-tf", "backup-tilde", "tofu-added", "tofu-same", "terragrunt-changed", "auto-tfvars", "tool-settings",
                                   "lock-version", "lock-new-provider", "lock-indented", "lock-one-line", "lock-bom",
                                   "lock-other-checksum", "lock-more-checksums", "tofu-in-module",
                                   "tofu-twin-in-module", "tofu-elsewhere", "tofu-below-a-module",

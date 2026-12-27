@@ -73,7 +73,7 @@ export const CODE_HELP: Record<string, string> = {
   PROVIDER_SOURCE_CHANGED: 'The lock file .terraform.lock.hcl installs a provider that was not used before, or one of the same name from another source, or the file could not be compared. A provider runs with your credentials.',
   ONLY_TF_FILES_READ: 'An upload holds only .tf files. Variable files, scripts and other files beside them were not seen.',
   SCRIPT_FILE_NOT_SEEN: 'A startup script or a command reads a file that is not part of what you gave, so a change to it is not seen. If it changed, look at it yourself, or run the check on the repository. Files that the script calls in turn are not followed either.',
-  VARIABLE_VALUES_CAN_DIFFER: 'A variable file, a workflow or a script outside your Terraform folder also changed. It can give the variables other values. Check it, or use plan JSON.',
+  VARIABLE_VALUES_CAN_DIFFER: 'A variable file, a workflow or a script outside your Terraform folder also changed. It can give the variables other values, or choose another Terraform version. Check it, or use plan JSON.',
   VARIABLE_VALUES_TAKEN_AS_UNCHANGED: 'Values that are set outside your files, with a -var flag, TF_VAR_ or a workspace, are not seen here. If this change also alters one of them, use plan JSON.',
   INVALID_VARIABLE_FILE: 'A variable file is not valid, is too large or could not be opened, so the values of the variables are not known.',
   VARIABLE_DEFAULT_ASSUMED: 'The value from your files was used: the default, or what a variable file sets that Terraform loads by itself. A -var flag or another file can set another value, so confirm the real one or use plan JSON.',

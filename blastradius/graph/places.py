@@ -54,6 +54,8 @@ class Place:
             return "changed, and the Terraform code may use this file"
         if self.change == UNREAD:
             return "changed, in a module that is not read"
+        if self.change == VALUES and posixpath.basename(self.address) == ".terraform-version":
+            return "changed, and chooses the Terraform version"
         if self.change == VALUES:
             return "changed, and can give the variables other values" if not self.address.endswith(".tf") else (
                 "changed, and uses this folder as a module")
@@ -204,7 +206,9 @@ def edited_places(before: Mapping[str, Block], after: Mapping[str, Block], names
 
 def file_places(changed: Iterable[str], change: str = FILE) -> list[Place]:
     """Files that are not read here and that the code may use."""
-    return [Place(path, change, source_file=path) for path in sorted(changed)[:MAX_PLACES]]
+    return [Place(path, change, source_file=path,
+                  topic=SETUP if change == VALUES and posixpath.basename(path) == ".terraform-version" else FILES)
+            for path in sorted(changed)[:MAX_PLACES]]
 
 
 def place_payloads(places: list[Place]) -> list[dict]:
