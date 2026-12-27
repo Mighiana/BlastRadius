@@ -21,7 +21,9 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, List, Optional
 
+from blastradius.parser.file_names import is_document
 from blastradius.parser.models import Risk, NodeType, TerraformResource
+from blastradius.parser.other_files import LOCK
 from blastradius.graph.places import summary as places_summary
 from blastradius.policy import Policy
 from blastradius.security.exposures import (
@@ -239,11 +241,15 @@ def _rest_of_the_change(diff: GraphDiff) -> str:
     before = set(diff.before.diagnostics)
     unplaced = any(d.blocks_analysis and not d.inherited and not d.resource and d not in before
                    and d.code not in ("UNSUPPORTED_RESOURCE", "UNEXPANDED_MODULE") for d in diff.after.diagnostics)
-    beside = [path for path in diff.files_not_read if path not in {place.address for place in diff.places}]
+    beside = [path for path in diff.files_not_read if path not in {place.address for place in diff.places}
+              and not path.endswith((".tf", LOCK)) and not is_document(path, "100644")]
     if beside:
         shown = ", ".join(beside[:3]) + (f" and {len(beside) - 3} more" if len(beside) > 3 else "")
         return f" The code may also use a changed file that was not read: {shown}."
-    return " More is listed below." if unplaced else " The other edits in this change need no review."
+    if unplaced:
+        return " More is listed below."
+    # A program or a file name from a variable could also use a document, a lock file or code of another folder.
+    return f" The other edits {'in the files that were read' if diff.files_not_read else 'in this change'} need no review."
 
 
 def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDecision:

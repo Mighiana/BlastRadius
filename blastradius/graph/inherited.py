@@ -32,7 +32,7 @@ from blastradius.parser.harmless import (
 from blastradius.parser.labels import DOCUMENT, only_labels, renamed_statements
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
-from blastradius.parser.no_access import gives_no_access
+from blastradius.parser.no_access import gives_no_access, value_matters
 from blastradius.parser.plan_addresses import without_keys
 from blastradius.parser.program import described_output, harmless_output, new_program, newer_provider, output_name
 from blastradius.parser.protection import equal_setting, renamed_rules
@@ -650,7 +650,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 settings.add(name)
                 if programs is not None:
                     programs.add(address)
-            elif gives_no_access(new, old) and gives_no_access(old, old):
+            elif gives_no_access(new, old) and gives_no_access(old, old) and not (value_matters(new, name) and reached(now, sources)):
                 settings.add(name)
             elif stop(address, name):
                 return None

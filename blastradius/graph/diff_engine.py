@@ -22,7 +22,6 @@ from blastradius.graph.places import UNREAD, VALUES, Place, edited_places, file_
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
-from blastradius.parser.file_names import is_document
 from blastradius.parser.local_modules import local_folder
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Relationship, Risk
 from blastradius.parser.program import aws_provider_major
@@ -105,7 +104,7 @@ class GraphDiff:
 
     # The edited parts that nothing here settled. Not a danger, but what a person still has to look at.
     places: List[Place] = field(default_factory=list)
-    # Other changed files, when a part of the code may read any file.
+    # Other changed files that were not read, when the code reads files.
     files_not_read: List[str] = field(default_factory=list)
 
     verdict: Verdict = Verdict.UNCHANGED
@@ -1438,15 +1437,18 @@ def _changed_in_unread_modules(before: AnalysisResult, after: AnalysisResult, wa
 
 
 def _changed_beside(before: AnalysisResult, after: AnalysisResult, was: Mapping[str, str], now: Mapping[str, str]) -> tuple[list[str], list[str]]:
-    """Changed files that the code reads by name, and the others when a part of the code may read any file."""
+    """Changed files that the code reads by name, and all others that were not read, when the code reads files at all."""
     readers = [block for side in (before, after) for block in (side.graph.graph.get("blocks") or {}).values() if block.outside]
     if not readers:
         return [], []
     text = json.dumps([block.body for block in readers], default=str)
+    read = {posixpath.dirname(block.source_file) or "." for side in (before, after)
+            for block in (side.graph.graph.get("blocks") or {}).values() if block.source_file}
     changed = sorted(path for path in was.keys() | now.keys()
-                     if was.get(path) != now.get(path) and not path.endswith((".tf", LOCK)) and posixpath.basename(path) not in (".", ".."))
+                     if was.get(path) != now.get(path) and posixpath.basename(path) not in (".", ".."))
     named = [path for path in changed if posixpath.basename(path) in text]
-    return named, [path for path in changed if path not in named and not is_document(path, "100644")]
+    return named, [path for path in changed if path not in named
+                   and not (path.endswith(".tf") and (posixpath.dirname(path) or ".") in read)]
 
 
 def _block_names(side: AnalysisResult) -> set[str]:

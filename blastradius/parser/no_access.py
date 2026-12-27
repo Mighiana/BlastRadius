@@ -23,6 +23,8 @@ _ADDRESS = re.compile(r'"(?:A|AAAA|CNAME)"', re.IGNORECASE)
 _PROOF = re.compile(r"(?:^|[.\"}])_|dkim|verif|validat|googlehosted|amazonses", re.IGNORECASE)
 # `api.${var.domain}`: what the record is for can be seen.
 _WRITTEN_NAME = re.compile(r'"(?:[a-z0-9*-]+(?:[.$][^"]*)?)?"', re.IGNORECASE)
+_NO_RECEIVER = frozenset({"name", "title", "type", "query", "tags", "count", "for_each", "depends_on", "provider"})
+_VALUE = re.compile(r"\$\{[^}]*\}")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # Checks, charts and pauses of services that only watch. Their users, keys, webhooks and exports are not listed.
 _WATCHING = re.compile(
@@ -36,6 +38,12 @@ def _texts(value: object) -> list[str]:
     if isinstance(value, dict):
         return [text for item in value.values() for text in _texts(item)]
     return [text for item in value for text in _texts(item)] if isinstance(value, list) else [value] if isinstance(value, str) else []
+
+
+def _receivers(block: Block) -> set[str]:
+    """Addresses that get its messages, and values that can hold one."""
+    return {found for name, value in block.body.items() if name not in _NO_RECEIVER for text in _texts(value)
+            for found in [*_EMAIL.findall(text), *_VALUE.findall(text)]} if isinstance(block.body, dict) else {"?"}
 
 
 def gives_no_access(block: Block, before: Optional[Block] = None) -> bool:
@@ -52,6 +60,11 @@ def gives_no_access(block: Block, before: Optional[Block] = None) -> bool:
             map(_PROOF.search, _texts(block.body)))
     if block.type in _TYPES:
         return True
-    known = {address for text in _texts(before.body) for address in _EMAIL.findall(text)} if before else set()
-    return bool(_WATCHING.fullmatch(block.type)) and all(
-        address in known for text in _texts(block.body) for address in _EMAIL.findall(text))
+    return bool(_WATCHING.fullmatch(block.type)) and _receivers(block) <= (_receivers(before) if before else set())
+
+
+def value_matters(block: Block, name: str) -> bool:
+    """Whether a value that changes behind this setting can name a new receiver, or turn an alias into a proof."""
+    if block.type in _RECORDS:
+        return str(block.body.get("type")).upper() == '"CNAME"'
+    return bool(_WATCHING.fullmatch(block.type)) and name not in _NO_RECEIVER

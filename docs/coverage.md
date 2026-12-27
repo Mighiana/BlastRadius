@@ -868,7 +868,7 @@ connect is decided elsewhere. These need review all the same:
   party a right over the domain, its mail or its certificates;
 * a `CNAME` that looks like such a proof (a name with `_`, DKIM, a certificate or domain verification), or whose
   name does not start with a written word;
-* a monitor or check with an e-mail address that it did not have before;
+* a monitor or check with an e-mail address, or a value from elsewhere that can hold one, that it did not have before;
 * anything with a `provisioner`.
 
 In a plan, a setting written in a `dynamic` block is found through its values. One case cannot be
@@ -916,7 +916,8 @@ edited parts that nothing here settled, most important first:
 * When only services outside AWS changed, such as Fastly or Netlify, the answer says that nothing it checks
   in AWS changes and that it does not check that service. It stays a REVIEW.
 * A changed file that the code names, or that can give the variables other values, is a place too. When a part of
-  the code may read any file, the headline names the changed files that were not read.
+  the code may read any file, the headline names the changed files that were not read. When only documents, lock
+  files or code of other folders changed beside, it speaks only of the files that were read.
 * The same edit in several copies of a local module is one place (`also in 2 more copies of the module`).
 * When every edit is harmless but something that is not read may use it, the edits themselves are named.
 * Old and new values are shown only for versions, sources and numbers of copies.

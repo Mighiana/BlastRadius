@@ -124,6 +124,7 @@ def test_a_record_that_gives_a_right_needs_a_person(tmp_path, before, after, saf
 STREAM = 'resource "aws_cloudwatch_log_stream" "s" {\n  name           = "audit"\n  log_group_name = "g"\n}\n'
 BUDGET = ('resource "aws_budgets_budget" "b" {\n  budget_type = "COST"\n  limit_amount = "%s"\n  notification {\n'
           '    subscriber_email_addresses = ["%s"]\n  }\n}\n')
+NOTIFY = 'variable "notify" {\n  default = "x@example.com"\n}\n'
 MONITOR = 'resource "datadog_monitor" "m" {\n  name    = "m"\n  query   = "%s"\n  message = "Look @%s"\n}\n'
 
 
@@ -137,8 +138,11 @@ MONITOR = 'resource "datadog_monitor" "m" {\n  name    = "m"\n  query   = "%s"\n
     (MONITOR % ("a", "x@example.com"), "", True),
     ("", MONITOR % ("a", "x@example.com"), False),
     ("", MONITOR % ("a", "slack-alerts"), True),
+    (NOTIFY + MONITOR % ("a", "x@example.com"), NOTIFY + MONITOR % ("a", "${var.notify}"), False),
+    (NOTIFY + MONITOR % ("a", "${var.notify}"), NOTIFY + MONITOR % ("b", "${var.notify}"), True),
+    (NOTIFY + MONITOR % ("a", "${var.notify}"), NOTIFY.replace("x@", "y@") + MONITOR % ("a", "${var.notify}"), False),
 ], ids=["log-events-lost", "budget-amount", "budget-receiver", "new-budget", "monitor", "monitor-receiver", "monitor-gone",
-        "new-monitor-to-an-address", "new-monitor"])
+        "new-monitor-to-an-address", "new-monitor", "receiver-in-a-variable", "same-variable", "variable-with-another-receiver"])
 def test_lost_logs_and_new_receivers_need_a_person(tmp_path, before, after, safe):
     result = decide(diff_of(tmp_path, OLD + before, OLD + after))
     assert (result.decision is Decision.SAFE) is safe, result.headline
@@ -180,6 +184,23 @@ def test_a_changed_policy_file_is_named_beside_another_edit(tmp_path):
          "--format", "pr"], out)
     assert "policy.json: changed, and the Terraform code may use this file" in out.getvalue().replace("\\", "")
     assert "need no review" not in out.getvalue() and "a changed file that was not read: ../notes.txt" in out.getvalue().replace("\\", "")
+
+
+@pytest.mark.parametrize("path, internal", [
+    ("infra/sub/.terraform.lock.hcl", 'fileexists("sub/.terraform.lock.hcl")'), ("infra/sub/config.tf", 'fileexists("sub/config.tf")'),
+    ("infra/README.md", "tobool(data.external.s.result.internal)")])
+def test_the_rest_is_not_called_harmless_when_the_code_may_read_it(tmp_path, path, internal):
+    main = 'data "external" "s" {\n  program = ["python3", "settings.py"]\n}\n' + OPEN_WHEN % internal
+    before = {"infra/main.tf": main, path: "# x\n"}
+    out = io.StringIO()
+    run(["--repo", str(_repository(tmp_path, before, {"infra/main.tf": main.replace('name     = "l"', 'name     = "l2"')})),
+         "--base", "main", "--head", "change", "--terraform-dir", "infra", "--format", "pr"], out)
+    text = out.getvalue().replace("\\", "")
+    assert "REVIEW REQUIRED" in text
+    if path == "infra/README.md":   # nothing says that the program reads it
+        assert "The other edits in the files that were read need no review" in text
+    else:
+        assert path.removeprefix("infra/") + ": changed, and the Terraform code may use this file" in text
 
 
 def test_a_new_folder_with_parts_of_another_one(tmp_path):
