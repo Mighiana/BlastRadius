@@ -129,12 +129,56 @@ def evaluate_policy_document(raw: object) -> tuple[dict | None, str | None]:
     """
     if isinstance(raw, dict):
         marked_raw = _with_provenance(raw)
-        return (marked_raw if isinstance(marked_raw, dict) else None), None
+        return (_without_open_conditions(marked_raw) if isinstance(marked_raw, dict) else None), None
     if not isinstance(raw, str):
         return None, None
     document, reason = _evaluate_policy_text(str(raw))
     copied = _copy_tree(document)
-    return (copied if isinstance(copied, dict) else None), reason
+    return (_without_open_conditions(copied) if isinstance(copied, dict) else None), reason
+
+
+def open_families(ranges: object) -> frozenset[int]:
+    """The IP versions, 4 and 6, of which the ranges together hold every address."""
+    try:
+        networks = [ip_network(str(item).strip(), strict=False) for item in as_list(ranges)]
+    except ValueError:
+        return frozenset()
+    v4, v6 = ([n for n in networks if isinstance(n, IPv4Network)], [n for n in networks if isinstance(n, IPv6Network)])
+    return frozenset({*(4 for n in collapse_addresses(v4) if n.prefixlen == 0), *(6 for n in collapse_addresses(v6) if n.prefixlen == 0)})
+
+
+def callers(statement: dict) -> tuple[bool, frozenset[int]]:
+    """Whether an Allow has a condition that limits who calls, and the IP versions that are open to every address.
+
+    `aws:SourceIp` from `0.0.0.0/0` is no limit, but it does not let IPv6 callers in.
+    """
+    condition = statement.get("Condition")
+    if not isinstance(condition, dict):
+        return "Condition" in statement, frozenset({4, 6})
+    families, limited = frozenset({4, 6}), False
+    for op, keys in condition.items():
+        for key, value in keys.items() if isinstance(keys, dict) else [("", None)]:
+            open_to = open_families(value) if op.lower() == "ipaddress" and key.lower() == "aws:sourceip" else frozenset()
+            families, limited = families & open_to if open_to else families, limited or not open_to
+    return limited or not families, families
+
+
+def _without_open_conditions(policy: dict) -> dict:
+    """An Allow for callers from every IPv4 and IPv6 address is an Allow without that condition."""
+    def simpler(statement: object) -> object:
+        condition = statement.get("Condition") if isinstance(statement, dict) and statement.get("Effect") == "Allow" else None
+        if not isinstance(statement, dict) or not isinstance(condition, dict):
+            return statement
+        left = {op: {key: value for key, value in keys.items()
+                     if not (op.lower() == "ipaddress" and key.lower() == "aws:sourceip" and len(open_families(value)) == 2)}
+                if isinstance(keys, dict) else keys for op, keys in condition.items()}
+        if left == condition:
+            return statement
+        left = {op: keys for op, keys in left.items() if keys != {}}
+        return {**{key: value for key, value in statement.items() if key != "Condition"}, **({"Condition": left} if left else {})}
+
+    raw = policy.get("Statement")
+    return {**policy, "Statement": [simpler(item) for item in raw] if isinstance(raw, list) else simpler(raw)} if raw else policy
 
 
 def _copy_tree(node: object) -> object:

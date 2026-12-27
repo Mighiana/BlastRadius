@@ -16,13 +16,40 @@ import hashlib
 import re
 from typing import Any, Mapping, Optional
 
-SENSITIVE_TAG_KEYS = ("sensitive", "blastradius_sensitive")
+# Keys are compared without case, spaces, `_`, `-` and what stands before the last `:` or `/`:
+# `acme:data-classification`, `Data Classification` and `DataClassification` are the same key.
+_YES_KEYS = frozenset({
+    "sensitive", "blastradiussensitive", "sensitivedata", "containssensitivedata",
+    "pii", "containspii", "haspii", "phi", "containsphi", "hasphi"})
+_CLASS_KEYS = frozenset({"classification", "informationclassification", "infoclassification", "securityclassification",
+                         "sensitivity", "datasensitivity", "confidentiality", "dataconfidentiality"})
+_YES = frozenset({"true", "yes", "1"})
+_CLASSES = frozenset({"pii", "phi", "pci", "hipaa", "secret", "confidential", "restricted", "sensitive"})
+_LEVELS = frozenset({"high", "critical"})
+_NOT = frozenset({"non", "not", "no"})
+
+
+def _short(key: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", re.split(r"[:/]", key.strip().lower())[-1])
 
 
 def marks_data(key: str) -> bool:
     """Whether a tag with this key can say that data is sensitive."""
-    name = key.strip().lower()
-    return name in SENSITIVE_TAG_KEYS or name == "sensitivity" or "dataclass" in name
+    name = _short(key)
+    return name in _YES_KEYS or name in _CLASS_KEYS or "dataclass" in name or "dataclass" in key.lower()
+
+
+def says_sensitive(key: str, value: Any) -> bool:
+    """Whether this tag says that data is sensitive: `Sensitive = "true"`, `Classification = "Highly Confidential"`."""
+    if not marks_data(key):
+        return False
+    name, text = _short(key), str(value).strip().lower()
+    if name in _YES_KEYS:
+        return text in _YES
+    meant = _CLASSES | _LEVELS if "sensitivity" in name or "confidentiality" in name else _CLASSES
+    words = re.findall(r"[a-z0-9]+", text)
+    # `non-sensitive` is not sensitive. `Confidential, not for partners` is.
+    return any(word in meant and before not in _NOT for before, word in zip(["", *words], words))
 
 
 def provider_name(value: Any) -> str:

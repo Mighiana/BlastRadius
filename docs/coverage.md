@@ -1,6 +1,14 @@
-# Engine coverage, bounds and handoff contract
+# What the checker covers, in detail
 
-[AWS services and public access decisions](aws-services.md)
+**Find your question.** A shorter overview is in [AWS public access](aws-services.md).
+
+- **Start here:** [supported resources](#supported-resources), [explicit exclusions](#explicit-exclusions)
+- **Public access:** [public ranges](#public-ranges), [direct exposure checks](#direct-exposure-checks), [S3 bucket policies](#s3-bucket-policies), [KMS key and SNS topic policies](#kms-key-and-sns-topic-policies), [SQS, Secrets Manager and ECR policies](#sqs-secrets-manager-and-ecr-policies), [IAM role trust](#iam-role-trust), [more access to sensitive data](#more-access-to-sensitive-data), [permissions the graph does not follow](#permissions-the-graph-does-not-follow), [access that only becomes narrower](#access-that-only-becomes-narrower)
+- **Data that is deleted or less protected:** [data loss checks](#data-loss-checks), [data protection on resources that stay](#data-protection-on-resources-that-stay), [protection settings that get weaker](#protection-settings-that-get-weaker), [removed sensitive tags](#removed-sensitive-tags), [commands and removed protections](#commands-and-removed-protections), [empty input and removed resources](#empty-input-and-removed-resources)
+- **How your files are read:** [files beside the `.tf` files](#files-beside-the-tf-files), [IAM policy source forms](#iam-policy-source-forms), [local modules in source files](#local-modules-in-source-files), [locals](#locals), [variable defaults](#variable-defaults), [tags that mark a bucket as sensitive](#tags-that-mark-a-bucket-as-sensitive), [tags of the provider](#tags-of-the-provider), [numbers as text, defaults and modules without a version](#numbers-as-text-defaults-and-modules-without-a-version)
+- **Saved plans:** [modules, `count` and `for_each` in plans](#modules-count-and-for_each-in-plans), [defaults in plans of applied infrastructure](#defaults-in-plans-of-applied-infrastructure), [new resources in plans](#new-resources-in-plans), [digests in a reduced plan](#digests-in-a-reduced-plan)
+- **Why something needs no review:** [changes that cannot affect what is reachable](#changes-that-cannot-affect-what-is-reachable), [unchanged parts outside coverage (inherited)](#unchanged-parts-outside-coverage-inherited), [inert (non-blocking) types](#inert-non-blocking-types), [new versions of a program or of the AWS provider](#new-versions-of-a-program-or-of-the-aws-provider), [who reads a changed tag key](#who-reads-a-changed-tag-key)
+- **For developers:** [input adapters](#input-adapters), [fixed analysis budgets](#fixed-analysis-budgets), [additive Python contracts](#additive-python-contracts), [JSON and SARIF contracts](#json-and-sarif-contracts), [public network ranges](#public-network-ranges), [verification and integration boundary](#verification-and-integration-boundary)
 
 ## Input adapters
 
@@ -234,6 +242,20 @@ existing table needs REVIEW. Plans show the resulting routes or unknown values.
 Changes to unchecked default table settings such as `propagating_vgws` need
 REVIEW. Metadata such as a Name tag can change without a finding.
 
+Adding or changing an `aws_route_table_association` needs REVIEW when an existing
+subnet starts using a table with either internet gateway default above. The same
+rule applies to `aws_main_route_table_association` for an existing VPC. Plans use
+resolved IDs when available. A subnet or VPC outside the input counts as existing.
+If the table is missing or its routes are unreadable, the changed association
+needs REVIEW. A new subnet or VPC can start with a public table. Selecting a
+table without an internet gateway default or renaming an unchanged association
+with a `moved` block adds no finding, and neither does another association that gives
+the same subnet the same table, or one with no wider default route. Removing the association of a subnet or VPC that
+stays needs REVIEW, because the main route table then applies, unless its table already had such a route. In Terraform
+files a `count` or `for_each` of the association that changes while that of the subnet stays the same needs REVIEW too,
+because links may have gone, unless both are plain numbers and the new one is larger. Plans still use `UNREAD_SETTING_CHANGED`
+for changes of a main association that are visible only as a settings digest.
+
 Attaching an existing `aws_eip` via `instance` or `network_interface` needs REVIEW.
 A new `aws_eip` or `aws_eip_association` attached to an existing instance also
 needs REVIEW. Attaching it to a new instance can be SAFE. Changing an association's
@@ -294,6 +316,18 @@ The exception is a variable that is only used in harmless places. Directory and 
 (`env/prod.tfvars`), but not in `.git`, `.terraform`, `.terragrunt-cache` and `node_modules`. The analysis still uses the
 default, because the command line can decide which file applies. `TF_VAR_` settings, `-var`
 flags and variable files elsewhere are not seen. Use plan JSON to check the real values.
+
+### Tags that mark a bucket as sensitive
+
+| Tag | Values |
+|---|---|
+| `Sensitive`, `SensitiveData`, `ContainsSensitiveData`, `PII`, `ContainsPII`, `HasPII`, `PHI`, `ContainsPHI`, `HasPHI`, `blastradius_sensitive` | `true`, `yes`, `1` |
+| `Classification`, `InformationClassification`, `InfoClassification`, `SecurityClassification`, and every key with `DataClass` in it, such as `DataClassification` | a value with the word `pii`, `phi`, `pci`, `hipaa`, `secret`, `confidential`, `restricted` or `sensitive` |
+| `Sensitivity`, `DataSensitivity`, `Confidentiality`, `DataConfidentiality` | the same words, and `high` or `critical` |
+
+Capital letters, spaces, `_` and `-` in a key make no difference, and neither does a prefix that ends with `:` or `/`:
+`acme:data-classification` is the same key as `DataClassification`. A word right after `non`, `not` or `no` does not
+count, so `non-sensitive` and `No PII` mark nothing. No other key or value is recognized, for example `DataType = "personal"`.
 
 ### Tags of the provider
 
@@ -469,6 +503,8 @@ Everything else gives unknown: `...IfExists`, negated operators, `Null`,
 `ForAllValues`/`ForAnyValue`, `aws:SourceIp`, MFA keys, `kms:ViaService`,
 and `sts:ExternalId` on its own. `NotPrincipal`, `NotAction`,
 partial wildcards in a principal, SAML and other OIDC providers are unknown too.
+An Allow with `IpAddress` on `aws:SourceIp` that holds every IPv4 or every IPv6 address (`0.0.0.0/0`, `::/0`, or both
+halves) is open to anyone, in every policy. Letting in the other IP version too, or removing such a condition, is new access.
 Deny statements do not lower an Allow; `IAM_DENY_NOT_EVALUATED` is reported.
 
 Source forms: heredoc JSON, literal JSON, `jsonencode`, and
@@ -603,6 +639,13 @@ object reads stay an edge in the graph. Everything else is a named finding:
 `restrict_public_buckets = true` suppresses unconditional public statements. A
 principal that could not be read gives `RESOURCE_POLICY_UNRESOLVED`.
 
+### More access to sensitive data
+
+When a role, user, group or managed policy may newly read objects of a bucket that is marked as sensitive, or
+more of its objects than before (`exports/*` becomes `*`, or `s3:GetObjectVersion` is added), the result is REVIEW, also when nothing on the
+internet can use the role. A bucket that is new in the same change does not count. Wider conditions count as more.
+Access to all storage (`Resource = "*"`) has its own finding.
+
 ### Permissions the graph does not follow
 
 The graph follows S3 reads. Any other action a role, user, group or managed policy
@@ -614,7 +657,8 @@ treated as safe, so new AWS services need no update to be noticed.
 When every known user of a role is a private EC2 server, ordinary permissions are a
 note (`ACTIONS_NOT_MODELED`) and the SAFE text says they were not judged. Permissions
 that lead to more permissions, such as `iam:*`, `iam:PassRole` and `sts:AssumeRole`,
-need review for every role. Removing or narrowing permissions gives no finding.
+need review for every role, and so do S3 actions such as `s3:DeleteObject` on a bucket that is marked as
+sensitive. Removing or narrowing permissions gives no finding.
 
 ### Commands and removed protections
 
@@ -742,10 +786,16 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
 | `aws_appautoscaling_target` | `min_capacity` *, `max_capacity` * |
 | `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks; as the only change of a behavior, a stricter `viewer_protocol_policy` (`allow-all` < `redirect-to-https` < `https-only`) or a first `trusted_key_groups` where there were no key groups and no trusted signers; a higher `viewer_certificate.minimum_protocol_version` from `SSLv3` up to `TLSv1.2_2021`, with nothing else in the block changing; a new geographic restriction, more blocked countries or fewer allowed ones |
-| `aws_iam_role`, `aws_kms_key` | `description` |
+| `aws_iam_role`, `aws_kms_key`, `aws_cloudwatch_event_rule`, `aws_secretsmanager_secret`, `aws_ssm_parameter`, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule` | `description` |
+| `aws_security_group` | the `description` of an `ingress` rule when nothing else in the rules changes; `egress` ** |
+| `aws_vpc_security_group_egress_rule` | addresses, ports, protocol, referenced group, `description` ** |
+| `aws_kinesis_stream` | `shard_count` |
+| `aws_s3_bucket_website_configuration` | `index_document`, `error_document` |
 | every type | `tags` with plain names, unless a policy, a selector or a lookup reads tags |
 
 \* only when the number is above zero before and after. From or to zero starts or stops something.
+
+\*\* Outgoing traffic lets nobody in. Where a server may connect to is not judged, so look at this yourself.
 
 Changing `aws_ecr_repository.image_tag_mutability` from `MUTABLE` to `IMMUTABLE` stays harmless because BlastRadius checks security and data loss, not build pipelines.
 
@@ -818,7 +868,7 @@ This applies only when the whole change is neutral:
 | A variable or local that changed is followed to every place that uses it | through other locals and through `.tfvars` files. Each place must be a tag or a setting on the list above; its description or validation does not matter |
 | A changed number of copies stays above zero | the same variable is used before and after, and both defaults are above zero |
 | Changed tag keys can be read | `merge()`, `tomap()`, maps and locals are followed. If a key that is not known could change, the answer is REVIEW |
-| Changed tag keys have no meaning to the tool or to AWS services | not the sensitive markers (`Sensitive`, `Sensitivity`, `DataClass…`); only letters, digits, space, `_`, `-` (so not `aws:…` or `kubernetes.io/…`) |
+| Changed tag keys have no meaning to the tool or to AWS services | not one of the [sensitive markers](#tags-that-mark-a-bucket-as-sensitive); only letters, digits, space, `_`, `-` (so not `aws:…` or `kubernetes.io/…`) |
 | Nothing else in the input reads tags | any mention of tags outside a resource's own `tags`/`tags_all` (a policy condition such as `aws:ResourceTag` or `aws:PrincipalTag`, a data source filter, an expression) gives REVIEW. So does a start script, policy or filter name whose whole text is a variable |
 
 A gap is then inherited only if the block it belongs to, and everything that block
@@ -1047,7 +1097,7 @@ they are, and any other change, also removing or replacing one, asks for review
 `aws_s3_bucket_lifecycle_configuration`, `aws_s3_bucket_intelligent_tiering_configuration`,
 `aws_rds_cluster_parameter_group`, `aws_elasticache_parameter_group`, `aws_ecs_cluster`,
 `aws_cloudwatch_composite_alarm`, `aws_cloudwatch_event_rule`, `aws_cloudwatch_log_metric_filter`,
-`aws_main_route_table_association`, `aws_egress_only_internet_gateway`, `aws_s3_bucket_metric`,
+`aws_egress_only_internet_gateway`, `aws_s3_bucket_metric`,
 `aws_cloudwatch_dashboard`, `aws_cloudwatch_log_stream`, `aws_elasticache_subnet_group`,
 `aws_redshift_subnet_group`, `aws_autoscaling_policy`, `aws_autoscaling_schedule`,
 `aws_appautoscaling_policy`, `aws_appautoscaling_scheduled_action`, `aws_budgets_budget`,
@@ -1079,8 +1129,8 @@ versioning, logging setting or secret version asks for review unless every bucke
 plan is new and the setting certainly belongs to one of them. The one exception is new versioning that is only switched on
 (`status = "Enabled"`, no MFA delete): it needs no review, whichever bucket it is for. While its name is not known yet, only
 the Terraform files can show that (`--repo` with `--plan`). An imported resource asks for review,
-because it exists already, unless the plan shows `no-op` for it, and so does a table that is filled from a backup or another table. A new scaling policy or schedule, main
-route table, outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new
+because it exists already, unless the plan shows `no-op` for it, and so does a table that is filled from a backup or another table. A new scaling policy or schedule,
+outgoing IPv6 gateway or tiering rule always does, because it acts on something that can exist. So does a new
 event rule, composite alarm, dashboard, metric filter or bucket metric, because AWS writes over one
 with the same name, and a new budget, because it writes to the addresses that it names.
 

@@ -118,12 +118,48 @@ def _statement_grant(statement: dict, buckets: list[TerraformResource]) -> Grant
             and not (followed and a.startswith(_S3_READS))]
     if not left:
         return None
+    return Grant(("holder",), tuple(dict.fromkeys(left)), tuple(resources), _limits(statement))
+
+
+def _limits(statement: dict) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     conditions = statement.get("Condition")
-    limits = tuple(sorted(
+    return tuple(sorted(
         (str(op).lower(), str(key).lower(), tuple(str(v) for v in as_list(values)))
         for op, keys in conditions.items() if isinstance(keys, dict) for key, values in keys.items()
     )) if isinstance(conditions, dict) else ()
-    return Grant(("holder",), tuple(dict.fromkeys(left)), tuple(resources), limits)
+
+
+def _objects(pattern: str, bucket: TerraformResource) -> str | None:
+    """The objects of this bucket that a resource pattern names, however the bucket is written: `/exports/*`."""
+    if pattern == "*":
+        return "/*"
+    if rules.bucket_resource_matches([pattern], bucket, objects_only=True):
+        return "/" + pattern.partition("/")[2]
+    # `arn:aws:s3:::name*` has no slash and still names every object.
+    return "/*" if pattern.endswith("*") and rules.bucket_resource_matches([pattern], bucket) else None
+
+
+def object_reads(config: ParsedConfig, only_sensitive: bool) -> dict[tuple[str, str], list[Grant]]:
+    """{(who, bucket): what may be read from it}. `only_sensitive` also leaves out access to all storage, which is a finding of its own."""
+    buckets = [r for r in _all(config) if r.type == "aws_s3_bucket" and (not only_sensitive or rules.is_sensitive_bucket(r))]
+    found: dict[tuple[str, str], list[Grant]] = {}
+    for who, policies in holders(config).items():
+        for policy in policies:
+            for statement in policy_statements(parse_policy_document(policy.get("policy"))):
+                actions = [a for a in as_list(statement.get("Action")) if isinstance(a, str)]
+                reads = tuple(name for name in ("s3:getobject", "s3:getobjectversion")
+                              if any(rules.aws_pattern_matches(name, action.lower()) for action in actions))
+                if statement.get("Effect") != "Allow" or not reads:
+                    continue
+                patterns = [r if isinstance(r, str) else str(r) for r in as_list(statement.get("Resource"))]
+                if only_sensitive and any(p.strip() in ("*", "arn:aws:s3:::*", "arn:aws:s3:::*/*") for p in patterns):
+                    continue
+                for bucket in buckets:
+                    objects = dict.fromkeys(o for p in patterns if (o := _objects(p, bucket)) is not None)
+                    if objects:
+                        found.setdefault((who, bucket.address), []).append(
+                            Grant(("holder",), reads, tuple(objects), _limits(statement)))
+    return found
 
 
 def grants(policies: Iterable[TerraformResource], config: ParsedConfig) -> dict[str, list[Grant]]:
@@ -172,14 +208,21 @@ def _only_servers(role: TerraformResource) -> bool:
         and as_list(p["Service"]) == ["ec2.amazonaws.com"] for s in allows)
 
 
+def matters_everywhere(grant: Grant, config: ParsedConfig) -> tuple[str, ...]:
+    """The actions that need a look even when only private servers have them: more power, or changes to marked data."""
+    marked = any(rules.is_sensitive_bucket(r) and rules.bucket_resource_matches(list(grant.resources), r)
+                 for r in config.resources if r.type == "aws_s3_bucket")
+    return tuple(a for a in grant.actions if powerful(a) or marked and a.startswith("s3:"))
+
+
 def private_role_notes(config: ParsedConfig, reach: dict[str, bool]) -> list[Diagnostic]:
     """Say which permissions were not judged for a role that only private servers use."""
     notes = []
     for who, policies in holders(config).items():
         if reach.get(who) is not False:
             continue
-        actions = sorted({a for found in grants(policies, config).values() for g in found for a in g.actions
-                          if not powerful(a)})
+        actions = sorted({a for found in grants(policies, config).values() for g in found
+                          for a in set(g.actions) - set(matters_everywhere(g, config))})
         if actions:
             shown = ", ".join(actions[:5]) + (f" and {len(actions) - 5} more" if len(actions) > 5 else "")
             notes.append(Diagnostic(

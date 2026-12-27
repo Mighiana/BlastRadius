@@ -22,6 +22,8 @@ _REASONS = {
     "internal": "The load balancer now faces the internet.",
     "instance": "The Elastic IP is now attached to a server.",
     "network_interface": "The Elastic IP is now attached to a network interface.",
+    "subnet_id": "This existing subnet now uses a table with a default route to an internet gateway.",
+    "vpc_id": "The new main route table for this existing VPC has a default route to an internet gateway.",
     "instance_id": "An Elastic IP is now associated with this existing server.",
 }
 
@@ -34,11 +36,13 @@ class Settings:
     owner: str = ""            # the resource that the table or server belongs to, when the text names one
     takes_over: bool = False   # a default table always exists before Terraform manages it
     created: bool = False      # a plan shows that the table or server is new
+    table: str = ""
     server: str = ""
     association: dict[str, str] | None = None
     targets: dict[str, str] = field(default_factory=dict)   # what an Elastic IP is attached to
     unchecked: dict[str, object] = field(default_factory=dict)
     sources: dict[str, list[object]] = field(default_factory=dict)
+    copies: list[object] = field(default_factory=list)      # `count` and `for_each`
 
 
 def _reference(value: object) -> str:
@@ -128,6 +132,7 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
     active = [r for r in resources if r.type in NETWORK_ATTRIBUTES and r.get("count") not in (0, "0")]
     instances = _ids(active, ("aws_instance",))
     tables = _ids(active, _TABLES)
+    networks = _ids(active, ("aws_subnet", "aws_vpc"))
     table_addresses = {r.address for r in active if r.type in _TABLES}
     result = {r.address: Settings() for r in active if r.type != "aws_route"}
     routes: dict[str, list[tuple[object, str]]] = {}
@@ -151,6 +156,20 @@ def settings(resources: list[TerraformResource], config: ParsedConfig) -> dict[s
             continue
 
         state = result[r.address]
+        state.copies = [body.get("count"), body.get("for_each")]
+        if r.type in ("aws_route_table_association", "aws_main_route_table_association"):
+            key, table_key = NETWORK_ATTRIBUTES[r.type]
+            target, table = r.get(key), r.get(table_key)
+            if not target and (not table or key == "subnet_id" and r.get("gateway_id")):
+                continue  # Gateway association or an older plan with neither ID.
+            kind = "aws_subnet" if key == "subnet_id" else "aws_vpc"
+            state.owner = networks.get(str(target)) or _owner(target, r, (kind,), blocks) or _reference(target)
+            state.created = target == CREATED
+            state.table = tables.get(str(table)) or _owner(table, r, _TABLES, blocks) or _reference(table) or str(table or "")
+            state.sources = {k: with_instance_inputs(body, k) for k in (key, table_key)}
+            state.association = {key: str(target), table_key: str(table)}
+            continue
+
         if r.type in _TABLES:
             if r.type == "aws_default_route_table":
                 table_id = r.get("default_route_table_id")
@@ -207,6 +226,32 @@ def _finding(address: str, key: str, subject: str = "") -> ExposureFinding:
         severity=Risk.MEDIUM, resource=address, subject=subject or address, scope=key)
 
 
+_DEFAULTS = tuple(whole for whole, _, _ in _FAMILIES.values())
+_PER_INSTANCE = re.compile(r"\b(?:count|each)\.|\(known after apply\)|" + re.escape(CREATED))
+
+
+def _target(link: Settings, renamed: dict[str, str]) -> str:
+    """The subnet or VPC as the text names it, under its new name."""
+    target = next(iter((link.association or {}).values()), "")
+    return target.replace(link.owner, renamed.get(link.owner, link.owner), 1) if link.owner else target
+
+
+def _same_copies(old: Settings, new: Settings, changed: set[str]) -> bool:
+    return same_value(old.copies, new.copies) and not reached(new.copies, changed)
+
+
+def _no_fewer(old: Settings, new: Settings, changed: set[str]) -> bool:
+    """The same copies, or a larger plain number of them."""
+    numbers = [side.copies[0] if side.copies and side.copies[1] is None else None for side in (old, new)]
+    return _same_copies(old, new, changed) or all(type(n) is int for n in numbers) and numbers[0] <= numbers[1]   # type: ignore[operator]
+
+
+def _links(side: dict[str, Settings], renamed: dict[str, str]) -> dict[str, Settings]:
+    """{subnet or VPC: its link}. Without what differs per instance."""
+    return {_target(state, renamed): state for state in side.values()
+            if state.association and "route_table_id" in state.association and not _PER_INSTANCE.search(_target(state, renamed))}
+
+
 def changes(before: dict[str, Settings], after: dict[str, Settings],
             renamed: dict[str, str], *, plan: bool, changed: set[str],
             existing: set[str]) -> tuple[list[ExposureFinding], list[Diagnostic]]:
@@ -221,9 +266,56 @@ def changes(before: dict[str, Settings], after: dict[str, Settings],
     findings: list[ExposureFinding] = []
     gaps: list[Diagnostic] = []
     code = "UNKNOWN_PLAN_VALUE" if plan else "UNRESOLVED_EXPRESSION"
+    linked, still = _links(before, renamed), _links(after, {})
+    for address, link in sorted(before.items()):
+        if not link.association or "route_table_id" not in link.association:
+            continue
+        address, table = renamed.get(address, address), before.get(link.table)
+        kept, target = after.get(address), _target(link, renamed)
+        if table and any(table.values.get(d) for d in _DEFAULTS) or link.owner in before and renamed.get(link.owner, link.owner) not in after:
+            continue   # nothing to gain, or the subnet goes too
+        if _PER_INSTANCE.search(target):
+            # Which of them stay cannot be compared one by one: the same text for the same copies is the same.
+            left = any(_target(s, {}) == target and _no_fewer(link, s, changed) for s in after.values() if s.association)
+            subnets = before.get(link.owner), after.get(renamed.get(link.owner, link.owner))
+            left = left or kept is not None and None not in subnets and not _same_copies(*subnets, changed)   # type: ignore[arg-type]
+        else:
+            left = target in still
+        if not left:
+            what = "network goes back to its first main" if "vpc_id" in link.association else "subnet uses the main"
+            gaps.append(Diagnostic(code, f"Without this association the {what} route table, which can have a route to the internet.",
+                                   resource=address, attribute="route_table_id"))
     for address, state in sorted(after.items()):
         prior = old.get(address)
         address = state.route_resource or address
+        if state.association and "route_table_id" in state.association:
+            key = "subnet_id" if "subnet_id" in state.association else "vpc_id"
+            if state.created or state.owner in after and state.owner not in old:
+                continue
+            if prior and prior.association:
+                # Keep the index expression when comparing repeated associations.
+                targets = dict(prior.association)
+                for attr, ref in ((key, prior.owner), ("route_table_id", prior.table)):
+                    if ref in renamed:
+                        targets[attr] = targets[attr].replace(ref, renamed[ref], 1)
+                if targets == state.association and all(
+                        same_value(prior.sources[k][1:], state.sources[k][1:]) and not reached(state.sources[k], changed)
+                        for k in targets):
+                    continue
+            table = after.get(state.table)
+            defaults = [table.values.get(whole) for whole in _DEFAULTS] if table else []
+            former = linked.get(state.association[key], Settings())
+            if former.table and not reached(state.sources, changed):   # the same network may already have such a table, under another link
+                was = before.get(former.table)
+                if renamed.get(former.table, former.table) == state.table or table and was and not table.route_resource and all(
+                        now is False or now and was.values.get(whole) for whole, now in zip(_DEFAULTS, defaults)):
+                    continue
+            if True in defaults:
+                findings.append(_finding(address, key, state.owner))
+            elif not table or table.route_resource or "dynamic" in table.unchecked or None in defaults:
+                gaps.append(Diagnostic(code, "Cannot tell whether the selected table has a default route to an internet gateway.",
+                                       resource=address, attribute="route_table_id"))
+            continue
         if prior is None:
             if state.created or state.owner and state.owner not in existing:
                 continue

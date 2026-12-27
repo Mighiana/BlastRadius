@@ -25,8 +25,8 @@ from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 from blastradius.parser.blocks import Block, floating_module, pinned_module, ranged_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.harmless import (
-    COUNTS, DESCRIPTION_TYPES, HARMLESS_SETTINGS, LB_ALIASES, ONLY_COPIES, START_SCRIPTS, TAG_ATTRIBUTES,
-    decoded, harmless_new, harmless_setting, readable)
+    COUNTS, DESCRIPTION_TYPES, HARMLESS_SETTINGS, LB_ALIASES, ONLY_COPIES, OUTGOING, START_SCRIPTS, TAG_ATTRIBUTES,
+    decoded, harmless_new, harmless_setting, only_described, readable)
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.program import harmless_output, new_program, newer_provider
@@ -354,6 +354,11 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
             reached(value, sources) for value in (was, now))
     if renamed_rules(kind, name, was, now):   # what reads an ID is looked for afterwards, as for every setting
         return not any(reached(value, sources) for value in (was, now))
+    if name in OUTGOING.get(kind, ()):   # whatever the value is
+        return True
+    if only_described(kind, name, was, now):
+        return not any(reached({key: value for key, value in rule.items() if key != "description"}, sources)
+                       for side in (was, now) for rule in side)
     if kind == "aws_dynamodb_table" and name == "billing_mode" and _literal(was) and _literal(now):
         return harmless_setting(kind, name, str(was)[1:-1], str(now)[1:-1])
     if harmless_setting(kind, name, was, now) and all(

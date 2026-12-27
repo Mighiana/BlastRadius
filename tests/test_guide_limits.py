@@ -50,6 +50,8 @@ NOT_CHECKED = [
     ("Costs, for example a much larger server.", server("t3.micro"), server("x2idn.32xlarge")),
     ("What your servers may reach on the internet (outgoing traffic).",
      private, GROUP.format(tag="a", range="10.0.0.0/8", more=egress)),
+    ("Wider access inside your private network, for example from <code>10.8.0.0/24</code> to <code>10.0.0.0/8</code>.",
+     GROUP.format(tag="a", range="10.8.0.0/24", more=""), private),
     ("New public servers and new public networks.", "", public_server),
     ("New public servers and new public networks.", "", public_network),
 ]

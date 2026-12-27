@@ -20,7 +20,7 @@ from enum import Enum
 from typing import Iterable, Optional
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
-from blastradius.parser.values import as_list, evaluate_policy_document, parse_policy_document, policy_statements
+from blastradius.parser.values import as_list, evaluate_policy_document, open_families, parse_policy_document, policy_statements
 from blastradius.security.rules import aws_pattern_matches
 
 TRUST_POLICY_UNRESOLVED = "TRUST_POLICY_UNRESOLVED"
@@ -273,7 +273,9 @@ def _statement(statement: dict, relevant: tuple[str, ...], own: frozenset[str],
     result: list[tuple[Audience, str, tuple[str, ...]]] = []
     for audience, name, parties in found:
         if audience is Audience.PUBLIC and name != "GitHub Actions" and conditions:
-            audience, parties = _narrow(conditions, own)
+            limits = {place: ranges for place, ranges in conditions.items()
+                      if place != ("ipaddress", "aws:sourceip") or not open_families(ranges)}
+            audience, parties = _narrow(limits, own) if limits else (Audience.PUBLIC, ())
         result.append((audience, name, parties))
     overall = widest(audience for audience, _, _ in result)
     names = tuple(dict.fromkeys(_short(name) for audience, name, _ in result if audience is overall))

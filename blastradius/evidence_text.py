@@ -86,6 +86,10 @@ _FINDINGS = {
         "A protected resource left the configuration.",
         "Check whether the removal was intended.",
     ),
+    "sensitive_data_read": (
+        "More access to data that is marked as sensitive.",
+        "Check that this access is needed.",
+    ),
     "sensitive_marker_removed": (
         "A bucket lost its sensitive data label.",
         "Check whether the label should be restored.",

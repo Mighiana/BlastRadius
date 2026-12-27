@@ -49,6 +49,16 @@ HARMLESS_SETTINGS: Mapping[str, frozenset[str]] = {
     "aws_ecs_service": frozenset({"deployment_maximum_percent", "health_check_grace_period_seconds"}),
     "aws_autoscaling_group": frozenset({"default_cooldown", "health_check_grace_period"}),
     "aws_cloudfront_distribution": frozenset({"comment", "price_class"}),
+    "aws_kinesis_stream": frozenset({"shard_count"}),
+    # Which page a website shows first or for an error.
+    "aws_s3_bucket_website_configuration": frozenset({"index_document", "error_document"}),
+}
+# Outgoing traffic lets nobody in. Where servers may connect to is not judged (docs/coverage.md).
+OUTGOING: Mapping[str, frozenset[str]] = {
+    "aws_security_group": frozenset({"egress"}),
+    "aws_vpc_security_group_egress_rule": frozenset({
+        "cidr_ipv4", "cidr_ipv6", "from_port", "to_port", "ip_protocol", "prefix_list_id",
+        "referenced_security_group_id", "description"}),
 }
 # How many of something run. From or to zero starts or stops it, so both numbers must be above zero.
 COUNTS: Mapping[str, frozenset[str]] = {
@@ -107,8 +117,10 @@ _BLOCK = "aws_s3_bucket_public_access_block"
 _ACCOUNT_BLOCK = "aws_s3_account_public_access_block"
 _TOPIC = re.compile(r"arn:[\w-]+:sns:|\$\{aws_sns_topic\.[\w-]+\.arn\}\Z")
 # `description` is free text on these types. A security group is not listed: Terraform
-# replaces the group when its description changes.
-DESCRIPTION_TYPES = frozenset({"aws_iam_role", "aws_kms_key", "aws_lambda_function"})
+# replaces the group when its description changes. The description of one rule changes in place.
+DESCRIPTION_TYPES = frozenset({"aws_iam_role", "aws_kms_key", "aws_lambda_function", "aws_security_group_rule",
+                               "aws_vpc_security_group_ingress_rule", "aws_cloudwatch_event_rule",
+                               "aws_secretsmanager_secret", "aws_ssm_parameter"})
 TAG_ATTRIBUTES = ("tags", "tags_all")
 
 TAGS_CHANGE = "blastradius_tags_change"
@@ -140,6 +152,8 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     kind = LB_ALIASES.get(kind, kind)
     if old != new and (equal_setting(kind, name, old, new) or renamed_rules(kind, name, old, new)):
         return True
+    if name in OUTGOING.get(kind, ()) or only_described(kind, name, old, new):
+        return True
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "backup_retention_period":
         old, new = map(number, (old, new))
         return type(old) is int and old > 0 and type(new) is int and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
@@ -158,6 +172,16 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     if name in COUNTS.get(kind, ()):
         return all(isinstance(n, int) and not isinstance(n, bool) and n > 0 for n in map(number, (old, new)))
     return name in HARMLESS_SETTINGS.get(kind, ()) or name == "description" and kind in DESCRIPTION_TYPES
+
+
+def only_described(kind: str, name: str, old: Any, new: Any) -> bool:
+    """Whether only the descriptions of the same incoming rules differ."""
+    if (kind, name) != ("aws_security_group", "ingress") or not all(
+            isinstance(side, list) and all(isinstance(rule, dict) for rule in side) for side in (old, new)):
+        return False
+    was, now = (sorted(json.dumps({key: value for key, value in rule.items() if key != "description"}, sort_keys=True, default=str)
+                       for rule in side) for side in (old, new))
+    return was == now
 
 
 # Switched on in place, without a new resource.

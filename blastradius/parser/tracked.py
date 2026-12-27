@@ -114,7 +114,7 @@ def exported_settings(resource_type: str, values: Mapping[str, Any]) -> dict[str
 
 
 def changed_settings(before: Mapping[str, str], after: Mapping[str, str], types: Mapping[str, str],
-                     renamed: Mapping[str, str]) -> list[str]:
+                     renamed: Mapping[str, str], checked: Iterable[str] = ()) -> list[str]:
     """Addresses of tracked resources that change, go, or act on what exists. `types` names the type of each address."""
     now = {renamed.get(address, address): digest for address, digest in before.items()}
     # A removed table or stream is reported on its own.
@@ -123,4 +123,6 @@ def changed_settings(before: Mapping[str, str], after: Mapping[str, str], types:
     found |= {address for address, digest in after.items() if address not in now and (
         types.get(address) in _ACTS_ON_OTHERS or digest.startswith(_COPY)
         or types.get(address) in _PART_OF and not digest.startswith(_OWN))}
+    # Direct checks handle readable settings. Imports still require review.
+    found.difference_update(checked)
     return sorted(found | {address for address, digest in after.items() if digest.startswith(_IMPORTED)})

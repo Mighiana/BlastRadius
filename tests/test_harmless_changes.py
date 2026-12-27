@@ -274,6 +274,30 @@ def test_a_function_gets_a_new_time_stamp():
     assert not harmless_change(plan)
 
 
+def _rule(text, **other):
+    return {"from_port": 443, "to_port": 443, "protocol": "tcp", "cidr_blocks": ["10.0.0.0/8"], "description": text, **other}
+
+
+@pytest.mark.parametrize("kind, before, after, harmless", [
+    ("aws_security_group", {"ingress": [_rule("a"), _rule("b", to_port=444)]}, {"ingress": [_rule("c", to_port=444), _rule("d")]}, True),
+    ("aws_security_group", {"ingress": [_rule("a")]}, {"ingress": [_rule("b", cidr_blocks=["0.0.0.0/0"])]}, False),
+    ("aws_security_group", {"ingress": [_rule("a")]}, {"ingress": [_rule("a"), _rule("b")]}, False),
+    ("aws_security_group", {"description": "a"}, {"description": "b"}, False),
+    ("aws_security_group", {"egress": [_rule("a")]}, {"egress": []}, True),
+    ("aws_vpc_security_group_egress_rule", {"cidr_ipv4": "0.0.0.0/0"}, {"cidr_ipv4": "10.0.0.0/8"}, True),
+    ("aws_vpc_security_group_egress_rule", {"security_group_id": "sg-1"}, {"security_group_id": "sg-2"}, False),
+    ("aws_vpc_security_group_ingress_rule", {"cidr_ipv4": "10.1.0.0/16"}, {"cidr_ipv4": "10.0.0.0/8"}, False),
+    ("aws_vpc_security_group_ingress_rule", {"description": "a"}, {"description": "b"}, True),
+    ("aws_cloudwatch_event_rule", {"description": "a"}, {"description": "b"}, True),
+    ("aws_cloudwatch_event_rule", {"event_pattern": "a"}, {"event_pattern": "b"}, False),
+])
+def test_outgoing_traffic_and_descriptions(kind, before, after, harmless):
+    plan = copy.deepcopy(PLAN)
+    quiet(plan)
+    added(plan, kind, {"id": "x", **before}, {"id": "x", **after})
+    assert harmless_change(plan) is harmless
+
+
 # Terraform files
 
 SERVICE = '''
@@ -284,12 +308,35 @@ resource "aws_ecs_service" "web" {
 '''
 RETAGGED = "\n# with another name tag on the server\n"
 LB = '\nresource "aws_lb" "front" {\n  name = "front"\n%s}\n'
+FIREWALL = '''
+resource "aws_security_group" "f" {
+  ingress {
+    description = "%s"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["10.0.0.0/8"]
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = [%s]
+  }
+}
+'''
+ANY, NEAR = '"0.0.0.0/0"', '"10.0.0.0/8"'
 GROUP = '\nresource "aws_cloudwatch_log_group" "g" {\n  name = "g"\n  retention_in_days = %s\n}\n'
 
 
 @pytest.mark.parametrize("before, after, expected", [
     (GROUP % 14 + LB % "", GROUP % 30 + LB % "", Decision.SAFE),
     (SERVICE % 2, SERVICE % 5, Decision.SAFE),
+    (FIREWALL % ("a", ANY) + LB % "", FIREWALL % ("b", NEAR) + LB % "", Decision.SAFE),
+    (FIREWALL % ("a", ANY) + LB % "", FIREWALL % ("a", "var.targets") + LB % "", Decision.SAFE),
+    (FIREWALL % ("a", ANY) + LB % "", FIREWALL.replace("10.0.0.0/8", "10.0.0.0/7") % ("b", ANY) + LB % "", Decision.REVIEW),
+    (FIREWALL % ("a", ANY) + LB % "  internal = length(aws_security_group.f.egress) > 1\n",
+     FIREWALL % ("a", NEAR) + LB % "  internal = length(aws_security_group.f.egress) > 1\n", Decision.REVIEW),
     (LB % "", LB % "  idle_timeout = 90\n", Decision.SAFE),
     (SERVICE % 0, SERVICE % 5, Decision.REVIEW),
     (SERVICE % 2, SERVICE % "var.n", Decision.REVIEW),

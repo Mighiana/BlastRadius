@@ -16,13 +16,13 @@ from typing import Callable, Any, Dict, List, Mapping, Optional, Tuple
 
 from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
-from blastradius.graph.graph_builder import node_of, sensitive_node_id
+from blastradius.graph.graph_builder import INTERNET_ID, node_of, sensitive_node_id
 from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
 from blastradius.parser.local_modules import local_folder
-from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Risk
+from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Relationship, Risk
 from blastradius.parser.program import aws_provider_major
 from blastradius.parser.traced import Blocks, changed_sources, reached, same_value, switch, with_instance_inputs
 from blastradius.parser.plan_parser import FORGOTTEN, GROUP_REPLACED
@@ -47,6 +47,7 @@ from blastradius.security.exposures import (
     file_names,
     deny_removed_finding,
     guard_removed_finding,
+    data_read_findings,
     marker_removed_finding,
     new_findings,
     protected_removed_finding,
@@ -173,6 +174,13 @@ def _row(metric: str, before: object, after: object) -> Dict[str, object]:
 
 def _edge_key(edge: GraphEdge) -> Tuple[str, str]:
     return edge.source, edge.target
+
+
+def _everyone(edge: GraphEdge) -> set[int]:
+    """The IP versions from which everyone gets in: none when a condition limits it."""
+    if edge.relationship is not Relationship.PUBLIC_ACCESS or edge.confidence == "conditional":
+        return set()
+    return set(edge.metadata.get("only", (4, 6)))
 
 
 def _edges(result: AnalysisResult) -> Dict[Tuple[str, str], GraphEdge]:
@@ -1274,8 +1282,12 @@ def _with_changed_settings(before: AnalysisResult, after: AnalysisResult) -> Ana
     old, new, renamed = _managed(before) or {}, _managed(after) or {}, _renames(before, after)
     types = {**{renamed.get(address, address): kind for address, kind in old.items()}, **new}
     # When every change of a plan is on the list of harmless ones, so are the settings that are not evaluated.
+    # Keep the generic check for older plans with only a settings digest.
+    checked = {renamed.get(address, address) if side is before else address for side in (before, after)
+               for address, state in side.graph.graph.get("network", {}).items()
+               if types.get(renamed.get(address, address)) == "aws_main_route_table_association" and state.table}
     changed = [] if _harmless_plan(before, after) else changed_settings(
-        before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed)
+        before.graph.graph.get("tracked", {}), after.graph.graph.get("tracked", {}), types, renamed, checked)
     left, right = (side.graph.graph.get("blocks") or {} for side in (before, after))
     sources = changed_sources(left, right)
     short = _short_names(before, after)
@@ -1477,7 +1489,12 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
 
     # A resource that only got a new name was already reachable.
     renamed = _renames(before, after)
-    before_exposed = {renamed.get(name, name) for name in before.exposed_resources}
+    # Public access that had a condition and no longer has one is new access for everyone.
+    let_in = {renamed.get(target, target): _everyone(edge) for (_, target), edge in before_edges.items()
+              if edge.relationship is Relationship.PUBLIC_ACCESS}
+    opened = {target for (source, target), edge in after_edges.items()
+              if source == INTERNET_ID and target in let_in and _everyone(edge) - let_in[target]}
+    before_exposed = {renamed.get(name, name) for name in before.exposed_resources} - opened
     after_exposed = set(after.exposed_resources)
     diff.newly_exposed = sorted(after_exposed - before_exposed)
     diff.no_longer_exposed = sorted(before_exposed - after_exposed)
@@ -1489,7 +1506,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     def now_named(node: str) -> str:
         return names.get(node, node)
 
-    before_sensitive = set(map(now_named, before.reachable_sensitive))
+    before_sensitive = set(map(now_named, before.reachable_sensitive)) - opened
     after_sensitive = set(after.reachable_sensitive)
     diff.newly_reachable_sensitive = sorted(after_sensitive - before_sensitive)
     diff.no_longer_reachable_sensitive = sorted(before_sensitive - after_sensitive)
@@ -1507,7 +1524,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     after_paths = {p.key: p for p in after.attack_paths}
     diff.new_attack_paths = [
         p for k, p in after_paths.items()
-        if k not in before_paths and not known_steps.issuperset(zip(p.nodes, p.nodes[1:]))
+        if k not in before_paths and not known_steps.issuperset(zip(p.nodes, p.nodes[1:])) or opened.intersection(p.nodes[1:2])
     ]
     diff.removed_attack_paths = [
         p for k, p in before_paths.items()
@@ -1527,9 +1544,13 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         diff.after = replace(diff.after, diagnostics=[*diff.after.diagnostics, *gaps])
     diff.after, weakened = _weaker_settings(diff.after)
     previous = [*before.exposures, *before.graph.graph.get("covered_ports", [])]
+    told = {*diff.newly_reachable_sensitive, *(node for path in diff.new_attack_paths for node in path.nodes)}
     diff.new_findings = [
         *new_findings(with_new_names(previous, renamed), after.exposures), *paths, *map(marker_removed_finding, unmarked),
         *removals, *_weakened_findings(before, after), *weakened,
+        # When the change opens a path from the internet to the data, the path says so.
+        *(f for f in data_read_findings(before.graph.graph.get("object_reads", {}), after.graph.graph.get("sensitive_reads", {}), renamed,
+                                        {renamed.get(name, name) for name in before_nodes}) if f.scope not in told),
     ]
     from_files, unseen = _script_file_findings(before, after, files)
     written = {(f.kind, f.subject) for f in diff.new_findings}

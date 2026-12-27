@@ -35,7 +35,7 @@ from blastradius.parser.plan_addresses import restore
 from blastradius.parser.limits import MAX_RESOURCES, InputLimitError, check_structure
 from blastradius.parser.values import as_list
 from blastradius.parser.terraform_parser import references
-from blastradius.security import exposures, network, resource_policy, rules
+from blastradius.security import exposures, network, permissions, resource_policy, rules
 
 # Words that should stay upper-case when we prettify Terraform names for display.
 _ACRONYMS = {"sg": "SG", "iam": "IAM", "s3": "S3", "ec2": "EC2", "db": "DB", "ssh": "SSH", "vpc": "VPC"}
@@ -204,6 +204,8 @@ def _prepare_config(graph: nx.DiGraph, config: ParsedConfig) -> ParsedConfig:
     graph.graph["covered_ports"] = []
     graph.graph["exposures"] = exposures.exposure_findings(config, graph.graph["covered_ports"])
     graph.graph["diagnostics"].extend(exposures.permission_notes(config))
+    graph.graph["object_reads"] = permissions.object_reads(config, only_sensitive=False)
+    graph.graph["sensitive_reads"] = permissions.object_reads(config, only_sensitive=True)
     graph.graph["bucket_guards"] = exposures.bucket_guards(config)
     graph.graph["bucket_encryption"] = exposures.bucket_encryption(config)
     graph.graph["denies"] = _managed_denies(config, exposures.deny_statements(config))
@@ -399,7 +401,10 @@ def _add_public_bucket_edges(
 ) -> None:
     """INTERNET -> S3_BUCKET (directly public bucket)."""
     for bucket in buckets:
-        for public_access in rules.public_bucket_findings(bucket, resources, index):
+        # One edge stands for all of them: access without a condition says more, for every IP version that any of them lets in.
+        found = sorted(rules.public_bucket_findings(bucket, resources, index), key=lambda one: one.conditional)
+        families = {family for one in found if not one.conditional for family in one.families}
+        for public_access in found:
             _add_edge(
                 graph,
                 GraphEdge(
@@ -411,6 +416,7 @@ def _add_public_bucket_edges(
                     terraform_resource=public_access.terraform_resource,
                     evidence=public_access.evidence,
                     confidence="conditional" if public_access.conditional else "modeled",
+                    metadata={"only": sorted(families)} if len(families) == 1 and not public_access.conditional else {},
                 ),
             )
 
