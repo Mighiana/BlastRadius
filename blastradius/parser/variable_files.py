@@ -12,7 +12,7 @@ import os
 import posixpath
 import re
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Collection, Iterable, Mapping, Optional
 
 import hcl2
 
@@ -30,8 +30,24 @@ _SKIPPED_FOLDERS = (".git", ".terraform", ".terragrunt-cache", "node_modules")  
 # What a file mentions that runs Terraform or gives it values, such as a workflow or a script.
 # Written so that Python and `git grep -E` read it in the same way.
 TERRAFORM = (".tf", ".tf.json")
-LOCAL_SOURCE = r'"\.\.?(/|")'   # a relative path in quotes, for `git grep -E`
-_LOCAL_SOURCE = re.compile(r'\bsource"?\s*[=:]\s*"(\.{1,2}(?:/[^"]*)?)"')
+# What `gives_values` looks for, for `git grep -E`: a relative path in quotes, the name of a `.tf` file, what
+# `_UNSURE` finds, and a `source` that is not a plain text.
+LOCAL_SOURCE = (r'"\.\.?(\\?/|")|\.tf([^[:alnum:]_]|$)|file[a-z0-9]*[[:space:]]*[(#/]|\\u|source"?[[:space:]]*=[[:space:]]*[^"[:space:]]'
+                r'|(data|resource)[[:space:]]+"?(external|[a-z0-9_]+_file)|"(external|[a-z0-9_]+_file)"[[:space:]]*[:"]')
+# Space, brackets and comments. The limit keeps the search fast in a text with many `/*`.
+_GAP = r"(?:[\s(]|/\*(?:(?!\*/).){0,500}\*/|(?:#|//)[^\n]*\n)*+"
+_LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"', re.DOTALL)
+# With one of these, a Terraform file can be read as a text: the name of a `.tf` file, a function that reads or lists
+# files, and a data source or a resource that does, such as `archive_file`. Only `file("policy.json")`, a name written in full, is another file.
+_READERS = rf'\b(?:data|resource)\b{_GAP}"?(?:external|\w+_file)\b'
+_UNSURE = re.compile(
+    r'"[^"\n]*\.tf(?!\w)|\bfileset\s*[(#/]|\btemplatefile\s*[(#/]|'
+    r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*(?:[#/]|\((?!\s*"(?:\$\{\s*path\.\w+\s*\}/)?[^"$%\\\n]*\.\w+"\s*\)))|'
+    + _READERS + r'|"(?:external|\w+_file)"\s*:')
+_READS_A_NAME = re.compile(r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(')
+_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})|\\/")   # `"..\/app"` is `"../app"`
+# What Git keeps of a link to a Terraform file: only the path.
+_A_LINK = re.compile(r'[^"{}=\n]+\.tf(?:\.json)?\n?')
 # These choose how Terraform runs, and do not have to mention it.
 _RUNS_TERRAFORM = frozenset({"atlantis.yaml", "atlantis.yml", ".terraform-version", ".opentofu-version", ".terraformrc", "terraform.rc", ".tofurc"})
 _DATA = (".yaml", ".yml", ".json", ".toml")
@@ -80,10 +96,84 @@ def read_by_terragrunt(changed: Iterable[str], everything: Iterable[str]) -> boo
             and any(path.rsplit("/", 1)[-1] in ("terragrunt.hcl", "root.hcl") for path in everything))
 
 
-def calls_folder(path: str, text: str, directory: str) -> bool:
-    """Whether the Terraform file at `path` calls `directory` as a module, so that it chooses its variables."""
-    folder = posixpath.dirname(path)
-    return any(posixpath.normpath(posixpath.join(folder, source)) == directory for source in _LOCAL_SOURCE.findall(text))
+# A `source` that is not a plain text: with an escape, a variable or as `<<TEXT`. Nobody here knows which folder it is.
+_UNKNOWN_SOURCE = re.compile(rf'\bsource"?{_GAP}(?:/\*|={_GAP}(?!\[|"[^"\\$%\n]*"))', re.DOTALL)
+_A_MODULE = re.compile(r"\bmodule\b")
+
+
+def reads_files(text: str) -> bool:
+    """Whether this Terraform text has a data source or a resource that reads files, such as `archive_file`."""
+    return bool(re.search(_READERS, text, re.DOTALL))
+
+
+def all_modules_read(files: Mapping[str, str]) -> bool:
+    """Whether each folder that these Terraform files call as a local module is among them; a module can be too large to read.
+
+    `files` holds the texts by their path in the repository. Both sides of a change are asked: then a changed `.tf` file in
+    another folder is not a part of what was analyzed.
+    """
+    folders = {posixpath.dirname(path) or "." for path in files}
+    return not any(_A_MODULE.search(text) and _UNKNOWN_SOURCE.search(text) for text in files.values()) and all(
+        posixpath.normpath(posixpath.join(posixpath.dirname(path), source)) in folders
+        for path, text in files.items() for source in _LOCAL_SOURCE.findall(text))
+
+
+def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str], links: Collection[str] = ()) -> str:
+    """The first of the `changed` Terraform files that can give `directory` other values, or "".
+
+    A folder that calls `directory` as a module chooses its variables. It can take them from its own
+    callers and from the results of the modules that it calls. Every changed file counts when these files are not
+    plain: when they can read a Terraform file as a text, or when a `source` or a link was not followed.
+    `sides` holds the text of the Terraform files outside `directory` by their path, before and after the change; for
+    a link, the path that it leads to. `links` holds the paths of all links in the repository.
+    """
+    def inside_a_link(folder: str) -> bool:
+        steps = folder.split("/")
+        return any("/".join(steps[:n]) in links for n in range(1, len(steps) + 1))
+
+    # A name such as `"policy.json"` can belong to a link. Links to documents are common, and nobody reads values from those.
+    other_links = any(not link.endswith((*TERRAFORM, ".md")) for link in links)
+    documents = any(link.endswith(".md") for link in links)
+
+    def unsure(text: str) -> bool:
+        return bool(_UNSURE.search(text) or _A_MODULE.search(text) and _UNKNOWN_SOURCE.search(text)
+                    or (other_links or documents and '.md"' in text) and _READS_A_NAME.search(text))
+
+    changed = list(changed)
+    givers: set[str] = set()
+    linked: set[str] = set()
+    for side in sides:
+        texts, followed = dict[str, str](), dict[str, set[str]]()
+        side = {path: _ESCAPE.sub(lambda found: chr(int(found[1], 16)) if found[1] else "/", text) for path, text in side.items()}
+        for path, text in side.items():
+            seen = [path]
+            while len(seen) < 9 and _A_LINK.fullmatch(text):   # Terraform reads the other file as a part of this folder
+                seen.append(posixpath.normpath(posixpath.join(posixpath.dirname(seen[-1]), text.strip())))
+                text = side.get(seen[-1], "")
+            if _A_LINK.fullmatch(text) or seen[-1] in links:   # too many links, or one to something else
+                return min(changed, default="")
+            if any(inside_a_link(target.rpartition("/")[0]) for target in seen[1:]):
+                return min(changed, default="")
+            texts[path] = text
+            followed.setdefault(posixpath.dirname(path) or ".", set()).update(seen[1:])
+        calls: dict[str, set[str]] = {}
+        for path, text in texts.items():
+            folder = posixpath.dirname(path) or "."
+            calls.setdefault(folder, set()).update(
+                posixpath.normpath(posixpath.join(folder, source)) for source in _LOCAL_SOURCE.findall(text))
+        if any(map(inside_a_link, set().union(*calls.values()))):
+            return min(changed, default="")
+        above = {directory}
+        while more := {folder for folder, called in calls.items() if called & above} - above:
+            above |= more
+        reached = above - {directory}
+        while more := {called for folder in reached for called in calls.get(folder, ())} - reached - {directory}:
+            reached |= more
+        givers |= reached
+        linked.update(*(followed.get(folder, ()) for folder in reached))
+        if any(unsure(text) for path, text in texts.items() if (posixpath.dirname(path) or ".") in reached):
+            return min(changed, default="")
+    return min((path for path in changed if (posixpath.dirname(path) or ".") in givers or path in linked), default="")
 
 
 def variable_file_paths(directory: Path) -> list[Path]:

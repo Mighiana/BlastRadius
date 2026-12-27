@@ -13,9 +13,11 @@ import json
 import posixpath
 import re
 import subprocess
+from bisect import bisect_left
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
-from typing import Collection, Container, Iterable, List, Literal, Optional, Sequence, overload
+from typing import Collection, Container, Iterable, List, Literal, Mapping, Optional, Sequence, overload
 
 from blastradius.brand import NAME
 from blastradius.parser.file_names import configuration_path, ignored, is_document
@@ -26,6 +28,7 @@ from blastradius.parser.models import Diagnostic
 from blastradius.parser.other_files import MAY_HAVE_MOVED, MOVED_MESSAGE
 from blastradius.parser.program import same_providers
 from blastradius.parser.script_files import LINK, FileDigests
+from blastradius.parser.variable_files import TERRAFORM, all_modules_read, reads_files
 
 GIT_TIMEOUT_SECONDS = 30
 
@@ -330,10 +333,6 @@ def _module_files(
     return {path: content for path, content in contents.items() if (posixpath.dirname(path) or ".") in called}
 
 
-def module_folders(repo: Path, ref: str, directory: str) -> set[str]:
-    return {posixpath.dirname(path) or "." for path in _module_files(repo, ref, directory)}
-
-
 def _materialize_variable_files(repo: Path, ref: str, directory: str, target: Path) -> None:
     """Write the `.tfvars` files in and below `directory`, so a change to one is noticed."""
     from blastradius.parser.variable_files import SUFFIXES
@@ -457,14 +456,13 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
     """A changed file, anywhere in the repository, can give Terraform other values for its variables.
 
     That is a variable file that the analysis does not read, or a file that mentions Terraform,
-    such as a workflow with `-var`. When other Terraform files call `directory` as a module, any of
-    them can. Both versions of a file count.
+    such as a workflow with `-var`, or a Terraform file of a folder that calls `directory` as a module
+    or gives values to such a folder. Both versions of a file count.
     """
     from blastradius.parser.variable_files import (
         LOCAL_SOURCE,
         MENTIONS_VALUES,
-        TERRAFORM,
-        calls_folder,
+        gives_values,
         may_set_values,
         read_by_terragrunt,
     )
@@ -473,7 +471,7 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
     directory = posixpath.normpath(posixpath.join(_run(repo, ["rev-parse", "--show-prefix"]).rstrip("\n"), directory))
     fields = _run(top, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", base_sha, head_sha]).split("\0")
     unsure: set[str] = set()
-    terraform = False
+    terraform: set[str] = set()
     for details, path in zip(fields[::2], fields[1::2]):
         modes = details.lstrip(":").split(" ")[:2]
         if all(mode == "000000" or _analyzed(path, mode, directory) for mode in modes):
@@ -482,7 +480,7 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
         if by_name or any(not mode.startswith(("100", "000")) for mode in modes):   # a link or a submodule: not seen
             return path
         if path.endswith(TERRAFORM):
-            terraform = True
+            terraform.add(path)
         elif by_name is None:
             unsure.add(path)
     for sha in (base_sha, head_sha):
@@ -491,19 +489,33 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
         mentioning = sorted(unsure.intersection(_searched(top, sha, MENTIONS_VALUES))) if unsure else []
         if mentioning:
             return mentioning[0]
-        if terraform:
-            for path in _searched(top, sha, LOCAL_SOURCE):
-                if path.endswith(TERRAFORM) and calls_folder(path, _run(top, ["show", f"{sha}:{path}"]), directory):
-                    return path
-    return ""
+    if not terraform:
+        return ""
+    same: dict[str, str] = {}   # the text of a file that the change does not touch is read once
+    sides = []
+    all_links: set[str] = set()
+    for sha in (base_sha, head_sha):
+        links = [path for details, _, path in (entry.partition("\t") for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0"))
+                 if details.startswith("120000")]   # `git grep` leaves them out
+        all_links.update(links)
+        calling = [path for path in [*_searched(top, sha, LOCAL_SOURCE), *links]
+                   if path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") != directory]
+        texts = {path: same.get(path) or _run(top, ["show", f"{sha}:{path}"]) for path in calling}
+        same = {path: text for path, text in texts.items() if path not in terraform}
+        sides.append(texts)
+    return gives_values(sides, directory, terraform, all_links)
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
-                           head_modules: Collection[str], documents: bool, remote: bool = False, lock: bool = False) -> bool:
+                           head_modules: Collection[str], documents: bool, remote: bool = False, lock: bool = False,
+                           whole: bool = False) -> bool:
     """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out.
 
     `lock` says that the provider lock file of `directory` changed only as `same_providers` allows; that of another
     folder is not used here. With `remote` a variable file that Terraform does not load by itself is not enough: see `calls_remote_module`.
+
+    `whole` says that every local module was read: then a `.tf` file of another folder is not a part of the analyzed
+    code. Whether such a file gives it other values is the question of `values_file`.
 
     A module folder can be read on one side only, for example because a link was added to it.
     """
@@ -518,6 +530,8 @@ def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: 
     return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
                and not (remote and passed_by_name(path, root))
                or documents and is_document(path, mode)
+               or whole and mode.startswith("100") and path.endswith(".tf")
+               and (posixpath.dirname(path) or ".") not in {root, *sides[0], *sides[1]}
                or mode.startswith("100") and harmless_lock(path, root, lock)
                for details, path in zip(fields[::2], fields[1::2])
                for mode, modules in zip(details.lstrip(":").split(" ")[:2], sides))
@@ -564,6 +578,7 @@ _CODE_AS_DATA = re.compile(r'\.tf(?:vars)?(?:\.json)?["/\\]|\.lock\.hcl\b|provid
 _A_DOCUMENT = re.compile(r'\.md\b|"(?:docs|\.github)(?:/[^"]*)?"', re.IGNORECASE)
 # `"./policies"`, but not `source = "./module"` or `"./policy.json"`.
 _A_FOLDER = re.compile(r'(?<!source)(?<!source")(?<!\s)\s*[=:,(\[]\s*"\.{1,2}(?:/(?![^"]*\.\w+")[^"]*)?"')
+_A_DOT = re.compile(r'\s*[,(]\s*"\.{1,2}"')   # `split(".", name)`
 # Every other type can read a file or run a program that does. A block starts on a new line or after a comment.
 _REMOTE_STATE = re.compile(
     r'(?:^|\*/)[ \t]*data[ \t]*"?terraform_remote_state"?[ \t]+"?[\w-]+"?[ \t]*\{'
@@ -598,6 +613,74 @@ def _names_no_terraform(argument: str, folders: Container[str]) -> bool:
         return ".tf" not in argument.casefold()
     found = _IN_A_FOLDER.fullmatch(argument)
     return bool(found) and found[1] not in folders
+
+
+# Every text between two quotes. Quotes inside `${...}` would hide the end of a name, so each quote starts one.
+_BETWEEN_QUOTES = re.compile(r'(?="([^"\n]*)")')
+_THE_SOURCE = re.compile(r'\bsource\s*=\s*"[^"\n]*"')
+_FORMATTED = re.compile(r"%[a-z]")   # `format("lambda-%s", name)`
+_FROM_A_PLACE = re.compile(r"\$\{\s*path\.(?:module|root|(cwd))\s*\}/")
+
+
+def names_a_folder(files: Mapping[str, str], root: str, folders: Iterable[str]) -> bool:
+    """Whether a text in this code can be the path of one of these `folders`, or of a folder that holds one.
+
+    A module gets a folder as `"src"` or `"../lambda.v2"`, and packs what is in it. The name can start at the file, at the
+    analyzed folder `root` or, with `path.cwd`, at the top. Where a part of it is computed, the part that is written counts:
+    how the path begins, and how it ends.
+    """
+    above = {"/".join(steps[:n]) for steps in (folder.split("/") for folder in folders) for n in range(1, len(steps) + 1)} - {"."}
+    endings = {"/".join(steps[n:]) for steps in (path.split("/") for path in above) for n in range(len(steps))}
+    if not above:
+        return False
+    ordered = sorted(above)
+
+    def begins(written: str) -> bool:
+        place = bisect_left(ordered, written)
+        return ordered[place:place + 1] != [] and ordered[place].startswith(written)
+
+    @cache
+    def inside(base: str) -> set[str]:
+        """How the paths of the folders in `base` can end after a computed part of a name there."""
+        below = above if base == "." else {path[len(base) + 1:] for path in above if path.startswith(base + "/")}
+        return {path[n:] for path in below for n in range(1, len(path.partition("/")[0]))}
+
+    for path, text in files.items():
+        for name in set(_BETWEEN_QUOTES.findall(_THE_SOURCE.sub("", text))):
+            place = _FROM_A_PLACE.match(name)
+            name = _FORMATTED.sub("${}", name[place.end():] if place else name)
+            bases = [posixpath.dirname(path), root, *([""] if place and place[1] else [])]
+            start, computed, _ = name.partition("${")
+            if not computed and "}" in name:   # the end of `"${lookup(var.m, "a")}-lambda"`
+                start = ""
+            starts = re.search(r"\w", start)
+            if starts:
+                written = [posixpath.normpath(posixpath.join(base, start)) for base in bases]
+                if any(map(begins if computed else above.__contains__, written)):
+                    return True
+            _, computed, end = name.rpartition("}")
+            if computed and re.search(r"\w", end):
+                end = posixpath.normpath(end)
+                if end.startswith("/"):
+                    if re.sub(r"^/(?:\.\./)*", "", end) in endings:
+                        return True
+                elif not starts and any(end in inside(posixpath.normpath(posixpath.join(base, start.rpartition("/")[0]))) for base in bases):
+                    return True
+    return False
+
+
+def other_code_unused(files: Mapping[str, str], root: str = ".", changed: Iterable[str] = ()) -> bool:
+    """Whether a `.tf` file of another folder is certainly no part of this code (`files`: texts by their path in the repository).
+
+    Every local module must be here. This comes on top of `reads_other_files_only`, which trusts a folder name
+    in `file("rules/${name}")`: a name with `../` in it leaves that folder. Nothing may be given a whole folder:
+    `archive_file` packs the `.tf` files in it too. `changed` holds the folders of the files in question.
+    """
+    others = set(changed) - {posixpath.dirname(path) or "." for path in files}
+    return all_modules_read(files) and not names_a_folder(files, posixpath.normpath(root), others) and not any(
+        reads_files(text) or any(not _A_DOT.match(found[0]) for found in _A_FOLDER.finditer(text)) or len(_FOLDER.findall(text)) != len(_IN_A_NAME.findall(text))
+        or any(_IN_A_FOLDER.fullmatch(read[1]) for pattern in (_READS_INTERP, _READS_INTERP_TEMPLATE) for read in pattern.finditer(text))
+        for text in files.values())
 
 
 def _has_safe_literal_suffix(arg: str) -> bool:
@@ -786,9 +869,19 @@ def prepare_comparison(
 
     if not base_files and _changes_other_terraform(repository, base_sha, head_sha):
         head_diagnostics.append(Diagnostic(MAY_HAVE_MOVED, MOVED_MESSAGE))
-    base_modules, head_modules = (module_folders(repository, sha, directory) for sha in (base_sha, head_sha))
-    modules = base_modules | head_modules
+    base_read, head_read = (_module_files(repository, sha, directory) for sha in (base_sha, head_sha))
+    base_modules, head_modules = ({posixpath.dirname(path) or "." for path in read} for read in (base_read, head_read))
     top = Path(_run(repository, ["rev-parse", "--show-toplevel"]).rstrip("\n"))
+    inside = _run(repository, ["rev-parse", "--show-prefix"]).rstrip("\n")
+    changed = {posixpath.relpath(posixpath.dirname(path) or ".", inside or ".") for path in _run(top, [
+        "diff-tree", "-r", "-z", "--name-only", "--no-renames", base_sha, head_sha]).split("\0") if path.endswith(".tf")}
+    # A `.tf.json` file is not read, and it can call any folder.
+    whole = not any([*before_dir.glob("*.tf.json"), *after_dir.glob("*.tf.json")]) and all(other_code_unused({
+        **{path: content.decode("utf-8", "replace") for path, content in read.items()},
+        **{posixpath.normpath(posixpath.join(directory, name)): (side / name).read_text(encoding="utf-8", errors="replace")
+           for name in names if (side / name).is_file()}}, directory, changed)
+        for read, side, names in ((base_read, before_dir, base_files), (head_read, after_dir, head_files)))
+    modules = base_modules | head_modules
     texts = [path.read_text(encoding="utf-8", errors="replace") for path in root.rglob("*") if path.is_file()]
     entries = [(entry.partition("\t")[2], entry[:6]) for sha in (base_sha, head_sha)
                for entry in _run(top, ["ls-tree", "-rz", sha]).split("\0") if entry]
@@ -816,7 +909,7 @@ def prepare_comparison(
         same_files=not (base_diagnostics or head_diagnostics) and reads_other_files_only(
             texts, entries, documents=False) and only_read_files_differ(
             repository, base_sha, head_sha, directory, base_modules, head_modules, documents,
-            calls_remote_module(texts), same_providers(base_lock, head_lock)),
+            calls_remote_module(texts), same_providers(base_lock, head_lock), whole),
         base_digests=base_digests,
         head_digests=head_digests,
         base_diagnostics=base_diagnostics,

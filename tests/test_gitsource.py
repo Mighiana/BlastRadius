@@ -12,6 +12,7 @@ from blastradius import gitsource
 from blastradius.cli import run
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
+from blastradius.parser.variable_files import gives_values
 from blastradius.security.decision import Decision, decide
 from tests.conftest import SAFE_DIR, VULNERABLE_DIR
 
@@ -555,10 +556,108 @@ def test_a_module_that_is_not_put_in_place_and_does_not_change(modules):
     assert json.loads(out.getvalue())["decision"] == "SAFE TO MERGE"
 
 
+def test_a_change_in_a_folder_that_is_not_used_leaves_old_gaps_alone(modules):
+    """The project has a part that is never analyzed. The change is in another folder, or in a module that was not read."""
+    root, commit = modules
+    (root / "live/stage").mkdir()
+    gap = 'resource "google_project" "p" {\n  name = var.n\n}\nvariable "n" {}\n'
+    commit("live/prod/gap.tf", gap)
+
+    def decision(*named):
+        out = io.StringIO()
+        run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+        result = json.loads(out.getvalue())
+        assert [place["address"] for place in result["places_to_look"]] == list(named)
+        return result["decision"]
+    commit("live/stage/main.tf", gap)
+    assert decision() == "SAFE TO MERGE"
+    commit("live/stage/main.tf", gap + 'output "x" {\n  value = 1\n}\n')
+    assert decision() == "SAFE TO MERGE"
+    commit("live/prod/more.tf.json", '{"module": {"s": {"source": "../stage"}}}')   # it is not read, and it uses the other folder
+    commit("live/stage/main.tf", gap)
+    assert decision("../stage/main.tf") == "REVIEW REQUIRED"
+    (root / "live/prod/more.tf.json").unlink()
+    commit("live/stage/main.tf", gap + 'output "x" {\n  value = 1\n}\n')
+    commit("modules/net/more.tf.json", "{}")   # now the module cannot be read
+    commit("modules/net/main.tf", MODULE + "# changed")
+    assert decision("../../modules/net/main.tf") == "REVIEW REQUIRED"
+    commit("live/stage/main.tf", gap)   # nobody can say what the module uses
+    assert decision("../stage/main.tf") == "REVIEW REQUIRED"
+
+
+@pytest.mark.parametrize("code, folder, named", [
+    ('source_path = "src"', "live/prod/src", True),
+    ('source_path = "./src/"', "live/prod/src/inner", True),   # it is packed with the folder that holds it
+    ('source_path = "src"', "live/stage", False),
+    ('source_path = "../v1.0"', "live/v1.0", True),
+    ('source_path = "${path.module}/../lambda.v2"', "live/lambda.v2", True),
+    ('source_path = "${path.cwd}/modules/net"', "modules/net", True),
+    ('source_path = "${var.base}/net"', "modules/net", True),
+    ('source_path = "${lookup(var.m, "a")}/../net"', "modules/net", True),
+    ('source_path = "jobs/${each.key}"', "live/prod/jobs/a", True),
+    ('source_path = "lambda-${each.key}"', "live/prod/lambda-a", True),
+    ('source_path = "../${each.key}-lambda/src"', "live/a-lambda/src", True),
+    ('source_path = "${each.key}-lambda/src"', "live/prod/a-lambda/src", True),
+    ('source_path = "${lookup(var.m, "a")}-lambda"', "live/prod/a-lambda", True),
+    ('source_path = format("lambda-%s", var.x)', "live/prod/lambda-a", True),
+    ('source_path = format("%s/lambda", var.x)', "live/prod/a/lambda", True),
+    ('tags = { Name = "net" }', "modules/net", False),
+    ('name = "${var.name}-net"', "modules/my-net", False),
+    ('name = "net-${var.name}"', "modules/net-a", False),
+    ('name = "${var.name}"', "live/prod/src", False),
+    ('module "n" {\n  source = "../../modules"\n}', "modules/net", False),   # Terraform uses this folder alone
+    ('x = "net"', ".", False),
+])
+def test_a_folder_that_the_code_names(code, folder, named):
+    assert gitsource.names_a_folder({"live/prod/main.tf": code}, "live/prod", [folder]) is named
+
+
+@pytest.mark.parametrize("name", ["src", "../lambda.v2"])
+def test_a_module_that_packs_a_folder_uses_its_terraform_files(modules, name):
+    """The module is not in the repository, so it is an old gap. Its folder changes."""
+    root, commit = modules
+    packed = Path("live/prod", name) / "main.tf"
+    (root / packed).parent.mkdir()
+    commit("live/prod/pack.tf", f'module "f" {{\n  source      = "terraform-aws-modules/lambda/aws"\n  source_path = "{name}"\n}}\n')
+    for text in ("locals {}\n", ""):
+        commit(str(packed), text)
+        out = io.StringIO()
+        run(["--repo", str(root), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "live/prod", "--format", "json"], out)
+        assert json.loads(out.getvalue())["decision"] == "REVIEW REQUIRED"
+
+
+def test_a_linked_file_gives_values_to_the_module(modules):
+    root, commit = modules
+    (root / "shared").mkdir()
+    commit("shared/locals.tf", "locals {\n  a = 1\n}\n")
+    (root / "live/prod/locals.tf").symlink_to("../../shared/locals.tf")
+    commit("shared/more.tf", "")
+    commit("shared/more.tf", "locals {}\n")
+    assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == ""
+    commit("shared/locals.tf", "locals {\n  a = 2\n}\n")
+    assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == "shared/locals.tf"
+    (root / "live/prod/names").symlink_to("../../shared", target_is_directory=True)
+    commit("live/prod/names.tf", 'module "names" {\n  source = "./names"\n}\n')
+    commit("shared/more.tf", "")
+    assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == "shared/more.tf"
+
+
+def test_a_module_in_a_folder_below_the_project_that_another_module_calls():
+    files = {"live/prod/main.tf": 'module "a" {\n  source = "../shared"\n}\n', "live/shared/main.tf": 'module "b" {\n  source = "../prod/child"\n}\n',
+             "live/prod/child/main.tf": "a"}
+    assert gitsource.other_code_unused(files)
+    assert not gitsource.other_code_unused({**files, "live/prod/x.tf": 'module "c" {\n  source /*' + "a" * 600 + '*/ = "../gone"\n}\n'})
+    del files["live/prod/child/main.tf"]
+    assert not gitsource.other_code_unused(files)
+
+
 def test_the_proof_is_fast():
     start = time.monotonic()
     for text in ("\n", " ", "/*", "data /*", "*/ data ", 'x = "./', "file ", 'file("a', "path . ", ".a", '"${path.module}/a'):
         gitsource.reads_other_files_only([text * (1_000_000 // len(text))], [])
+    for text in ("module source = ", "source (", "source=/*", "source = # a\n", "((", 'file("a/${b}'):
+        gitsource.other_code_unused({"a.tf": "module " + text * (1_000_000 // len(text))})
+        gives_values([{"a/a.tf": 'module "m" { source = "../b" }' + text * (1_000_000 // len(text))}], "b", [])
     assert time.monotonic() - start < 10
 
 

@@ -57,8 +57,7 @@ class Place:
         if self.change == VALUES and posixpath.basename(self.address) == ".terraform-version":
             return "changed, and chooses the Terraform version"
         if self.change == VALUES:
-            return "changed, and can give the variables other values" if not self.address.endswith(".tf") else (
-                "changed, and uses this folder as a module")
+            return "changed, and can give the variables other values"
         settings = ", ".join(self.settings[:4]) + (f" and {len(self.settings) - 4} more" if len(self.settings) > 4 else "")
         words = {NEW: "is new", REMOVED: "was removed", READ: "uses something that changed",
                  TWICE: "is defined more than once"}.get(self.change) or (

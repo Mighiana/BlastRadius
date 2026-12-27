@@ -5,6 +5,7 @@ import copy
 import hashlib
 import hmac
 import json
+import re
 import logging
 import posixpath
 import threading
@@ -76,6 +77,7 @@ def git_blob(data):
 class Provider:
     def __init__(self):
         self.permissions = dict(WRITE_PERMISSIONS)
+        self.groups, self.single = [], []
         self.repository = {
             "id": 20,
             "full_name": "acme/infra",
@@ -2093,10 +2095,19 @@ def _several_files(provider, sides):
     blobs = {git_blob(data): data for files in sides.values() for data in files.values()}
 
     def answer(request):
+        if request.url.path == "/graphql":
+            assert request.method == "POST" and "mutation" not in request.content.decode()
+            asked = re.findall(r'f(\w{40}): object\(oid: "(\w{40})"\)', json.loads(request.content)["query"])
+            assert asked and all(a == b for a, b in asked)
+            provider.groups.append(len(asked))
+            return httpx.Response(200, json=provider.group_answer(
+                {f"f{sha}": {"text": blobs[sha].decode("utf-8", "replace")} for sha, _ in asked}))
         kind, sha = request.url.path.split("/")[-2:]
+        if kind == "blobs":
+            getattr(provider, "single", []).append(sha)   # some tests give a function
         if kind == "trees":
             return httpx.Response(200, json={"sha": sha, "truncated": False, "tree": [
-                {"path": path, "mode": "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
+                {"path": path, "mode": "120000" if data.startswith(b"../") else "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
                 for path, data in sides[sha].items()]})
         if kind == "blobs":
             data = blobs[sha]
@@ -2115,16 +2126,135 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
     ("modules/other", {"live/prod/main.tf": _APP}, "live/prod/variables.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": _APP}, "modules/app/main.tf", b"a", b"b", False),
     (".", {"live/main.tf": b'module "a" {\n  source = "../"\n}'}, "live/variables.tf", b"a", b"b", True),
-    ("infra", {f"m{n}/main.tf": b"%d" % n for n in range(41)}, "m0/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP}, "stage/main.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'strcontains(file("../../stage/main.tf"), "x")')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'[for f in fileset("../../stage", "*") : file("../../stage/${f}")]')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../y.tf", "live/y.tf": b"../shared/z.tf"}, "shared/z.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf.json": b"../../shared/z.tf.json",
+                     "shared/z.tf.json": b'{"module": {"s": {"source": "./names"}}}'}, "live/prod/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'module "n" {\n  source = "./names"\n}\n', "live/prod/names": b"../../shared/names"},
+     "shared/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/main.tf": b'module "a" {\n  source = "./all/app"\n}\n', "live/all": b"../modules"}, "live/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/names": b"../../shared/names"}, "shared/names/outputs.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../../alias/x.tf", "alias": b"../shared"}, "shared/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file(var.name)')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'templatefile("${var.name}", {})')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'templatefile("a.tftpl", {})')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file("a.json")'), "live/prod/a.json": b"../../stage/main.tf"}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'data "local_file" "s" {\n  filename = var.name\n}\n'}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'module "s" {\n  source = "../../st\\u0061ge"\n}\n'}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf.json": b'{"module": {"app": {"source": "..\\/..\\/modules\\/app"}}}'}, "live/prod/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"/app", b"/\\u0061pp")}, "live/prod/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'data /* a */ "external" "s" {\n}\n'}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file("a.md")'), "live/prod/a.md": b"../../stage/main.tf"}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'resource "archive_file" "p" {\n  source_dir = "../../stage"\n}\n'}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../any"}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file("${path.module}/a.json")')}, "stage/main.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file("${path.module}/a/${var.name}.json")')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "x.tf": b"x.tf"}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../shared/z.tf"}, "shared/other.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": b"../../shared/z.tf"}, "live/prod/x.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": b"../../shared/z.tf", "shared/z.tf": _APP}, "live/prod/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'module "names" {\n  source /* a */ = # b\n // c\n (("../names"))\n}\n'}, "live/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'module "names" {\n  source = "../names"\n}\n'}, "live/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "all/main.tf": b'module "p" {\n  source = "../live/prod"\n}\n'}, "all/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "modules/app/main.tf": b'module "d" {\n  source = "../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": _APP, "modules/app/main.tf": b'module "s" {\n  source = "./sub"\n}\n',
+                     "modules/app/sub/main.tf": b'module "x" {\n  source = "../../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
     ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
     ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
-], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "too-many", "terragrunt", "yaml"])
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "linked-json", "linked-folder", "caller-with-a-linked-folder", "unused-linked-folder", "link-through-a-linked-folder", "computed-name", "computed-template", "template", "linked-data", "data-source", "escaped-source", "json-caller", "escaped-caller", "comment-in-a-data-source", "linked-document", "archive", "link-to-something", "another-file", "computed-ending", "link-to-itself", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
+        "caller-of-the-caller", "module-of-the-module", "module-below-the-module", "terragrunt", "yaml"])
 def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
     provider = Provider()
     sides = {BASE: {**unchanged, path: old}, HEAD: {**unchanged, path: new}}
     repository = Repository.model_validate(provider.repository)
     with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
         assert api.values_can_differ(TOKEN, repository, BASE, HEAD, root) is expected
+
+
+def _many(count, **more):
+    return {**{f"m{n}/main.tf": b"x = %d" % n for n in range(count)}, **{k.replace("__", "/") + ".tf": v for k, v in more.items()}}
+
+
+def _large(settings, sides, root="modules/app", group_answer=lambda files: {"data": {"repository": files}}):
+    provider = Provider()
+    provider.groups, provider.single, provider.group_answer = [], [], group_answer
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        return api.values_file(TOKEN, Repository.model_validate(provider.repository), BASE, HEAD, root), provider
+
+
+def test_a_large_repository_is_read_in_groups(settings):
+    """More Terraform files elsewhere than can be read one by one."""
+    before = _many(250, live__prod=b"x")
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}})
+    assert found == "" and provider.groups == [100, 100, 52] and not provider.single
+    caller = {"live/prod/main.tf": _APP}
+    found, _ = _large(settings, {BASE: {**before, **caller}, HEAD: {**before, **caller, "m7/main.tf": b"y"}})
+    assert found == ""   # the changed file has nothing to do with the caller
+    found, _ = _large(settings, {BASE: {**before, **caller}, HEAD: {**before, **caller, "live/prod/x.tf": b"y"}})
+    assert found == "live/prod/x.tf"   # the file that changed, not the one that calls
+
+
+@pytest.mark.parametrize("group_answer", [
+    lambda files: {"data": None, "errors": [{"type": "RATE_LIMITED"}]},
+    lambda files: {"data": {"repository": dict.fromkeys(files)}},
+    lambda files: {"data": {"repository": {name: {"text": "cut"} for name in files}}},
+    lambda files: [],
+], ids=["error", "missing", "not-whole", "shape"])
+def test_files_that_a_group_does_not_give_are_not_known(settings, group_answer):
+    before = _many(160)
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}}, group_answer=group_answer)
+    assert found == "m7/main.tf" and not provider.single
+    limited = isinstance(group_answer({}), dict) and "errors" in group_answer({})
+    assert len(provider.groups) == (1 if limited else 2)   # after a limit the next question would get the same answer
+
+
+def test_no_file_is_asked_for_after_a_limit(settings):
+    """The first 100 arrive. The last group is small enough to be read one by one, but GitHub said to wait."""
+    before = _many(110)
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}}, group_answer=lambda files: (
+        {"data": {"repository": files}} if len(files) == 100 else {"data": None, "errors": [{"type": "RATE_LIMITED"}]}))
+    assert found == "m7/main.tf" and len(provider.groups) == 2 and not provider.single
+
+
+def test_a_few_files_that_a_group_does_not_give_are_read_one_by_one(settings):
+    before = {**_many(60), "live/prod/main.tf": b"\xff" + _APP}   # not UTF-8: the group gives another text
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "live/prod/x.tf": b"y"}})
+    assert found == "live/prod/x.tf" and provider.single == [git_blob(before["live/prod/main.tf"])]
+
+
+def test_a_text_with_another_digest_is_an_error_and_not_an_answer(settings, monkeypatch):
+    monkeypatch.setattr("blastradius.server.github_api._is_blob", lambda content, sha: False)
+    before = {"live/prod/main.tf": _APP}
+    with pytest.raises(GitHubError, match="github_blob_mismatch"):
+        _large(settings, {BASE: before, HEAD: {**before, "live/prod/x.tf": b"y"}})
+
+
+@pytest.mark.parametrize("left", ["requests", "time"])
+def test_the_rest_of_a_group_is_not_read_when_the_budget_ends(settings, monkeypatch, left):
+    before = _many(60)
+    sides = {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}}
+    provider = Provider()
+    with GitHubAPI(settings, httpx.MockTransport(_several_files(provider, sides))) as api:
+        def answer(files):   # the first 30 are missing
+            if left == "time":
+                api.deadline = 0
+            return {"data": {"repository": dict(list(files.items())[30:])}}
+        provider.group_answer = answer
+        repository = Repository.model_validate(provider.repository)
+        api._tree(TOKEN, repository, BASE), api._tree(TOKEN, repository, HEAD)
+        api.remaining = 45 if left == "requests" else 160
+        assert api.values_file(TOKEN, repository, BASE, HEAD, "infra") == "m7/main.tf"
+        assert api.remaining >= 20
+    assert provider.groups and len(provider.single) == (24 if left == "requests" else 0)
+
+
+def test_too_many_files_for_groups_are_not_known(settings, monkeypatch):
+    monkeypatch.setattr("blastradius.server.github_api.MAX_GROUPS", 2)
+    before = _many(250)
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}})
+    assert found == "m7/main.tf" and not provider.groups
 
 
 def _with_modules(ranges, **files):
@@ -2144,7 +2274,20 @@ def _with_modules(ranges, **files):
     (b"a", {"live/prod/main.tf": b"b", "modules/net/main.tf": b"b"}, True),
     (b"a", {"app.py": b"new"}, False),
     (b"a", {"live/prod/policy.json": b"new"}, False),
-    (b"a", {"modules/unused/main.tf": b"new"}, False),
+    (b"a", {"modules/unused/main.tf": b"new"}, True),
+    (b'x = fileset("../stage", "*.json")', {"stage/x.tf.json": b"{}"}, False),
+    (b'x = file("../assets/${var.name}")', {"stage/main.tf": b"new"}, False),   # `../stage/main.tf` is a name too
+    (b'module "m" { source = "\\u002e./net" }', {"stage/main.tf": b"new"}, False),
+    (b'resource "archive_file" "p" {\n  source_dir = var.x\n}', {"stage/main.tf": b"new"}, False),
+    (b'x = {\n  folder = "../stage"\n}', {"stage/main.tf": b"new"}, False),
+    (b'x = split(".", replace(a, ".", "/"))', {"stage/main.tf": b"new"}, True),
+    (b'source_path = "src"', {"live/prod/src/main.tf": b"new"}, False),
+    (b'source_path = "src"', {"live/stage/main.tf": b"new"}, True),
+    (b'x = "${path.module}/../stage"', {"stage/main.tf": b"new"}, False),
+    (b'module "m" { source = local.net }', {"stage/main.tf": b"new"}, False),
+    (b'module "m" { source = "../../modules/net" }', {"stage/main.tf": b"new"}, True),
+    (b'source = "./gone"', {"stage/main.tf": b"new"}, False),   # a module that was not read can use it
+    (b'x = file("../../stage/main.tf")', {"stage/main.tf": b"new"}, False),
     (b'x = file("README.md")', {"README.md": b"new"}, False),
     (b'x = file(one(fileset(".", "READ*")))', {"README.md": b"new"}, False),
     (b'x = file("../../modules/net/main.tf")', {"modules/net/main.tf": b"b"}, False),
@@ -2209,6 +2352,26 @@ def test_the_modules_of_a_project_are_read_from_github(harness, monkeypatch):
     assert "module.net.aws_security_group.g" in provider.comments[0]["body"]
     assert "`modules/net/main.tf`" not in provider.comments[0]["body"]   # only the call changed
     assert len(fetched) == len(set(fetched)) == 3   # two versions of the call, and the module once
+
+
+@pytest.mark.parametrize("path, decision", [("live/prod/main.tf", "REVIEW REQUIRED"), ("modules/unused/main.tf", "SAFE TO MERGE")])
+def test_a_check_asks_when_only_the_caller_of_the_module_changes(harness, monkeypatch, path, decision):
+    """The project is the module itself, with a part that is never analyzed."""
+    app, client, provider, project, _ = harness
+    old = _with_modules(b'["10.0.0.0/8"]', modules__net__more=b"")
+    old["modules/net/gap.tf"] = b'resource "google_project" "p" {\n  name = var.ranges\n}\n'
+    sides = {BASE: old, HEAD: {**old, path: old[path].replace(b"10.0.0.0/8", b"0.0.0.0/0") + b"\n"}}
+    with app.state.db.session(write=True) as session:
+        for stored in session.scalars(select(Project)):
+            stored.terraform_root = "modules/net"
+    inner = provider.__class__.__call__
+    monkeypatch.setattr(provider.__class__, "__call__",
+                        lambda self, request: _several_files(lambda other: inner(self, other), sides)(request))
+    assert send(harness).status_code == 202
+    drain(app)
+    job = client.get(f"/api/analyses/{run_record(app).analysis_id}").json()
+    assert job["status"] == "succeeded" and job["result"]["decision"] == decision, job["error"]
+    assert [place["address"] for place in job["result"]["places_to_look"]] == ([path] if decision == "REVIEW REQUIRED" else [])
 
 
 @pytest.mark.parametrize(("extra", "mode"), [
