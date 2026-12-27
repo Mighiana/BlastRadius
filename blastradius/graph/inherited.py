@@ -32,7 +32,7 @@ from blastradius.parser.harmless import (
 from blastradius.parser.labels import DOCUMENT, only_labels, renamed_statements
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
-from blastradius.parser.program import harmless_output, new_program, newer_provider
+from blastradius.parser.program import described_output, harmless_output, new_program, newer_provider
 from blastradius.parser.protection import equal_setting, renamed_rules
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 from blastradius.parser.variable_files import _digest as _var_digest
@@ -492,13 +492,16 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         return None
     if any(block.duplicate for side in (before, after) for block in side.values()):
         return None   # an address defined twice, or an override file: which definition applies is not modeled
-    if any(before[address].kind not in SOURCES for address in before.keys() - after.keys()):
+    # A block without an address of its own is known by its content, so an edited output is one gone and one new.
+    described = {new: old for new in after.keys() - before.keys() for old in before.keys() - after.keys()
+                 if described_output(before[old], after[new])} if len(before.keys() - after.keys()) <= 20 else {}
+    if any(before[address].kind not in SOURCES for address in before.keys() - after.keys() - set(described.values())):
         return None
     settings: set[str] = set()
     changed: dict[str, set[str]] = {}
     sources = changed_sources(before, after)
     created = after.keys() - before.keys()
-    if not all(_harmless_block(after[address], after, created) for address in created):
+    if not all(address in described or _harmless_block(after[address], after, created) for address in created):
         return None
     added = [after[address] for address in created if after[address].kind == "resource"]
     edited = bool(before.keys() - after.keys() or created - {block.address for block in added})

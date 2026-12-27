@@ -217,19 +217,13 @@ def test_an_approval_added_between_two_pages_moves_nothing(backend_client, forma
     everything = [a["id"] for a in client.get(path).json()["approvals"]]
     first, headers = page()
     assert first == everything[:2] and headers["x-next-after"] == first[-1]
-    while True:   # one that sorts before the end of the first page
-        late = approve(client, finished(app, me), "Added in between")["id"]
-        move(app, late, 1000.0)
-        if late < first[-1]:
-            break
-        move(app, late, 3000.0)
+    late = approve(client, finished(app, me), "Added in between")["id"]
+    move(app, late, 1000.0)
+    with app.state.db.session() as session:   # it sorts before everything that was read
+        session.get(AuditEvent, late).id = "0"
     second, headers = page(after=first[-1])
-    assert second == everything[2:] and late not in second
-    rest = []
-    while "x-next-after" in headers:
-        more, headers = page(after=headers["x-next-after"])
-        rest += more
-    assert not set(rest) & set(everything)
+    assert second == everything[2:] and "x-next-after" not in headers
+    assert [a["id"] for a in client.get(path).json()["approvals"]] == ["0", *everything]
 
 
 def test_a_page_starts_only_after_an_approval_of_this_workspace(backend_client):

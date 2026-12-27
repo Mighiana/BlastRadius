@@ -808,6 +808,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_lb_listener`, `aws_lb_listener_rule` | the `message_body` of a fixed response *** |
 | policies in `jsonencode({...})` and `aws_iam_policy_document` | the name of a statement (`Sid`, `sid`) *** |
 | `aws_ecr_lifecycle_policy` | the `description` of a rule *** |
+| `output` blocks | `description` |
 | every type | `tags` with plain names, unless a policy, a selector or a lookup reads tags |
 
 \* only when the number is above zero before and after. From or to zero starts or stops something.

@@ -6,6 +6,7 @@ checked, and the report says so.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Collection, Mapping, Optional
 
@@ -154,6 +155,19 @@ def aws_provider_major(blocks: Optional[Mapping[str, Block]], lock_text: Optiona
                    or (how in ("=", "<=") and int(major) < 6) for how, major, minor in limits):
                 return 5
     return None
+
+
+def described_output(old: Block, new: Block) -> bool:
+    """The same output with another description, which only people read."""
+    if not all(block.kind == "other" and block.type == "output" and isinstance(block.body, dict) and len(block.body) == 1
+               and all(isinstance(body, dict) for body in block.body.values()) for block in (old, new)):
+        return False
+    (name, was), (other, now) = (next(iter(block.body.items())) for block in (old, new))
+    texts = [side.get("description", '""') for side in (was, now)]
+    rest = [json.dumps({key: value for key, value in side.items() if key != "description"}, sort_keys=True, default=str)
+            for side in (was, now)]
+    return name == other and rest[0] == rest[1] and all(
+        isinstance(text, str) and "${" not in text and "%{" not in text for text in texts)
 
 
 def harmless_output(block: Block) -> bool:
