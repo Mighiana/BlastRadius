@@ -102,6 +102,13 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
   has fewer. Deleting stored checks
   gives none back. A value that cannot be read stops the start of the service.
 
+* `graph/topics.py` gives a place to look at its topic (permissions, network, ...). Topics order and
+  explain places; they must never decide.
+* `reviewed_elsewhere.services` in the policy is the only way to SAFE with open parts. Then
+  `analysis_complete` and `change_analysis_complete` are both false and the result field
+  `reviewed_elsewhere` holds the reason. `server/results.py`, `server/github_publish.py` and
+  `web/src/components/ReportView.tsx` each check that reason; change the three together.
+
 ## Installation and GitHub PR delivery
 
 * Build a wheel with `python -m pip wheel . --no-deps --wheel-dir dist`.
@@ -125,7 +132,7 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
 * Invoke tests with `python -m pytest`, not the standalone pytest entry point.
   Without an installed project, standalone pytest fails importing blastradius
   from conftest (exit 4); this was reproduced during hosted CI bring-up.
-* Published, install-verified analyzer pin: b55cc5aa02e4eaff6ff8435dfe29080ca080242b.
+* Published, install-verified analyzer pin: 24fe3892735217aca8c58e3c774d1ab35ac004f2.
   The consumer workflow uses this immutable default; overrides must be full SHAs.
   Move it after engine fixes; `test_every_workflow_copy_pins_the_same_analyzer` lists
   the files. The hosted runs below used an earlier revision.
