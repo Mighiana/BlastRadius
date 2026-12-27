@@ -12,7 +12,7 @@ import os
 import posixpath
 import re
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Mapping, Optional
 
 import hcl2
 
@@ -80,10 +80,28 @@ def read_by_terragrunt(changed: Iterable[str], everything: Iterable[str]) -> boo
             and any(path.rsplit("/", 1)[-1] in ("terragrunt.hcl", "root.hcl") for path in everything))
 
 
-def calls_folder(path: str, text: str, directory: str) -> bool:
-    """Whether the Terraform file at `path` calls `directory` as a module, so that it chooses its variables."""
-    folder = posixpath.dirname(path)
-    return any(posixpath.normpath(posixpath.join(folder, source)) == directory for source in _LOCAL_SOURCE.findall(text))
+def gives_values(sides: Iterable[Mapping[str, str]], directory: str, changed: Iterable[str]) -> str:
+    """The first of the `changed` Terraform files that can give `directory` other values, or "".
+
+    A folder that calls `directory` as a module chooses its variables. It can take them from its own
+    callers and from the results of the modules that it calls. `sides` holds the text of the Terraform
+    files outside `directory` by their path, before and after the change.
+    """
+    givers: set[str] = set()
+    for texts in sides:
+        calls: dict[str, set[str]] = {}
+        for path, text in texts.items():
+            folder = posixpath.dirname(path) or "."
+            calls.setdefault(folder, set()).update(
+                posixpath.normpath(posixpath.join(folder, source)) for source in _LOCAL_SOURCE.findall(text))
+        above = {directory}
+        while more := {folder for folder, called in calls.items() if called & above} - above:
+            above |= more
+        reached = above - {directory}
+        while more := {called for folder in reached for called in calls.get(folder, ())} - reached - {directory}:
+            reached |= more
+        givers |= reached
+    return min((path for path in changed if (posixpath.dirname(path) or ".") in givers), default="")
 
 
 def variable_file_paths(directory: Path) -> list[Path]:

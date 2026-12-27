@@ -457,14 +457,14 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
     """A changed file, anywhere in the repository, can give Terraform other values for its variables.
 
     That is a variable file that the analysis does not read, or a file that mentions Terraform,
-    such as a workflow with `-var`. When other Terraform files call `directory` as a module, any of
-    them can. Both versions of a file count.
+    such as a workflow with `-var`, or a Terraform file of a folder that calls `directory` as a module
+    or gives values to such a folder. Both versions of a file count.
     """
     from blastradius.parser.variable_files import (
         LOCAL_SOURCE,
         MENTIONS_VALUES,
         TERRAFORM,
-        calls_folder,
+        gives_values,
         may_set_values,
         read_by_terragrunt,
     )
@@ -473,7 +473,7 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
     directory = posixpath.normpath(posixpath.join(_run(repo, ["rev-parse", "--show-prefix"]).rstrip("\n"), directory))
     fields = _run(top, ["diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", base_sha, head_sha]).split("\0")
     unsure: set[str] = set()
-    terraform = False
+    terraform: set[str] = set()
     for details, path in zip(fields[::2], fields[1::2]):
         modes = details.lstrip(":").split(" ")[:2]
         if all(mode == "000000" or _analyzed(path, mode, directory) for mode in modes):
@@ -482,7 +482,7 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
         if by_name or any(not mode.startswith(("100", "000")) for mode in modes):   # a link or a submodule: not seen
             return path
         if path.endswith(TERRAFORM):
-            terraform = True
+            terraform.add(path)
         elif by_name is None:
             unsure.add(path)
     for sha in (base_sha, head_sha):
@@ -491,11 +491,17 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
         mentioning = sorted(unsure.intersection(_searched(top, sha, MENTIONS_VALUES))) if unsure else []
         if mentioning:
             return mentioning[0]
-        if terraform:
-            for path in _searched(top, sha, LOCAL_SOURCE):
-                if path.endswith(TERRAFORM) and calls_folder(path, _run(top, ["show", f"{sha}:{path}"]), directory):
-                    return path
-    return ""
+    if not terraform:
+        return ""
+    same: dict[str, str] = {}   # the text of a file that the change does not touch is read once
+    sides = []
+    for sha in (base_sha, head_sha):
+        calling = [path for path in _searched(top, sha, LOCAL_SOURCE)
+                   if path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") != directory]
+        texts = {path: same.get(path) or _run(top, ["show", f"{sha}:{path}"]) for path in calling}
+        same = {path: text for path, text in texts.items() if path not in terraform}
+        sides.append(texts)
+    return gives_values(sides, directory, terraform)
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],

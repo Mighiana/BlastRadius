@@ -339,6 +339,11 @@ empty Terraform snapshot, the check stops and requires review.
 `.tfvars` contents are never fetched, because they can hold secrets; a changed one is noticed.
 The engine also marks unsupported Terraform semantics incomplete.
 Scripts, workflows, Terraform, providers and modules are never executed.
+When Terraform files of other folders change, the App also reads the `.tf` files of the repository to see
+whether one of those folders gives values to the analyzed folder. Up to 40 files are read one by one, more
+of them in groups of 100 with one GraphQL question per group. A text counts only when it has the digest that Git
+knows. When the files are too many or too large (24 groups, 300 KB in a group, 256 KB in a file), or
+GitHub does not give them, the answer is REVIEW and names a file that changed.
 
 Admission and quota accounting use the existing workspace lock and monthly quota.
 Accepted analysis attempts count even on failure. Policy is captured from trusted

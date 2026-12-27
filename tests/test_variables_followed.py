@@ -412,6 +412,20 @@ def test_a_folder_that_is_called_as_a_module_gets_its_values_from_the_caller(tmp
     assert result["decision"] == "REVIEW REQUIRED" and "VARIABLE_VALUES_CAN_DIFFER" in json.dumps(result)
 
 
+def test_a_change_elsewhere_matters_only_when_it_can_reach_the_caller(tmp_path):
+    """`live` calls the folder and a module that gives it a name; `stage` and the module below the folder do neither."""
+    fixed = {"live/main.tf": _CALL % ("../infra", "module.names.internal") + 'module "names" {\n  source = "../names"\n}\n'}
+    results = {}
+    for path in ("names/outputs.tf", "stage/main.tf"):
+        before, after = _outside(path, 'output "internal" {\n  value = true\n}\n', 'output "internal" {\n  value = false\n}\n')
+        (tmp_path / path.split("/")[0]).mkdir()
+        results[path] = _repo_result(tmp_path / path.split("/")[0], {**fixed, **before}, {**fixed, **after})
+    assert results["stage/main.tf"]["decision"] == "SAFE TO MERGE"
+    asks = results["names/outputs.tf"]
+    assert asks["decision"] == "REVIEW REQUIRED"
+    assert [place["address"] for place in asks["places_to_look"]] == ["names/outputs.tf"]   # the file that changed
+
+
 def test_other_terraform_that_calls_another_module_does_not_matter(tmp_path):
     call = _CALL % ("../modules/app", "%s")
     assert _repo_result(tmp_path, *_outside("live/main.tf", call % "true", call % "false"))["decision"] == "SAFE TO MERGE"

@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import json
+import logging
 import os
 import posixpath
 import re
@@ -26,11 +27,12 @@ from blastradius.parser.script_files import LINK, FileDigests
 from blastradius.parser.variable_files import (
     MENTIONS_VALUES,
     TERRAFORM,
-    calls_folder,
+    gives_values,
     may_set_values,
     read_by_terragrunt,
 )
 from blastradius.server.config import Settings
+from blastradius.server.observability import log_event
 from blastradius.server.schemas import terraform_file_name
 from blastradius.server.github_types import (
     Account,
@@ -52,6 +54,7 @@ from blastradius.server.github_types import (
     UserToken,
 )
 
+LOGGER = logging.getLogger(__name__)
 Model = TypeVar("Model", bound=BaseModel)
 READ_PERMISSIONS = {"contents": "read", "pull_requests": "read", "metadata": "read"}
 WRITE_PERMISSIONS = {
@@ -70,6 +73,11 @@ MAX_CHECKED_FILES = 40
 FILE_NOT_READ = "TERRAFORM_FILE_NOT_READ"   # a file of the analyzed folder that was left out
 NOTHING_READ = "_not_read.tf"   # stands for a folder of which no file could be read
 MAX_CHECKED_BYTES = 256 * 1024
+# More files than MAX_CHECKED_FILES are read together: so many files and bytes with one request, in so many requests.
+GROUP_FILES = 100
+GROUP_BYTES = 300 * 1024
+MAX_GROUPS = 24
+KEPT_REQUESTS = 20   # for what follows in the same check
 
 
 class GitHubError(Exception):
@@ -528,9 +536,9 @@ class GitHubAPI:
         )
         unsure: list[TreeEntry] = []
         directory = posixpath.normpath(root)
-        elsewhere = [entry for side in (before, after) for path, entry in side.items()
-                     if path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") != directory]
-        terraform = False
+        elsewhere = [{path: entry for path, entry in side.items()
+                      if path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") != directory} for side in (before, after)]
+        terraform: set[str] = set()
         for path in sorted(before.keys() | after.keys()):
             entries = [entry for entry in (before.get(path), after.get(path)) if entry]
             if len(entries) == 2 and (entries[0].sha, entries[0].mode) == (entries[1].sha, entries[1].mode):
@@ -539,38 +547,82 @@ class GitHubAPI:
             if by_name or any(entry.mode not in {"100644", "100755"} for entry in entries):
                 return path
             if path.endswith(TERRAFORM):
-                terraform = terraform or entries[0] in elsewhere
+                if (posixpath.dirname(path) or ".") != directory:
+                    terraform.add(path)
             elif by_name is None:
                 unsure.extend(entries)
         if read_by_terragrunt((entry.path for entry in unsure), before.keys() | after.keys()):
             return sorted(entry.path for entry in unsure)[0]
-        callers = elsewhere if terraform else []
-        known = known or {}
-        for entry in callers:
-            if entry.sha in known and calls_folder(entry.path, known[entry.sha], directory):
+        texts = {sha: text.encode() for sha, text in (known or {}).items()}
+        others = [entry for side in elsewhere for entry in side.values()] if terraform else []
+        sizes = {entry.sha: entry.size for entry in [*unsure, *others] if entry.sha not in texts}
+        contents = self._contents(token, repository, sizes)
+        if contents is None:   # too much to read: not known
+            return min(terraform.union(entry.path for entry in unsure))
+        texts |= contents
+        for entry in unsure:
+            if re.search(MENTIONS_VALUES.encode(), texts[entry.sha], re.IGNORECASE):
                 return entry.path
-        callers = [entry for entry in callers if entry.sha not in known]
-        to_read = {entry.sha: entry.size for entry in [*unsure, *callers]}
-        if len(to_read) > MAX_CHECKED_FILES or any(size > MAX_CHECKED_BYTES for size in to_read.values()):
-            return min(entry.path for entry in [*unsure, *callers])   # too much to read: not known
-        blobs = f"/repos/{repository.full_name}/git/blobs"
-        for sha in sorted(to_read):
-            blob = self.model(Blob, "GET", f"{blobs}/{sha}", token)
+        if not terraform:
+            return ""
+        sides = ({path: texts[entry.sha].decode("utf-8", "replace") for path, entry in side.items()} for side in elsewhere)
+        return gives_values(sides, directory, terraform)
+
+    def _contents(self, token: str, repository: Repository, sizes: Mapping[str, int]) -> dict[str, bytes] | None:
+        """The files with these digests, or None when that is too much to read."""
+        if any(size > MAX_CHECKED_BYTES for size in sizes.values()):
+            return None
+        found: dict[str, bytes] = {}
+        if len(sizes) > MAX_CHECKED_FILES:
+            groups: list[list[str]] = [[]]
+            for sha, size in sorted(sizes.items()):
+                if len(groups[-1]) == GROUP_FILES or sum(map(sizes.__getitem__, groups[-1])) + size > GROUP_BYTES:
+                    groups.append([])
+                groups[-1].append(sha)
+            if len(groups) > min(MAX_GROUPS, self.remaining - KEPT_REQUESTS):
+                return None
+            for group in groups:
+                found |= self._group(token, repository, group)
+        rest = [sha for sha in sizes if sha not in found]
+        if len(rest) > MAX_CHECKED_FILES:
+            return None
+        for sha in rest:
+            blob = self.model(Blob, "GET", f"/repos/{repository.full_name}/git/blobs/{sha}", token)
             try:
-                content = base64.b64decode("".join(blob.content.split()), validate=True)
+                found[sha] = base64.b64decode("".join(blob.content.split()), validate=True)
             except (UnicodeError, binascii.Error):
                 raise GitHubError("github_blob_invalid") from None
             if blob.sha != sha:
                 raise GitHubError("github_blob_mismatch")
-            if re.search(MENTIONS_VALUES.encode(), content, re.IGNORECASE):
-                for entry in unsure:
-                    if entry.sha == sha:
-                        return entry.path
-            text = content.decode("utf-8", "replace")
-            for entry in callers:
-                if entry.sha == sha and calls_folder(entry.path, text, directory):
-                    return entry.path
-        return ""
+        return found
+
+    def _group(self, token: str, repository: Repository, group: list[str]) -> dict[str, bytes]:
+        """Several files with one question. Only a text with the right digest counts: another one is not whole."""
+        fields = " ".join(f'f{sha}: object(oid: "{sha}") {{ ... on Blob {{ text }} }}' for sha in group)
+        owner, name = repository.full_name.split("/")
+        try:
+            answer = self.request("POST", "/graphql", token, {
+                "query": f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {fields} }} }}",
+                "variables": {"owner": owner, "name": name},
+            })
+        except GitHubError as exc:
+            if exc.code == "service_stopping":
+                raise
+            log_event(LOGGER, logging.WARNING, "github.group_not_read", error=exc.code)
+            return {}
+        found: dict[str, bytes] = {}
+        data = answer.get("data") if isinstance(answer, dict) else None
+        files = data.get("repository") if isinstance(data, dict) else None
+        if not isinstance(files, dict):
+            return found
+        for sha in group:
+            blob = files.get(f"f{sha}")
+            text = blob.get("text") if isinstance(blob, dict) else None
+            if isinstance(text, str):
+                content = text.encode("utf-8", "replace")
+                if hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest() == sha:
+                    found[sha] = content
+        return found
 
     def file_digests(
         self, token: str, repository: Repository, sha: str, root: str, files: Mapping[str, str],
