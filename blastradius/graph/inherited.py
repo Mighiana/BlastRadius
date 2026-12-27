@@ -1106,3 +1106,80 @@ def mark_inherited(
         [replace(d, inherited=True) if d.blocks_analysis and _same(d) in inherited
          else replace(d, blocks_analysis=False) if _same(d) in assumed else d for d in side]
         for side in (before_diagnostics, after_diagnostics))
+
+
+def _runs_command(value: Any) -> bool:
+    if isinstance(value, list):
+        return any(map(_runs_command, value))
+    return isinstance(value, dict) and any(
+        key.strip('"') in {"command", "commands", "provisioner", "local-exec", "remote-exec"}
+        or _runs_command(item) for key, item in value.items())
+
+
+def inherited_without_services(
+    before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
+    before_notes: list[Diagnostic], after_notes: list[Diagnostic], short: Mapping[str, str],
+    services: tuple[str, ...], same_files: Optional[bool],
+) -> Optional[list[Diagnostic]]:
+    """Return the inherited gaps after removing service edits, or None if review is still needed."""
+    if before is None or after is None:
+        return None
+    edits = set(places_to_look(before, after))
+    if not edits:
+        return None
+    prefixes = tuple(name + "_" for name in services)
+    for address in edits:
+        old, new = before.get(address), after.get(address)
+        block = new or old
+        if (block is None or block.kind not in ("resource", "data")
+                or not block.type.startswith(prefixes)):
+            return None
+
+    # Follow affected values through unchanged locals and same-service readers.
+    # Keep those readers in the inheritance check, including their file dependencies.
+    sources = changed_sources(before, after)
+    remaining = []
+    diagnostics = []
+    for blocks, notes in ((before, before_notes), (after, after_notes)):
+        reverse: dict[str, set[str]] = {}
+        for address, block in blocks.items():
+            if (address in edits or before.get(address) != after.get(address)) and _runs_command(block.body):
+                return None
+            if block.duplicate or (block.everything and address not in edits):
+                return None
+            for ref in block.references:
+                reverse.setdefault(ref, set()).add(address)
+
+        for prefix in prefixes:
+            roots = {a for a in edits if a in blocks and blocks[a].type.startswith(prefix)}
+            if not roots:
+                continue
+            inputs = sources & _reach_forward(blocks, roots) & blocks.keys()
+            for address in _reach_reverse(roots | inputs, reverse):
+                block = blocks[address]
+                if address in edits or block.kind == "local" or (block.kind == "variable" and address in inputs):
+                    continue
+                if (block.kind not in ("resource", "data") or not block.type.startswith(prefix)
+                        or _runs_command(block.body)):
+                    return None
+
+        remaining.append({a: b for a, b in blocks.items() if a not in edits})
+        keep = []
+        for note in notes:
+            if not note.blocks_analysis:
+                continue
+            owners = _owners(note, blocks, short)
+            if not owners:
+                return None
+            # A type-wide gap still belongs to every unedited instance of that type.
+            if note.code != _BY_TYPE or not edits.issuperset(owners):
+                keep.append(note)
+        diagnostics.append(keep)
+
+    if not neutral_change(*remaining):
+        return None
+    sides = mark_inherited(remaining[0], remaining[1], diagnostics[0], diagnostics[1],
+                           short=short, same_files=same_files)
+    if any(d.blocks_analysis and not d.inherited for side in sides for d in side):
+        return None
+    return [d for d in sides[1] if d.inherited]

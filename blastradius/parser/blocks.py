@@ -274,6 +274,9 @@ def read_blocks(documents: Iterable[tuple[str, dict]]) -> dict[str, Block]:
                     for name, body in entry.items():
                         if not name.startswith("__"):
                             add(f"local.{_unquote(name)}", "local", "local", source_file, body)
+                elif section == "module_terraform" and isinstance(entry.get("of"), str) and "terraform" in entry:
+                    # Match settings by module across revisions, including split terraform blocks.
+                    add(entry["of"].rstrip(".") + " terraform", "terraform", "terraform", source_file, entry["terraform"])
                 elif section == "terraform":
                     add("terraform", "terraform", "terraform", source_file, entry)
                 elif section in ("variable", "module", "provider"):

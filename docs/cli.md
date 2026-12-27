@@ -117,6 +117,8 @@ trust:
   own_accounts: ["123456789012"]
   trusted_accounts: ["111122223333"]
   trusted_organizations: ["o-abcdef1234"]
+reviewed_elsewhere:
+  services: [fastly, datadog]
 network:
   block_public_ipv4_prefix: 8
   review_public_ipv4_prefix: 23
@@ -124,6 +126,18 @@ network:
   review_public_ipv6_prefix: 47
   trusted_cidrs: ["203.0.113.0/24"]
 ```
+
+`reviewed_elsewhere.services` defaults to an empty list. Use it only when another
+team or tool reviews those services. List up to 20 lower-case provider prefixes
+(the part before the first underscore, as in `fastly_service`). AWS, AWSCC and
+helpers such as `local`, `external` and `http` are excluded. Git checks use the
+base policy, so adding this rule cannot approve its own change.
+
+Changes to those resources and data sources can qualify even when only a
+local or variable they use changed. A shared input that also reaches AWS,
+a module or an output still requires review. [The places to look at](coverage.md#the-places-to-look-at) explains
+when review is still required. The rule leaves findings, network limits, score
+thresholds and blocks intact. `gate.strict_coverage: true` takes precedence.
 
 `trust` lists the accounts and organizations an IAM role may name without
 needing review; see [role trust](coverage.md#iam-role-trust). A role that names

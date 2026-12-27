@@ -14,6 +14,7 @@ organization default. The API rejects unknown fields and unsupported rules:
     "strict_coverage": false,
     "review_passes_check": false
   },
+  "reviewed_elsewhere": {"services": []},
   "allowed": {"public_https": true},
   "thresholds": {"minimum_security_score": null},
   "trust": {"own_accounts": [], "trusted_accounts": [], "trusted_organizations": []},
@@ -36,6 +37,12 @@ finding that names only listed accounts from requiring review, and
 `trusted_organizations` does the same for a listed organization. The finding is
 still reported, with a "Trusted by policy" note. Public and undecided trust are
 never affected.
+
+`reviewed_elsewhere.services` accepts up to 20 lower-case provider prefixes
+for services reviewed separately. It defaults to empty and follows the
+[repository policy](cli.md#repository-policy). A SAFE result names the
+delegated parts and preserves their coverage gaps. Strict coverage still
+requires review.
 
 `network` is optional and follows the same rules as in a policy file; see
 [repository policy](cli.md#repository-policy). A policy stored before this

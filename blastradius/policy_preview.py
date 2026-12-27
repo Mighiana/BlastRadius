@@ -27,7 +27,8 @@ COUNTS = {
 
 
 def _settings(policy: Policy) -> dict[str, Any]:
-    settings = {"terraform_dir": policy.terraform_dir}
+    settings: dict[str, Any] = {"terraform_dir": policy.terraform_dir}
+    settings["reviewed_elsewhere.services"] = policy.reviewed_elsewhere
     for section, keys in DEFAULTS.items():
         for key in keys:
             attr = "allow_public_https" if key == "public_https" else key
