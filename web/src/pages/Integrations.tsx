@@ -48,7 +48,7 @@ function ProjectConnection({ project, org, available, selfService, installations
   const verified = installations.some(item => item.status === 'active');
   const manager = canManage(org.role);
   return <><section className="panel" aria-labelledby="setup-progress"><h2 id="setup-progress">Setup progress</h2>
-    {published && checked.data?.state === 'healthy' ? <p className="notice ok" role="status"><CheckCircle2 size={18} aria-hidden="true" />Setup complete. Pull requests in {connection?.full_name} are being checked.</p> : null}
+    {published && checked.data?.state === 'healthy' ? <div className="notice ok" role="status"><CheckCircle2 size={18} aria-hidden="true" />Setup complete. Pull requests in {connection?.full_name} are being checked.</div> : null}
     {published && checked.data && checked.data.state !== 'healthy' ? <p className="notice warning" role="status">A first check was published, but the connection has a problem now. See “Health” below.</p> : null}
     <ol className="setup-steps">
       <Step done={verified} title={selfService ? 'Connect your GitHub account' : 'Install the GitHub App'}>{verified ? selfService ? 'A GitHub account is connected to this workspace.' : 'The App is installed and the operator has verified it for this workspace.' : selfService ? 'Install the App and connect GitHub above.' : available ? 'A GitHub account admin installs the App for the repositories to check. Then the operator verifies the installation for this workspace; installing alone does not connect it.' : 'Waiting for the operator to configure GitHub.'}
