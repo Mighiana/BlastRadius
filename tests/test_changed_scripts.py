@@ -261,13 +261,15 @@ def test_a_script_outside_the_folders_keeps_the_answer_with_a_note_in_every_form
     ("kubectl apply -f=./app", "app/a.yaml"), ("kubectl apply -k app", "app/a.yaml"), ("aws s3 sync app s3://b", "app/a.css"),
     ("aws s3 cp --recursive app/dist s3://b", "app/dist/a.css"), ("python -m app.main", "app/main.py"), ("(cd app && ls) && make", "Makefile"),
     ("for f in app/src/*; do sh $f; done", "app/src/x.js"), ("cat ./app/*.sql | psql", "app/x.sql"), ("zip -r x.zip *", "app/x.py"),
+    ("grep foo app/*.sql", "app/x.sql"), ("cat \"${path.module}\"/app/*.sql", "app/x.sql"), ("cat app/[ab].sql", "app/a.sql"),
+    ("cat app/{a,b}.sql", "app/a.sql"), ("bash -c \"grep foo app/*.sql\"", "app/x.sql"), ("kubectl apply -f 'app/*.yaml'", "app/x.yaml"),
     ("terraform -chdir=app apply", "app/x.json"), ("aws s3 cp ${path.module}/app/* s3://b", "app/x.css"), ("docker build .docker", ".docker/Dockerfile"), ("docker --debug build app", "app/Dockerfile"), ("rsync -n app /tmp", "app/x.py"),
     ("cd app && ./run && cd ../lib && ./deploy", "lib/deploy"), ("cd app && cd ../lib && ./run", "lib/run"), ("helm upgrade api charts/api", "charts/api/values.yaml"),
 ])
 @pytest.mark.parametrize("folder", [None, "${path.module}"])
 def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, changed, folder):
     main = 'resource "null_resource" "n" {\n  provisioner "local-exec" {\n    command = "%s"\n%s  }\n}\n' % (
-        command, f'    working_dir = "{folder}"\n' if folder else "")
+        command.replace('"', '\\"'), f'    working_dir = "{folder}"\n' if folder else "")
     repo = _repository(tmp_path, main, {changed: "a", "other/notes.txt": "a"}, {changed: "b", "other/notes.txt": "a"})
     args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
     result = _json(args)
@@ -286,7 +288,9 @@ def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, cha
     ("terraform version", "terraform/vars.json"), ("python -m pip --version", "python/demo.py"), ("cd app && cd ../lib && ./run", "app/run"),
     ("cd app && ls x && cd ../lib && ./deploy", "deploy"), ("kubectl get pods -n build", "build/x"),
     ("psql -c 'select * from x'", "app/x.sql"), ("aws ec2 describe-instances --query 'Reservations[*].Instances[*].Id'", "app/x.py"),
-    ("rm -rf /tmp/*", "app/x.py"), ("curl https://example.org/x?y=1", "app/x.py"), ("expr 2 * 3", "app/x.py"),
+    ("grep -E 'app/.*' log", "app/x.py"), ("echo hello *", "app/x.py"),
+    ("sqlite3 db 'select * from x'", "app/x.py"), ("curl -s 'https://e.org/a[1-3]/*'", "app/x.py"), ("jq '.items[0].name' /tmp/x", "items.py"),
+    ("aws logs tail /aws/lambda/x --filter-pattern '?ERROR ?WARN'", "app/x.py"), ("rm -rf /tmp/*", "app/x.py"), ("curl https://example.org/x?y=1", "app/x.py"), ("expr 6 / 3", "app/x.py"),
     ("cd app && ./run", "run"), ("sleep 5; echo app", "app/x.py"), ("jq . x.json", "app/x.py"),
 ])
 def test_a_word_that_is_no_file(tmp_path, command, changed):

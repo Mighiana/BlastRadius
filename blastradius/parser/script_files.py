@@ -56,13 +56,15 @@ _NAMES_A_FILE = frozenset({"-f", "-k", "--file", "--filename", "--values", "--te
 _FORCES = frozenset({"curl", "wget", "rm", "tail", "cp", "mv", "ln", "pkill"})   # `-f` and `-k` mean something else there
 # Programs whose words are mostly names in another place (`kubectl get pods -n app`), and what they do with files here.
 _ELSEWHERE = frozenset({"aws", "kubectl", "helm", "curl", "wget", "git", "gh", "gcloud", "az", "terraform", "tofu", "terragrunt", "ssh", "eksctl", "vault",
-                        *_CONTAINERS, "jq", "yq", "sleep", "grep", "sed", "awk", "psql", "mysql", "expr"})
+                        *_CONTAINERS, "jq", "yq", "sleep", "grep", "sed", "awk", "psql", "mysql", "sqlite3", "expr"})
 _WITH_FILES = frozenset({"build", "cp", "sync", "install", "upgrade", "template", "package"})
 _NAMES_NO_FILE = frozenset({"-n", "--namespace", "--context", "--profile", "--name", "-t", "--tag"})   # of the programs in `_ELSEWHERE`
 _MODULE = re.compile(r"\$\{\s*path\.module\s*\}")
 _ROOT = re.compile(r"\$\{\s*path\.(?:root|cwd)\s*\}")
 _PLAIN = re.compile(r"\.?\w[\w.@+ -]*(?:/[\w.@+ -]+)*/?")
-_MANY = re.compile(r"((?:\$\{[^{}]*\}/)?(?:[\w.@+-]*/)*)[\w.@+-]*[*?]")
+_MANY = re.compile(r"((?:\$\{[^{}]*\}/)?(?:[\w.@+-]*/)*)[\w.@+-]*(?:[*?]|(?<=[\w./@+-])[\[{])")
+_QUOTED = re.compile(r"""\"[^\"]*\"|'[^']*'""")
+_LOOKS_FOR_TEXT = frozenset({"grep", "egrep", "sed", "awk", "psql", "mysql", "sqlite3", "expr", "curl", "wget", "jq", "yq", "aws"})   # `'app/.*'` is no file
 _WITH_SPACES = re.compile(r"""(?<=")[\w./@+-]+(?: [\w./@+-]+)+(?=")|(?<=')[\w./@+-]+(?: [\w./@+-]+)+(?=')""")
 _SPACE = "\x01"   # a space inside a name
 _ANALYZED = re.compile(r"\.(?:tf|tf\.json|tfvars|tfvars\.json)$|(?:^|/)\.terraform\.lock\.hcl$")
@@ -339,13 +341,14 @@ class _Reader:
         bases = [base]   # `cd app` changes what the paths after it mean
         returns = bool(re.search(r"\(|\bpopd\b|\bcd -", text))   # `(cd app && make) && ./run`
         for part in _NEXT_COMMAND.split(text):
-            words = [word.strip("'\";&|()<>`").replace(_SPACE, " ") for word in part.split()]
-            words = [word for word in words if word]
+            words = _words(part)
             first = next((number for number, word in enumerate(words)
                           if word not in _WRAPPERS and not word.startswith("-") and not re.match(r"\w+=", word)), len(words))
             if first == len(words):
                 continue
             program = posixpath.basename(words[first])
+            if program in _LOOKS_FOR_TEXT:
+                words = _words(_QUOTED.sub(lambda quoted: re.sub(r"[*?\[{]", "=", quoted[0].replace("${", "\x02")).replace("\x02", "${"), part))
             target = next((number for number in range(first + 1, len(words)) if not words[number].startswith("-")), -1)
             if here and program in ("cd", "pushd") and target > 0:
                 where = self.name(words[target], folder) if "$" not in words[target].replace("${", "") else None
@@ -386,12 +389,12 @@ class _Reader:
                 runs = number == first or number == target and bool(_RUNS.fullmatch(program)) or file
                 plain = here and not named_only and (runs and number != first or local and number != first and not other or goes or "/" in word)
                 for written in dict.fromkeys((word, word.replace("\\", "/"))):
-                    yield self._word(written, folder, starts, runs, here, plain)
+                    yield self._word(written, folder, starts, runs, here, plain, here and not named_only)
 
-    def _word(self, word: str, folder: str, bases: list[str], runs: bool, here: bool, plain: bool) -> Reads:
-        """What one word of a command can name. `runs`: it is in the place of a script or a file. `plain`: it can be a folder."""
-        if here and (files := _MANY.match(word)):   # `../app/src/*`
-            if files[1].startswith("/") or not files[1] and not plain:
+    def _word(self, word: str, folder: str, bases: list[str], runs: bool, here: bool, plain: bool, many: bool) -> Reads:
+        """What one word of a command can name. `runs`: it is in the place of a script or a file. `plain`: it can be a folder. `many`: with `*`."""
+        if many and (files := _MANY.match(re.sub("[\"']", "", word))) and (files[1] or files[0][-1] in "*?"):   # `../app/src/*`
+            if files[1].startswith("/"):
                 return Reads()
             word = files[1] or "./"
         if word in (".", ".."):
@@ -428,6 +431,11 @@ def _together(found: Iterable[Reads]) -> Reads:
     return Reads(frozenset().union(*(one.names for one in listed)), any(one.unknown for one in listed),
                  frozenset().union(*(one.texts for one in listed)), frozenset().union(*(one.folders for one in listed)),
                  frozenset().union(*(one.words for one in listed)), any(one.anywhere for one in listed))
+
+
+def _words(part: str) -> list[str]:
+    words = [word.strip("'\";&|()<>`").replace(_SPACE, " ") for word in part.split()]
+    return [word for word in words if word]
 
 
 def _texts(value: Any) -> Iterator[str]:

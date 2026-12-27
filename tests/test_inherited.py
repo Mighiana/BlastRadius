@@ -508,8 +508,32 @@ def test_an_answer_that_is_asked_with_the_edited_part_can_differ(tmp_path, name)
     ('output "arn" {\n  value = aws_iam_policy.p.arn\n}\n', Decision.SAFE),
     ('resource "aws_iam_role_policy_attachment" "a" {\n  role = "r"\n  policy_arn = aws_iam_policy.p[0].arn\n  depends_on = [aws_iam_policy.p]\n}\n',
      Decision.SAFE),
-], ids=["nobody", "another-policy", "a-local", "the-whole-resource", "an-output", "read-back", "its-arn", "an-attachment"])
+    ('output "arn" {\n  value = aws_iam_policy.p[var.map[var.key]].arn\n}\n', Decision.SAFE),
+    ('output "arns" {\n  value = [aws_iam_policy.p[*].arn, aws_iam_policy.p.*.id]\n}\n', Decision.SAFE),
+    ('output "first" {\n  value = jsondecode(aws_iam_policy.p.east.policy).Statement[0].Action[0]\n}\n', Decision.REVIEW),
+    ('output "first" {\n  value = jsondecode(aws_iam_policy.p["policy"]).Statement[0].Action[0]\n}\n', Decision.REVIEW),
+    ('output "first" {\n  value = jsondecode(aws_iam_policy.p.name.policy).Statement[0].Action[0]\n}\n', Decision.REVIEW),
+    ('module "m" {\n  source = "./m"\n  policies = aws_iam_policy.p[*]\n}\n', Decision.REVIEW),
+    ('output "first" {\n  value = [for p in aws_iam_policy.p : jsondecode(p.policy).Statement[0].Action[0]]\n}\n', Decision.REVIEW),
+], ids=["nobody", "another-policy", "a-local", "the-whole-resource", "an-output", "read-back", "its-arn", "an-attachment",
+        "nested-index", "splats", "a-key", "brackets", "a-key-called-name", "a-module", "a-loop"])
 def test_the_order_of_actions_counts_when_other_code_reads_the_policy(tmp_path, reader, decision):
     policy = 'resource "aws_iam_policy" "p" {\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s], Resource = var.r }] })\n}\nvariable "r" {}\n'
     was, now = (SAFE + LB + policy % actions + reader for actions in ('"s3:GetObject", "s3:*"', '"s3:*", "s3:GetObject"'))
+    assert _decision(tmp_path, was, now) is decision
+
+
+@pytest.mark.parametrize("reader, decision", [("aws_iam_policy.p.name", Decision.REVIEW), ('aws_iam_policy.p["name"].name', Decision.SAFE)])
+def test_a_key_of_several_resources_can_look_like_a_setting(tmp_path, reader, decision):
+    policy = ('resource "aws_iam_policy" "p" {\n  for_each = toset(["name"])\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s], '
+              'Resource = var.r }] })\n}\nvariable "r" {}\nlocals {\n  one = ' + reader + '\n}\n')
+    was, now = (SAFE + LB + policy % actions for actions in ('"s3:GetObject", "s3:*"', '"s3:*", "s3:GetObject"'))
+    assert _decision(tmp_path, was, now) is decision
+
+
+@pytest.mark.parametrize("reader, decision", [("aws_iam_policy.p.name", Decision.REVIEW), ('aws_iam_policy.p["name"].name', Decision.SAFE)])
+def test_a_key_of_several_resources_can_look_like_a_setting(tmp_path, reader, decision):
+    policy = ('resource "aws_iam_policy" "p" {\n  for_each = toset(["name"])\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s], '
+              'Resource = var.r }] })\n}\nvariable "r" {}\nlocals {\n  one = ' + reader + '\n}\n')
+    was, now = (SAFE + LB + policy % actions for actions in ('"s3:GetObject", "s3:*"', '"s3:*", "s3:GetObject"'))
     assert _decision(tmp_path, was, now) is decision

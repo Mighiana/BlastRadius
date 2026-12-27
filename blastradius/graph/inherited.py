@@ -145,15 +145,22 @@ def _same_policy(name: str, was: Any, now: Any) -> bool:
     return old is not None and new is not None and in_any_order(old) == in_any_order(new)
 
 
+# What other code usually takes from a resource with a policy.
+_NOT_THE_POLICY = r"(?:arn|id|name|name_prefix|path|unique_id|policy_id|key_id|bucket|url|queue_url|repository_url|endpoint|domain_name)"
+
+
 def _read_elsewhere(address: str, name: str, blocks: Mapping[str, Block]) -> bool:
     """Whether other code can read the setting `name` of this resource, as in `jsondecode(aws_iam_policy.p.policy).Statement[0]`."""
     short = ".".join(address.rsplit(".", 2)[-2:])
-    named = re.compile(rf"(?<![\w-]){re.escape(short)}(?![\w-])(?!\s*(?:\[[^\[\]]*\]\s*)?\.\s*(?!{name}\b)[A-Za-z_])")
-    for other, block in blocks.items():
-        if other == address:
+    body = blocks[address].body if address in blocks else None
+    several = isinstance(body, dict) and ("for_each" in body or "count" in body)   # then `p.name` can be the resource with the key `name`
+    index = r"(?:\s*\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]|\s*\.\s*\*)" + ("" if several else "?")
+    other = re.compile(rf"(?<![\w-]){re.escape(short)}(?![\w-])(?!{index}\s*\.\s*{_NOT_THE_POLICY}(?![\w-]|\s*[.\[]))")
+    for user, block in blocks.items():
+        if user == address:
             continue
-        body = {key: value for key, value in block.body.items() if key != "depends_on"} if isinstance(block.body, dict) else block.body
-        if named.search(text := json.dumps(body, default=str)) or block.kind == "data" and short in text:   # a data source can read it back
+        settings = {key: value for key, value in block.body.items() if key != "depends_on"} if isinstance(block.body, dict) else block.body
+        if other.search(text := json.dumps(settings, default=str)) or block.kind == "data" and short in text:   # a data source can read it back
             return True
     return False
 
