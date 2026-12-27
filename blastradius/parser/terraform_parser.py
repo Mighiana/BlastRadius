@@ -12,10 +12,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from functools import cache
 from pathlib import Path
 from typing import Any, Iterable, List, Union
 
 import hcl2
+from hcl2.postlexer import PostLexer
+from lark import Lark, Token
 from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
@@ -194,6 +197,31 @@ def _module_files_block(directory: Path) -> Block:
     return Block(MODULE_FILES, "other", "module_files", "", digest.hexdigest(), frozenset(), False, False, duplicate=unreadable, body="")
 
 
+@cache
+def _template_parser() -> Lark:
+    # python-hcl2 8.1.4 misses whitespace around the expression in ${...}.
+    grammar = Path(hcl2.__file__).with_name("hcl2.lark").read_text(encoding="utf-8")
+    grammar += "\n%override interpolation: INTERP_START NL_OR_COMMENT* expression NL_OR_COMMENT* RBRACE\n"
+    return Lark(grammar, parser="lalr", propagate_positions=True, postlex=PostLexer())
+
+
+def _load_hcl(text: str, name: str) -> dict:
+    try:
+        return hcl2.loads(text)
+    except UnexpectedInput:
+        if "${" not in text:
+            raise
+    tree = _template_parser().parse(text + "\n")
+    for part in tree.find_data("string_part"):
+        token = part.children[0]
+        if isinstance(token, Token) and token.type == "STRING_CHARS" and "\n" in token:
+            raise TerraformSyntaxError(name, token.line)
+    # The serializer expects just the opening token, expression and closing brace.
+    for node in tree.find_data("interpolation"):
+        node.children = [child for child in node.children if not (isinstance(child, Token) and child.type == "NL_OR_COMMENT")]
+    return hcl2.serialize(hcl2.transform(tree))
+
+
 class _Reader:
     """Reads the files of a configuration within one budget, and the folders of its local modules."""
 
@@ -213,7 +241,7 @@ class _Reader:
             raise InputLimitError(f"Terraform root exceeds {MAX_INPUT_BYTES} bytes")
         check_text_depth(text)
         try:
-            document = hcl2.loads(text)
+            document = _load_hcl(text, name)
         except RecursionError as error:
             raise InputLimitError("HCL parser nesting budget exceeded") from error
         except UnexpectedInput as error:

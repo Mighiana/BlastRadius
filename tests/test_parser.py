@@ -1,6 +1,11 @@
 """Terraform parsing and normalization."""
 
+import pytest
+
 from blastradius.parser.terraform_parser import (
+    TerraformSyntaxError,
+    _load_hcl,
+    parse_file,
     as_list,
     parse_policy_document,
     policy_statements,
@@ -97,3 +102,29 @@ def test_repeated_policy_parses_are_independent_copies():
     second = parse_policy_document(policy)
     assert second == {"Statement": [{"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": "${aws_s3_bucket.a.arn}"}]}
     assert second["Statement"][0]["Resource"].addresses == ("aws_s3_bucket.a",)
+
+
+def test_multiline_template_preserves_other_text():
+    document = _load_hcl('''# "${ignored(
+body = <<EOF
+"${foo(
+)}"
+EOF
+tags = ["${concat(
+  list(map("key", "${var.name}")),
+  null_resource.tags.*.triggers)
+}"]
+plain = "$${literal}"
+''', "main.tf")
+    assert document["body"] == '"<<EOF\n"${foo(\n)}"\nEOF"'
+    assert document["plain"] == '"$${literal}"'
+    assert document["tags"] == ['"${concat(list(map("key", "${var.name}")), null_resource.tags.*.triggers)}"']
+
+
+@pytest.mark.parametrize("bad", ['"plain\ntext"', '"${var.name\n + }"', '@'])
+def test_template_retry_reports_original_line(tmp_path, bad):
+    path = tmp_path / "main.tf"
+    path.write_text('locals {\n  x = "${var.name\n}"\n  y = ' + bad + '\n}\n')
+    with pytest.raises(TerraformSyntaxError) as error:
+        parse_file(path)
+    assert error.value.line == 4 + int("+" in bad)
