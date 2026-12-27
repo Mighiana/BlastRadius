@@ -135,11 +135,13 @@ describe('workspace roles and polling', () => {
   it('starts each of five stopped checks again when it is opened', async () => {
     const user = userEvent.setup();
     const posts: string[] = [];
+    let opened = 0;
     let updated = false;
     const names = ['first', 'second', 'third', 'fourth', 'fifth'];
     vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
       if (url === '/api/analyses') { posts.push(options?.body as string); return new Response(JSON.stringify({ ...queued, id: `job${posts.length}` }), { status: 201 }); }
       const number = Number(/^\/api\/analyses\/job(\d+)$/.exec(url)?.[1]);
+      if (number) opened = number;
       if (number) return new Response(JSON.stringify({ ...queued, id: `job${number}`, ...(updated && number <= 5 ? { status: 'failed', error: 'server_restarted' } : {}) }));
       const body = url === '/api/me' ? { ...viewer, organizations: [{ ...viewer.organizations[0]!, role: 'owner' }] }
         : url.startsWith('/api/demo/') ? { scenario_id: 'public_ssh', title: 'Example', before_files: { 'main.tf': 'resource "a" "b" {}' }, after_files: { 'main.tf': 'resource "a" "c" {}' } }
@@ -158,6 +160,7 @@ describe('workspace roles and polling', () => {
       expect(after).toHaveDisplayValue(new RegExp(`${'x'.repeat(n)}$`));
       await user.click(button);
       await waitFor(() => expect(posts).toHaveLength(n));
+      await waitFor(() => expect(opened).toBe(n));
     }
     expect(new Set(posts).size).toBe(5);
     updated = true;
@@ -165,6 +168,7 @@ describe('workspace roles and polling', () => {
       if (n < 5) await user.click(await screen.findByRole('button', { name: new RegExp(`${names[n - 1]} →`) }));
       await waitFor(() => expect(posts).toHaveLength(11 - n), { timeout: 3000 });
       expect(posts[10 - n]).toBe(posts[n - 1]);
+      await waitFor(() => expect(opened).toBe(11 - n));   // else the next click comes before the new check is open
     }
   }, 15000);
   it.each(['writes the next check', 'removed the file again', 'sent it with Enter'])('leaves the cursor only with a person who writes: %s', async (what) => {
