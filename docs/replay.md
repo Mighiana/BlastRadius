@@ -34,7 +34,7 @@ Replay walks the first parents of the selected ref, newest first. It takes the l
 
 Within that window, replay looks for folders containing Terraform files before or after each commit. A nested `.tfvars` file belongs to its nearest enclosing Terraform folder. Replay follows local module calls back to the roots that use them, including indirect calls. Use `--terraform-dir` to keep only changes concerning one repository-relative root. Otherwise it checks up to five roots in path order and reports how many it skipped.
 
-Each root uses the Git check and the policy from the parent commit. An explicit `--policy` file overrides that policy for every comparison. The strictest decision wins. A module call in a file that cannot be read is not followed. Missing baselines, unreadable roots and skipped roots count toward changes that could not be checked in full. A partially checked change can still have a block or review. Replay uses one worker by default and accepts up to four with `--jobs`.
+Each root uses the Git check and the policy from the parent commit. An explicit `--policy` file overrides that policy for every comparison. The strictest decision wins. A module call in a file that cannot be read is not followed. Missing baselines, unreadable roots, folders that hold only values and skipped roots count toward changes that could not be checked in full. A partially checked change can still have a block or review. Replay uses one worker by default and accepts up to four with `--jobs`.
 
 ## Reading the report
 

@@ -315,3 +315,23 @@ def test_a_place_without_a_topic():
     from blastradius.replay import _topic
     root = {"decision": "REVIEW REQUIRED", "places_to_look": [{"address": "aws_lb.x", "text": "is new"}]}
     assert _topic({"roots": [root]}) == _topic({"roots": [{**root, "places_to_look": []}]}) == "files"
+
+
+def test_a_folder_that_holds_only_values_is_not_checked(repo):
+    """Its files give values to other folders. Nothing in it can be analyzed, and that is what the report says."""
+    write(repo, "app", SAFE)
+    write(repo, "env", 'variable "image" {}\n')
+    values = repo / "env/prod.tfvars"
+    values.write_text('image = "a"\n')
+    commit(repo, "start")
+    values.write_text('image = "b"\n')
+    commit(repo, "new image")
+    write(repo, "app", OPEN)
+    values.write_text('image = "c"\n')
+    commit(repo, "open SSH and a new image")
+    opened, image = replay(repo)["changes"]
+    assert image["decision"] == "UNCHECKED"
+    assert [root["root"] for root in image["roots"]] == ["env"]
+    assert "has no resources or modules" in image["roots"][0]["error"]
+    assert opened["decision"] == "BLOCK CHANGE"   # the other folder is checked as before
+    assert "has no resources or modules" in replay(repo, fmt="markdown")

@@ -585,6 +585,21 @@ def test_a_change_in_a_folder_that_is_not_used_leaves_old_gaps_alone(modules):
     assert decision("../stage/main.tf") == "REVIEW REQUIRED"
 
 
+def test_a_changed_submodule_is_named(repo):
+    """A submodule has no digest. The answer still says what changed beside the harmless edit."""
+    code = 'terraform {\n  required_version = ">= 1.%s"\n}\nresource "aws_lb" "front" {\n  name = file("tools/name.txt")\n}\n'
+    for version, commit in ((11, "1" * 40), (12, "2" * 40)):
+        (repo / "infra/main.tf").write_text(code % version)
+        _git(repo, "add", "-A", "infra")
+        _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},infra/tools")
+        _git(repo, "commit", "-q", "-m", "x")
+    out = io.StringIO()
+    run(["--repo", str(repo), "--base", "HEAD~1", "--head", "HEAD", "--terraform-dir", "infra", "--format", "json"], out)
+    result = json.loads(out.getvalue())
+    assert result["decision"] == "REVIEW REQUIRED"
+    assert [place["address"] for place in result["places_to_look"]] == ["infra/tools"]
+
+
 def test_a_linked_file_gives_values_to_the_module(modules):
     root, commit = modules
     (root / "shared").mkdir()

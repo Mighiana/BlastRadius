@@ -338,6 +338,11 @@ GROUP = '\nresource "aws_cloudwatch_log_group" "g" {\n  name = "g"\n  retention_
     (FIREWALL % ("a", ANY) + LB % "  internal = length(aws_security_group.f.egress) > 1\n",
      FIREWALL % ("a", NEAR) + LB % "  internal = length(aws_security_group.f.egress) > 1\n", Decision.REVIEW),
     (LB % "", LB % "  idle_timeout = 90\n", Decision.SAFE),
+    (LB % "", LB % "  timeouts {\n    create = \"20m\"\n  }\n", Decision.SAFE),
+    (LB % "  timeouts {\n    create = \"20m\"\n  }\n", LB % "  timeouts {\n    create = \"30m\"\n    delete = \"5m\"\n  }\n", Decision.SAFE),
+    (LB % "", LB % "  internal = true\n  timeouts {\n    create = \"20m\"\n  }\n", Decision.REVIEW),
+    (LB % "", LB % "  access_logs {\n    timeouts = \"20m\"\n  }\n", Decision.REVIEW),   # only the block of the resource itself
+    (LB.replace("aws_lb", "google_project") % "", LB.replace("aws_lb", "google_project") % "  timeouts {\n    create = \"20m\"\n  }\n", Decision.REVIEW),
     (SERVICE % 0, SERVICE % 5, Decision.REVIEW),
     (SERVICE % 2, SERVICE % "var.n", Decision.REVIEW),
     (GROUP % 14 + LB % "", GROUP % "var.days" + LB % "", Decision.REVIEW),

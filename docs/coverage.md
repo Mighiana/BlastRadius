@@ -788,6 +788,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 
 | Resource | Settings |
 |---|---|
+| Every AWS resource | `timeouts`: how long Terraform waits for AWS |
 | `aws_sqs_queue` | `delay_seconds`, `visibility_timeout_seconds`, `message_retention_seconds`, `receive_wait_time_seconds`, `max_message_size` |
 | `aws_cloudwatch_log_group` | `retention_in_days` |
 | `aws_cloudwatch_metric_alarm` | `threshold`, `period`, `evaluation_periods`, `datapoints_to_alarm`, `alarm_description` |
@@ -931,7 +932,7 @@ edited parts that nothing here settled, most important first:
   The policy note lists inherited coverage gaps. An AWS reader of a changed
   value, a command or provisioner, a duplicate definition, or an unresolved file,
   module, provider or output still needs review. Strict coverage overrides this rule.
-* A changed file that the code names, or that can give the variables other values, is a place too. When a part of
+* A changed file that the code names, or that can give the variables other values, is a place too, also a Git submodule or a link. When a part of
   the code may read any file, the headline names the changed files that were not read. When only documents, lock
   files or code of other folders changed beside, it speaks only of the files that were read.
 * The same edit in several copies of a local module is one place (`also in 2 more copies of the module`).
