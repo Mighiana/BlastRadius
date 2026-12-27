@@ -184,7 +184,10 @@ def create_app(
                     log_event(
                         LOGGER, logging.ERROR, "demo.build_failed", error=type(error).__name__
                     )
+                finally:
+                    jobs.slots.demo_build(False)
 
+            jobs.slots.demo_build(True)
             threading.Thread(target=build_fallback, name="demo-build", daemon=True).start()
 
     @asynccontextmanager
@@ -334,6 +337,7 @@ def create_app(
             try:
                 await run_in_threadpool(github.shutdown, deadline)
                 executors: list[tuple[ThreadPoolExecutor, set[Future] | None]] = [
+                    (github.replays.executor, None),
                     (jobs.executor, None)
                 ]
                 if settings.github_enabled:
@@ -697,6 +701,7 @@ def create_app(
                 raise HTTPException(404, "not_found")
             authorized_org(session, user, project.organization_id, ("owner", "admin"))
             session.delete(project)
+        github.replays.forget(project_id)
 
     @app.get("/api/projects/{project_id}/analyses")
     def history(

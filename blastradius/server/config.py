@@ -57,6 +57,7 @@ class Settings:
     webhook_rate_limit: int = 600
     trust_proxy_headers: bool = False
     client_address_header: str = ""
+    replay: bool = True
     auto_migrate: bool = True
     lease_wait_seconds: int = 0
     shutdown_drain_seconds: int = 20
@@ -324,6 +325,7 @@ class Settings:
                 "BR_CLIENT_ADDRESS_HEADER",
                 "cf-connecting-ip" if env.get("RENDER") == "true" else "",
             ).lower(),
+            replay=env.get("BR_REPLAY", "true") == "true",
             auto_migrate=env.get("BR_AUTO_MIGRATE", "false" if production else "true") == "true",
             lease_wait_seconds=int(env.get("BR_LEASE_WAIT_SECONDS", "0")),
             shutdown_drain_seconds=int(env.get("BR_SHUTDOWN_DRAIN_SECONDS", "20")),

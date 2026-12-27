@@ -36,7 +36,7 @@ from blastradius.server.models import (
     Project,
     RepositoryConnection,
 )
-from blastradius.server.persistence import audit, cutoff
+from blastradius.server.persistence import audit, cutoff, effective_policy
 from blastradius.server.quotas import lock_org
 
 
@@ -517,6 +517,39 @@ def github_router(db: Database, settings: Settings, service: GitHubService) -> A
                 audit(
                     session, project.organization_id, user.id, "github.disconnected", connection.id
                 )
+
+        service.replays.forget(project_id)
+
+    @router.get("/api/projects/{project_id}/replay")
+    @router.post("/api/projects/{project_id}/replay", status_code=202)
+    def replay(project_id: str, request: Request):
+        if not settings.replay:
+            raise HTTPException(404, "not_found")
+        start = request.method == "POST"
+        with db.session(write=start) as session:
+            user = require_user(request, session, settings, mutation=start)
+            project = session.get(Project, project_id)
+            if not project:
+                raise HTTPException(404, "not_found")
+            if not start:
+                membership(session, user, project.organization_id)
+                return service.replays.record(project_id, project.organization_id)
+            org = authorized_org(session, user, project.organization_id, ("owner", "admin", "developer"))
+            if project.archived_at is not None:
+                raise HTTPException(409, "project_archived")
+            connection = session.scalar(
+                select(RepositoryConnection).join(GitHubInstallation).where(
+                    RepositoryConnection.project_id == project_id,
+                    RepositoryConnection.status == ConnectionStatus.ACTIVE,
+                    GitHubInstallation.organization_id == org.id,
+                    GitHubInstallation.status == InstallationStatus.ACTIVE,
+                )
+            )
+            if not connection or not settings.github_enabled:
+                raise HTTPException(409, "github_not_connected")
+            return service.replays.record(
+                project_id, org.id, (connection.id, project.terraform_root, effective_policy(org, project))
+            )
 
     @router.post("/api/github/webhook", status_code=202)
     async def webhook(request: Request):
