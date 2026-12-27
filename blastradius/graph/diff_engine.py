@@ -1456,13 +1456,20 @@ def _changed_beside(before: AnalysisResult, after: AnalysisResult, was: Mapping[
     if not readers:
         return [], []
     text = json.dumps([block.body for block in readers], default=str)
+    named = [path for path in _changed_files(was, now) if posixpath.basename(path) in text]
+    return named, [path for path in _not_read(before, after, was, now) if path not in named]
+
+
+def _changed_files(was: Mapping[str, str], now: Mapping[str, str]) -> list[str]:
+    return sorted(path for path in was.keys() | now.keys()
+                  if was.get(path) != now.get(path) and posixpath.basename(path) not in (".", ".."))
+
+
+def _not_read(before: AnalysisResult, after: AnalysisResult, was: Mapping[str, str], now: Mapping[str, str]) -> list[str]:
+    """Changed files that are not a part of the analyzed Terraform code."""
     read = {posixpath.dirname(block.source_file) or "." for side in (before, after)
             for block in (side.graph.graph.get("blocks") or {}).values() if block.source_file}
-    changed = sorted(path for path in was.keys() | now.keys()
-                     if was.get(path) != now.get(path) and posixpath.basename(path) not in (".", ".."))
-    named = [path for path in changed if posixpath.basename(path) in text]
-    return named, [path for path in changed if path not in named
-                   and not (path.endswith(".tf") and (posixpath.dirname(path) or ".") in read)]
+    return [path for path in _changed_files(was, now) if not (path.endswith(".tf") and (posixpath.dirname(path) or ".") in read)]
 
 
 def _block_names(side: AnalysisResult) -> set[str]:
@@ -1648,11 +1655,14 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
                 diff.places += file_places(path for path in named if path not in unread and path != values_file)
         if not same_values and values_file:
             diff.places += file_places([values_file], VALUES)
-        elif not diff.places and same_files is False and old_files is not None and new_files is not None:
-            was, now = old_files.digests, new_files.digests
-            diff.places = file_places(path for path in {*was, *now} if was.get(path) != now.get(path) and not path.endswith(".tf"))
+        others: list[str] = []   # changed files that the code may use
+        if same_files is False and (same_values or not values_file) and old_files is not None and new_files is not None:
+            others = _not_read(before, after, old_files.digests, new_files.digests)
+        if not diff.places and not all(path.endswith(".tf") for path in others):
+            diff.places = file_places(others)
         if not diff.places and old_blocks is not None and new_blocks is not None:
             diff.places = edited_places(old_blocks, new_blocks, full_names)
+        diff.places = diff.places or file_places(others)
         diff.places.sort(key=lambda place: (place.rank, place.address))
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(
