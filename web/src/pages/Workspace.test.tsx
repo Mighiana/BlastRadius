@@ -152,8 +152,11 @@ describe('workspace roles and polling', () => {
     const after = screen.getByLabelText('After (your change) HCL');
     await waitFor(() => expect(after).toBeVisible());
     for (let n = 1; n <= 5; n++) {
+      const button = await screen.findByRole('button', { name: 'Analyze change' });
+      await waitFor(() => expect(button).toBeEnabled());   // the check before this one is sent
       await user.type(after, 'x');
-      await user.click(await screen.findByRole('button', { name: 'Analyze change' }));
+      expect(after).toHaveDisplayValue(new RegExp(`${'x'.repeat(n)}$`));
+      await user.click(button);
       await waitFor(() => expect(posts).toHaveLength(n));
     }
     expect(new Set(posts).size).toBe(5);
