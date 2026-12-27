@@ -94,6 +94,9 @@ class Provider:
             BASE: (ROOT / "examples/safe/main.tf").read_bytes(),
             HEAD: (ROOT / "examples/vulnerable/main.tf").read_bytes(),
         }
+        self.closed = []
+        self.commits = {}
+        self.details = {}
         self.checks = []
         self.comments = []
         self.requests = []
@@ -201,6 +204,15 @@ class Provider:
         if path == "/installation/repositories":
             return httpx.Response(200, json={"total_count": 1, "repositories": [self.repository]})
         prefix = f"/repos/{self.repository['full_name']}"
+        if path == f"{prefix}/pulls":
+            assert request.url.params["base"] == self.repository["default_branch"]
+            assert request.url.params["state"] == "closed"
+            assert request.url.params["per_page"] == "20"
+            page = int(request.url.params["page"])
+            headers = {"link": '<https://api.github.com/next>; rel="next"'} if len(self.closed) > page else {}
+            return httpx.Response(200, json=self.closed[page - 1], headers=headers)
+        if path.startswith(f"{prefix}/pulls/") and path in self.details:
+            return httpx.Response(200, json=self.details[path])
         if path == f"{prefix}/pulls/1":
             self.pull_reads += 1
             pull = copy.deepcopy(self.pull)
@@ -209,7 +221,7 @@ class Provider:
             return httpx.Response(200, json=pull)
         if "/git/commits/" in path:
             sha = path.rsplit("/", 1)[1]
-            return httpx.Response(200, json={"sha": sha, "tree": {"sha": sha}})
+            return httpx.Response(200, json={"sha": sha, "tree": {"sha": sha}, **self.commits.get(sha, {})})
         if "/git/trees/" in path:
             sha = path.rsplit("/", 1)[1]
             data = self.files[sha]
@@ -2578,3 +2590,316 @@ def test_the_service_asks_for_missed_deliveries_when_it_starts(redelivery_round,
     while not provider.listings and time.monotonic() < deadline:
         time.sleep(0.05)
     assert provider.listings == 1
+
+
+def landed(provider, number=1, sha=HEAD, parents=(BASE, HEAD), commits=1, message="landed"):
+    provider.files[sha] = provider.files[HEAD]
+    provider.commits[sha] = {"sha": sha, "parents": [{"sha": p} for p in parents],
+                             "message": message}
+    provider.details[f"/repos/acme/infra/pulls/{number}"] = {
+        "commits": commits, "head": {"sha": "f" * 40}}
+    provider.details[f"/repos/acme/infra/pulls/{number}/commits"] = [{"commit": {"message": "another"}}] * commits
+    return {"number": number, "base": {"ref": "main"}, "title": "x" * 250,
+            "merged_at": f"2026-01-{number:02}T00:00:00Z", "merge_commit_sha": sha}
+
+
+def rebased(provider, number, messages, before=BASE, landed_messages=None):
+    """A pull request whose commits are on the branch one after the other."""
+    shas = [f"{number:02x}{i:038x}" for i in range(len(messages))]
+    chain = [before, *shas]
+    for sha, parent_sha, message in zip(shas, chain, landed_messages or messages):
+        provider.commits[sha] = {"sha": sha, "parents": [{"sha": parent_sha}], "message": message}
+        provider.files[sha] = provider.files[HEAD]
+    head = f"{number:02x}" + "e" * 38
+    provider.commits[head] = {"sha": head, "message": messages[-1]}
+    path = f"/repos/acme/infra/pulls/{number}"
+    provider.details[path] = {"commits": len(messages), "head": {"sha": head}}
+    provider.details[path + "/commits"] = [{"commit": {"message": m}} for m in messages]
+    return {"number": number, "base": {"ref": "main"}, "title": "t", "merged_at": f"2026-01-{number:02}T00:00:00Z", "merge_commit_sha": shas[-1]}
+
+
+def replay_result(harness):
+    app, client, _, project, _ = harness
+    app.state.github.replays.executor.submit(lambda: None).result(timeout=30)
+    return client.get(f"/api/projects/{project['id']}/replay").json()
+
+
+def test_project_replay_landings_and_limit(harness):
+    app, client, provider, project, _ = harness
+    provider.commits["f" * 40] = {"sha": "f" * 40, "message": "original"}
+    provider.closed = [
+        [landed(provider, 1, "1" * 40), landed(provider, 4, "4" * 40, (BASE,), 2, "original\n"),
+         landed(provider, 6, "6" * 40, ()), dict(landed(provider, 7, "7" * 40), merged_at=None)],
+        [landed(provider, 2), landed(provider, 5, "5" * 40, (BASE,), 2, "original"),
+         landed(provider, 3, "3" * 40, (BASE,)), dict(landed(provider, 8, "8" * 40), base={"ref": "other"})],
+        [], [], [], [landed(provider, 9, "9" * 40)],
+    ]
+    path = f"/api/projects/{project['id']}/replay"
+    assert client.get(path).json()["status"] == "none"
+    with app.state.db.session(write=True) as session:
+        session.add(Usage(organization_id=project["organization_id"], period=period(), analyses=75))
+    assert client.post(path).status_code == 202
+    record = replay_result(harness)
+    assert record["status"] == "finished" and not record["all_inspected"]
+    assert record["branch"] == "main"
+    assert [row["number"] for row in record["rows"]] == [6, 5, 4, 3, 2, 1]
+    for row in record["rows"]:
+        assert len(row["title"]) == 200
+        if row["number"] >= 5:
+            assert row["status"] == "unchecked" and row["reason"]
+        else:
+            assert row["status"] == "checked" and row["decision"] == "BLOCK CHANGE", row
+    assert not provider.writes
+    assert TOKEN not in json.dumps(record) and "cidr_blocks =" not in json.dumps(record)
+    with app.state.db.session() as session:
+        assert session.scalar(select(Usage.analyses)) == 75
+        assert session.scalar(select(Analysis)) is None
+    denied = client.post(path)
+    assert denied.status_code == 429 and denied.json()["detail"] == "replay_too_soon"
+    assert 0 < int(denied.headers["Retry-After"]) <= 3600
+
+
+def test_project_replay_stops_when_later_pages_must_be_older(harness):
+    _, client, provider, project, _ = harness
+    first = [dict(landed(provider, n, f"{n:040x}", ()), updated_at=f"2026-01-{n:02}T00:00:09Z") for n in range(15, 0, -1)]
+    first.append(dict(landed(provider, 30, "9" * 40), merged_at=None, updated_at="2026-01-01T00:00:01Z"))
+    provider.closed = [first, [landed(provider, 16, "0" * 40, ())], []]
+    path = f"/api/projects/{project['id']}/replay"
+    assert client.post(path).status_code == 202
+    record = replay_result(harness)
+    # The last one was touched after #1 was merged, so page two can still hold a newer merge.
+    assert [row["number"] for row in record["rows"]] == list(range(16, 1, -1)) and record["all_inspected"]
+    pages = [url for _, url in provider.requests if url == "/repos/acme/infra/pulls"]
+    assert len(pages) == 3
+
+
+def test_project_replay_reads_one_page_when_it_is_certain(harness):
+    _, client, provider, project, _ = harness
+    provider.closed = [[dict(landed(provider, n, f"{n:040x}", ()), updated_at=f"2026-01-{n:02}T00:00:00Z")
+                        for n in range(16, 0, -1)], [landed(provider, 20)]]
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    record = replay_result(harness)
+    assert [row["number"] for row in record["rows"]] == list(range(16, 1, -1)) and record["all_inspected"]
+    assert len([url for _, url in provider.requests if url == "/repos/acme/infra/pulls"]) == 1
+
+
+def test_project_replay_shows_the_changes_of_terraform_and_counts_the_others(harness):
+    _, client, provider, project, _ = harness
+    same = [landed(provider, n, f"{n:040x}", (f"{n:040x}",)) for n in range(15, 0, -1)]
+    provider.closed = [same]
+    # #13 and #2 changed something: the parent has the other files.
+    for n in (13, 2):
+        provider.commits[f"{n:040x}"]["parents"] = [{"sha": BASE}]
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    record = replay_result(harness)
+    assert [row["number"] for row in record["rows"]] == [13, 2] and record["skipped"] == 13
+    assert {row["decision"] for row in record["rows"]} == {"BLOCK CHANGE"}
+    # Equal files are read from GitHub once for the whole run.
+    assert len({url for _, url in provider.requests if "/git/blobs/" in url}) == len(
+        [url for _, url in provider.requests if "/git/blobs/" in url])
+
+
+def test_project_replay_follows_a_rebase(harness):
+    _, client, provider, project, _ = harness
+    unsure = [rebased(provider, n, ["a", "b", "c"], landed_messages=["other", "b", "c"]) for n in range(9, 2, -1)]
+    provider.closed = [[*unsure, rebased(provider, 2, ["a", "b", "c"])]]
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    rows = replay_result(harness)["rows"]
+    # Those that cannot be told do not take the place of one that can.
+    assert [row["status"] for row in rows] == ["unchecked"] * 7 + ["checked"]
+    assert rows[-1]["decision"] == "BLOCK CHANGE" and "rebased" in rows[0]["reason"]
+
+
+def test_project_replay_stops_when_a_group_of_files_meets_the_limit(harness, monkeypatch):
+    _, client, provider, project, _ = harness
+    provider.closed = [[landed(provider, 3, "3" * 40), landed(provider, 2, "2" * 40)]]
+    asked = []
+
+    def limited(self, *args):
+        asked.append(args)
+        self.rate_limited = True
+        return "x.tf"
+    monkeypatch.setattr(GitHubAPI, "values_file", limited)
+    monkeypatch.setattr(GitHubAPI, "changed_link", limited, raising=False)
+    provider.files = {sha: text + b'variable "x" {}\n' for sha, text in provider.files.items()}
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    record = replay_result(harness)
+    assert record["status"] == "stopped" and len(asked) == 1
+    assert [row["status"] for row in record["rows"]] == ["waiting", "waiting"]
+
+
+def test_project_replay_stops_at_the_limit_of_github(harness, monkeypatch):
+    from blastradius.server import github_replay
+
+    _, client, provider, project, _ = harness
+    provider.closed = [[landed(provider, 3, "3" * 40), landed(provider, 2, "2" * 40), landed(provider)]]
+    asked, parent = [], github_replay.parent
+
+    def limited(api, token, repo, row):
+        asked.append(row["number"])
+        if row["number"] == 2:
+            raise GitHubError("github_access_denied", rate_limited=True, status=403)
+        return parent(api, token, repo, row)
+    monkeypatch.setattr(github_replay, "parent", limited)
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    record = replay_result(harness)
+    assert record["status"] == "stopped" and "limits how many requests" in record["reason"]
+    assert [row["status"] for row in record["rows"]] == ["checked", "waiting", "waiting"] and asked == [3, 2]
+
+
+def test_what_counts_as_the_same_terraform():
+    from blastradius.server.github_replay import no_other_file, same_terraform
+    from blastradius.server.schemas import AnalysisInput
+
+    def made(**more):
+        return AnalysisInput(**{**dict(project_id="p", before_files={"main.tf": 'x = file("notes.md")'},
+                                       after_files={"main.tf": 'x = file("notes.md")'}, file_digests_complete=True), **more})
+    gap = [{"code": "UNSUPPORTED_HCL_JSON", "message": "m"}]
+    assert same_terraform(made(before_diagnostics=gap, after_diagnostics=gap))   # it was there before
+    assert not same_terraform(made(after_diagnostics=gap))
+    assert not same_terraform(made(before_lock="a"))
+    changed = dict(before_file_digests={"README.md": "1"}, after_file_digests={"README.md": "2"})
+    assert no_other_file(made(**changed, before_files={"main.tf": 'x = file("notes.txt")'}))
+    # With a computed name nobody can say which document it is.
+    assert not no_other_file(made(**changed, before_files={"main.tf": 'x = file("${path.module}/${var.name}.md")'}))
+    assert no_other_file(made(before_file_digests={"x.tofu": "1"}, after_file_digests={"x.tofu": "1"}))
+    for path in ("notes.md", "run.sh", "main.tf.json"):
+        assert not no_other_file(made(before_file_digests={path: "1"}, after_file_digests={path: "2"}))
+    assert not no_other_file(made(file_digests_complete=False))
+
+
+def test_project_replay_is_gone_with_the_workspace(harness):
+    app, client, provider, project, _ = harness
+    provider.closed = [[landed(provider)]]
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    replay_result(harness)
+    assert project["id"] in app.state.github.replays.records
+    assert client.delete(f"/api/organizations/{project['organization_id']}").status_code == 204
+    assert not app.state.github.replays.records
+
+
+@pytest.mark.parametrize("custom_policy", [False, True])
+def test_project_replay_matches_live_and_continues(harness, custom_policy):
+    app, client, provider, project, _ = harness
+    if custom_policy:
+        assign_plan(app.state.db, project["organization_id"], "team")
+        gate = {"block_new_critical_paths": False, "block_new_sensitive_exposure": False,
+                "block_public_admin_ports": False}
+        assert client.put(f"/api/projects/{project['id']}/policy", json={"gate": gate}).status_code == 200
+    send(harness)
+    drain(app)
+    with app.state.db.session() as session:
+        job = session.scalar(select(Analysis))
+        result = job.result
+        assert (result["decision"] == "BLOCK CHANGE") != custom_policy
+    provider.writes.clear()
+    provider.closed = [[landed(provider), landed(provider, 2, "2" * 40),
+                        landed(provider, 3, "3" * 40, ("4" * 40, HEAD))]]
+    del provider.commits["2" * 40]
+    provider.files["4" * 40] = b""
+    provider.without_files.update({"3" * 40, "4" * 40})
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    record = replay_result(harness)
+    bad, good = record["rows"]
+    assert record["all_inspected"] and record["skipped"] == 1
+    assert bad["status"] == "unchecked" and bad["reason"]
+    assert good["decision"] == result["decision"] and good["headline"] == result["headline"]
+    assert good["places_total"] == len(result["places_to_look"])
+    assert not provider.writes
+
+
+@pytest.mark.parametrize("delete", [False, True])
+def test_project_replay_live_first_and_forget(harness, delete):
+    app, client, provider, project, _ = harness
+    provider.closed = [[landed(provider)]]
+    path = f"/api/projects/{project['id']}"
+    assert app.state.jobs.reserve()
+    try:
+        assert client.post(path + "/replay").status_code == 202
+        denied = client.post(path + "/replay")
+        assert denied.status_code == 409 and denied.json()["detail"] == "replay_running"
+        assert client.get(path + "/replay").json()["status"] == "waiting"
+        assert not any("/commits/" in url for _, url in provider.requests)
+        assert client.delete(path if delete else path + "/github").status_code == 204
+    finally:
+        app.state.jobs.slots.release()
+    record = replay_result(harness)
+    assert project["id"] not in app.state.github.replays.records
+    if not delete:
+        assert record["status"] == "none" and record["next_allowed_at"]
+        assert client.post(path + "/replay").json()["detail"] == "github_not_connected"
+
+
+@pytest.mark.parametrize("settings", [{"replay": False}], indirect=True)
+def test_project_replay_disabled(harness):
+    _, client, _, project, _ = harness
+    path = f"/api/projects/{project['id']}/replay"
+    assert client.get(path).status_code == client.post(path).status_code == 404
+
+
+def test_project_replay_yields_worker_and_validates(harness, monkeypatch):
+    app, client, provider, project, _ = harness
+    provider.closed = [[landed(provider)]]
+    started = threading.Event()
+    calls = []
+
+    def execute(*args):
+        calls.append(args[0])
+        if len(calls) == 1:
+            started.set()
+            assert args[-1].wait(5)
+        return {"result": {"decision": "SAFE"}}
+
+    monkeypatch.setattr("blastradius.server.jobs.execute", execute)
+    assert client.post(f"/api/projects/{project['id']}/replay").status_code == 202
+    assert started.wait(5)
+    assert app.state.jobs.reserve()
+    try:
+        assert app.state.jobs.slots.replay_done.wait(5)
+        assert len(calls) == 1
+    finally:
+        app.state.jobs.slots.release()
+    row, = replay_result(harness)["rows"]
+    assert len(calls) == 2 and row["status"] == "unchecked" and row["decision"] is None
+
+
+def test_project_replay_timeout_and_expiry(harness, monkeypatch):
+    app, client, provider, project, _ = harness
+    provider.closed = [[landed(provider)]]
+    path = f"/api/projects/{project['id']}/replay"
+    monkeypatch.setattr("blastradius.server.github_replay.WAIT_SECONDS", 0)
+    assert app.state.jobs.reserve()
+    try:
+        assert client.post(path).status_code == 202
+        record = replay_result(harness)
+        assert record["status"] == "stopped" and "five minutes" in record["reason"]
+    finally:
+        app.state.jobs.slots.release()
+    replays = app.state.github.replays
+    with replays.lock:
+        replays.records[project["id"]]["finished_at"] -= 3600
+        replays.allowed[project["organization_id"]] -= 3600
+    empty = client.get(path).json()
+    assert empty["status"] == "none" and empty["next_allowed_at"] is None
+
+
+def test_project_replay_record_limit_and_workspace_cooldown(harness):
+    app, client, provider, project, _ = harness
+    provider.closed = [[]]
+    replays = app.state.github.replays
+    with replays.lock:
+        replays.records.update({str(i): {"finished_at": time.time()} for i in range(200)})
+    path = f"/api/projects/{project['id']}/replay"
+    assert client.post(path).status_code == 202
+    record = replay_result(harness)
+    assert record["status"] == "finished" and record["rows"] == []
+    assert len(replays.records) == 200 and "0" not in replays.records
+    assert replays.record("another", project["organization_id"])["next_allowed_at"] == record["next_allowed_at"]
+    assert replays.record("another", "elsewhere")["next_allowed_at"] is None
+
+
+def test_project_replay_switch(monkeypatch):
+    monkeypatch.delenv("BR_REPLAY", raising=False)
+    assert Settings.from_env().replay
+    monkeypatch.setenv("BR_REPLAY", "false")
+    assert not Settings.from_env().replay

@@ -27,6 +27,7 @@ from blastradius.parser.program import same_providers
 from blastradius.parser.script_files import changed_only
 from blastradius.server.github_api import GitHubAPI, GitHubError
 from blastradius.server.github_redelivery import INTERVAL_SECONDS, MissedDeliveries
+from blastradius.server.github_replay import Replays
 from blastradius.server.github_repos import RepositoryLists
 from blastradius.server.github_publish import active, publish
 from blastradius.server.github_types import LifecycleEvent, PullEvent
@@ -140,6 +141,7 @@ class GitHubService:
         self.api_factory: Callable[[], GitHubAPI] = lambda: GitHubAPI(
             settings, stop=self.jobs.stopping.is_set
         )
+        self.replays = Replays(self)
         self.repository_lists = RepositoryLists()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="github")
         self.futures: set[Future] = set()
@@ -233,6 +235,7 @@ class GitHubService:
                     return
                 try:
                     self.dispatch_pending()
+                    self.replays.expire()
                 except Exception as error:
                     _log("github.webhook_failed", stage="dispatch", error=type(error).__name__)
 
@@ -253,6 +256,7 @@ class GitHubService:
         # Deliveries not yet started stay queued in the database for the next owner.
         self.ready.clear()
         self.jobs.draining.set()
+        self.jobs.slots.interrupt.set()
         self.wake.set()
         if self.dispatcher is not None:
             self.dispatcher.join(timeout=5)
@@ -541,28 +545,23 @@ class GitHubService:
         installation = session.get(GitHubInstallation, payload.installation.id)
         if not installation:
             return
+        revoked = update(RepositoryConnection).where(RepositoryConnection.installation_id == installation.id)
         if event == "installation" and payload.action in ("deleted", "suspend"):
             installation.status = (
                 InstallationStatus.DELETED
                 if payload.action == "deleted"
                 else InstallationStatus.SUSPENDED
             )
-            session.execute(
-                update(RepositoryConnection)
-                .where(RepositoryConnection.installation_id == installation.id)
-                .values(status=ConnectionStatus.REVOKED)
-            )
         elif event == "installation_repositories" and payload.action == "removed":
-            session.execute(
-                update(RepositoryConnection)
-                .where(
-                    RepositoryConnection.installation_id == installation.id,
-                    RepositoryConnection.repository_id.in_(
-                        [repo.id for repo in payload.repositories_removed]
-                    ),
-                )
-                .values(status=ConnectionStatus.REVOKED)
+            revoked = revoked.where(
+                RepositoryConnection.repository_id.in_([repo.id for repo in payload.repositories_removed])
             )
+        else:
+            return
+        for project_id in session.scalars(
+            revoked.values(status=ConnectionStatus.REVOKED).returning(RepositoryConnection.project_id)
+        ):
+            self.replays.forget(project_id)
 
     def _claim(self, session: Session, delivery: GitHubDelivery, payload: PullEvent) -> dict:
         connection = session.scalar(
@@ -627,6 +626,7 @@ class GitHubService:
                         connection = session.get(RepositoryConnection, connection_id)
                         if connection:
                             connection.status = ConnectionStatus.REVOKED
+                            self.replays.forget(connection.project_id)
         except Exception:
             status, error = DeliveryStatus.RETRYABLE, "github_processing_failed"
         finally:
@@ -680,6 +680,63 @@ class GitHubService:
                 with self.lock:
                     self.active.discard(delivery_id)
                 self.jobs.slots.release()
+
+    def inputs(self, api, token, repository, project_id, root, base, head,
+               base_label, candidate_label, blobs: dict[str, str] | None = None) -> AnalysisInput:
+        """What the worker reads. `blobs` keeps texts by their Git name, for several changes of one repository."""
+        blobs = {} if blobs is None else blobs
+        before_diags: list[dict[str, str]] = []
+        after_diags: list[dict[str, str]] = []
+        after: dict[str, str] | None = None
+        try:
+            before = api.snapshot(token, repository, base, root, blobs, before_diags)
+        except GitHubError as exc:
+            if exc.code != "github_no_terraform":
+                raise
+            # Says the same when this folder is empty after the change too: then nothing moved here.
+            after = api.snapshot(token, repository, head, root, blobs, after_diags)
+            if api.changes_other_terraform(token, repository, base, head):
+                after_diags.append({"code": MAY_HAVE_MOVED, "message": MOVED_MESSAGE})
+            # The first Terraform files of this folder: everything in the change is new.
+            before = {"main.tf": ""}
+        if after is None:
+            try:
+                after = api.snapshot(token, repository, head, root, blobs, after_diags)
+            except GitHubError as exc:
+                if exc.code != "github_no_terraform":
+                    raise
+                after = {"main.tf": ""}   # the whole folder is removed
+        locks = _lock_texts(api, token, repository, (base, head), root)
+        same_files = not (before_diags or after_diags) and api.only_read_files_differ(
+            token, repository, base, head, root, before, after, same_providers(*locks))
+        # Only the files that differ are sent: the names of the others are not needed.
+        old_files, new_files = changed_only(api.file_digests(token, repository, base, root, before),
+                                            api.file_digests(token, repository, head, root, after))
+        values_file = (api.values_file(token, repository, base, head, root, blobs)
+                       if any(word in text for files in (before, after)
+                              for text in files.values() for word in ("variable", "module")) else "")
+        inputs = AnalysisInput(
+            project_id=project_id,
+            before_files=before,
+            after_files=after,
+            base_label=base_label,
+            candidate_label=candidate_label,
+            same_files=same_files,
+            before_file_digests=dict(old_files.digests),
+            after_file_digests=dict(new_files.digests),
+            file_digests_complete=old_files.complete and new_files.complete,
+            file_digests_cut=old_files.cut or new_files.cut,
+            before_lock=locks[0],
+            after_lock=locks[1],
+            locks_read=True,
+            before_diagnostics=before_diags,
+            after_diagnostics=after_diags,
+            values_can_differ=bool(values_file),
+            values_file=values_file[:1024],
+        )
+        if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:
+            raise GitHubError("github_source_limit")
+        return inputs
 
     def process(
         self,
@@ -758,58 +815,9 @@ class GitHubService:
             if run_status == RunStatus.PENDING and analysis_id:
                 response: dict
                 try:
-                    blobs: dict[str, str] = {}
-                    before_diags: list[dict[str, str]] = []
-                    after_diags: list[dict[str, str]] = []
-                    after: dict[str, str] | None = None
-                    try:
-                        before = api.snapshot(token, repository, pull.base.sha, root, blobs, before_diags)
-                    except GitHubError as exc:
-                        if exc.code != "github_no_terraform":
-                            raise
-                        # Says the same when this folder is empty after the change too: then nothing moved here.
-                        after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
-                        if api.changes_other_terraform(token, repository, pull.base.sha, pull.head.sha):
-                            after_diags.append({"code": MAY_HAVE_MOVED, "message": MOVED_MESSAGE})
-                        # The first Terraform files of this folder: everything in the change is new.
-                        before = {"main.tf": ""}
-                    if after is None:
-                        try:
-                            after = api.snapshot(token, repository, pull.head.sha, root, blobs, after_diags)
-                        except GitHubError as exc:
-                            if exc.code != "github_no_terraform":
-                                raise
-                            after = {"main.tf": ""}   # the whole folder is removed
-                    locks = _lock_texts(api, token, repository, (pull.base.sha, pull.head.sha), root)
-                    same_files = not (before_diags or after_diags) and api.only_read_files_differ(
-                        token, repository, pull.base.sha, pull.head.sha, root, before, after, same_providers(*locks))
-                    # Only the files that differ are sent: the names of the others are not needed.
-                    old_files, new_files = changed_only(api.file_digests(token, repository, pull.base.sha, root, before),
-                                                        api.file_digests(token, repository, pull.head.sha, root, after))
-                    values_file = (api.values_file(token, repository, pull.base.sha, pull.head.sha, root, blobs)
-                                   if any(word in text for files in (before, after)
-                                          for text in files.values() for word in ("variable", "module")) else "")
-                    inputs = AnalysisInput(
-                        project_id=project.id,
-                        before_files=before,
-                        after_files=after,
-                        base_label=pull.base.ref,
-                        candidate_label=pull.head.ref,
-                        same_files=same_files,
-                        before_file_digests=dict(old_files.digests),
-                        after_file_digests=dict(new_files.digests),
-                        file_digests_complete=old_files.complete and new_files.complete,
-                        file_digests_cut=old_files.cut or new_files.cut,
-                        before_lock=locks[0],
-                        after_lock=locks[1],
-                        locks_read=True,
-                        before_diagnostics=before_diags,
-                        after_diagnostics=after_diags,
-                        values_can_differ=bool(values_file),
-                        values_file=values_file[:1024],
-                    )
-                    if len(inputs.model_dump_json().encode()) > self.settings.max_body_bytes:
-                        raise GitHubError("github_source_limit")
+                    inputs = self.inputs(api, token, repository, project.id, root, pull.base.sha,
+                                         pull.head.sha, pull.base.ref, pull.head.ref)
+                    self.jobs.slots.replay_done.wait()
                     active(self.db, connection_id)
                     response = execute(
                         inputs, self.settings, policy, self.db.lease_healthy, self.jobs.stopping

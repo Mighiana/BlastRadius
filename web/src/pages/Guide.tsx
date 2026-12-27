@@ -41,7 +41,8 @@ const START: Guide[] = [
     <CodeBlock code={branches} label="branch command" />
     <p>Your working folder is not touched. Prefer clicking? <Link className="inline-link" to="/dashboard">Open a workspace</Link> and upload the files from before and after the change.</p></> },
   { id: 'replay', title: 'Your past changes', body: <>
-    <p>See what the check would have said about the last 50 Terraform changes that you already merged. Run this on your main branch, after the installation above:</p>
+    <p>See what the check would have said about changes that you already merged. If your repository is connected in a workspace, open GitHub there, choose the project and press “Check them now”. It takes the 15 pull requests that were merged last and checks up to five of them that changed Terraform. It finds them among the 100 closed ones that were updated last. It also works on a phone.</p>
+    <p>For the last 50 changes, run this on your main branch, after the installation above:</p>
     <CodeBlock code={replay} label="replay command" />
     <p>The report shows first what would have been blocked, and whether that risk is still there. It reads your Git history on your machine, sends nothing and changes nothing.</p>
     <p>No Python at hand? Copy the workflow file into your repository as <code>.github/workflows/blastradius-replay.yml</code>. Then open Actions on GitHub, choose “BlastRadius replay” and “Run workflow”. In a public repository everybody can read the result, so use the command line there.</p>

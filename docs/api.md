@@ -169,6 +169,11 @@ workspace result JSON omits nested SARIF; Pro+ includes it. Legacy records retai
 their JSON with null new summaries/snapshot/version; no evidence is fabricated.
 Succeeded means the analysis ran, **not** that the gate passed.
 
+* `GET /api/projects/{id}/replay` → the last check of merged changes of a connected repository:
+  `{status,reason,branch,root,started_at,finished_at,next_allowed_at,all_inspected,skipped,rows}`.
+  `status` is `none`, `waiting`, `running`, `finished` or `stopped`. `POST` starts one and returns 202:
+  every role that can analyze, once an hour for a workspace. See
+  [replay.md](replay.md#on-the-website-for-a-connected-repository).
 * `GET /api/projects/{id}/analyses` → `{analyses,total,limit,offset}`. Optional
   `status`, `decision` (exact engine value), `input_type` (`hcl|plan|github`),
   `branch` (candidate_ref),

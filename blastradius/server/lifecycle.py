@@ -170,9 +170,12 @@ def lifecycle_router(db: Database, settings: Settings) -> APIRouter:
             user = require_user(request, session, settings, True)
             org = authorized_org(session, user, organization_id, ("owner",))
             forget_reasons(session, org.id)
+            projects = list(session.scalars(select(Project.id).where(Project.organization_id == org.id)))
             session.flush()
             audit(session, None, user.id, "organization.deleted", org.id)
             session.delete(org)
+        for project_id in projects:
+            request.app.state.github.replays.forget(project_id)
 
     @router.get("/api/organizations/{organization_id}/usage")
     def usage(organization_id: str, request: Request):

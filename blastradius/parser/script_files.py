@@ -339,7 +339,7 @@ def _under(path: str, name: str) -> bool:
     return path == name or path.startswith(name.rstrip("/") + "/") or name == "."
 
 
-def _differs(old: str | None, new: str | None) -> bool:
+def differs(old: str | None, new: str | None) -> bool:
     """A link is not followed and a file above the size limit is not read: what they hold is not known."""
     return old != new or bool({LINK, TOO_LARGE} & {old, new})
 
@@ -357,7 +357,7 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
     from blastradius.parser.other_files import MAX_NAMED, callers, kept as named, matters, replaced_by
 
     paths = sorted(path for path in old.digests.keys() | new.digests.keys()
-                   if _differs(old.digests.get(path), new.digests.get(path)) or named(path))
+                   if differs(old.digests.get(path), new.digests.get(path)) or named(path))
     # The OpenTofu file that takes the place of a changed Terraform file.
     twins = [twin for path in paths if (twin := replaced_by(path)) and (twin in old.digests or twin in new.digests)]
     paths = sorted({*paths, *twins, *callers({*paths, *twins}, old.digests.keys() | new.digests.keys())})
@@ -366,7 +366,7 @@ def changed_only(old: FileDigests, new: FileDigests, limit: int = MAX_CHANGED_BY
     complete = old.complete and new.complete and fits
     # The changed files, and those that replace one, come first.
     few = sorted((path for path in paths if matters(path) or replaced_by(path) in twins),
-                 key=lambda path: path not in twins and not _differs(old.digests.get(path), new.digests.get(path)))
+                 key=lambda path: path not in twins and not differs(old.digests.get(path), new.digests.get(path)))
     kept = paths if fits else few[:MAX_NAMED]
     cut = old.cut or new.cut or not fits and len(few) > MAX_NAMED
     return (FileDigests({path: old.digests[path] for path in kept if path in old.digests}, old.outside, complete, cut),
@@ -409,10 +409,10 @@ def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigest
                 if _under(path, name) or digest == LINK and _under(name, path) and path != "."}
         if not keys and not complete:
             changed.append(name)   # not listed, so not known
-        elif any(_differs(old.digests.get(path), new.digests.get(path)) for path in keys):
+        elif any(differs(old.digests.get(path), new.digests.get(path)) for path in keys):
             changed.append(name)
     differing = [path for path in sorted(set(old.digests) | set(new.digests))
-                 if _differs(old.digests.get(path), new.digests.get(path)) and _counted(path)]
+                 if differs(old.digests.get(path), new.digests.get(path)) and _counted(path)]
     if reads.unknown:
         if not complete:
             changed.append("files of the Terraform folder")

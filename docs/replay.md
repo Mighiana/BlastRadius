@@ -11,6 +11,17 @@ blastradius replay --repo . --policy reviewed.yml --format json > replay.json
 
 Replay reads local Git objects and uses temporary snapshots. It leaves your branch, index and working files alone. The selected ref defaults to HEAD. A shallow clone limits the available history.
 
+## On the website, for a connected repository
+
+Open **GitHub** in your workspace, choose the project and press **Check them now** under “Check your last merged changes”. It works on a phone.
+
+* It looks at up to 15 pull requests that were merged last into the default branch and checks the first five that changed Terraform of the project, with the project's rules of today. The page says how many others it left out. They are found among the 100 closed pull requests that were updated last.
+* It compares what the merge changed on the branch: also after a squash, and after a rebase of up to 30 commits whose messages stayed the same. Another rebase is shown as not checked and does not take the place of one of the five.
+* It uses no monthly check, writes nothing to GitHub and gives way to the checks of open pull requests. A workspace can start it once an hour.
+* The result stays for about an hour, in the memory of the server only. An update of the service removes it earlier. The limits for size are those of a normal check.
+
+For more changes, use the workflow or the command line. The operator can switch this off with `BR_REPLAY=false`.
+
 ## In GitHub, without installing anything
 
 Copy [github-replay.yml](github-replay.yml) to `.github/workflows/blastradius-replay.yml` on the default branch. Open **Actions**, **BlastRadius replay**, **Run workflow**. It checks the default branch. The report is on the page of the run, and as a file under **Artifacts** for seven days. The workflow starts only by hand, reads the repository and writes nothing to it. For a newer version, copy the file again.
