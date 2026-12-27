@@ -1593,6 +1593,45 @@ def test_operator_assignment_audit_and_enterprise_limits(client, app, monkeypatc
     assert error.value.code == 2
 
 
+def test_more_checks_for_one_workspace_only(client, app, monkeypatch):
+    org_id = login(client)["organizations"][0]["id"]
+    with app.state.db.session(write=True) as db:
+        db.add(Usage(organization_id=org_id, period=period(), analyses=75))
+        db.add(Organization(id="11111111-1111-4111-8111-111111111111", name="Other"))
+
+    def limits(organization_id=org_id):
+        with app.state.db.session() as db:
+            return usage_payload(db, db.get(Organization, organization_id))
+
+    def take():
+        with app.state.db.session(write=True) as db:
+            quota(db, db.get(Organization, org_id), "analyses_per_month")
+
+    before = limits()
+    with pytest.raises(HTTPException) as error:
+        take()
+    assert error.value.detail == "analysis_quota_exceeded"
+    monkeypatch.setenv("BR_MORE_CHECKS", f"{org_id}=76")
+    after = limits()
+    assert after["remaining"]["analyses_per_month"] == 1 and after["plan"] == "free"
+    assert after["features"] == before["features"]
+    assert after["limits"] == {**before["limits"], "analyses_per_month": 76}
+    assert limits("11111111-1111-4111-8111-111111111111")["limits"] == before["limits"]
+    take()
+    with pytest.raises(HTTPException):
+        take()
+    monkeypatch.setenv("BR_MORE_CHECKS", f"{org_id}=10")   # never less than the plan
+    assert limits()["limits"] == before["limits"]
+    assert PLANS["free"].analyses_per_month == 75
+
+
+@pytest.mark.parametrize("value", ["100", "abc=100", "{id}=0", "{id}=-1", "{id}=1000000", "{id}=100;{id}=5", "{id}=100,{id}=5", "{id}=100,", ",,"])
+def test_wrong_more_checks_stops_the_start(monkeypatch, value):
+    monkeypatch.setenv("BR_MORE_CHECKS", value.replace("{id}", "11111111-1111-4111-8111-111111111111"))
+    with pytest.raises(ValueError, match="BR_MORE_CHECKS"):
+        Settings.from_env()
+
+
 @pytest.mark.parametrize("role", ["owner", "admin", "developer", "viewer"])
 def test_four_role_permission_matrix(client, app, role):
     me = login(client)
