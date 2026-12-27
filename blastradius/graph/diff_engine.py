@@ -1492,6 +1492,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         inherit = False
         after = _with_diagnostic(
             after, VALUES_CAN_DIFFER,
+            f"This change also touches {shown([values_file])}, which chooses the Terraform version."
+            if posixpath.basename(values_file) == ".terraform-version" else
             "This change also touches a file outside the analyzed Terraform files that can give the variables other values"
             + (f" ({shown([values_file])})" if values_file else "") + ", such as a variable file, a workflow or a script.", False)
     else:

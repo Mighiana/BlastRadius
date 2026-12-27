@@ -119,7 +119,7 @@ for service, subject in {
         )
 
 _INPUTS = {
-    "VARIABLE_VALUES_CAN_DIFFER": "Another file in this change can give the variables other values.",
+    "VARIABLE_VALUES_CAN_DIFFER": "Another file in this change can give the variables other values or choose the Terraform version.",
     "OPENTOFU_FILE": f"OpenTofu reads a file beside the Terraform files that {NAME} does not read.",
     "TERRAGRUNT_FILE": f"Terragrunt reads a file beside the Terraform files that {NAME} does not read.",
     "TERRAFORM_MAY_HAVE_MOVED": "Parts may have moved here from another folder, and what they lost on the way is not shown.",

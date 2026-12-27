@@ -39,6 +39,13 @@ _DATA = (".yaml", ".yml", ".json", ".toml")
 MENTIONS_VALUES = "TF_VAR_|TF_CLI_ARGS|TF_WORKSPACE|tfvars|terraform|terragrunt|tofu|-var|init.{0,200}-upgrade"
 
 
+# Files with one fixed meaning for Git, GitHub or a checking tool. They often mention Terraform and never give it a value.
+# No YAML or JSON file: Terragrunt can read its inputs from any of them.
+_NEVER_VALUES = frozenset((
+    "codeowners", ".gitignore", ".gitattributes", ".dockerignore", ".editorconfig", ".secrets.baseline", ".trivyignore", ".tflint.hcl",
+))
+
+
 def _hash(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -60,6 +67,8 @@ def skipped_folder(name: str) -> bool:
 def may_set_values(path: str) -> Optional[bool]:
     """Whether a file anywhere in the repository can give variables their values; None when its content decides."""
     name = path.rsplit("/", 1)[-1].lower()
+    if name in _NEVER_VALUES:
+        return False
     if name in _RUNS_TERRAFORM or name.endswith((*SUFFIXES, ".env", ".vars")) or name.startswith(".env") or name.endswith(".hcl") and name != ".terraform.lock.hcl":
         return True
     return False if name.endswith((".md", ".terraform.lock.hcl")) else None
