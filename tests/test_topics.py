@@ -32,6 +32,7 @@ def block(kind, type_, body=None):
     # Settings that are named like a policy.
     ("aws_lb_listener", ("ssl_policy",), NETWORK), ("aws_efs_backup_policy", ("backup_policy",), DATA),
     ("aws_autoscaling_group", ("termination_policies",), RUNS), ("aws_sqs_queue", ("redrive_policy",), DATA),
+    ("aws_sqs_queue", ("redrive_allow_policy",), PERMISSIONS), ("awscc_ec2_network_acl", (), NETWORK),
     ("aws_ecr_lifecycle_policy", ("policy",), DATA), ("aws_sqs_queue", ("policy",), PERMISSIONS),
     ("aws_opensearch_domain", ("access_policies",), PERMISSIONS), ("aws_iam_role", ("assume_role_policy",), PERMISSIONS),
     # The setting says more than the type.

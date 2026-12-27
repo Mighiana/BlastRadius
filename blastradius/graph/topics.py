@@ -18,7 +18,7 @@ PERMISSIONS, NETWORK, DATA, RUNS, MODULE, AWS, SETUP, FILES, OUTSIDE = (
 # What decides who can do or reach something comes first, and what this tool does not check at all last.
 ORDER = (PERMISSIONS, NETWORK, DATA, RUNS, MODULE, AWS, SETUP, FILES, OUTSIDE)
 
-_TYPES = tuple((topic, re.compile(rf"aws(?:cc)?_(?:ec2_)?(?:{types})")) for topic, types in (
+_TYPES = tuple((topic, re.compile(types)) for topic, types in (
     (PERMISSIONS, r"iam_\w+|kms_\w+|(?!(?:app)?autoscaling|default|cloudfront|dlm|ecr\w*_lifecycle|efs_backup|a?lb_|elb|load_balancer|network|route53|waf)"
                   r"\w+_(?:policy|policy_\w+|acl)|lambda(?:_layer_version)?_permission|ram_\w+|ssoadmin_\w+|"
                   r"identitystore_\w+|organizations_\w+|cognito_\w+|eks_access_\w+|s3_access_point|s3_bucket_ownership_controls|"
@@ -38,7 +38,7 @@ _TYPES = tuple((topic, re.compile(rf"aws(?:cc)?_(?:ec2_)?(?:{types})")) for topi
 # A setting of any AWS resource can be about more than its type says.
 _SETTINGS = tuple((topic, re.compile(rf"(?:{names})")) for topic, names in (
     (PERMISSIONS, r"(?:\w+_)?(?:role|role_arn|roles|principals?|grants?)|policy|policies|policy_arns?|(?:assume_role|inline|resource|"
-                  r"access|managed|repository)_polic(?:y|ies)|managed_policy_arns|acl|permissions_boundary|"
+                  r"access|managed|repository|redrive_allow)_polic(?:y|ies)|managed_policy_arns|acl|permissions_boundary|"
                   r"iam_instance_profile|allowed_account_ids|statement"),
     (NETWORK, r"(?:\w+_)?(?:security_groups?|security_group_ids|subnets?|subnet_ids?|subnet_mapping|ingress|egress|cidr_blocks?|"
               r"publicly_accessible|associate_public_ip_address|internal|vpc_config|vpc_options|network_configuration|vpc_id)"),
@@ -46,7 +46,8 @@ _SETTINGS = tuple((topic, re.compile(rf"(?:{names})")) for topic, names in (
 
 
 def _aws(kind: str, settings: Iterable[str]) -> str:
-    found = {next((topic for topic, types in _TYPES if types.fullmatch(kind)), AWS)}
+    short = re.sub(r"\Aaws(?:cc)?_(?:ec2_)?", "", kind)
+    found = {next((topic for topic, types in _TYPES if types.fullmatch(short)), AWS)}
     # Of a resource that is a policy itself, the type says what the policy is about.
     found.update(topic for topic, names in _SETTINGS for name in settings
                  if names.fullmatch(name) and not (name == "policy" and kind.endswith("_policy")))
