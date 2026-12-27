@@ -1066,8 +1066,8 @@ other files are not compared, so the rules above are the only protection there.
 
 With `--repo` and in the GitHub App, BlastRadius can also see that a change touches only Terraform
 files that it read, `.tf` files of folders that the analyzed code does not use, and documents. A folder is used when
-the code calls it as a local module. When one of the local modules could not be read, or a `source` is not a
-plain text, every changed `.tf` file counts. A changed `.tf.json` file always counts. What Terraform reads from a file of the repository is then the same
+the code calls it as a local module. When one of the local modules could not be read, a `source` is not a
+plain text, or the code names a folder or has a data source or resource that reads files (`archive_file`), every changed `.tf` file counts. A changed `.tf.json` file always counts. What Terraform reads from a file of the repository is then the same
 as before, so `file()`, `path.module` and data sources that read files do not stop a gap from being
 inherited. This needs certainty that no changed file is used as data. What leaves it uncertain, so that the
 gap needs review:

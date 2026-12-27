@@ -33,16 +33,17 @@ TERRAFORM = (".tf", ".tf.json")
 # What `gives_values` looks for, for `git grep -E`: a relative path in quotes, the name of a `.tf` file, what
 # `_UNSURE` finds, and a `source` that is not a plain text.
 LOCAL_SOURCE = (r'"\.\.?(\\?/|")|\.tf([^[:alnum:]_]|$)|file[a-z0-9]*[[:space:]]*[(#/]|\\u|source"?[[:space:]]*=[[:space:]]*[^"[:space:]]'
-                r'|data[[:space:]]+"?(external|[a-z0-9_]+_file)|"(external|[a-z0-9_]+_file)"[[:space:]]*[:"]')
+                r'|(data|resource)[[:space:]]+"?(external|[a-z0-9_]+_file)|"(external|[a-z0-9_]+_file)"[[:space:]]*[:"]')
 # Space, brackets and comments. The limit keeps the search fast in a text with many `/*`.
 _GAP = r"(?:[\s(]|/\*(?:(?!\*/).){0,500}\*/|(?:#|//)[^\n]*\n)*+"
 _LOCAL_SOURCE = re.compile(rf'\bsource"?{_GAP}[=:]{_GAP}"(\.{{1,2}}(?:/[^"]*)?)"', re.DOTALL)
 # With one of these, a Terraform file can be read as a text: the name of a `.tf` file, a function that reads or lists
-# files, and a data source that does. Only `file("policy.json")`, a name written in full, is another file.
+# files, and a data source or a resource that does, such as `archive_file`. Only `file("policy.json")`, a name written in full, is another file.
+_READERS = rf'\b(?:data|resource)\b{_GAP}"?(?:external|\w+_file)\b'
 _UNSURE = re.compile(
     r'"[^"\n]*\.tf(?!\w)|\bfileset\s*[(#/]|\btemplatefile\s*[(#/]|'
     r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*(?:[#/]|\((?!\s*"(?:\$\{\s*path\.\w+\s*\}/)?[^"$%\\\n]*\.\w+"\s*\)))|'
-    rf'\bdata\b{_GAP}"?(?:external|\w+_file)\b|"(?:external|\w+_file)"\s*:')
+    + _READERS + r'|"(?:external|\w+_file)"\s*:')
 _READS_A_NAME = re.compile(r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(')
 _ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})|\\/")   # `"..\/app"` is `"../app"`
 # What Git keeps of a link to a Terraform file: only the path.
@@ -98,6 +99,11 @@ def read_by_terragrunt(changed: Iterable[str], everything: Iterable[str]) -> boo
 # A `source` that is not a plain text: with an escape, a variable or as `<<TEXT`. Nobody here knows which folder it is.
 _UNKNOWN_SOURCE = re.compile(rf'\bsource"?{_GAP}(?:/\*|={_GAP}(?!\[|"[^"\\$%\n]*"))', re.DOTALL)
 _A_MODULE = re.compile(r"\bmodule\b")
+
+
+def reads_files(text: str) -> bool:
+    """Whether this Terraform text has a data source or a resource that reads files, such as `archive_file`."""
+    return bool(re.search(_READERS, text, re.DOTALL))
 
 
 def all_modules_read(files: Mapping[str, str]) -> bool:
