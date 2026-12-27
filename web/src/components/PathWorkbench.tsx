@@ -79,7 +79,7 @@ export function shortHeadline(headline: string, places: Place[]) {
 }
 
 function Places({ items, headline }: { items: Place[]; headline: string }) {
-  const item = (place: Place) => <li key={`${place.address}-${place.text}`}><code>{place.address}</code><span>{place.text}</span></li>;
+  const item = (place: Place) => <li key={`${place.address}-${place.text}`}><code>{place.address}</code><span>{place.text}{place.topic && <small>{place.topic}</small>}</span></li>;
   const rest = items.slice(SHOWN_PLACES);
   return <div className="wb-places" role="group" aria-label="Places to look at">
     <ul>{items.slice(0, SHOWN_PLACES).map(item)}</ul>

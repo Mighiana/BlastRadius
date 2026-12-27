@@ -50,6 +50,7 @@ button.wb-title:hover,button.wb-title[aria-expanded=true]{color:var(--brand)}
 .wb-places ul{margin:0;padding:0;list-style:none}
 .wb-places li{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:4px 18px;padding:10px 0;border-bottom:1px solid var(--warn-line);font-size:.9375rem}
 .wb-places li code{font-weight:600}
+.wb-places li small{display:block;color:var(--muted);font-size:.875rem}
 .wb-places summary{min-height:44px;padding:10px 0;cursor:pointer;font-size:.9375rem;font-weight:600}
 .wb-places>p{padding-top:12px;color:var(--muted);font-size:.875rem;line-height:1.5}
 

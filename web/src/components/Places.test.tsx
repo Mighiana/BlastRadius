@@ -6,7 +6,7 @@ import sshDemo from '../test/ssh-demo.json';
 import { PathWorkbench, shortHeadline } from './PathWorkbench';
 
 const safe = reportSchema.parse(sshDemo.remediated);
-const place = (n: number) => ({ address: `aws_lb.n${n}`, text: 'is new' });
+const place = (n: number) => ({ address: `aws_lb.n${n}`, text: 'is new', topic: 'network' });
 const review = (count: number, headline: string): Report => ({
   ...safe, decision: 'REVIEW REQUIRED', analysis_complete: false, change_analysis_complete: false, headline,
   places_to_look: Array.from({ length: count }, (_, n) => place(n)),
@@ -14,10 +14,11 @@ const review = (count: number, headline: string): Report => ({
 
 describe('places to look at', () => {
   it('lists the places instead of a long sentence', () => {
-    render(<PathWorkbench report={review(2, 'Look at 2 places before merging: aws_lb.n0: is new; aws_lb.n1: is new. The other edits in this change need no review.')} />);
-    expect(screen.getByRole('heading', { name: 'Look at 2 places before merging.' })).toBeVisible();
+    render(<PathWorkbench report={review(2, 'Look at 2 places before merging (network): aws_lb.n0: is new; aws_lb.n1: is new. The other edits in this change need no review.')} />);
+    expect(screen.getByRole('heading', { name: 'Look at 2 places before merging (network).' })).toBeVisible();
+    expect(screen.getAllByText('network', { selector: 'small' })).toHaveLength(2);
     const list = screen.getByRole('group', { name: 'Places to look at' });
-    expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual(['aws_lb.n0is new', 'aws_lb.n1is new']);
+    expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual(['aws_lb.n0is newnetwork', 'aws_lb.n1is newnetwork']);
     expect(list).toHaveTextContent('The other edits in this change need no review.');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });

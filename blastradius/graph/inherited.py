@@ -446,9 +446,45 @@ def _narrower_list(value: Any, sources: set[str], before: Mapping[str, Block], a
         return False
 
 
+def _queue_limits(value: Any) -> bool:
+    """Only cancellation of pending jobs that cannot run with the configured resources."""
+    if value is None:
+        return True
+    if not isinstance(value, list) or not value:
+        return False
+    reasons = {'"MISCONFIGURATION:COMPUTE_ENVIRONMENT_MAX_RESOURCE"', '"MISCONFIGURATION:JOB_RESOURCE_REQUIREMENT"'}
+    for rule in value:
+        if not isinstance(rule, dict) or rule.keys() != {"state", "reason", "action", "max_time_seconds"}:
+            return False
+        seconds = rule["max_time_seconds"]
+        reason = rule["reason"]
+        if (rule["state"] != '"RUNNABLE"' or rule["action"] != '"CANCEL"'
+                or not isinstance(reason, str) or reason not in reasons
+                or type(seconds) is not int or not 600 <= seconds <= 86400):
+            return False
+        reasons.remove(reason)
+    return True
+
+
+def _batch_capacity(was: Any, now: Any) -> bool:
+    """Change only the desired size of the same EC2 pool, keeping it above zero."""
+    if not all(isinstance(side, list) and len(side) == 1 and isinstance(side[0], dict)
+               and side[0].get("type") == '"EC2"' for side in (was, now)):
+        return False
+    old, new = (side[0].copy() for side in (was, now))
+    counts = [pool.pop("desired_vcpus", None) for pool in (old, new)]
+    return all(type(n) is int and n > 0 for n in counts) and same_value(old, new)
+
+
 def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
                     before: Mapping[str, Block], after: Mapping[str, Block],
                     assumed_vars: Optional[set[str]] = None) -> bool:
+    if (kind, name) == ("aws_batch_job_queue", "job_state_time_limit_action"):
+        return _queue_limits(was) and _queue_limits(now)
+    if (kind, name) == ("aws_batch_compute_environment", "compute_resources"):
+        return _batch_capacity(was, now) and not any(reached(side, sources) for side in (was, now))
+    if (kind, name) == ("aws_rds_cluster", "skip_final_snapshot"):
+        return was is None and now is False
     if kind == "aws_cloudfront_distribution" and name in _VIEWER_BLOCKS:
         return harmless_setting(kind, name, was, now) and not any(
             reached(value, sources) for value in (was, now))

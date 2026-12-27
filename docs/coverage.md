@@ -812,6 +812,9 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_ecs_task_definition` | `cpu`, `memory` |
 | `aws_ecs_service` | `deployment_maximum_percent`, `health_check_grace_period_seconds`, `desired_count` * |
 | `aws_autoscaling_group` | `default_cooldown`, `health_check_grace_period`, `min_size` *, `max_size` *, `desired_capacity` * |
+| `aws_batch_job_queue` | In Terraform files, add, change or remove `job_state_time_limit_action` blocks for `RUNNABLE` jobs. Each must specify `CANCEL`, a literal integer of 600–86400 seconds and a distinct reason of `MISCONFIGURATION:COMPUTE_ENVIRONMENT_MAX_RESOURCE` or `MISCONFIGURATION:JOB_RESOURCE_REQUIREMENT`. Switching compute environments needs review. |
+| `aws_batch_compute_environment` | In Terraform files, only `desired_vcpus` * in one existing EC2 `compute_resources` block, with literal integers on both sides. Removing the count needs review. |
+| `aws_rds_cluster` | In Terraform files, adding an explicit `skip_final_snapshot = false` where omitted. Enabling the skip or supplying an unresolved expression needs review. |
 | `aws_appautoscaling_target` | `min_capacity` *, `max_capacity` * |
 | `aws_cloudfront_distribution` | `comment`, `price_class`, positive integer changes to `default_ttl` or `max_ttl` inside existing `default_cache_behavior` or `ordered_cache_behavior` blocks; as the only change of a behavior, a stricter `viewer_protocol_policy` (`allow-all` < `redirect-to-https` < `https-only`) or a first `trusted_key_groups` where there were no key groups and no trusted signers; a higher `viewer_certificate.minimum_protocol_version` from `SSLv3` up to `TLSv1.2_2021`, with nothing else in the block changing; a new geographic restriction, more blocked countries or fewer allowed ones |
 | `aws_iam_role`, `aws_kms_key`, `aws_cloudwatch_event_rule`, `aws_secretsmanager_secret`, `aws_ssm_parameter`, `aws_security_group_rule`, `aws_vpc_security_group_ingress_rule`, `aws_elasticache_replication_group`, `aws_scheduler_schedule`, `aws_api_gateway_rest_api`, `aws_apigatewayv2_api` | `description` |
@@ -908,11 +911,14 @@ code and scripts outside the input that read tags are not seen.
 Every project has parts that cannot be read. A review does not list all of them. It names the
 edited parts that nothing here settled, most important first:
 
-> Look at 2 places before merging: aws_wafv2_web_acl.front: rule changed; module.eks: version
-> 19.11.0 -> 19.12.0. The other edits in this change need no review.
+> Look at 2 places before merging (network, module that is not read): aws_wafv2_web_acl.front: rule
+> changed; module.eks: version 19.11.0 -> 19.12.0. The other edits in this change need no review.
 
 * The list comes from the same rules that decide whether a change is harmless, so the list and the answer
   cannot disagree. A place is not a danger. It says where a person still has to look.
+* The words in brackets say what the places are about: permissions, network, data, what runs, a module that is
+  not read, other AWS parts, Terraform setup, files, or a service that is not AWS. They come from the type of the
+  resource and the settings that changed. They help to choose who looks; they are no level of danger.
 * An edit of a variable or local is shown where it is used (`changed through local.rules`).
 * When only services outside AWS changed, such as Fastly or Netlify, the answer says that nothing it checks
   in AWS changes and that it does not check that service. It stays a REVIEW.

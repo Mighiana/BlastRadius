@@ -14,6 +14,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 from blastradius.brand import NAME
 from blastradius.graph.inherited import TAGS_READ, edited_settings, places_to_look
+from blastradius.graph.topics import FILES, ORDER, SETUP, topic_of
 from blastradius.parser.blocks import Block
 from blastradius.parser.program import SECRET
 from blastradius.parser.traced import changed_sources, reached
@@ -25,8 +26,6 @@ IN_HEADLINE = 3
 # Settings whose old and new value may be shown: they name a version or a number of copies, never a secret.
 _SHOWN = frozenset({"version", "source", "engine_version", "count", "instance_count"})
 _PLAIN = re.compile(r'"?([\w.:/=?<>~, -]{1,80})"?')
-_ACCESS = re.compile(r"aws_(?:iam|vpc_security|security_group|s3_bucket(?:_policy|_acl|_public_access_block)?\.|kms_key|lambda_permission|"
-                     r"network_acl|route\b|lb_listener|db_instance|rds_cluster|secretsmanager_secret_policy|sns_topic_policy|sqs_queue_policy)")
 # The settings of a local module get a name with a number that nobody has written.
 _INSIDE = re.compile(r"\b(local|var|output|data\.\w+|\w+)\.m_[0-9a-f]{32}\b")
 _AWS = re.compile(r"aws_|awscc_")
@@ -44,6 +43,7 @@ class Place:
     provider: str = ""               # the service when it is not AWS
     source_file: str = ""
     copies: int = 1                  # in how many copies of a local module it changed the same way
+    topic: str = FILES               # what it is about; see `topics.py`
 
     @property
     def text(self) -> str:
@@ -70,7 +70,7 @@ class Place:
     @property
     def rank(self) -> int:
         """What decides about access in AWS comes first."""
-        return 3 if self.provider else 0 if _ACCESS.search(self.address) else 2 if self.change in (FILE, VALUES) or "aws_" not in self.address else 1
+        return ORDER.index(self.topic)
 
     def __str__(self) -> str:
         return f"{self.address}: {self.text}"
@@ -140,7 +140,7 @@ def find_places(before: Optional[Mapping[str, Block]], after: Optional[Mapping[s
         old, new = before.get(address), after.get(address)
         block = new or old
         if block is None:
-            places[(address, "")] = Place(address, CHANGED)
+            places[(address, "")] = Place(address, CHANGED, topic=SETUP)
             continue
         earlier = replaced.get(_name(block)) if old is None and block.kind == "other" else None
         settings = tuple(sorted(_other_settings(earlier, block) if earlier else found[address]))
@@ -152,9 +152,10 @@ def find_places(before: Optional[Mapping[str, Block]], after: Optional[Mapping[s
             change = UNREAD
         elif old is not None and new is not None and old.duplicate and new.duplicate and not found[address]:
             change = TWICE
+        provider = _provider(block.type) if block.kind in ("resource", "data") else ""
         places[(name, change)] = Place(
             name, change, settings if change == CHANGED else (), _detail(old, new, settings), through,
-            _provider(block.type) if block.kind in ("resource", "data") else "", block.source_file)
+            provider, block.source_file, topic=topic_of(block, settings if old and new else (), provider))
     return sorted(_once(_without_echoes(places.values(), after)), key=lambda place: (place.rank, place.address))
 
 
@@ -188,8 +189,9 @@ def edited_places(before: Mapping[str, Block], after: Mapping[str, Block], names
         if block is None or old is not None and new is not None and old.fingerprint == new.fingerprint and old.overrides == new.overrides:
             continue
         settings = tuple(sorted(edited_settings(old, new))) if old and new else ()
+        provider = _provider(block.type) if block.kind in ("resource", "data") else ""
         found.append(Place(names.get(address, _name(block)), USED if old and new else NEW if new else REMOVED, settings,
-                           _detail(old, new, settings), (), _provider(block.type) if block.kind == "resource" else "", block.source_file))
+                           _detail(old, new, settings), (), provider, block.source_file, topic=topic_of(block, settings, provider)))
     return sorted(_once(_without_echoes(found, after)), key=lambda place: (place.rank, place.address))
 
 
@@ -211,4 +213,10 @@ def summary(places: list[Place], limit: int = IN_HEADLINE) -> str:
     if others and all(place.provider for place in places):
         return (f"Nothing that {NAME} checks in AWS changes here. It does not check {', '.join(others)}, "
                 f"so look at {'this place' if len(places) == 1 else 'these places'} yourself: {shown}.")
-    return f"Look at {'one place' if len(places) == 1 else f'{len(places)} places'} before merging: {shown}."
+    topics = ", ".join(topics_of(places))
+    return f"Look at {'one place' if len(places) == 1 else f'{len(places)} places'} before merging ({topics}): {shown}."
+
+
+def topics_of(places: Iterable[Place]) -> list[str]:
+    """What the places are about, the most important first."""
+    return sorted({place.topic for place in places}, key=ORDER.index)
