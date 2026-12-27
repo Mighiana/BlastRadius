@@ -130,8 +130,8 @@ See [architecture](docs/architecture.md), [deployment](docs/deployment.md) and
 It does **not** prove infrastructure is secure. Incomplete coverage requires
 review even when no path is found. Scores are heuristics, not exploit probabilities.
 
-Only the documented [AWS resources and relationships](docs/coverage.md) are
-modeled. No live cloud discovery, effective IAM authorization, full routing,
+[What is checked](docs/what-is-checked.md) says it in simple words. Only the
+documented [AWS resources and relationships](docs/coverage.md) are modeled. No live cloud discovery, effective IAM authorization, full routing,
 provider execution, multi-cloud coverage or compliance certification is claimed.
 Terraform plans and reports can expose private architecture; use authorized
 inputs and protected storage. See [security model](docs/security-model.md),

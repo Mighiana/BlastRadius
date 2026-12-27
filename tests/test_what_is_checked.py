@@ -53,6 +53,7 @@ ADMIN = '''resource "aws_iam_role_policy_attachment" "admin" {
 }
 '''
 MODULE = 'module "network" {\n  source = "terraform-aws-modules/vpc/aws"\n  version = "5.1.0"\n  cidr = "%s"\n}\n'
+FUNCTION = 'resource "aws_lambda_function" "job" {\n  function_name = "job"\n  filename = "job.zip"\n  source_code_hash = "%s"\n}\n'
 OLD_GAP = 'resource "aws_lb" "portal" { internal = true }\n'
 CHANGES: dict[str, tuple[str, str, Decision]] = {
     "It compares the Terraform files before the change with the files after the change.": (GROUP, OPEN, Decision.REVIEW),
@@ -72,7 +73,9 @@ CHANGES: dict[str, tuple[str, str, Decision]] = {
         'variable "office" {}\n' + GROUP, 'variable "office" {}\n' + OPEN.replace('"0.0.0.0/0"', "var.office"),
         Decision.REVIEW),
     "Many AWS resource types are not in the model. The report names them.": (SERVER, SERVER + OLD_GAP, Decision.REVIEW),
-    "SAFE | Nothing in your change needs a person. | 0": (SERVER, SERVER.replace("micro", "small"), Decision.SAFE),
+    "The code of your programs is not checked. A new version of a Lambda function is SAFE.": (
+        FUNCTION % "one", FUNCTION % "two", Decision.SAFE),
+    "SAFE | BlastRadius found nothing in your change that needs a person. | 0": (SERVER, SERVER.replace("micro", "small"), Decision.SAFE),
     "REVIEW | A person should look at the named places before merging. | 0, or 1 with `--fail-on-review`": (
         GROUP, OPEN, Decision.REVIEW),
     "SAFE is an answer about your change, not about the whole project.": (
@@ -103,6 +106,8 @@ POINTERS = {
     "The same input always gives the same answer.": "tests/test_what_is_checked.py::test_the_same_input_gives_the_same_report",
     "A policy outside the input can still choose by a tag that you change, and BlastRadius cannot see that.":
         "tests/test_what_is_checked.py::test_a_changed_role_tag_is_safe_and_the_limit_is_written",
+    "A changed script that Terraform runs needs a person, but what that script itself reads or downloads is not followed.":
+        "tests/test_what_is_checked.py::test_a_changed_script_needs_a_person_and_the_limit_is_written",
     "When BlastRadius cannot read the input at all, it gives no answer and the command ends with exit code 2.":
         "tests/test_what_is_checked.py::test_unreadable_input_ends_with_exit_two",
     "A score of 100 is not proof that the infrastructure is safe.":
@@ -234,6 +239,18 @@ def test_a_changed_role_tag_is_safe_and_the_limit_is_written(tmp_path: Path) -> 
     tagged = SERVICE.replace("resource \"aws_iam_role\" \"worker\" {", "resource \"aws_iam_role\" \"worker\" {\n  tags = { team = \"%s\" }")
     assert check(tmp_path, tagged % "reports", tagged % "billing")[1]["decision"] == Decision.SAFE.value
     assert "a policy outside the input" in flat((ROOT / "docs/limitations.md").read_text(encoding="utf-8"))
+
+
+def test_a_changed_script_needs_a_person_and_the_limit_is_written(tmp_path: Path) -> None:
+    code = 'resource "null_resource" "setup" {\n  provisioner "local-exec" {\n    command = "./setup.sh"\n  }\n}\n'
+    for name in ("before", "after"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "main.tf").write_text(code, encoding="utf-8")
+        (tmp_path / name / "setup.sh").write_text(f"echo {name}\n", encoding="utf-8")
+    out = io.StringIO()
+    run(["--before", str(tmp_path / "before"), "--after", str(tmp_path / "after"), "--format", "json"], stream=out)
+    assert json.loads(out.getvalue())["decision"] == Decision.REVIEW.value
+    assert "what a script itself reads, calls or downloads is not followed" in flat((ROOT / "docs/coverage.md").read_text(encoding="utf-8"))
 
 
 def test_a_saved_plan_is_read() -> None:

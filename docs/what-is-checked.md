@@ -35,6 +35,8 @@ Your own policy file can make these rules stricter. See [policy](policy.md).
 - A value that is known only when Terraform runs is not guessed. The change then needs a person.
 - A policy outside the input can still choose by a tag that you change, and BlastRadius cannot see that.
 - Many AWS resource types are not in the model. The report names them.
+- The code of your programs is not checked. A new version of a Lambda function is SAFE.
+- A changed script that Terraform runs needs a person, but what that script itself reads or downloads is not followed.
 
 The full lists are in [coverage](coverage.md), [AWS services](aws-services.md) and
 [limitations](limitations.md).
@@ -43,7 +45,7 @@ The full lists are in [coverage](coverage.md), [AWS services](aws-services.md) a
 
 | Answer | Meaning | Exit code of the command |
 |---|---|---|
-| SAFE | Nothing in your change needs a person. | 0 |
+| SAFE | BlastRadius found nothing in your change that needs a person. | 0 |
 | REVIEW | A person should look at the named places before merging. | 0, or 1 with `--fail-on-review` |
 | BLOCK | The change breaks a rule and should not be merged as it is. | 1 |
 
