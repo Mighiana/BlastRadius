@@ -2141,6 +2141,13 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
     ("modules/app", {"live/prod/main.tf": _APP}, "stage/main.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'strcontains(file("../../stage/main.tf"), "x")')}, "stage/main.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'[for f in fileset("../../stage", "*") : file("../../stage/${f}")]')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../y.tf", "live/y.tf": b"../shared/z.tf"}, "shared/z.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf.json": b"../../shared/z.tf.json",
+                     "shared/z.tf.json": b'{"module": {"s": {"source": "./names"}}}'}, "live/prod/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "x.tf": b"x.tf"}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../shared/z.tf"}, "shared/other.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": b"../../shared/z.tf"}, "live/prod/x.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": b"../../shared/z.tf", "shared/z.tf": _APP}, "live/prod/x.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP + b'module "names" {\n  source /* a */ = # b\n // c\n (("../names"))\n}\n'}, "live/names/outputs.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP + b'module "names" {\n  source = "../names"\n}\n'}, "live/names/outputs.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "all/main.tf": b'module "p" {\n  source = "../live/prod"\n}\n'}, "all/x.tf", b"a", b"b", True),
@@ -2149,7 +2156,7 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
                      "modules/app/sub/main.tf": b'module "x" {\n  source = "../../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
     ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
     ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
-], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "comments", "result-of-another-module",
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "linked-json", "link-to-itself", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
         "caller-of-the-caller", "module-of-the-module", "module-below-the-module", "terragrunt", "yaml"])
 def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
     provider = Provider()
@@ -2250,7 +2257,12 @@ def _with_modules(ranges, **files):
     (b"a", {"live/prod/main.tf": b"b", "modules/net/main.tf": b"b"}, True),
     (b"a", {"app.py": b"new"}, False),
     (b"a", {"live/prod/policy.json": b"new"}, False),
-    (b"a", {"modules/unused/main.tf": b"new", "stage/x.tf.json": b"{}"}, True),
+    (b"a", {"modules/unused/main.tf": b"new"}, True),
+    (b'x = fileset("../stage", "*.json")', {"stage/x.tf.json": b"{}"}, False),
+    (b'x = file("../assets/${var.name}")', {"stage/main.tf": b"new"}, False),   # `../stage/main.tf` is a name too
+    (b'module "m" { source = "\\u002e./net" }', {"stage/main.tf": b"new"}, False),
+    (b'module "m" { source = local.net }', {"stage/main.tf": b"new"}, False),
+    (b'module "m" { source = "../../modules/net" }', {"stage/main.tf": b"new"}, True),
     (b'source = "./gone"', {"stage/main.tf": b"new"}, False),   # a module that was not read can use it
     (b'x = file("../../stage/main.tf")', {"stage/main.tf": b"new"}, False),
     (b'x = file("README.md")', {"README.md": b"new"}, False),

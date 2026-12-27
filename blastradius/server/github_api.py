@@ -19,7 +19,14 @@ from typing import TypeVar
 import httpx
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
 
-from blastradius.gitsource import calls_remote_module, harmless_lock, is_document, passed_by_name, reads_other_files_only
+from blastradius.gitsource import (
+    calls_remote_module,
+    harmless_lock,
+    is_document,
+    other_code_unused,
+    passed_by_name,
+    reads_other_files_only,
+)
 from blastradius.parser.file_names import configuration_path
 from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, resolve_link, tree_folders
 from blastradius.parser.local_modules import called_folders
@@ -27,7 +34,6 @@ from blastradius.parser.script_files import LINK, FileDigests
 from blastradius.parser.variable_files import (
     MENTIONS_VALUES,
     TERRAFORM,
-    all_modules_read,
     gives_values,
     may_set_values,
     read_by_terragrunt,
@@ -512,13 +518,14 @@ class GitHubAPI:
         if not reads_other_files_only(texts, entries, documents=False):
             return False
         documents, remote = reads_other_files_only(texts, entries), calls_remote_module(texts)
-        folders = {posixpath.normpath(posixpath.join(root, posixpath.dirname(name))) for files in (base_files, head_files) for name in files}
-        whole = all_modules_read(base_files) and all_modules_read(head_files)
+        sides = [{posixpath.normpath(posixpath.join(root, name)): text for name, text in files.items()} for files in (base_files, head_files)]
+        folders = {posixpath.dirname(path) or "." for files in sides for path in files}
+        whole = all(map(other_code_unused, sides))
         for tree, other, files in ((trees[0], trees[1], base_files), (trees[1], trees[0], head_files)):
             read = {posixpath.normpath(posixpath.join(root, name)) for name in files}
             if not all(path in read and not (remote and passed_by_name(path, posixpath.normpath(root)))
                        or documents and is_document(path, mode)
-                       or whole and mode.startswith("100") and path.endswith(TERRAFORM) and (posixpath.dirname(path) or ".") not in folders
+                       or whole and mode.startswith("100") and path.endswith(".tf") and (posixpath.dirname(path) or ".") not in folders
                        or mode.startswith("100") and harmless_lock(path, posixpath.normpath(root), lock) for path, _, mode in tree - other):
                 return False
         return True

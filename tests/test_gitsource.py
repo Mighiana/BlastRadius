@@ -570,6 +570,11 @@ def test_a_change_in_a_folder_that_is_not_used_leaves_old_gaps_alone(modules):
     assert decision() == "SAFE TO MERGE"
     commit("live/stage/main.tf", gap + 'output "x" {\n  value = 1\n}\n')
     assert decision() == "SAFE TO MERGE"
+    commit("live/prod/more.tf.json", '{"module": {"s": {"source": "../stage"}}}')   # it is not read, and it uses the other folder
+    commit("live/stage/main.tf", gap)
+    assert decision() == "REVIEW REQUIRED"
+    (root / "live/prod/more.tf.json").unlink()
+    commit("live/stage/main.tf", gap + 'output "x" {\n  value = 1\n}\n')
     commit("modules/net/more.tf.json", "{}")   # now the module cannot be read
     commit("modules/net/main.tf", MODULE + "# changed")
     assert decision() == "REVIEW REQUIRED"
@@ -577,10 +582,33 @@ def test_a_change_in_a_folder_that_is_not_used_leaves_old_gaps_alone(modules):
     assert decision() == "REVIEW REQUIRED"
 
 
+def test_a_linked_file_gives_values_to_the_module(modules):
+    root, commit = modules
+    (root / "shared").mkdir()
+    commit("shared/locals.tf", "locals {\n  a = 1\n}\n")
+    (root / "live/prod/locals.tf").symlink_to("../../shared/locals.tf")
+    commit("shared/more.tf", "")
+    commit("shared/more.tf", "locals {}\n")
+    assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == ""
+    commit("shared/locals.tf", "locals {\n  a = 2\n}\n")
+    assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == "shared/locals.tf"
+
+
+def test_a_module_in_a_folder_below_the_project_that_another_module_calls():
+    files = {"live/prod/main.tf": 'module "a" {\n  source = "../shared"\n}\n', "live/shared/main.tf": 'module "b" {\n  source = "../prod/child"\n}\n',
+             "live/prod/child/main.tf": "a"}
+    assert gitsource.other_code_unused(files)
+    assert not gitsource.other_code_unused({**files, "live/prod/x.tf": 'module "c" {\n  source /*' + "a" * 600 + '*/ = "../gone"\n}\n'})
+    del files["live/prod/child/main.tf"]
+    assert not gitsource.other_code_unused(files)
+
+
 def test_the_proof_is_fast():
     start = time.monotonic()
     for text in ("\n", " ", "/*", "data /*", "*/ data ", 'x = "./', "file ", 'file("a', "path . ", ".a", '"${path.module}/a'):
         gitsource.reads_other_files_only([text * (1_000_000 // len(text))], [])
+    for text in ("module source = ", "source (", "source=/*", "source = # a\n", "((", 'file("a/${b}'):
+        gitsource.other_code_unused({"a.tf": "module " + text * (1_000_000 // len(text))})
     assert time.monotonic() - start < 10
 
 
