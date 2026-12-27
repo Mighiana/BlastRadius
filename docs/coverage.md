@@ -313,7 +313,7 @@ a plain string or heredoc under the same rules as defaults. Functions, operators
 add optional object attributes or discard undeclared ones. Sensitive or secret-looking
 file values stay unresolved, and so does a value such as `null` or a function; the default is not
 used in its place. An automatically loaded file that is not valid, repeats a key, is too large or cannot be
-opened requires review. Another file that is not valid, such as `env/prod.tfvars`, does so when it changes.
+opened requires review in a project that declares variables. Another file that is not valid, such as `env/prod.tfvars`, does so when it changes.
 
 A dangerous default is judged like a written value, so it can BLOCK. The same applies
 to an automatic assignment. Both are assumptions (`VARIABLE_DEFAULT_ASSUMED`) because

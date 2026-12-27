@@ -169,7 +169,7 @@ def _tag_keys_read(value: Any, name: str, retagged_at: Container[str], everywher
     """The tag keys that this value can see. None: a key that is not known, or a reader of all of them."""
     if isinstance(value, dict):
         for key, item in value.items():
-            key = str(key)
+            key = _spelled(str(key))
             if name == "filter" and key == "name" and isinstance(item, str):
                 found = _TAG_FILTER.fullmatch(item)
                 if found and _TAG_KEY.fullmatch(found[1]) and "${" not in item:
@@ -190,8 +190,16 @@ def _tag_keys_read(value: Any, name: str, retagged_at: Container[str], everywher
         yield from _tag_keys_in(value, name, retagged_at, everywhere, module)
 
 
+_CODED = re.compile(r"\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})")
+
+
+def _spelled(text: str) -> str:
+    """The text with `\\u0061` as the letter it stands for: `aws:ResourceT\\u0061g/Team` reads a tag."""
+    return _CODED.sub(lambda found: chr(min(int(found[1] or found[2], 16), 0x10FFFF)), text)
+
+
 def _tag_keys_in(text: str, name: str, retagged_at: Container[str], everywhere: bool, module: bool) -> Iterator[Optional[str]]:
-    text = without_names([text])
+    text = without_names([_spelled(text)])
     mentions = [found.start() for found in _TAG_WORD.finditer(text)]
     if not mentions:
         return
@@ -284,7 +292,7 @@ def _hidden_tag_reader(blocks: Mapping[str, Block]) -> bool:
     """Whether a start script or an encoded text reads tags, or could do so out of sight."""
     for block in blocks.values():
         for text in _strings(block.body):
-            if _TAG_WORD.search(decoded(text[1:-1] if text[:1] == text[-1:] == '"' else text)):
+            if _TAG_WORD.search(_spelled(decoded(text[1:-1] if text[:1] == text[-1:] == '"' else text))):
                 return True
         for name in START_SCRIPTS & (block.body.keys() if isinstance(block.body, dict) else set()):
             script = block.body[name]

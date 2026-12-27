@@ -96,8 +96,10 @@ def _hcl(text: str) -> dict[str, Any]:
         if node.data in ("body", "object"):
             keys = (child.children[0] for child in node.children
                     if getattr(child, "data", None) in ("attribute", "object_elem"))
-            unique_object([("".join(key.scan_values(lambda token: isinstance(token, str))).strip('"'), None)
-                           for key in keys])
+            names = ["".join(key.scan_values(lambda token: isinstance(token, str))).strip('"') for key in keys]
+            unique_object([(name, None) for name in names])
+            if node.data == "body" and not set(names).isdisjoint(_PARSER_KEYS):
+                raise ValueError("a name that the parser uses itself")
     return hcl2.serialize(hcl2.transform(tree, discard_comments=True))
 
 

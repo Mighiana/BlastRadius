@@ -197,6 +197,8 @@ def test_automatic_rdp_input(tmp_path):
     ("terraform.tfvars", 'cidr = { a = 1, "a" = 2 }'),
     ("terraform.tfvars.json", '{"cidr":"one","cidr":"two"}'),
     ("terraform.tfvars", 'cidr = '),
+    ("terraform.tfvars", '__start_line__ = "192.0.2.0/24"'),
+    ("terraform.tfvars", '__comments__ = "192.0.2.0/24"'),
 ])
 def test_invalid_even_when_unchanged(tmp_path, filename, text):
     assert _judge(tmp_path, {filename: text}, {filename: text}) is Decision.REVIEW

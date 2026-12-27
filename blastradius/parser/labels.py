@@ -61,8 +61,8 @@ def _same(old: Any, new: Any) -> bool:
 def _policy(value: Any, holder: str, label: str) -> Optional[Any]:
     """A `jsonencode({...})` that was read in full, without the labels of its statements or rules."""
     argument = jsonencode_argument(value) if isinstance(value, str) else None
-    if argument is None:
-        return None
+    if argument is None or "$${" in argument or "%%{" in argument:
+        return None   # after reading, the text `${aws_x.y.arn}` looks the same as the name of that resource
     try:
         policy, problems = evaluate_expression(argument)
     except ExpressionError:

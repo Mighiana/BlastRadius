@@ -183,14 +183,22 @@ def test_a_name_that_something_reads_still_asks(tmp_path: Path, reader: str) -> 
     '{ StringEquals = { "aws:ResourceTag/Team" = "intake" } }',
     '{ StringEquals = { "aws:PrincipalTag/Team" = "intake" } }',
     '{ StringEquals = { "aws:SourceArn" = aws_sns_topic.t.tags["Team"] } }',
+    r'{ StringEquals = { "aws:ResourceT\u0061g/Team" = "intake" } }',
+    r'{ StringEquals = { "aws:Resource\U00000054ag/Team" = "intake" } }',
     'var.condition',
     '{ StringEquals = { (var.key) = "intake" } }',
-], ids=["tag", "tag of the caller", "tag of a resource", "variable", "unknown key"])
+], ids=["tag", "tag of the caller", "tag of a resource", "coded letter", "long coded letter", "variable", "unknown key"])
 def test_a_policy_that_can_choose_by_tag_still_asks(tmp_path: Path, condition: str) -> None:
     text = QUEUE.replace('{ IpAddress = { "aws:SourceIp" = "203.0.113.19/32" } }', condition)
     text += 'variable "condition" {}\nvariable "key" {}\nresource "aws_sns_topic" "t" {\n  tags = { Team = "intake" }\n}\n'
     assert answer(tmp_path, text, ('{ Team = "intake" }\n}\nresource "aws_sqs_queue_policy"',
                                    '{ Team = "care" }\n}\nresource "aws_sqs_queue_policy"')) is Decision.REVIEW
+
+
+def test_a_text_that_looks_like_a_name_is_not_that_name(tmp_path: Path) -> None:
+    text = QUEUE.replace("= aws_sqs_queue.q.arn", '= "$${aws_sqs_queue.q.arn}"')
+    assert text != QUEUE
+    assert answer(tmp_path, text, ('"Reader"', '"Partner"'), ('"$${aws_sqs_queue.q.arn}"', "aws_sqs_queue.q.arn")) is Decision.REVIEW
 
 
 def test_two_statements_never_become_one() -> None:
