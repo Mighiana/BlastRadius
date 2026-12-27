@@ -9,6 +9,7 @@ import re
 from blastradius.parser.ingress_rules import RULE_TYPES, linked_groups, standalone_ingress
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.other_files import shown
+from blastradius.parser.provider_tags import decisive
 from blastradius.parser.values import (
     as_list, broad_public_ranges, evaluate_policy_document, parse_policy_document, policy_references, references,
 )
@@ -453,6 +454,8 @@ def config_diagnostics(config: ParsedConfig) -> list[Diagnostic]:
             if name not in resource.attributes:
                 continue
             value = resource.attributes[name]
+            if name == "tags":
+                value = decisive(value)
             if name == "assume_role_policy":
                 continue  # read by security.resource_policy
             if name == "policy":

@@ -16,8 +16,8 @@ from typing import Any, Callable, Optional
 
 from blastradius.parser.expression import ExpressionError, evaluate_expression
 from blastradius.parser.limits import InputLimitError
-from blastradius.parser.provider_tags import marks_data
-from blastradius.parser.traced import split_arguments
+from blastradius.parser.provider_tags import marks_data, says_sensitive
+from blastradius.parser.traced import layers_of, split_arguments
 
 _WHOLE = re.compile(r"\$\{\s*var\.([A-Za-z_][\w-]*)\s*\}")
 _EMBEDDED = re.compile(r"(?<!\$)\$\{\s*var\.([A-Za-z_][\w-]*)\s*\}")
@@ -106,6 +106,28 @@ def merged(value: Any, matters: Optional[Callable[[str], bool]] = None) -> Any:
         if problems or not isinstance(found, dict) or any(isinstance(v, (dict, list)) for v in found.values()):
             return value
         result.update({str(key): f'"{item}"' if isinstance(item, str) else item for key, item in found.items()})
+    return result
+
+
+def merged_tags(value: Any) -> Any:
+    """The tags of a bucket as one map, as far as they say whether its data is sensitive.
+
+    `merge(var.tags, { sensitive = "true" })` marks the bucket whatever `var.tags` holds. The other
+    way round `var.tags` could say something else, so the expression stays as it is.
+    """
+    plain = merged(value)
+    if plain is not value or not isinstance(value, str):
+        return plain
+    result: dict[str, Any] = {}
+    hidden = False
+    for layer in layers_of(value, {}):
+        if isinstance(layer, str) or any(not re.fullmatch(r"[\w .:/=+@-]*", key) for key in layer):
+            hidden, result = True, {}
+            continue
+        result.update({key: text if text.startswith('"') and text.endswith('"') else {"true": True, "false": False}.get(text, "${" + text + "}")
+                       for key, text in layer.items()})
+    if hidden and not any("${" not in str(text) and says_sensitive(key, str(text).strip('"')) for key, text in result.items()):
+        return value
     return result
 
 

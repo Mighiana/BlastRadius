@@ -20,7 +20,7 @@ from lark.exceptions import UnexpectedInput
 
 from blastradius.parser.models import Diagnostic, ParsedConfig, TerraformResource
 from blastradius.parser.blocks import Block, command_blocks, read_blocks
-from blastradius.parser.provider_tags import default_tags, marks_data, provider_name, readable, with_defaults
+from blastradius.parser.provider_tags import decisive, default_tags, marks_data, provider_name, readable, with_defaults
 from blastradius.parser.coverage import ACCESS_ATTRIBUTES, INERT_TYPES, NETWORK_ATTRIBUTES, config_diagnostics
 from blastradius.parser.file_names import configuration_files
 from blastradius.parser.other_files import folder_lock, shown
@@ -36,7 +36,7 @@ from blastradius.parser.values import (
 )
 from blastradius.parser.plan_addresses import is_module_address, parse_address, restore
 from blastradius.parser.variable_files import ANY_VARIABLE, MARKS_DATA, NAMES_A_FILE, loaded_automatically, variable_file_values
-from blastradius.parser.variables import apply_defaults, merged, variable_defaults
+from blastradius.parser.variables import apply_defaults, merged, merged_tags, variable_defaults
 
 MODULE_FILES = "(module files)"   # in the blocks; no address looks like this
 
@@ -308,7 +308,11 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                 for raw_name, body in bodies.items():
                     filled, used = apply_defaults(body, defaults)
                     if resource_type == "aws_s3_bucket" and "tags" in filled:
-                        filled = {**filled, "tags": merged(filled["tags"])}
+                        # Of its tags only those matter that can mark the data as sensitive.
+                        told = json.dumps(decisive(body.get("tags", body.get('"tags"'))), default=str)
+                        if known := {name: text for name, text in used.pop("tags", {}).items() if f"var.{name}" in told}:
+                            used["tags"] = known
+                        filled = {**filled, "tags": merged_tags(filled["tags"])}
                     resource = TerraformResource(
                         type=resource_type,
                         name=_unquote(raw_name),

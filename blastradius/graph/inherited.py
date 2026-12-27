@@ -28,7 +28,7 @@ from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.expression import ExpressionError, evaluate_expression, jsonencode_argument
 from blastradius.parser.harmless import (
     COUNTS, DESCRIPTION_TYPES, HARMLESS_SETTINGS, LB_ALIASES, ONLY_COPIES, OUTGOING, START_SCRIPTS, TAG_ATTRIBUTES,
-    decoded, harmless_new, harmless_setting, only_described, readable)
+    SCHEDULES, decoded, harmless_new, harmless_setting, not_less_often, only_described, readable)
 from blastradius.parser.labels import DOCUMENT, only_labels, renamed_statements
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
@@ -135,6 +135,12 @@ _NOT_TAGS = frozenset({"stage", "stages", "staged", "staging", "outage", "outage
                        "heritage", "advantage", "percentage", "voltage", "mortgage", "shortage", "footage", "wattage"})
 
 
+def _about_tags(name: str) -> bool:
+    """Whether the name of a setting or map key speaks of tags. `Stage` only holds the letters."""
+    return bool(_TAG_WORD.search(re.sub(
+        r"[A-Za-z]+", lambda word: " " if word[0].lower() in _NOT_TAGS and word[0][1:].islower() else word[0], name)))
+
+
 def _tag_readers(blocks: Mapping[str, Block], keys: Optional[set[str]], retagged_at: Container[str], everywhere: bool) -> bool:
     """Whether anything could see a changed tag key. `keys` None: which keys change is not known.
 
@@ -176,7 +182,13 @@ def _tag_keys_read(value: Any, name: str, retagged_at: Container[str], everywher
                 if found and _TAG_KEY.fullmatch(found[1]) and "${" not in item:
                     yield found[1]
                     continue
-            if key in ONLY_COPIES or not _TAG_WORD.search(without_names([key])):
+            if key == "selection_tag" and isinstance(item, list) and all(   # AWS Backup chooses by exactly this key
+                    isinstance(part, dict) and part.keys() <= {"type", "key", "value", "__is_block__"}
+                    and _TAG_KEY.fullmatch(str(part.get("key")).strip('"')) and _literal(part.get("key"))
+                    and _literal(part.get("value")) for part in item):
+                yield from (part["key"].strip('"') for part in item)
+                continue
+            if key in ONLY_COPIES or not _about_tags(without_names([key])):
                 yield from _tag_keys_read(item, key, retagged_at, everywhere, module)
             elif not module and re.search(r"(?:^|_)tags$", key) and isinstance(item, dict) and all(
                     _TAG_KEY.fullmatch(str(k).strip('"')) for k in item):
@@ -330,6 +342,19 @@ def _from_a_variable(value: Any, blocks: Mapping[str, Block]) -> bool:
     return True
 
 
+def _known_text(value: Any, blocks: Mapping[str, Block]) -> tuple[Any, str]:
+    """A text that is written out here or in a local, or the default behind `var.name` and the address of that variable."""
+    whole = re.fullmatch(r"\$\{\s*((?:var|local)\.[\w-]+)\s*\}", value) if isinstance(value, str) else None
+    if whole is None:
+        return _text(value), ""
+    block = blocks.get(whole[1])
+    if block is None or block.duplicate:
+        return None, whole[1]
+    if block.kind == "local":
+        return _text(block.body), ""
+    return _text(block.body.get("default")) if isinstance(block.body, dict) else None, whole[1]
+
+
 def _above_zero(value: Any, blocks: Mapping[str, Block]) -> Optional[int]:
     """The default behind `var.name`, when it is a whole number above zero."""
     whole = _WHOLE.fullmatch(value) if isinstance(value, str) else None
@@ -423,6 +448,13 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
             not reached(value, sources) or key in ("cidr_blocks", "ipv6_cidr_blocks")
             and _narrower_list(value, sources, before, after)
             for key, value in rule.items()) for rule in now)
+    if (kind, name) in SCHEDULES:
+        (old, var_before), (new, var_after) = _known_text(was, before), _known_text(now, after)
+        if var_before != var_after or not not_less_often(old, new) or var_after and not _same_variable_overrides(before[var_after], after[var_after]):
+            return False
+        if assumed_vars is not None and var_after:
+            assumed_vars.add(var_after)
+        return True
     if only_described(kind, name, was, now):
         return not any(reached({key: value for key, value in rule.items() if key != "description"}, sources)
                        for side in (was, now) for rule in side)

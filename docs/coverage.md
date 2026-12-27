@@ -307,6 +307,10 @@ tags of an S3 bucket. The policy of an IAM role, an IAM policy or a bucket may a
 `data.aws_iam_policy_document` in the same folder. It is read like the same policy in JSON. A
 document that uses `source_policy_documents`, `dynamic` or a value that is not known needs review.
 
+Of the tags of a bucket only those have to be known that can mark its data as sensitive.
+`merge(var.tags, { sensitive = "true" })` marks the bucket whatever `var.tags` holds. In
+`merge({ sensitive = "true" }, var.tags)` the variable could say something else, so that needs a look.
+
 ### Variable defaults
 
 Directory and Git inputs start with the declared default, if any. In the root folder,
@@ -814,6 +818,8 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_kinesis_stream` | `shard_count` |
 | `aws_s3_bucket_website_configuration` | `index_document`, `error_document` |
 | `aws_backup_plan` | the `rule_name` of a rule *** |
+| `aws_cloudwatch_event_rule`, `aws_scheduler_schedule` | `schedule_expression`, when the job runs at least as often: a shorter `rate(...)`, or another hour and minute of the same `cron(...)` days |
+| `aws_opensearch_domain`, `aws_elasticsearch_domain` | a larger `ebs_options.volume_size`, with nothing else in the block changing |
 | `aws_lb_listener`, `aws_lb_listener_rule` | the `message_body` of a fixed response *** |
 | policies in `jsonencode({...})` and `aws_iam_policy_document` | the name of a statement (`Sid`, `sid`) *** |
 | `aws_ecr_lifecycle_policy` | the `description` of a rule *** |

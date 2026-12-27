@@ -150,6 +150,34 @@ LB_ALIASES: Mapping[str, str] = {f"aws_alb{rest}": f"aws_lb{rest}" for rest in (
     "", "_listener", "_listener_rule", "_listener_certificate", "_target_group", "_target_group_attachment")}
 
 
+SCHEDULES = frozenset({("aws_cloudwatch_event_rule", "schedule_expression"), ("aws_scheduler_schedule", "schedule_expression")})
+_RATE = re.compile(r"rate\((\d{1,6}) (minute|hour|day)s?\)")
+_CRON = re.compile(r"cron\((\d{1,2}) (\d{1,2}) ([^()]+)\)")
+_MINUTES = {"minute": 1, "hour": 60, "day": 1440}
+
+
+def not_less_often(old: Any, new: Any) -> bool:
+    """Whether a job runs as often as before or more often: a shorter `rate`, or the same days at another time."""
+    if not isinstance(old, str) or not isinstance(new, str):
+        return False
+    was, now = _RATE.fullmatch(old), _RATE.fullmatch(new)
+    if was and now:
+        return 0 < int(now[1]) * _MINUTES[now[2]] <= int(was[1]) * _MINUTES[was[2]]
+    was, now = _CRON.fullmatch(old), _CRON.fullmatch(new)
+    return bool(was and now) and was[3] == now[3] and all(int(t[1]) < 60 and int(t[2]) < 24 for t in (was, now))   # type: ignore[index]
+
+
+def _larger_disk(old: Any, new: Any) -> bool:
+    """The disks of a search domain grow, and nothing else in the block changes."""
+    sides = [side[0] if isinstance(side, list) and len(side) == 1 and isinstance(side[0], dict) else None for side in (old, new)]
+    if None in sides:
+        return False
+    was, now = sides
+    sizes = [number(side.get("volume_size")) for side in sides]   # type: ignore[union-attr]
+    rest = [{key: value for key, value in side.items() if key != "volume_size"} for side in sides]   # type: ignore[union-attr]
+    return rest[0] == rest[1] and all(type(size) is int for size in sizes) and 0 < sizes[0] < sizes[1]
+
+
 def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
     """Whether this setting of this type can go from `old` to `new` without any effect on reachability."""
     kind = LB_ALIASES.get(kind, kind)
@@ -162,6 +190,10 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
         return type(old) is int and old > 0 and type(new) is int and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "deletion_protection":
         return keeps_more(SETTINGS["aws_db_instance"][name], old, new)
+    if (kind, name) in SCHEDULES:
+        return not_less_often(*(side.strip('"') if isinstance(side, str) else side for side in (old, new)))
+    if kind in ("aws_opensearch_domain", "aws_elasticsearch_domain") and name == "ebs_options":
+        return _larger_disk(old, new)
     if kind == "aws_lb" and name == "enable_deletion_protection":
         return new is True
     if kind in _STRONGER and name in _STRONGER[kind]:

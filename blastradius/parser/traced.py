@@ -109,7 +109,7 @@ def retagged(old: Any, new: Any, before: Blocks, after: Blocks, changed: Collect
     `merge(var.tags, { Name = "web" })` is read as two layers. Whatever `var.tags` holds, another
     `Name` changes no other key. So everything but the plain keys must be the same on both sides.
     """
-    sides = (_layers(old, before), _layers(new, after))
+    sides = (layers_of(old, before), layers_of(new, after))
     kept: list[list[Layer]] = []
     plain: list[list[tuple[str, str]]] = []
     for layers in sides:
@@ -159,7 +159,7 @@ def _wrapped(layer: Layer) -> list[str]:
     return ["${" + text + "}" for text in ([layer] if isinstance(layer, str) else [*layer.keys(), *layer.values()])]
 
 
-def _layers(value: Any, blocks: Blocks, depth: int = 0) -> list[Layer]:
+def layers_of(value: Any, blocks: Blocks, depth: int = 0) -> list[Layer]:
     """The maps that `merge` puts on top of each other, first to last."""
     if value is None:
         return []
@@ -206,8 +206,8 @@ def _read(text: str, blocks: Blocks, depth: int) -> list[Layer]:
     if block is not None and not block.duplicate:
         if isinstance(block.body, dict) and CONVERTED in block.body:   # the type can add and drop keys, so it is a layer too
             return [json.dumps(hashlib.sha256(_text(block.body[CONVERTED]).encode()).hexdigest()),
-                    *_layers(block.body["value"], blocks, depth + 1)]
-        return _layers(block.body, blocks, depth + 1)
+                    *layers_of(block.body["value"], blocks, depth + 1)]
+        return layers_of(block.body, blocks, depth + 1)
     return [text]
 
 

@@ -226,3 +226,47 @@ def test_the_description_of_an_output(tmp_path: Path, old: str, new: str, expect
 def test_the_descriptions_of_many_outputs(tmp_path: Path) -> None:
     outputs = "".join(f'output "o{n}" {{\n  value       = aws_sqs_queue.q.name\n  description = "Queue"\n}}\n' for n in range(40))
     assert answer(tmp_path, LB + QUEUE + outputs, ('description = "Queue"', 'description = "Job queue"')) is Decision.SAFE
+
+
+@pytest.mark.parametrize("old, new, expected", [
+    ("rate(1 hour)", "rate(30 minutes)", Decision.SAFE),
+    ("rate(1 hour)", "rate(2 hours)", Decision.REVIEW),
+    ("rate(1 hour)", "rate(0 minutes)", Decision.REVIEW),
+    ("cron(0 2 * * ? *)", "cron(30 4 * * ? *)", Decision.SAFE),
+    ("cron(0 2 * * ? *)", "cron(0 2 ? * MON *)", Decision.REVIEW),
+    ("cron(0 * * * ? *)", "cron(0 2 * * ? *)", Decision.REVIEW),
+    ("cron(0 2 * * ? *)", "cron(0 2 31 2 ? *)", Decision.REVIEW),
+    ("rate(1 day)", "cron(0 2 * * ? *)", Decision.REVIEW),
+])
+@pytest.mark.parametrize("through", ["", "var", "local"])
+def test_when_a_job_runs(tmp_path: Path, old: str, new: str, expected: Decision, through: str) -> None:
+    value = f"{through}.when" if through else f'"{old}"'
+    source = {"var": f'variable "when" {{\n  default = "{old}"\n}}\n', "local": f'locals {{\n  when = "{old}"\n}}\n'}.get(through, "")
+    rule = f'resource "aws_cloudwatch_event_rule" "r" {{\n  name = "r"\n  schedule_expression = {value}\n}}\n'
+    assert answer(tmp_path, LB + source + rule, (old, new)) is expected
+
+
+@pytest.mark.parametrize("old, new, expected", [
+    ("volume_size = 20", "volume_size = 30", Decision.SAFE),
+    ("volume_size = 20", "volume_size = 10", Decision.REVIEW),
+    ("volume_size = 20", "volume_size = var.size", Decision.REVIEW),
+    ("ebs_enabled = true\n    volume_size = 20", "ebs_enabled = false\n    volume_size = 30", Decision.REVIEW),
+], ids=["larger", "smaller", "variable", "more changes"])
+def test_the_disk_of_a_search_domain(tmp_path: Path, old: str, new: str, expected: Decision) -> None:
+    domain = 'resource "aws_opensearch_domain" "d" {\n  domain_name = "d"\n  ebs_options {\n    ebs_enabled = true\n    volume_size = 20\n  }\n}\n'
+    assert answer(tmp_path, LB + domain + 'variable "size" {}\n', (old, new)) is expected
+
+
+@pytest.mark.parametrize("key, reader, expected", [
+    ("Stage", "", Decision.SAFE),
+    ("Stage", "Backup", Decision.SAFE),
+    ("Backup", "Backup", Decision.REVIEW),
+    ("Backup", "${var.key}", Decision.REVIEW),
+])
+def test_who_reads_a_tag(tmp_path: Path, key: str, reader: str, expected: Decision) -> None:
+    text = f'variable "key" {{}}\nlocals {{\n  tags = {{ {key} = "one" }}\n}}\n' + LB + (
+        'resource "aws_sqs_queue" "q" {\n  name = "q"\n  tags = local.tags\n}\n')
+    if reader:
+        text += ('resource "aws_backup_selection" "s" {\n  name = "s"\n  plan_id = "p"\n  iam_role_arn = "arn:aws:iam::111122223333:role/b"\n'
+                 f'  selection_tag {{\n    type = "STRINGEQUALS"\n    key = "{reader}"\n    value = "one"\n  }}\n}}\n')
+    assert answer(tmp_path, text, (f'{key} = "one"', f'{key} = "two"')) is expected

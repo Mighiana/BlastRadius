@@ -152,3 +152,34 @@ def test_a_review_names_what_became_reachable(tmp_path, in_module, name):
             'resource "aws_instance" "i" {\n  ami = "x"\n  vpc_security_group_ids = [aws_security_group.%s.id]\n}\n')
     assert _headline(tmp_path, text % "h", text % "g", in_module) == (
         f"{name} can now be reached from the internet. Review this before merging.")
+
+
+@pytest.mark.parametrize(("tags", "known"), [
+    ('merge(var.t, { Sensitive = "true" })', True),
+    ('merge({ Sensitive = "true" }, var.t)', False),
+    ('merge({ Sensitive = "true" }, { Team = var.team })', True),
+    ('merge({ Sensitive = "true" }, { Sensitive = var.team })', False),
+    ('merge({ Sensitive = "true" }, { (var.team) = "x" })', False),
+    ('merge(local.tags, { Sensitive = "true" }, { Sensitive = "false", Team = var.team })', None),
+    ('{ Team = var.team, Sensitive = "true" }', True),
+    ('{ Team = var.team, DataClassification = var.team }', False),
+    ('{ (var.team) = "true" }', False),
+    ('{ Team = var.team }', None),
+], ids=range(10))
+def test_other_tags_hide_no_sensitive_data(tmp_path, tags, known):
+    """True: the bucket is sensitive. None: it is not. False: a person has to look."""
+    more = 'variable "t" {}\nvariable "team" {}\nlocals {\n  tags = { Team = var.team }\n}\n' + policy(False, "objects")
+    closed, opened = (BASE % (tags, cidr) + more for cidr in ("10.0.0.0/8", "0.0.0.0/0"))
+    plain = {True: '{ Sensitive = "true" }', None: '{ Team = "a" }'}.get(known)
+    if plain:
+        written = [BASE % (plain, cidr) + more for cidr in ("10.0.0.0/8", "0.0.0.0/0")]
+        assert answer(tmp_path / "a", closed, opened) is answer(tmp_path / "b", *written)
+        assert (answer(tmp_path / "c", closed, opened) is Decision.BLOCK) is (known is True)
+    else:
+        assert answer(tmp_path / "a", closed, opened) is Decision.REVIEW
+
+
+def test_the_team_of_a_sensitive_bucket_changes(tmp_path):
+    more = 'variable "team" {\n  default = "a"\n}\nlocals {\n  tags = { Team = %s, Stage = "x" }\n}\n' + policy(False, "objects")
+    before, after = (BASE % ('merge(local.tags, { Sensitive = "true" })', "0.0.0.0/0") + more % team for team in ("var.team", '"b"'))
+    assert answer(tmp_path, before, after) is Decision.SAFE
