@@ -606,7 +606,7 @@ class GitHubAPI:
                     return None
                 found |= self._group(token, repository, group)
         rest = [sha for sha in sizes if sha not in found]
-        if len(rest) > MAX_CHECKED_FILES:
+        if len(rest) > MAX_CHECKED_FILES or rest and self.rate_limited:
             return None
         for sha in rest:
             if self.remaining <= KEPT_REQUESTS or time.monotonic() >= self.deadline:   # a GET can take three attempts
