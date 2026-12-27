@@ -495,3 +495,21 @@ def test_an_answer_that_is_asked_with_the_edited_part_can_differ(tmp_path, name)
     assert _decision(tmp_path, SAFE + key % "a" + asks, SAFE + key % "b" + asks, same_files=True) is Decision.REVIEW
     alone = asks.replace("aws_kms_key.k.id", '"x"').replace("${\"x\"}", "x")
     assert _decision(tmp_path, SAFE + key % "a" + alone, SAFE + key % "b" + alone, same_files=True) is Decision.SAFE
+
+
+@pytest.mark.parametrize("reader, decision", [
+    ("", Decision.SAFE),
+    ('resource "aws_iam_role_policy" "q" {\n  role = "r"\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Resource = "*", '
+     'Action = jsondecode(aws_iam_policy.p.policy).Statement[0].Action[0] }] })\n}\n', Decision.REVIEW),
+    ('locals {\n  first = element(jsondecode(aws_iam_policy.p[0].policy).Statement[0].Action, 0)\n}\n', Decision.REVIEW),
+    ('locals {\n  all = aws_iam_policy.p\n}\n', Decision.REVIEW),
+    ('output "policy" {\n  value = aws_iam_policy.p.policy\n}\n', Decision.REVIEW),
+    ('data "aws_iam_policy" "again" {\n  arn = aws_iam_policy.p.arn\n}\n', Decision.REVIEW),
+    ('output "arn" {\n  value = aws_iam_policy.p.arn\n}\n', Decision.SAFE),
+    ('resource "aws_iam_role_policy_attachment" "a" {\n  role = "r"\n  policy_arn = aws_iam_policy.p[0].arn\n  depends_on = [aws_iam_policy.p]\n}\n',
+     Decision.SAFE),
+], ids=["nobody", "another-policy", "a-local", "the-whole-resource", "an-output", "read-back", "its-arn", "an-attachment"])
+def test_the_order_of_actions_counts_when_other_code_reads_the_policy(tmp_path, reader, decision):
+    policy = 'resource "aws_iam_policy" "p" {\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s], Resource = var.r }] })\n}\nvariable "r" {}\n'
+    was, now = (SAFE + LB + policy % actions + reader for actions in ('"s3:GetObject", "s3:*"', '"s3:*", "s3:GetObject"'))
+    assert _decision(tmp_path, was, now) is decision

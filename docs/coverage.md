@@ -750,7 +750,7 @@ two folders without a repository these are the files of the Terraform folder and
 is true for a command that runs or reads a file with such a name (`${var.dir}/deploy.sh`, `bash ${var.dir}/deploy`, `-f ${var.file}`). Any
 other variable in a command (`--region ${var.region}`) can stand for a file of the Terraform folder and its local modules only.
 A command on the computer that runs Terraform (`local-exec`, `data "external"`) that names a folder or works in one counts for every file in
-it: `cd ../app && ./deploy`, `docker build .`, `zip -r x.zip app`, `kubectl apply -k app`. So do programs such as `make`, `npm` or `cdk`, which read
+it: `cd ../app && ./deploy`, `docker build .`, `zip -r x.zip app`, `kubectl apply -k app`, `cat app/*.sql`, `terraform -chdir=app apply`. So do programs such as `make`, `npm` or `cdk`, which read
 the files of their folder without naming them. The words of programs that work somewhere else, such as `kubectl get pods -n app` or
 `aws sts get-caller-identity`, count only as a path with `/` or behind an option such as `--file`. The message then says that the command "can use" the file.
 
@@ -801,7 +801,7 @@ around the first `=` of a line, the `description` of a variable, and the order o
 `identifiers` and condition `values` in a policy (`data "aws_iam_policy_document"` or `jsonencode` that is written
 out). In a policy with computed parts it is only the order in an `Action` list that is written out, and only when nothing in the
 policy can look into that list or compare it (a loop, `[0]`, `==`, or a function around it other than `jsonencode`, `merge`, `concat`, `flatten`, `tolist`
-and `toset`). A new or removed variable counts as nothing when its name is nowhere else in the code, no variable file sets
+and `toset`). When other code can read the policy (`jsondecode(aws_iam_policy.p.policy)`), the order counts. A new or removed variable counts as nothing when its name is nowhere else in the code, no variable file sets
 it and it has no `validation`. The order of whole statements still counts.
 
 ### Changes that cannot affect what is reachable

@@ -145,6 +145,19 @@ def _same_policy(name: str, was: Any, now: Any) -> bool:
     return old is not None and new is not None and in_any_order(old) == in_any_order(new)
 
 
+def _read_elsewhere(address: str, name: str, blocks: Mapping[str, Block]) -> bool:
+    """Whether other code can read the setting `name` of this resource, as in `jsondecode(aws_iam_policy.p.policy).Statement[0]`."""
+    short = ".".join(address.rsplit(".", 2)[-2:])
+    named = re.compile(rf"(?<![\w-]){re.escape(short)}(?![\w-])(?!\s*(?:\[[^\[\]]*\]\s*)?\.\s*(?!{name}\b)[A-Za-z_])")
+    for other, block in blocks.items():
+        if other == address:
+            continue
+        body = {key: value for key, value in block.body.items() if key != "depends_on"} if isinstance(block.body, dict) else block.body
+        if named.search(text := json.dumps(body, default=str)) or block.kind == "data" and short in text:   # a data source can read it back
+            return True
+    return False
+
+
 def _written_policy(body: Mapping[str, Any]) -> Any:
     """A `jsonencode({...})` policy that is written out: names of other resources only fill in what they are."""
     argument = jsonencode_argument(body["policy"]) if isinstance(body.get("policy"), str) else None
@@ -691,7 +704,8 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             continue
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
-            if (same_value(was, now) or equal_setting(new.type, name, was, now) or _same_policy(name, was, now)) and not reached(now, sources):
+            if (same_value(was, now) or equal_setting(new.type, name, was, now)
+                    or _same_policy(name, was, now) and not _read_elsewhere(address, name, after)) and not reached(now, sources):
                 continue
             changed.setdefault(address, set()).add(name)
             if new.kind == "module":

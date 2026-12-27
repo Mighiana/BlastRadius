@@ -56,12 +56,13 @@ _NAMES_A_FILE = frozenset({"-f", "-k", "--file", "--filename", "--values", "--te
 _FORCES = frozenset({"curl", "wget", "rm", "tail", "cp", "mv", "ln", "pkill"})   # `-f` and `-k` mean something else there
 # Programs whose words are mostly names in another place (`kubectl get pods -n app`), and what they do with files here.
 _ELSEWHERE = frozenset({"aws", "kubectl", "helm", "curl", "wget", "git", "gh", "gcloud", "az", "terraform", "tofu", "terragrunt", "ssh", "eksctl", "vault",
-                        *_CONTAINERS, "jq", "yq", "sleep", "grep", "sed", "awk"})
+                        *_CONTAINERS, "jq", "yq", "sleep", "grep", "sed", "awk", "psql", "mysql", "expr"})
 _WITH_FILES = frozenset({"build", "cp", "sync", "install", "upgrade", "template", "package"})
 _NAMES_NO_FILE = frozenset({"-n", "--namespace", "--context", "--profile", "--name", "-t", "--tag"})   # of the programs in `_ELSEWHERE`
 _MODULE = re.compile(r"\$\{\s*path\.module\s*\}")
 _ROOT = re.compile(r"\$\{\s*path\.(?:root|cwd)\s*\}")
 _PLAIN = re.compile(r"\.?\w[\w.@+ -]*(?:/[\w.@+ -]+)*/?")
+_MANY = re.compile(r"((?:\$\{[^{}]*\}/)?(?:[\w.@+-]*/)*)[\w.@+-]*[*?]")
 _WITH_SPACES = re.compile(r"""(?<=")[\w./@+-]+(?: [\w./@+-]+)+(?=")|(?<=')[\w./@+-]+(?: [\w./@+-]+)+(?=')""")
 _SPACE = "\x01"   # a space inside a name
 _ANALYZED = re.compile(r"\.(?:tf|tf\.json|tfvars|tfvars\.json)$|(?:^|/)\.terraform\.lock\.hcl$")
@@ -374,6 +375,7 @@ class _Reader:
                 file = option in _NAMES_A_FILE and program not in _FORCES
                 module = option == "-m" and program.startswith("python")
                 other = option in _NAMES_NO_FILE and program in _ELSEWHERE
+                goes = option == "-chdir"   # `terraform -chdir=app apply`
                 option = ""
                 if word == "." and (number == first or program in ("jq", "yq")):
                     continue   # `. ./env.sh` and `jq .`
@@ -382,12 +384,16 @@ class _Reader:
                     yield Reads(words=frozenset(posixpath.normpath(posixpath.join(start, end)) for start in starts for end in (word, word + ".py")))
                     continue
                 runs = number == first or number == target and bool(_RUNS.fullmatch(program)) or file
-                plain = here and not named_only and (runs and number != first or local and number != first and not other or "/" in word)
+                plain = here and not named_only and (runs and number != first or local and number != first and not other or goes or "/" in word)
                 for written in dict.fromkeys((word, word.replace("\\", "/"))):
                     yield self._word(written, folder, starts, runs, here, plain)
 
     def _word(self, word: str, folder: str, bases: list[str], runs: bool, here: bool, plain: bool) -> Reads:
         """What one word of a command can name. `runs`: it is in the place of a script or a file. `plain`: it can be a folder."""
+        if here and (files := _MANY.match(word)):   # `../app/src/*`
+            if files[1].startswith("/") or not files[1] and not plain:
+                return Reads()
+            word = files[1] or "./"
         if word in (".", ".."):
             word += "/"
         elif here and _PLAIN.fullmatch(word):   # `docker build app`

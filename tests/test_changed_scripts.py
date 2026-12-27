@@ -260,7 +260,8 @@ def test_a_script_outside_the_folders_keeps_the_answer_with_a_note_in_every_form
     ("docker build 'my app'", "my app/Dockerfile"), ("cd 'my app' && make", "my app/Makefile"), ("docker build ./app", "app/Dockerfile"),
     ("kubectl apply -f=./app", "app/a.yaml"), ("kubectl apply -k app", "app/a.yaml"), ("aws s3 sync app s3://b", "app/a.css"),
     ("aws s3 cp --recursive app/dist s3://b", "app/dist/a.css"), ("python -m app.main", "app/main.py"), ("(cd app && ls) && make", "Makefile"),
-    ("docker build .docker", ".docker/Dockerfile"), ("docker --debug build app", "app/Dockerfile"), ("rsync -n app /tmp", "app/x.py"),
+    ("for f in app/src/*; do sh $f; done", "app/src/x.js"), ("cat ./app/*.sql | psql", "app/x.sql"), ("zip -r x.zip *", "app/x.py"),
+    ("terraform -chdir=app apply", "app/x.json"), ("aws s3 cp ${path.module}/app/* s3://b", "app/x.css"), ("docker build .docker", ".docker/Dockerfile"), ("docker --debug build app", "app/Dockerfile"), ("rsync -n app /tmp", "app/x.py"),
     ("cd app && ./run && cd ../lib && ./deploy", "lib/deploy"), ("cd app && cd ../lib && ./run", "lib/run"), ("helm upgrade api charts/api", "charts/api/values.yaml"),
 ])
 @pytest.mark.parametrize("folder", [None, "${path.module}"])
@@ -283,7 +284,10 @@ def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, cha
     ("aws sts get-caller-identity", "aws/config.json"), ("aws s3api get-object --bucket app", "app/x.py"), ("kubectl get pods -n app", "app/main.py"),
     ("helm status api", "api/main.py"), ("curl -fsS https://example.org", "curl/test.txt"), ("docker version", "docker/Dockerfile"),
     ("terraform version", "terraform/vars.json"), ("python -m pip --version", "python/demo.py"), ("cd app && cd ../lib && ./run", "app/run"),
-    ("cd app && ls x && cd ../lib && ./deploy", "deploy"), ("kubectl get pods -n build", "build/x"), ("cd app && ./run", "run"), ("sleep 5; echo app", "app/x.py"), ("jq . x.json", "app/x.py"),
+    ("cd app && ls x && cd ../lib && ./deploy", "deploy"), ("kubectl get pods -n build", "build/x"),
+    ("psql -c 'select * from x'", "app/x.sql"), ("aws ec2 describe-instances --query 'Reservations[*].Instances[*].Id'", "app/x.py"),
+    ("rm -rf /tmp/*", "app/x.py"), ("curl https://example.org/x?y=1", "app/x.py"), ("expr 2 * 3", "app/x.py"),
+    ("cd app && ./run", "run"), ("sleep 5; echo app", "app/x.py"), ("jq . x.json", "app/x.py"),
 ])
 def test_a_word_that_is_no_file(tmp_path, command, changed):
     main = 'resource "null_resource" "n" {\n  provisioner "local-exec" {\n    command = "%s"\n  }\n}\n' % command
