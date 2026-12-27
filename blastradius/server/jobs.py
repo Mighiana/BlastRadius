@@ -109,11 +109,60 @@ def execute(
         return json.loads(output.read_text(encoding="utf-8"))
 
 
+class LiveSlots:
+    """Reservations include queued jobs. A live reservation interrupts any replay worker."""
+
+    def __init__(self, capacity: int):
+        self.capacity = capacity
+        self.used = 0
+        self.building_demos = False
+        self.lock = threading.Lock()
+        self.idle = threading.Event()
+        self.idle.set()
+        self.interrupt = threading.Event()
+        self.replay_done = threading.Event()
+        self.replay_done.set()
+
+    def reserve(self) -> bool:
+        with self.lock:
+            if self.used >= self.capacity:
+                return False
+            self.used += 1
+            self.idle.clear()
+            self.interrupt.set()
+            return True
+
+    def release(self) -> None:
+        with self.lock:
+            if not self.used:
+                raise ValueError("No reserved job")
+            self.used -= 1
+            if not self.used and not self.building_demos:
+                self.idle.set()
+
+    def demo_build(self, running: bool) -> None:
+        # Startup can run the analyzer outside the ordinary job queue.
+        with self.lock:
+            self.building_demos = running
+            if running:
+                self.idle.clear()
+            elif not self.used:
+                self.idle.set()
+
+    def begin_replay(self) -> bool:
+        with self.lock:
+            if not self.idle.is_set():
+                return False
+            self.interrupt.clear()
+            self.replay_done.clear()
+            return True
+
+
 class JobManager:
     def __init__(self, db: Database, settings: Settings):
         self.db = db
         self.settings = settings
-        self.slots = threading.BoundedSemaphore(settings.max_jobs)
+        self.slots = LiveSlots(settings.max_jobs)
         self.executor = ThreadPoolExecutor(
             max_workers=settings.workers, thread_name_prefix="analysis"
         )
@@ -171,7 +220,7 @@ class JobManager:
             not self.draining.is_set()
             and self.db.lease_healthy()
             and not self.persistence_failed.is_set()
-            and self.slots.acquire(blocking=False)
+            and self.slots.reserve()
         )
 
     def submit(self, analysis_id: str, payload: AnalysisInput) -> None:
@@ -302,6 +351,7 @@ class JobManager:
             error = FailureCode.WORKER_FAILED
             policy_snapshot, about = found
             context.update(about)
+            self.slots.replay_done.wait()
             response = (
                 {"error": FailureCode.SERVER_RESTARTED}
                 if self.stopping.is_set()

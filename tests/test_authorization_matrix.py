@@ -92,6 +92,8 @@ ROUTES = [
     Route(
         "GET", "/api/organizations/{org}/github/installations/{installation}/repositories", MANAGERS
     ),
+    Route("GET", "/api/projects/{project}/replay"),
+    Route("POST", "/api/projects/{project}/replay", ROLES[:3], success=409),
     Route("GET", "/api/projects/{project}/github"),
     Route("GET", "/api/projects/{project}/github/health"),
     Route("PUT", "/api/projects/{project}/github", MANAGERS, "github"),
