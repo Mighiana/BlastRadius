@@ -26,6 +26,8 @@ function DeleteReport({ job, onDeleted }: { job: Job; onDeleted: (job: Job) => v
     <button className="button danger" disabled={busy} onClick={() => { void run(async () => { await mutate(`/api/analyses/${encodeURIComponent(job.id)}`, 'DELETE'); onDeleted(job); }); }}>Yes, delete it</button>
     <button className="button secondary" autoFocus disabled={busy} onClick={() => { setKept(true); setAsked(false); }}>Keep it</button></div></>;
 }
+/** How many of the checks sent from this page can start again by themselves. */
+const KEPT_CHECKS = 5;
 function JobView({ id, onComplete, sendAgain, onDeleted }: { id: string; onComplete: () => void; sendAgain: (id: string, signal: AbortSignal) => Promise<boolean>; onDeleted: (job: Job) => void }) {
   const { session } = useSession();
   const [job, setJob] = useState<Job | null>(null);
@@ -33,8 +35,17 @@ function JobView({ id, onComplete, sendAgain, onDeleted }: { id: string; onCompl
   const [retry, setRetry] = useState(0);
   const resultRef = useRef<HTMLElement>(null);
   const status = job?.status;
+  // Who went to a field after this check was opened already works on the next one: the page stays there.
+  const chosen = useRef<EventTarget | null>(null);
   useEffect(() => {
-    if (!status) return;
+    chosen.current = null;
+    const follow = (event: FocusEvent) => { chosen.current = event.target; };
+    document.addEventListener('focusin', follow);
+    return () => { document.removeEventListener('focusin', follow); };
+  }, [id]);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (!status || active && active === chosen.current && active.matches('input, textarea, select')) return;
     resultRef.current?.focus({ preventScroll: true });
     resultRef.current?.scrollIntoView({ block: 'start' });
   }, [status]);
@@ -180,22 +191,24 @@ function WorkspaceContent() {
     } catch (err) { setError(err instanceof Error ? err : new Error('Could not delete analysis.')); }
     finally { setBusy(false); }
   }
-  // The files of the last check, only in this page, so that a check that an update stopped can start again by itself.
-  const sent = useRef<{ id: string; body: string; again: boolean } | null>(null);
+  // The files of the last checks, only in this page, so that a check that an update stopped can start again by itself.
+  const sent = useRef(new Map<string, string>());
   function submitted(job: Job, body: string, again = false) {
-    sent.current = { id: job.id, body, again }; setDeletedIn('');
+    if (!again) sent.current.set(job.id, body);   // each check starts again only once
+    setDeletedIn('');
+    for (const id of [...sent.current.keys()].slice(0, -KEPT_CHECKS)) sent.current.delete(id);
     setNotice(again ? 'The service was updated during your check, so we started the check again. It counts once.' : '');
     setParams({ organization: job.organization_id, project: job.project_id, analysis: job.id }); history.reload(); void refresh();
   }
   const latest = useRef(submitted);
   latest.current = submitted;
   const sendAgain = useCallback(async (id: string, signal: AbortSignal) => {
-    const last = sent.current;
-    if (!last || last.id !== id || last.again) return false;
-    last.again = true;
+    const body = sent.current.get(id);
+    if (!body) return false;
+    sent.current.delete(id);
     try {
-      const job = await request('/api/analyses', jobSchema, { method: 'POST', body: last.body, signal });
-      if (!signal.aborted) latest.current(job, last.body, true);   // else the person looks at something else now
+      const job = await request('/api/analyses', jobSchema, { method: 'POST', body, signal });
+      if (!signal.aborted) latest.current(job, body, true);   // else the person looks at something else now
       return true;
     } catch { return false; }
   }, []);

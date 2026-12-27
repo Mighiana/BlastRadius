@@ -25,7 +25,7 @@ def group(port, end=None, protocol="tcp"):
   }}''')
 
 
-@pytest.mark.parametrize("port", [1433, 1521, 2375, 2376, 3306, 5432, 5439, 6379, 9200, 11211, 27017])
+@pytest.mark.parametrize("port", [21, 23, 445, 1433, 1521, 2049, 2375, 2376, 3306, 5432, 5439, 5900, 5985, 6379, 8080, 9200, 11211, 27017])
 def test_sensitive_ports(tmp_path, port):
     diff = _hcl_diff(tmp_path, group(443), group(port))
     assert kinds(diff) == ["public_sensitive_port"]

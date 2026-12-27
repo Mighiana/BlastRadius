@@ -74,8 +74,8 @@ increase the grace before relying on graceful draining. A forced stop or host
 loss still loses queued work. Restart marks queued/running records failed
 with `server_restarted` and cleans `BR_DATA_DIR/jobs/job-*`; it does not requeue.
 Interrupted uploads get their monthly check back; interrupted GitHub checks rerun.
-An interrupted upload starts again by itself, once, if the page that sent it is still open: the files
-are only in that page, never stored by the service.
+An interrupted upload starts again by itself, once, when its result is open in the page that sent it. The files
+are only in that page, never stored by the service, and only those of its last five checks.
 
 While a new version waits for the old one to release the database and then tidies up (some seconds), it
 refuses every request that needs the database with `503 service_starting`, before limits, cookies or the

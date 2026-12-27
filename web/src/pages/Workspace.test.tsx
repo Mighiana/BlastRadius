@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
@@ -131,6 +131,72 @@ describe('workspace roles and polling', () => {
     await screen.findByText(interruptions === 1 ? /Queued — waiting/ : /The service restarted during this check/);
     expect(posts).toHaveLength(2);
     expect(posts[1]).toBe(posts[0]);
+  });
+  it('starts each of five stopped checks again when it is opened', async () => {
+    const user = userEvent.setup();
+    const posts: string[] = [];
+    let opened = 0;
+    let updated = false;
+    const names = ['first', 'second', 'third', 'fourth', 'fifth'];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/analyses') { posts.push(options?.body as string); return new Response(JSON.stringify({ ...queued, id: `job${posts.length}` }), { status: 201 }); }
+      const number = Number(/^\/api\/analyses\/job(\d+)$/.exec(url)?.[1]);
+      if (number) opened = number;
+      if (number) return new Response(JSON.stringify({ ...queued, id: `job${number}`, ...(updated && number <= 5 ? { status: 'failed', error: 'server_restarted' } : {}) }));
+      const body = url === '/api/me' ? { ...viewer, organizations: [{ ...viewer.organizations[0]!, role: 'owner' }] }
+        : url.startsWith('/api/demo/') ? { scenario_id: 'public_ssh', title: 'Example', before_files: { 'main.tf': 'resource "a" "b" {}' }, after_files: { 'main.tf': 'resource "a" "c" {}' } }
+          : url.startsWith('/api/projects?') ? { projects: [project] } : url === '/api/projects/project' ? project
+            : { analyses: names.slice(0, posts.length).map((name, i) => ({ ...queued, id: `job${i + 1}`, base_label: name })), total: 5, limit: 50, offset: 0 };
+      return new Response(JSON.stringify(body));
+    }));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    const after = screen.getByLabelText('After (your change) HCL');
+    await waitFor(() => expect(after).toBeVisible());
+    for (let n = 1; n <= 5; n++) {
+      const button = await screen.findByRole('button', { name: 'Analyze change' });
+      await waitFor(() => expect(button).toBeEnabled());   // the check before this one is sent
+      await user.type(after, 'x');
+      expect(after).toHaveDisplayValue(new RegExp(`${'x'.repeat(n)}$`));
+      await user.click(button);
+      await waitFor(() => expect(posts).toHaveLength(n));
+      await waitFor(() => expect(opened).toBe(n));
+    }
+    expect(new Set(posts).size).toBe(5);
+    updated = true;
+    for (let n = 5; n >= 1; n--) {
+      if (n < 5) await user.click(await screen.findByRole('button', { name: new RegExp(`${names[n - 1]} →`) }));
+      await waitFor(() => expect(posts).toHaveLength(11 - n), { timeout: 3000 });
+      expect(posts[10 - n]).toBe(posts[n - 1]);
+      await waitFor(() => expect(opened).toBe(11 - n));   // else the next click comes before the new check is open
+    }
+  }, 15000);
+  it.each(['writes the next check', 'removed the file again', 'sent it with Enter'])('leaves the cursor only with a person who writes: %s', async (what) => {
+    const user = userEvent.setup();
+    let release: (() => void) | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/analyses/job') await new Promise<void>(resolve => { release = resolve; });
+      const body = url === '/api/me' ? { ...viewer, organizations: [{ ...viewer.organizations[0]!, role: 'owner' }] }
+        : url.startsWith('/api/demo/') ? { scenario_id: 'public_ssh', title: 'Example', before_files: { 'main.tf': 'resource "a" "b" {}' }, after_files: { 'main.tf': 'resource "a" "c" {}' } }
+          : url.startsWith('/api/projects?') ? { projects: [project] } : url === '/api/projects/project' ? project
+            : url.startsWith('/api/analyses') ? queued : { analyses: [queued], total: 1, limit: 50, offset: 0 };
+      return new Response(JSON.stringify(body), { status: options?.method === 'POST' ? 201 : 200 });
+    }));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    const after = screen.getByLabelText('After (your change) HCL');
+    await waitFor(() => expect(after).toBeVisible());
+    if (what === 'sent it with Enter') await user.type(screen.getByLabelText('Before label'), '{Enter}');
+    else await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(release).toBeDefined());   // the result is open and asks for its state
+    await waitFor(() => expect(after).toBeEnabled());
+    if (what !== 'sent it with Enter') await user.type(after, 'x');
+    if (what === 'removed the file again') fireEvent.click(screen.getByRole('button', { name: 'Remove main.tf from After (your change)' }));
+    release!();
+    expect(await screen.findByText(/Queued — waiting/)).toBeVisible();
+    if (what !== 'writes the next check') { await waitFor(() => expect(screen.getByLabelText('Selected analysis')).toHaveFocus()); return; }
+    await user.keyboard('y');
+    expect(after).toHaveDisplayValue('resource "a" "c" {}xy');
   });
   it('does not pull a person back who left while the check was sent again', async () => {
     const user = userEvent.setup();

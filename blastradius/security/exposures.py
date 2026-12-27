@@ -62,7 +62,10 @@ PARTY_KINDS = (EXTERNAL_ROLE_TRUST, RESTRICTED_ROLE_TRUST) + tuple(
 )
 
 _DATABASE_PORTS = (1433, 1521, 3306, 5432, 5439)
-_SENSITIVE_PORTS = (*_DATABASE_PORTS, 2375, 2376, 6379, 9200, 11211, 27017)
+# The ports of AWS Security Hub control EC2.19, "ports with high risk", without 22 and 3389, which have a finding of their own.
+_HIGH_RISK_PORTS = (20, 21, 23, 25, 110, 135, 143, 445, 1433, 1434, 3000, 3306, 4333, 5000, 5432, 5500, 5601, 8080, 8088, 8888, 9200, 9300)
+# Beside them: Docker, NetBIOS and NFS file shares, VNC and WinRM remote control, Redis, Memcached and MongoDB.
+_SENSITIVE_PORTS = tuple(sorted({*_DATABASE_PORTS, *_HIGH_RISK_PORTS, 139, 2049, 2375, 2376, 5900, 5985, 5986, 6379, 11211, 27017}))
 _POLICY_TYPES = ("aws_iam_policy", "aws_iam_role_policy", "aws_iam_user_policy", "aws_iam_group_policy")
 _ATTACHMENT_TYPES = (
     "aws_iam_role_policy_attachment", "aws_iam_user_policy_attachment", "aws_iam_group_policy_attachment",
@@ -491,8 +494,24 @@ def _what_changed(files: List[str], values: List[str]) -> str:
 _NOT_FOLLOWED = "Files that the script calls in turn are not followed."
 
 
-def script_file_finding(address: str, files: List[str], values: List[str] = []) -> ExposureFinding:
-    """The text of a server's start script is the same, but a file or a value that it is made of changed."""
+_CAN_USE = "The code does not write out which files it reads, so {what} can be one of them."
+
+
+def script_file_finding(address: str, files: List[str], values: List[str] = [], possible: List[str] = []) -> ExposureFinding:
+    """The text of a server's start script is the same, but a file or a value that it is made of changed.
+
+    `possible` holds changed files that it can be made of: which ones it reads is not written out.
+    """
+    if possible and not files and not values:
+        what = _what_changed(possible, [])
+        return ExposureFinding(
+            kind=STARTUP_SCRIPT_CHANGED,
+            title=f"{address} can have a different startup script: {what} changed",
+            detail=(f"The server runs its startup script with full rights when it starts. {_CAN_USE.format(what=what)} "
+                    f"{NAME} does not read scripts. {_NOT_FOLLOWED}"),
+            current=f"{what} differs from the baseline",
+            fix="Check whether the startup script is made from the changed file. If it is, confirm that the script does only what it should.",
+            severity=Risk.MEDIUM, resource=address, subject=address, scope="file")
     what = _what_changed(files, values)
     return ExposureFinding(
         kind=STARTUP_SCRIPT_CHANGED,
@@ -504,8 +523,18 @@ def script_file_finding(address: str, files: List[str], values: List[str] = []) 
         severity=Risk.MEDIUM, resource=address, subject=address, scope="file")
 
 
-def command_file_finding(address: str, files: List[str], values: List[str] = []) -> ExposureFinding:
-    """A command that Terraform runs is written the same, but a file or a value that it uses changed."""
+def command_file_finding(address: str, files: List[str], values: List[str] = [], possible: List[str] = []) -> ExposureFinding:
+    """A command that Terraform runs is written the same, but a file or a value that it uses, or can use, changed."""
+    if possible and not files and not values:
+        what = _what_changed(possible, [])
+        return ExposureFinding(
+            kind=RUNS_COMMAND,
+            title=f"{address} runs a command that can use a changed file: {file_names(possible)}",
+            detail=(f"Terraform runs it with the permissions of whoever applies the change. {_CAN_USE.format(what=what)} "
+                    f"{NAME} does not read or run commands or scripts. {_NOT_FOLLOWED}"),
+            current=f"{what} differs from the baseline",
+            fix="Check whether the command uses the changed file. If it does, confirm that it does only what it should.",
+            severity=Risk.HIGH, resource=address, subject=address, scope="file")
     parts = ([f"a changed file: {file_names(files)}"] if files else []) + (
         [f"a changed value: {file_names(values)}"] if values else [])
     return ExposureFinding(

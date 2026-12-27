@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.brand import NAME
 from blastradius.parser.file_names import is_document
+from blastradius.parser.local_modules import NOT_READ, modules_not_read
 from blastradius.parser.models import Diagnostic, Risk, NodeType, TerraformResource
 from blastradius.parser.other_files import LOCK
 from blastradius.graph.places import summary as places_summary
@@ -227,7 +228,11 @@ STRICT_NOTE = "The policy sets strict_coverage, so this still needs review."
 
 def _inherited_names(diff: GraphDiff) -> str:
     """`: a, b and 3 more.`, or a full stop when nothing has a name."""
-    parts = list(dict.fromkeys(d.resource or d.message.rsplit(": ", 1)[-1].rstrip(".") for d in diff.inherited_diagnostics))
+    modules = modules_not_read(diff.inherited_diagnostics)
+    names = [d.resource or d.message.rsplit(": ", 1)[-1].rstrip(".") for d in diff.inherited_diagnostics if d.code != NOT_READ]
+    parts = list(dict.fromkeys(name for name in [*names, *modules] if " " not in name))   # a sentence is no name
+    if len(modules) < sum(d.code == NOT_READ for d in diff.inherited_diagnostics):
+        parts.append("other modules" if modules else "modules")
     shown = ", ".join(parts[:4]) + (f" and {len(parts) - 4} more" if len(parts) > 4 else "")
     return f": {shown}." if shown else "."
 
@@ -425,8 +430,8 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
                     f"The policy says {services} changes are reviewed elsewhere ({parts}).")
     elif not covered:
         decision = Decision.REVIEW
-        reachable = "; ".join(_newly_reachable(diff))
-        named = named or reachable
+        named = named or "; ".join(_newly_reachable(diff)) or _some(
+            [describe_ingress(i) for i in diff.new_ingress_facts if (i.fact.from_port, i.fact.to_port) not in ((80, 80), (443, 443))])
         headline = (
             f"{named}. " + (places_summary(diff.places) if diff.places else
                              "Other parts could not be fully analyzed; manual review is required.") if named

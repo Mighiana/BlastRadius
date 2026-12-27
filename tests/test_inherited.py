@@ -275,21 +275,28 @@ def _repo_result(tmp_path, before, after) -> dict:
 
 
 OTHER_FILES = {
-    "policy-file": "infra/p.json",
-    "nested-file": "infra/policies/p.json",
-    "variable-file": "infra/terraform.tfvars",
-    "new-file": "infra/new.txt",
+    "policy-file": ("infra/p.json", '"${path.module}/p.json"'),
+    "nested-file": ("infra/policies/p.json", '"${path.module}/policies/${var.name}.json"'),
+    "variable-file": ("infra/terraform.tfvars", ""),
+    "new-file": ("infra/new.txt", "var.name"),
 }
+READS = 'locals {\n  text = file(%s)\n}\n'
 
 
 @pytest.mark.parametrize("name", sorted(OTHER_FILES))
 def test_in_git_mode_a_changed_file_beside_the_terraform_files_inherits_nothing(tmp_path, name):
-    path = OTHER_FILES[name]
-    uses = USES_VAR if name == "variable-file" else LB   # only a variable that is used can matter
+    path, read = OTHER_FILES[name]
+    uses = USES_VAR if name == "variable-file" else LB + READS % read   # only a variable that is used can matter
     before = {"infra/main.tf": SAFE + uses} | ({} if name == "new-file" else {path: "{}"})
     after = {"infra/main.tf": _retag(SAFE) + uses, path: '{"Principal": "*"}'}
     result = _repo_result(tmp_path, before, after)
     assert result["decision"] == "REVIEW REQUIRED" and result["change_analysis_complete"] is False
+
+
+def test_in_git_mode_a_file_that_the_code_does_not_read_does_not_matter(tmp_path):
+    result = _repo_result(tmp_path, {"infra/main.tf": SAFE + LB, "infra/p.json": "{}"},
+                          {"infra/main.tf": _retag(SAFE) + LB, "infra/p.json": '{"Principal": "*"}', "infra/new.txt": "a"})
+    assert result["decision"] == "SAFE TO MERGE" and result["change_analysis_complete"] is True
 
 
 def test_in_git_mode_a_file_outside_the_terraform_folder_does_not_matter(tmp_path):
@@ -488,3 +495,39 @@ def test_an_answer_that_is_asked_with_the_edited_part_can_differ(tmp_path, name)
     assert _decision(tmp_path, SAFE + key % "a" + asks, SAFE + key % "b" + asks, same_files=True) is Decision.REVIEW
     alone = asks.replace("aws_kms_key.k.id", '"x"').replace("${\"x\"}", "x")
     assert _decision(tmp_path, SAFE + key % "a" + alone, SAFE + key % "b" + alone, same_files=True) is Decision.SAFE
+
+
+@pytest.mark.parametrize("reader, decision", [
+    ("", Decision.SAFE),
+    ('resource "aws_iam_role_policy" "q" {\n  role = "r"\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Resource = "*", '
+     'Action = jsondecode(aws_iam_policy.p.policy).Statement[0].Action[0] }] })\n}\n', Decision.REVIEW),
+    ('locals {\n  first = element(jsondecode(aws_iam_policy.p[0].policy).Statement[0].Action, 0)\n}\n', Decision.REVIEW),
+    ('locals {\n  all = aws_iam_policy.p\n}\n', Decision.REVIEW),
+    ('output "policy" {\n  value = aws_iam_policy.p.policy\n}\n', Decision.REVIEW),
+    ('data "aws_iam_policy" "again" {\n  arn = aws_iam_policy.p.arn\n}\n', Decision.REVIEW),
+    ('locals {\n  arn = aws_iam_policy.p.arn\n}\ndata "aws_iam_policy" "again" {\n  arn = local.arn\n}\n', Decision.REVIEW),
+    ('data "aws_iam_policy" "other" {\n  arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"\n}\n', Decision.SAFE),
+    ('output "arn" {\n  value = aws_iam_policy.p.arn\n}\n', Decision.SAFE),
+    ('resource "aws_iam_role_policy_attachment" "a" {\n  role = "r"\n  policy_arn = aws_iam_policy.p[0].arn\n  depends_on = [aws_iam_policy.p]\n}\n',
+     Decision.SAFE),
+    ('output "arn" {\n  value = aws_iam_policy.p[var.map[var.key]].arn\n}\n', Decision.SAFE),
+    ('output "arns" {\n  value = [aws_iam_policy.p[*].arn, aws_iam_policy.p.*.id]\n}\n', Decision.SAFE),
+    ('output "first" {\n  value = jsondecode(aws_iam_policy.p.east.policy).Statement[0].Action[0]\n}\n', Decision.REVIEW),
+    ('output "first" {\n  value = jsondecode(aws_iam_policy.p["policy"]).Statement[0].Action[0]\n}\n', Decision.REVIEW),
+    ('output "first" {\n  value = jsondecode(aws_iam_policy.p.name.policy).Statement[0].Action[0]\n}\n', Decision.REVIEW),
+    ('module "m" {\n  source = "./m"\n  policies = aws_iam_policy.p[*]\n}\n', Decision.REVIEW),
+    ('output "first" {\n  value = [for p in aws_iam_policy.p : jsondecode(p.policy).Statement[0].Action[0]]\n}\n', Decision.REVIEW),
+], ids=["nobody", "another-policy", "a-local", "the-whole-resource", "an-output", "read-back", "read-back-by-a-local", "another-one-read", "its-arn", "an-attachment",
+        "nested-index", "splats", "a-key", "brackets", "a-key-called-name", "a-module", "a-loop"])
+def test_the_order_of_actions_counts_when_other_code_reads_the_policy(tmp_path, reader, decision):
+    policy = 'resource "aws_iam_policy" "p" {\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s], Resource = var.r }] })\n}\nvariable "r" {}\n'
+    was, now = (SAFE + LB + policy % actions + reader for actions in ('"s3:GetObject", "s3:*"', '"s3:*", "s3:GetObject"'))
+    assert _decision(tmp_path, was, now) is decision
+
+
+@pytest.mark.parametrize("reader, decision", [("aws_iam_policy.p.name", Decision.REVIEW), ('aws_iam_policy.p["name"].name', Decision.SAFE)])
+def test_a_key_of_several_resources_can_look_like_a_setting(tmp_path, reader, decision):
+    policy = ('resource "aws_iam_policy" "p" {\n  for_each = toset(["name"])\n  policy = jsonencode({ Statement = [{ Effect = "Allow", Action = [%s], '
+              'Resource = var.r }] })\n}\nvariable "r" {}\nlocals {\n  one = ' + reader + '\n}\n')
+    was, now = (SAFE + LB + policy % actions for actions in ('"s3:GetObject", "s3:*"', '"s3:*", "s3:GetObject"'))
+    assert _decision(tmp_path, was, now) is decision

@@ -23,7 +23,7 @@ import re
 from dataclasses import replace
 from typing import Any, Container, Iterable, Iterator, Mapping, Optional
 
-from blastradius.parser.blocks import Block, floating_module, pinned_module, ranged_module, without_program
+from blastradius.parser.blocks import Block, floating_module, in_any_order, pinned_module, ranged_module, without_program
 from blastradius.parser.coverage import VARIABLE_DEFAULT
 from blastradius.parser.expression import ExpressionError, evaluate_expression, jsonencode_argument
 from blastradius.parser.harmless import (
@@ -111,6 +111,61 @@ def _mentions(blocks: Mapping[str, Block], pattern: re.Pattern, skip: tuple[str,
 
 # Its rules choose images by the tags of the images, never by the tags of a resource.
 _IMAGE_RULES = "aws_ecr_lifecycle_policy"
+
+
+# `Action = ["s3:Get*", "s3:Put*"]` in the text of a policy, with only written actions in the list.
+_WRITTEN_ACTIONS = re.compile(r"""(?<![\w.$-])"?((?:Not)?Action)"?\s*[=:]\s*\[((?:\s*"[\w:*?-]+"\s*,)*\s*"[\w:*?-]+"\s*,?)\s*\]""")
+_LISTED, _OTHER = "\x00", "\x01"   # these stand for such a list and for brackets without one
+_WITHOUT_A_LIST = re.compile(r'(?P<text>"(?:[^"\\$%\x00]|\\.)*"|\$\{[^{}"\x00]*\}|\b[A-Za-z_][\w:]*\s*\([^()\x00]*\))'
+                             r"|\[[^\[\]\x00]*\]|\{[^{}\x00]*\}|\([^()\x00]*\)")
+# Code that can look into an object or list, or compare it. Functions that pass objects on as they are do not.
+_LOOKS_INTO = re.compile(r"""\bfor\b|[\]})\x00]\s*(?:[\[.?\x01]|[!=]=)|[!=]=\s*[\[{(]"""
+                         r"""|\b(?!(?:jsonencode|merge|concat|flatten|tolist|toset)\s*\()[A-Za-z_][\w:]*\s*\(""")
+
+
+def _sorted_actions(policy: str) -> str:
+    """The text with each list of actions in order, when nothing in the text can tell the difference."""
+    rest = _WRITTEN_ACTIONS.sub(_LISTED, policy.replace(_LISTED, " ").replace(_OTHER, " "))
+    for _ in range(40):   # brackets inside others
+        rest, found = _WITHOUT_A_LIST.subn(lambda part: "x" if part["text"] else _OTHER, rest)
+        if not found:
+            break
+    if _LOOKS_INTO.search(rest) or rest.count("jsonencode") > 1:
+        return policy
+    return _WRITTEN_ACTIONS.sub(lambda found: found[1] + ": " + " ".join(sorted(found[2].replace(",", " ").split())), policy)
+
+
+def _same_policy(name: str, was: Any, now: Any) -> bool:
+    """Two policies in which only the order of actions differs, or of any set when they are written out as a whole."""
+    if name not in ("policy", "assume_role_policy"):
+        return False
+    if isinstance(was, str) and isinstance(now, str) and _sorted_actions(was) == _sorted_actions(now):
+        return True   # all other text is the same, also where it is computed
+    old, new = _written_policy({"policy": was}), _written_policy({"policy": now})
+    return old is not None and new is not None and in_any_order(old) == in_any_order(new)
+
+
+# What other code usually takes from a resource with a policy.
+_NOT_THE_POLICY = r"(?:arn|id|name|name_prefix|path|unique_id|policy_id|key_id|bucket|url|queue_url|repository_url|endpoint|domain_name)"
+
+
+def _read_elsewhere(address: str, name: str, blocks: Mapping[str, Block]) -> bool:
+    """Whether other code can read the setting `name` of this resource, as in `jsondecode(aws_iam_policy.p.policy).Statement[0]`."""
+    short = ".".join(address.rsplit(".", 2)[-2:])
+    body = blocks[address].body if address in blocks else None
+    several = isinstance(body, dict) and ("for_each" in body or "count" in body)   # then `p.name` can be the resource with the key `name`
+    index = r"(?:\s*\[(?:[^\[\]]|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*\]|\s*\.\s*\*)" + ("" if several else "?")
+    other = re.compile(rf"(?<![\w-]){re.escape(short)}(?![\w-])(?!{index}\s*\.\s*{_NOT_THE_POLICY}(?![\w-]|\s*[.\[]))")
+    for user, block in blocks.items():
+        if user == address:
+            continue
+        settings = {key: value for key, value in block.body.items() if key != "depends_on"} if isinstance(block.body, dict) else block.body
+        text = json.dumps(settings, default=str)
+        # A data source can read it back: by its name here, or by one that comes from elsewhere (`arn = local.arn`).
+        back = block.kind == "data" and (short in text or block.type == short.split(".")[0] and re.search(r"(?<![\w.-])(?:var|local|module|each)\.", text))
+        if back or other.search(text):
+            return True
+    return False
 
 
 def _written_policy(body: Mapping[str, Any]) -> Any:
@@ -659,7 +714,8 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             continue
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
-            if (same_value(was, now) or equal_setting(new.type, name, was, now)) and not reached(now, sources):
+            if (same_value(was, now) or equal_setting(new.type, name, was, now)
+                    or _same_policy(name, was, now) and not _read_elsewhere(address, name, after)) and not reached(now, sources):
                 continue
             changed.setdefault(address, set()).add(name)
             if new.kind == "module":
@@ -775,6 +831,24 @@ def _closure(blocks: Mapping[str, Block], start: Iterable[str], same_files: Opti
         seen.add(address)
         pending.extend(block.references)
     return seen
+
+
+def _without_unused(before: Mapping[str, Block], after: Mapping[str, Block]) -> tuple[dict[str, Block], dict[str, Block]]:
+    """Both sides without the variables that only one of them has, and whose name is nowhere in the code."""
+    odd = [address for address in before.keys() ^ after.keys() if address.startswith("var.")]
+    if not odd or len(odd) > 50:
+        return dict(before), dict(after)
+    texts = [json.dumps([block.address if block.kind != "variable" else "", block.body], default=str)
+             for side in (before, after) for address, block in side.items() if address not in odd]
+    unused = {address for address in odd if not any(
+        re.search(rf"(?<![\w-]){re.escape(address[4:])}(?![\w-])", text) for text in texts) and not any(
+        side[address].duplicate or side[address].overrides or _reads_itself(side[address]) for side in (before, after) if address in side)}
+    return tuple({address: block for address, block in side.items() if address not in unused} for side in (before, after))  # type: ignore[return-value]
+
+
+def _reads_itself(block: Block) -> bool:
+    """Its own rules (`validation`) can read files and other blocks, and stop Terraform."""
+    return not isinstance(block.body, dict) or bool(block.body.keys() - {"type", "default", "description", "sensitive", "nullable", "ephemeral"})
 
 
 def _owners(diagnostic: Diagnostic, blocks: Mapping[str, Block], short: Mapping[str, str]) -> list[str]:
@@ -928,6 +1002,8 @@ def mark_inherited(
     `same_commands=False` says that it touches a file, such as a workflow, that can run Terraform differently.
     """
     plan = before is None and after is None and harmless_plan
+    if before is not None and after is not None:
+        before, after = _without_unused(before, after)
     # The files are the same and nothing else changed: Terraform gets exactly what it got before.
     identical = bool(before) and before is not None and after is not None and _identical(before, after)
     nothing = bool(same_files) and identical

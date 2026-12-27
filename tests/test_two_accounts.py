@@ -379,6 +379,10 @@ def test_invitation_signed_out_does_not_consume_and_existing_member_rejected(two
     accepted = invitee.post("/api/invitations/accept", json={"token": token})
     assert accepted.status_code == 200
     assert accepted.json() == {"organization_id": org_a, "role": "developer"}
+    joined = invitee.get("/api/me").json()["organizations"]
+    assert [(o["id"], o["role"]) for o in joined if o["id"] == org_a] == [(org_a, "developer")]
+    # It is used up now.
+    assert invitee.post("/api/invitations/accept", json={"token": token}).status_code == 404
 
 
 def test_sign_out_invalidates_replayed_cookie_and_sets_no_store(two_workspaces):

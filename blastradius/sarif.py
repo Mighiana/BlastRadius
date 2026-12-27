@@ -120,7 +120,9 @@ def build_sarif(diff, decision=None):
         for diagnostic in analysis.diagnostics:
             result = {
                 "ruleId": "BR004", "ruleIndex": 3,
-                "level": "warning" if diagnostic.blocks_analysis else "note",
+                # GitHub shows a warning as an alert: only for what asks for this review.
+                "level": "warning" if diagnostic.blocks_analysis and not diagnostic.inherited
+                and decision.decision is not Decision.SAFE else "note",
                 "message": {"text": f"{phase}: {diagnostic.code}: {diagnostic.message}"},
                 "properties": {"phase": phase, **asdict(diagnostic)},
             }

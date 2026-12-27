@@ -391,6 +391,20 @@ def _not_read(root: _Module, reasons: dict[tuple[str, ...], str]) -> tuple[list[
             for path, reason in sorted(reasons.items()) if path in files], folders
 
 
+_CONTENT = re.compile(r"The content of (module\.\S+) was not read: (.+)\.")
+
+
+def modules_not_read(diagnostics: Iterable[Diagnostic]) -> dict[str, str]:
+    """`{module.x: why}` of the local modules that `expand` could not put in place."""
+    found = (_CONTENT.fullmatch(d.message) for d in diagnostics if d.code == NOT_READ)
+    return {match[1]: match[2] for match in found if match}
+
+
+def inside(address: str, modules: Iterable[str]) -> Optional[str]:
+    """The module of these that holds the address, such as `module.x` for `module.x["a"].aws_vpc.v`."""
+    return next((module for module in modules if address.startswith(module) and address[len(module):][:1] in (".", "[", " ")), None)
+
+
 class _Writer:
     """Writes the modules below `root` as documents of one folder."""
 

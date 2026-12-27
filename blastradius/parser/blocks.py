@@ -129,7 +129,7 @@ def pinned_module(body: Mapping[str, Any]) -> bool:
     if source.startswith(("git::", "git@", "github.com/", "bitbucket.org/")) or "?ref=" in source:
         return bool(_COMMIT_REF.search(source))
     return bool(_REGISTRY.fullmatch(source) and isinstance(version, str)
-                and "${" not in version and _EXACT_VERSION.fullmatch(_unquote(version)))
+                and "${" not in version and _EXACT_VERSION.fullmatch(_unquote(version).strip(" ")))
 
 
 def floating_module(body: Mapping[str, Any]) -> bool:
@@ -210,9 +210,33 @@ def _names_a_folder(value: Any) -> bool:
     return isinstance(value, str) and (_unquote(value) + "/").startswith(("./", "../", "~/"))
 
 
+# Lists of which the order has no meaning: AWS reads them as sets, in a policy and in `data "aws_iam_policy_document"`.
+_SETS = frozenset({"actions", "not_actions", "resources", "not_resources", "identifiers", "values",
+                   "action", "notaction", "resource", "notresource"})
+_HOLDS_SETS = frozenset({"principal", "notprincipal", "condition"})
+
+
+def in_any_order(value: Any, inside: bool = False) -> Any:
+    """A policy in which the lists that are sets are sorted. Statements keep their order."""
+    if isinstance(value, dict):
+        return {key: in_any_order(item, inside or str(key).strip('"').lower() in _SETS | _HOLDS_SETS) for key, item in value.items()}
+    if isinstance(value, list):
+        return sorted(value) if inside and all(isinstance(item, str) for item in value) else [in_any_order(item) for item in value]
+    return value
+
+
+def _meaning(body: Any, kind: str, type_: str) -> Any:
+    """What of a block can make a difference. No expression can read the description of a variable or an output."""
+    if kind == "variable" and isinstance(body, dict):
+        return {key: item for key, item in body.items() if key != "description"}
+    if kind == "data" and type_ == "aws_iam_policy_document":
+        return in_any_order(body)
+    return body
+
+
 def _block(address: str, kind: str, type_: str, source_file: str, raw: Any) -> Block:
     body = _strip(raw)
-    whole = json.dumps(body, sort_keys=True, default=str)
+    whole = json.dumps(_meaning(body, kind, type_), sort_keys=True, default=str)
     # Of a variable only the default is a value. Its description can say anything.
     value = {"default": body.get("default")} if kind == "variable" and isinstance(body, dict) else body
     text = json.dumps(value, sort_keys=True, default=str)

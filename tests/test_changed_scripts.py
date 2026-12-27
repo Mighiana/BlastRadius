@@ -251,10 +251,104 @@ def test_a_script_outside_the_folders_keeps_the_answer_with_a_note_in_every_form
     assert _NOTE in comment.read_text(encoding="utf-8").replace("\\", "")
 
 
-def test_a_name_that_is_not_known_is_not_every_file_of_the_repository(tmp_path):
-    repo = _repository(tmp_path, *_OUTSIDE, outside=("a\n", "b\n"))
+@pytest.mark.parametrize("command, changed", [
+    ("docker build app", "app/Dockerfile"), ("docker build . && jq . result.json", "Dockerfile"), ("make deploy", "Makefile"),
+    ("npm --prefix=app run build", "app/package.json"), ("zip -r x.zip app", "app/deep/x.py"), ("cd app && ./deploy", "app/deploy"),
+    ("cd app/deep && ../run.sh", "app/run.sh"), ("cd app && ls\\nbash run", "app/run"), ("bash -c 'cd app; make'", "app/Makefile"),
+    (r"powershell app\\\\run.ps1", "app/run.ps1"), ("docker compose up", "docker-compose.yml"), ("sudo make", "Makefile"),
+    ("bash ${path.module}/run", "run"), ("zip -r x.zip ${path.module}", "app/x.py"),
+    ("docker build 'my app'", "my app/Dockerfile"), ("cd 'my app' && make", "my app/Makefile"), ("docker build ./app", "app/Dockerfile"),
+    ("kubectl apply -f=./app", "app/a.yaml"), ("kubectl apply -k app", "app/a.yaml"), ("aws s3 sync app s3://b", "app/a.css"),
+    ("aws s3 cp --recursive app/dist s3://b", "app/dist/a.css"), ("python -m app.main", "app/main.py"), ("(cd app && ls) && make", "Makefile"),
+    ("for f in app/src/*; do sh $f; done", "app/src/x.js"), ("cat ./app/*.sql | psql", "app/x.sql"), ("zip -r x.zip *", "app/x.py"),
+    ("grep foo app/*.sql", "app/x.sql"), ("cat \"${path.module}\"/app/*.sql", "app/x.sql"), ("cat app/[ab].sql", "app/a.sql"),
+    ("pip install ./app", "app/setup.py"), ("pip install app/", "app/setup.py"), ("ls -R . > /tmp/list", "app/x.py"), ("cd app && pip install .", "app/setup.py"), ("cd app/lib && pip install ..", "app/setup.py"),
+    ("cat app/{a,b}.sql", "app/a.sql"), ("bash -c \"grep foo app/*.sql\"", "app/x.sql"), ("kubectl apply -f 'app/*.yaml'", "app/x.yaml"),
+    ("terraform -chdir=app apply", "app/x.json"), ("aws s3 cp ${path.module}/app/* s3://b", "app/x.css"), ("docker build .docker", ".docker/Dockerfile"), ("docker --debug build app", "app/Dockerfile"), ("rsync -n app /tmp", "app/x.py"),
+    ("cd app && ./run && cd ../lib && ./deploy", "lib/deploy"), ("cd app && cd ../lib && ./run", "lib/run"), ("helm upgrade api charts/api", "charts/api/values.yaml"),
+])
+@pytest.mark.parametrize("folder", [None, "${path.module}"])
+def test_a_command_that_uses_a_file_that_it_does_not_name(tmp_path, command, changed, folder):
+    main = 'resource "null_resource" "n" {\n  provisioner "local-exec" {\n    command = "%s"\n%s  }\n}\n' % (
+        command.replace('"', '\\"'), f'    working_dir = "{folder}"\n' if folder else "")
+    repo = _repository(tmp_path, main, {changed: "a", "other/notes.txt": "a"}, {changed: "b", "other/notes.txt": "a"})
+    args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
+    result = _json(args)
+    assert result["decision"] == REVIEW and changed in result["new_findings"][0]["title"]
+    _git(repo, "checkout", "-q", "base")   # the same command, with a change that it does not use
+    (repo / "other").mkdir()
+    (repo / "other/x.csv").write_text("1")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "change")
+    assert _json([*args[:4], "--head", "HEAD", *args[6:]])["decision"] == SAFE
+
+
+@pytest.mark.parametrize("command, changed", [
+    ("aws sts get-caller-identity", "aws/config.json"), ("aws s3api get-object --bucket app", "app/x.py"), ("kubectl get pods -n app", "app/main.py"),
+    ("helm status api", "api/main.py"), ("curl -fsS https://example.org", "curl/test.txt"), ("docker version", "docker/Dockerfile"),
+    ("terraform version", "terraform/vars.json"), ("python -m pip --version", "python/demo.py"), ("cd app && cd ../lib && ./run", "app/run"),
+    ("cd app && ls x && cd ../lib && ./deploy", "deploy"), ("kubectl get pods -n build", "build/x"),
+    ("psql -c 'select * from x'", "app/x.sql"), ("aws ec2 describe-instances --query 'Reservations[*].Instances[*].Id'", "app/x.py"),
+    ("grep -E 'app/.*' log", "app/x.py"), ("echo hello *", "app/x.py"), ("pip install app", "app/x.py"),
+    ("sqlite3 db 'select * from x'", "app/x.py"), ("curl -s 'https://e.org/a[1-3]/*'", "app/x.py"), ("jq '.items[0].name' /tmp/x", "items.py"),
+    ("aws logs tail /aws/lambda/x --filter-pattern '?ERROR ?WARN'", "app/x.py"), ("rm -rf /tmp/*", "app/x.py"), ("curl https://example.org/x?y=1", "app/x.py"), ("expr 6 / 3", "app/x.py"),
+    ("cd app && ./run", "run"), ("sleep 5; echo app", "app/x.py"), ("jq . x.json", "app/x.py"),
+])
+def test_a_word_that_is_no_file(tmp_path, command, changed):
+    main = 'resource "null_resource" "n" {\n  provisioner "local-exec" {\n    command = "%s"\n  }\n}\n' % command
+    repo = _repository(tmp_path, main, {changed: "a"}, {changed: "b"})
     args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
     assert _json(args)["decision"] == SAFE
+
+
+def test_a_very_long_command_is_read_quickly():
+    from time import process_time
+
+    from blastradius.parser.script_files import FileDigests, _Reader, changed_names
+    old, new = (FileDigests({"app/x.py": digest}, outside=True) for digest in "12")
+    for name in ("x{}.sh", "x{}", "app/x{}", "app/x{}/run", "@x{}"):
+        names = [name.format(n) for n in range(8_000)]
+        sides = [FileDigests(dict.fromkeys(names, digest), outside=True) for digest in "12"]
+        start = process_time()
+        assert changed_names(_Reader({}).command("zip x.zip " + " ".join(names), ".", "."), ["."], *sides) == (sorted(names), [], []), name
+        assert process_time() - start < 2
+    longest = "a" * 255
+    for text in (longest, longest + ".", f"./{longest}. x"):
+        old, new = (FileDigests({longest: digest}, outside=True) for digest in "12")
+        assert changed_names(_Reader({}).command("cat " + text, ".", "."), ["."], old, new)[0] == [longest]
+    for command in ("zip x.zip " + " ".join(f"a{n}" for n in range(12_000)), "cd app && " * 5_000, "." * 200_000, "a." * 100_000, "${" * 20_000, "\"" * 50_000):
+        start = process_time()
+        changed_names(_Reader({}).command(command, ".", "."), ["."], old, new)
+        assert process_time() - start < 3
+
+
+def test_a_start_script_with_a_name_that_is_not_known_can_be_any_changed_file(tmp_path):
+    repo = _repository(tmp_path, *_OUTSIDE, outside=("a\n", "b\n"))
+    args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
+    result = _json(args)
+    assert result["decision"] == REVIEW
+    assert result["new_findings"][0]["title"].startswith("aws_instance.web can have a different startup script: the file ../")
+
+
+@pytest.mark.parametrize("command, decision", [
+    ("aws s3 ls --region ${var.region}", SAFE),   # a variable that is no file
+    ("curl -s x | jq .", SAFE),
+    ("make -C .. deploy", REVIEW), ("cd .. && ./build", REVIEW), ("docker build -t x ${path.module}/..", REVIEW),
+    ("${var.region}/deploy.sh", REVIEW), ("bash ${var.region}/deploy", REVIEW), ("${var.region}/deploy", REVIEW), ("cd ${var.region} && make", REVIEW),
+    ("jq . x.json && docker build ..", REVIEW), ("docker compose -f x.yml up", SAFE), ("echo make", SAFE), ("apt-get install -y make", SAFE),
+    ("kubectl apply -f=${var.region}", REVIEW), ("kubectl apply -f ${var.region}", REVIEW), (r'kubectl apply -f=\"${var.region}\"', REVIEW),
+    ("curl -f ${var.region}", SAFE), ("curl -k ${var.region}", SAFE),
+    ("cd app && cd ../.. && ./run", REVIEW), ("cd app && cd ../lib && ./run", SAFE), ("make deploy", SAFE), (". ./env.sh", SAFE), ("cd ${path.module} && make", SAFE), ("tar czf /tmp/x.tgz ..", REVIEW), ("aws-vault exec x -- make -C ..", REVIEW),
+])
+def test_a_command_that_works_with_a_folder(tmp_path, command, decision):
+    """`make` reads the `Makefile`, and nobody writes that name."""
+    main = 'variable "region" {}\nresource "null_resource" "n" {\n  provisioner "local-exec" {\n    command = "%s"\n  }\n}\n' % command
+    repo = _repository(tmp_path, main, {}, {}, outside=("a\n", "b\n"))
+    args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
+    result = _json(args)
+    assert result["decision"] == decision
+    if decision == REVIEW:
+        assert result["new_findings"][0]["title"].startswith("null_resource.n runs a command that can use a changed file: ../")
 
 
 def test_a_script_outside_the_terraform_folder_is_seen_in_git(tmp_path):
@@ -620,3 +714,12 @@ def test_a_folder_that_disappears_while_it_is_listed_counts_like_a_link(tmp_path
 
     monkeypatch.setattr(script_files.os, "walk", vanishing)
     assert script_files.folder_digests(tmp_path).digests == {"scripts": script_files.LINK}
+
+
+@pytest.mark.parametrize("name", [r"\ud800", r"\U0011FFFF", r"\udfffx"])
+def test_a_name_with_half_a_letter_can_be_written_to_a_report(tmp_path, name):
+    main = _server(f'user_data = file("{name}.sh")')
+    repo = _repository(tmp_path, main, {"boot.sh": ONE}, {"boot.sh": TWO})
+    args = ["--repo", str(repo), "--base", "base", "--head", "main", "--terraform-dir", "infra"]
+    assert _json(args)["decision"] == SAFE   # it names another file
+    json.dumps(_json(args), ensure_ascii=False).encode()
