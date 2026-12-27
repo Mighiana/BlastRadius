@@ -124,8 +124,8 @@ def merged_tags(value: Any) -> Any:
         if isinstance(layer, str) or any(not re.fullmatch(r"[\w .:/=+@-]*", key) for key in layer):
             hidden, result = True, {}
             continue
-        result.update({key: text if text.startswith('"') and text.endswith('"') else {"true": True, "false": False}.get(text, "${" + text + "}")
-                       for key, text in layer.items()})
+        result.update({key: text if re.fullmatch(r'".*"|-?\d+(\.\d+)?', text, re.DOTALL) else {"true": True, "false": False}.get(
+            text, "${" + text + "}") for key, text in layer.items()})
     if hidden and not any("${" not in str(text) and says_sensitive(key, str(text).strip('"')) for key, text in result.items()):
         return value
     return result

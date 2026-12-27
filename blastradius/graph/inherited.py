@@ -450,7 +450,7 @@ def _harmless_value(kind: str, name: str, was: Any, now: Any, sources: set[str],
             for key, value in rule.items()) for rule in now)
     if (kind, name) in SCHEDULES:
         (old, var_before), (new, var_after) = _known_text(was, before), _known_text(now, after)
-        if var_before != var_after or not not_less_often(old, new) or var_after and not _same_variable_overrides(before[var_after], after[var_after]):
+        if var_before != var_after or not not_less_often(kind, old, new) or var_after and not _same_variable_overrides(before[var_after], after[var_after]):
             return False
         if assumed_vars is not None and var_after:
             assumed_vars.add(var_after)

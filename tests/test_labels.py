@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from blastradius.graph.inherited import _about_tags
+from blastradius.parser.harmless import harmless_setting
 from blastradius.parser.labels import only_labels
 from blastradius.security.decision import Decision, decide
 from tests.test_direct_exposure import _hcl_diff
@@ -244,6 +246,31 @@ def test_when_a_job_runs(tmp_path: Path, old: str, new: str, expected: Decision,
     source = {"var": f'variable "when" {{\n  default = "{old}"\n}}\n', "local": f'locals {{\n  when = "{old}"\n}}\n'}.get(through, "")
     rule = f'resource "aws_cloudwatch_event_rule" "r" {{\n  name = "r"\n  schedule_expression = {value}\n}}\n'
     assert answer(tmp_path, LB + source + rule, (old, new)) is expected
+
+
+@pytest.mark.parametrize("old, new, expected", [
+    ("rate(2 hours)", "rate(1 hour)", True), ("rate(1 hour)", "rate(2 hours)", False),
+    ("cron(0 1 * * ? *)", "cron(0 2 * * ? *)", False),   # its time zone can skip an hour
+])
+def test_when_a_schedule_runs(old: str, new: str, expected: bool) -> None:
+    assert harmless_setting("aws_scheduler_schedule", "schedule_expression", old, new) is expected
+
+
+@pytest.mark.parametrize("kind", ["aws_opensearch_domain", "aws_elasticsearch_domain"])
+@pytest.mark.parametrize("old, new, expected", [
+    ([{"volume_size": 20}], [{"volume_size": 30}], True), ([{"volume_size": 20}], [{"volume_size": 20}], False),
+    ([{"volume_size": 0}], [{"volume_size": 30}], False), ([{"volume_size": 20}], [], False), (None, [{"volume_size": 30}], False),
+    ([{"volume_size": 20}], [{"volume_size": 30}, {}], False), ([{"volume_size": 20}], "x", False),
+])
+def test_only_a_larger_disk(kind: str, old: object, new: object, expected: bool) -> None:
+    assert harmless_setting(kind, "ebs_options", old, new) is expected
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("Stage", False), ("stage", False), ("stage_name", False), ("STAGE", True), ("StageTag", True), ("stage_tags", True), ("tags", True),
+])
+def test_names_that_speak_of_tags(name: str, expected: bool) -> None:
+    assert _about_tags(name) is expected
 
 
 @pytest.mark.parametrize("old, new, expected", [

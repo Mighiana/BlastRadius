@@ -160,7 +160,7 @@ def _wrapped(layer: Layer) -> list[str]:
 
 
 def layers_of(value: Any, blocks: Blocks, depth: int = 0) -> list[Layer]:
-    """The maps that `merge` puts on top of each other, first to last."""
+    """The maps that `merge` puts on top of each other, first to last. A text is a layer that is not known."""
     if value is None:
         return []
     if isinstance(value, dict):

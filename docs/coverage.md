@@ -818,7 +818,8 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_kinesis_stream` | `shard_count` |
 | `aws_s3_bucket_website_configuration` | `index_document`, `error_document` |
 | `aws_backup_plan` | the `rule_name` of a rule *** |
-| `aws_cloudwatch_event_rule`, `aws_scheduler_schedule` | `schedule_expression`, when the job runs at least as often: a shorter `rate(...)`, or another hour and minute of the same `cron(...)` days |
+| `aws_cloudwatch_event_rule`, `aws_scheduler_schedule` | `schedule_expression` with a shorter `rate(...)` |
+| `aws_cloudwatch_event_rule` | another hour or minute in a `cron(...)` for the same days (these rules run in UTC, so no day skips an hour) |
 | `aws_opensearch_domain`, `aws_elasticsearch_domain` | a larger `ebs_options.volume_size`, with nothing else in the block changing |
 | `aws_lb_listener`, `aws_lb_listener_rule` | the `message_body` of a fixed response *** |
 | policies in `jsonencode({...})` and `aws_iam_policy_document` | the name of a statement (`Sid`, `sid`) *** |

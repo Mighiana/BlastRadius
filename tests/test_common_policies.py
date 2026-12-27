@@ -6,7 +6,9 @@ import pytest
 
 from blastradius.graph.diff_engine import compare
 from blastradius.graph.graph_builder import build_graph
+from blastradius.parser.provider_tags import decisive
 from blastradius.parser.terraform_parser import parse_directory
+from blastradius.parser.variables import merged_tags
 from blastradius.security.decision import Decision, decide
 from blastradius.graph import analyze, build_graph, compare
 
@@ -177,6 +179,24 @@ def test_other_tags_hide_no_sensitive_data(tmp_path, tags, known):
         assert (answer(tmp_path / "c", closed, opened) is Decision.BLOCK) is (known is True)
     else:
         assert answer(tmp_path / "a", closed, opened) is Decision.REVIEW
+
+
+@pytest.mark.parametrize("value, expected", [
+    ('${merge(var.t, {Sensitive = "1"})}', {"Sensitive": '"1"'}), ("${merge(var.t, {Sensitive = 1})}", {"Sensitive": "1"}),
+    ("${merge(var.t, {Sensitive = true})}", {"Sensitive": True}), ("${merge(var.t, {Sensitive = 0})}", None),
+    ("${merge({Team = var.t}, {A = 2})}", {"Team": "${var.t}", "A": "2"}), ("${merge({Sensitive = 1}, var.t)}", None),
+    ('${merge(var.t, {A = "x"}, {Sensitive = "1"})}', {"A": '"x"', "Sensitive": '"1"'}),
+])
+def test_the_map_behind_merged_tags(value, expected):
+    assert merged_tags(value) == (value if expected is None else expected)
+
+
+@pytest.mark.parametrize("tags, expected", [
+    ({"Sensitive": '"true"', "Team": "${var.t}"}, {}), ({"Sensitive": "true"}, {}), ({"Sensitive": 1}, {}),
+    ({'"Team"': "${var.t}"}, {}), ({"Sensitive": "${var.t}", "Team": '"a"'}, {"Sensitive": "${var.t}"}), ("${var.t}", "${var.t}"),
+])
+def test_the_tags_that_decide(tags, expected):
+    assert decisive(tags) == expected
 
 
 def test_the_team_of_a_sensitive_bucket_changes(tmp_path):

@@ -56,7 +56,7 @@ def decisive(tags: Any) -> Any:
     """The part of a bucket's tags that decides whether its data is sensitive: the only part that has to be known."""
     if not isinstance(tags, dict):
         return tags
-    if any("${" not in f"{key}{value}" and says_sensitive(str(key), value) for key, value in tags.items()):
+    if any("${" not in f"{key}{value}" and says_sensitive(str(key), str(value).strip('"')) for key, value in tags.items()):
         return {}
     return {key: value for key, value in tags.items()
             if marks_data(str(key)) or not re.fullmatch(r"[\w .:/=+@-]*", str(key).strip('"'))}
