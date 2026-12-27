@@ -2119,6 +2119,7 @@ def _several_files(provider, sides):
             getattr(provider, "single", []).append(sha)   # some tests give a function
         if kind == "trees":
             return httpx.Response(200, json={"sha": sha, "truncated": False, "tree": [
+                {"path": path, "mode": "160000", "type": "commit", "sha": git_blob(data)} if data.startswith(b"submodule") else
                 {"path": path, "mode": "120000" if data.startswith(b"../") else "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
                 for path, data in sides[sha].items()]})
         if kind == "blobs":
@@ -2338,6 +2339,21 @@ def test_a_pull_request_without_a_change_of_terraform_files(harness, monkeypatch
     job = client.get(f"/api/analyses/{run_record(app).analysis_id}").json()
     assert job["status"] == "succeeded", job["error"]
     assert job["result"]["analysis_complete"] is False and job["result"]["decision"] == decision
+
+
+def test_a_changed_submodule_is_named_without_a_variable(harness, monkeypatch):
+    app, client, provider, _, _ = harness
+    text = b'terraform {\n  required_version = ">= 1.%d"\n}\nresource "aws_lb" "front" {\n  name = file("tools/name.txt")\n}\n'
+    sides = {sha: {"main.tf": text % n, "tools": b"submodule %d" % n} for n, sha in ((11, BASE), (12, HEAD))}
+    inner = provider.__class__.__call__
+    monkeypatch.setattr(provider.__class__, "__call__",
+                        lambda self, request: _several_files(lambda other: inner(self, other), sides)(request))
+    assert send(harness).status_code == 202
+    drain(app)
+    job = client.get(f"/api/analyses/{run_record(app).analysis_id}").json()
+    assert job["status"] == "succeeded", job["error"]
+    assert job["result"]["decision"] == "REVIEW REQUIRED"
+    assert [place["address"] for place in job["result"]["places_to_look"]] == ["tools"]
 
 
 def test_the_modules_of_a_project_are_read_from_github(harness, monkeypatch):

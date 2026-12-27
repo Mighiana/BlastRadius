@@ -186,6 +186,9 @@ def _status(items):
 
 def _check(repo, policy, change, root):
     report = git_report(repo, change["base"], change["sha"], root, policy)
+    if report["nothing_to_analyze"]:   # for example a folder that holds only values for other folders
+        raise git.GitAnalysisError("This folder has no resources or modules, so there is nothing to check in it. "
+                                   "Which other folders use its files is not known.")
     result = {
         key: report[key]
         for key in (

@@ -199,6 +199,8 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
         return True
     if name in OUTGOING.get(kind, ()) or only_described(kind, name, old, new):
         return True
+    if name == "timeouts" and kind.startswith("aws_"):   # how long Terraform waits; AWS never gets it
+        return True
     if kind in ("aws_db_instance", "aws_rds_cluster") and name == "backup_retention_period":
         old, new = map(number, (old, new))
         return type(old) is int and old > 0 and type(new) is int and old != new and keeps_more(SETTINGS["aws_db_instance"][name], old, new)

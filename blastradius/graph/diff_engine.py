@@ -1658,6 +1658,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         others: list[str] = []   # changed files that the code may use
         if same_files is False and (same_values or not values_file) and old_files is not None and new_files is not None:
             others = _not_read(before, after, old_files.digests, new_files.digests)
+            if values_file and not others:   # a changed link or submodule, which has no digest
+                others = [values_file]
         if not diff.places and not all(path.endswith(".tf") for path in others):
             diff.places = file_places(others)
         if not diff.places and old_blocks is not None and new_blocks is not None:

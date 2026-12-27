@@ -534,6 +534,12 @@ class GitHubAPI:
                 return False
         return True
 
+    def changed_link(self, token: str, repository: Repository, base_sha: str, head_sha: str) -> str:
+        """A link or a submodule that differs, or ""."""
+        before, after = ({(entry.path, entry.sha, entry.mode) for entry in self._tree(token, repository, sha).tree if entry.type != "tree"}
+                         for sha in (base_sha, head_sha))
+        return min((path for path, _, mode in before ^ after if not mode.startswith("100")), default="")
+
     def values_can_differ(
         self, token: str, repository: Repository, base_sha: str, head_sha: str, root: str,
         known: Mapping[str, str] | None = None,
