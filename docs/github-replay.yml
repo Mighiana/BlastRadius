@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 env:
-  BLASTRADIUS_REVISION: ${{ vars.BLASTRADIUS_REVISION || '1b82c993118817c68574513d454d14b2a4cd72ae' }}
+  BLASTRADIUS_REVISION: ${{ vars.BLASTRADIUS_REVISION || 'b55cc5aa02e4eaff6ff8435dfe29080ca080242b' }}
 
 jobs:
   replay:
