@@ -609,5 +609,7 @@ def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigest
     if reads.texts:
         if not complete:
             changed.append("files that a command names")
-        changed += [path for path in differing if _named_in(path, reads.texts)]
-    return list(dict.fromkeys(changed)), [path for path in dict.fromkeys(possible) if path not in changed], unseen
+        found = set(changed)
+        changed += [path for path in differing if path not in found and _named_in(path, reads.texts)]
+    certain = dict.fromkeys(changed)
+    return list(certain), [path for path in dict.fromkeys(possible) if path not in certain], unseen

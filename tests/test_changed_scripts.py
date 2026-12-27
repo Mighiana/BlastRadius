@@ -297,11 +297,11 @@ def test_a_very_long_command_is_read_quickly():
 
     from blastradius.parser.script_files import FileDigests, _Reader, changed_names
     old, new = (FileDigests({"app/x.py": digest}, outside=True) for digest in "12")
-    many = "zip x.zip " + " ".join(f"x{n}.sh" for n in range(4_000))
-    sides = [FileDigests({f"x{n}.sh": digest for n in range(4_000)}, outside=True) for digest in "12"]
+    many = "zip x.zip " + " ".join(f"x{n}.sh" for n in range(8_000))
+    sides = [FileDigests({f"x{n}.sh": digest for n in range(8_000)}, outside=True) for digest in "12"]
     start = process_time()
-    assert len(changed_names(_Reader({}).command(many, ".", "."), ["."], *sides)[0]) == 4_000
-    assert process_time() - start < 5
+    assert len(changed_names(_Reader({}).command(many, ".", "."), ["."], *sides)[0]) == 8_000
+    assert process_time() - start < 2
     for command in ("zip x.zip " + " ".join(f"a{n}" for n in range(12_000)), "cd app && " * 5_000, "${" * 20_000, "\"" * 50_000):
         start = process_time()
         changed_names(_Reader({}).command(command, ".", "."), ["."], old, new)
