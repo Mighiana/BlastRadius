@@ -47,8 +47,9 @@ separate rules, in local modules or behind variable defaults.
 
 ## Checking a saved plan
 
-The standard check reads the Terraform files. Modules, variables, `count` and
-`for_each` stay open there, so such changes need review. With
+The standard check reads the Terraform files. It reads [local modules](coverage.md#local-modules-in-source-files)
+with known instances. Remote modules, unknown variables and resource `count` or
+`for_each` can still require review. With
 [github-action-plan.yml](github-action-plan.yml) the check also reads a plan and sees what
 they create. A plan can add a finding but never remove one; see
 [Files and a saved plan together](cli.md#files-and-a-saved-plan-together).

@@ -53,7 +53,7 @@ export const CODE_LABEL: Record<string, string> = {
 };
 export const CODE_HELP: Record<string, string> = {
   UNSUPPORTED_RESOURCE: 'Checked for direct public access only (other settings and server paths are not checked). An attack path through these types could be missed.',
-  UNEXPANDED_MODULE: 'Remote modules are not checked from .tf files alone. Local modules are read from GitHub and by the CLI; remote modules, count and for_each need a Terraform plan JSON.',
+  UNEXPANDED_MODULE: 'GitHub and the CLI read local modules with up to 50 known instances per call. Use a Terraform plan JSON for remote modules or unresolved count and for_each values.',
   UNEXPANDED_RESOURCE: 'Resources built from loops are not enumerated, so their rules and links are unknown.',
   INSTANCE_COUNT_UNRESOLVED: 'This change may alter how many copies of a resource with data exist, and the number cannot be read from the files. With fewer copies, some are deleted. Check the Terraform plan.',
   UNRESOLVED_EXPRESSION: 'This value uses a variable or function that needs a Terraform plan JSON to check.',
