@@ -2119,7 +2119,7 @@ def _several_files(provider, sides):
             getattr(provider, "single", []).append(sha)   # some tests give a function
         if kind == "trees":
             return httpx.Response(200, json={"sha": sha, "truncated": False, "tree": [
-                {"path": path, "mode": "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
+                {"path": path, "mode": "120000" if data.startswith(b"../") else "100644", "type": "blob", "sha": git_blob(data), "size": len(data)}
                 for path, data in sides[sha].items()]})
         if kind == "blobs":
             data = blobs[sha]
@@ -2144,6 +2144,14 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
     ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../y.tf", "live/y.tf": b"../shared/z.tf"}, "shared/z.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf.json": b"../../shared/z.tf.json",
                      "shared/z.tf.json": b'{"module": {"s": {"source": "./names"}}}'}, "live/prod/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'module "n" {\n  source = "./names"\n}\n', "live/prod/names": b"../../shared/names"},
+     "shared/names/outputs.tf", b"a", b"b", True),
+    ("modules/app", {"live/main.tf": b'module "a" {\n  source = "./all/app"\n}\n', "live/all": b"../modules"}, "live/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/names": b"../../shared/names"}, "shared/names/outputs.tf", b"a", b"b", False),
+    ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../../alias/x.tf", "alias": b"../shared"}, "shared/x.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file(var.name)')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'templatefile("${var.name}", {})')}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file("${path.module}/a/${var.name}.json")')}, "stage/main.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": _APP, "x.tf": b"x.tf"}, "stage/main.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../shared/z.tf"}, "shared/other.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": b"../../shared/z.tf"}, "live/prod/x.tf", b"a", b"b", False),
@@ -2156,7 +2164,7 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
                      "modules/app/sub/main.tf": b'module "x" {\n  source = "../../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
     ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
     ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
-], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "linked-json", "link-to-itself", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "linked-json", "linked-folder", "caller-with-a-linked-folder", "unused-linked-folder", "link-through-a-linked-folder", "computed-name", "computed-template", "computed-other-ending", "link-to-itself", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
         "caller-of-the-caller", "module-of-the-module", "module-below-the-module", "terragrunt", "yaml"])
 def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
     provider = Provider()
@@ -2329,6 +2337,26 @@ def test_the_modules_of_a_project_are_read_from_github(harness, monkeypatch):
     assert "module.net.aws_security_group.g" in provider.comments[0]["body"]
     assert "`modules/net/main.tf`" not in provider.comments[0]["body"]   # only the call changed
     assert len(fetched) == len(set(fetched)) == 3   # two versions of the call, and the module once
+
+
+@pytest.mark.parametrize("path, decision", [("live/prod/main.tf", "REVIEW REQUIRED"), ("modules/unused/main.tf", "SAFE TO MERGE")])
+def test_a_check_asks_when_only_the_caller_of_the_module_changes(harness, monkeypatch, path, decision):
+    """The project is the module itself, with a part that is never analyzed."""
+    app, client, provider, project, _ = harness
+    old = _with_modules(b'["10.0.0.0/8"]', modules__net__more=b"")
+    old["modules/net/gap.tf"] = b'resource "google_project" "p" {\n  name = var.ranges\n}\n'
+    sides = {BASE: old, HEAD: {**old, path: old[path].replace(b"10.0.0.0/8", b"0.0.0.0/0") + b"\n"}}
+    with app.state.db.session(write=True) as session:
+        for stored in session.scalars(select(Project)):
+            stored.terraform_root = "modules/net"
+    inner = provider.__class__.__call__
+    monkeypatch.setattr(provider.__class__, "__call__",
+                        lambda self, request: _several_files(lambda other: inner(self, other), sides)(request))
+    assert send(harness).status_code == 202
+    drain(app)
+    job = client.get(f"/api/analyses/{run_record(app).analysis_id}").json()
+    assert job["status"] == "succeeded" and job["result"]["decision"] == decision, job["error"]
+    assert [place["address"] for place in job["result"]["places_to_look"]] == ([path] if decision == "REVIEW REQUIRED" else [])
 
 
 @pytest.mark.parametrize(("extra", "mode"), [

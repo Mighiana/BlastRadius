@@ -713,8 +713,8 @@ class GitHubService:
         old_files, new_files = changed_only(api.file_digests(token, repository, base, root, before),
                                             api.file_digests(token, repository, head, root, after))
         values_file = (api.values_file(token, repository, base, head, root, blobs)
-                       if not same_files and any(word in text for files in (before, after)
-                                                 for text in files.values() for word in ("variable", "module")) else "")
+                       if any(word in text for files in (before, after)
+                              for text in files.values() for word in ("variable", "module")) else "")
         inputs = AnalysisInput(
             project_id=project_id,
             before_files=before,

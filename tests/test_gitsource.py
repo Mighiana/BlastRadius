@@ -592,6 +592,10 @@ def test_a_linked_file_gives_values_to_the_module(modules):
     assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == ""
     commit("shared/locals.tf", "locals {\n  a = 2\n}\n")
     assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == "shared/locals.tf"
+    (root / "live/prod/names").symlink_to("../../shared", target_is_directory=True)
+    commit("live/prod/names.tf", 'module "names" {\n  source = "./names"\n}\n')
+    commit("shared/more.tf", "")
+    assert gitsource.values_file(root, "HEAD~1", "HEAD", "modules/net") == "shared/more.tf"
 
 
 def test_a_module_in_a_folder_below_the_project_that_another_module_calls():
