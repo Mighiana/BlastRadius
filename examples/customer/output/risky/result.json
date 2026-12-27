@@ -89,6 +89,7 @@
     "aws_s3_bucket.customer_data"
   ],
   "nothing_to_analyze": false,
+  "places_to_look": [],
   "new_findings": [
     {
       "kind": "public_admin_port",

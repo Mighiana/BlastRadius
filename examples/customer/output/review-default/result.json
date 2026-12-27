@@ -49,6 +49,28 @@
   "newly_exposed": [],
   "newly_reachable_sensitive": [],
   "nothing_to_analyze": false,
+  "places_to_look": [
+    {
+      "address": "module.outside_model",
+      "change": "new",
+      "settings": [],
+      "detail": "",
+      "through": [],
+      "provider": "",
+      "source_file": "main.tf",
+      "text": "is new"
+    },
+    {
+      "address": "the files of a local module",
+      "change": "new",
+      "settings": [],
+      "detail": "",
+      "through": [],
+      "provider": "",
+      "source_file": "",
+      "text": "is new"
+    }
+  ],
   "new_findings": [],
   "new_public_ingress": [],
   "network_policy": {

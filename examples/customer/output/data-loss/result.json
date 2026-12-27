@@ -58,6 +58,7 @@
   "newly_exposed": [],
   "newly_reachable_sensitive": [],
   "nothing_to_analyze": false,
+  "places_to_look": [],
   "new_findings": [
     {
       "kind": "protected_resource_removed",
