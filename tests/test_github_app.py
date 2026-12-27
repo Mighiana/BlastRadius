@@ -2223,6 +2223,14 @@ def test_files_that_a_group_does_not_give_are_not_known(settings, group_answer):
     assert len(provider.groups) == (1 if limited else 2)   # after a limit the next question would get the same answer
 
 
+def test_no_file_is_asked_for_after_a_limit(settings):
+    """The first 100 arrive. The last group is small enough to be read one by one, but GitHub said to wait."""
+    before = _many(110)
+    found, provider = _large(settings, {BASE: before, HEAD: {**before, "m7/main.tf": b"y"}}, group_answer=lambda files: (
+        {"data": {"repository": files}} if len(files) == 100 else {"data": None, "errors": [{"type": "RATE_LIMITED"}]}))
+    assert found == "m7/main.tf" and len(provider.groups) == 2 and not provider.single
+
+
 def test_a_few_files_that_a_group_does_not_give_are_read_one_by_one(settings):
     before = {**_many(60), "live/prod/main.tf": b"\xff" + _APP}   # not UTF-8: the group gives another text
     found, provider = _large(settings, {BASE: before, HEAD: {**before, "live/prod/x.tf": b"y"}})
