@@ -109,6 +109,13 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
   `reviewed_elsewhere` holds the reason. `server/results.py`, `server/github_publish.py` and
   `web/src/components/ReportView.tsx` each check that reason; change the three together.
 
+* Replay on the website (`server/github_replay.py`, `BR_REPLAY`) uses `GitHubService.inputs`, the same code as a live
+  check. It must never take the place of a live check (`jobs.py: LiveSlots`), write to GitHub or use a monthly check.
+* Large repositories: a `.tf` file of another folder leaves old gaps alone only when `gitsource.other_code_unused` is
+  certain. A folder can be named as `"src"`, `"../v1.0"` or `"lambda-${each.key}"` (`names_a_folder`). The local rule and
+  the one in `server/github_api.py` belong together. When unsure, every changed file counts.
+* The App reads many files in groups with GraphQL. After GitHub's limit (`api.rate_limited`) it must ask for nothing more there.
+
 ## Installation and GitHub PR delivery
 
 * Build a wheel with `python -m pip wheel . --no-deps --wheel-dir dist`.
@@ -132,7 +139,7 @@ python -m blastradius.cli --plan examples/plans/ssh_open_plan.json --format sari
 * Invoke tests with `python -m pytest`, not the standalone pytest entry point.
   Without an installed project, standalone pytest fails importing blastradius
   from conftest (exit 4); this was reproduced during hosted CI bring-up.
-* Published, install-verified analyzer pin: 24fe3892735217aca8c58e3c774d1ab35ac004f2.
+* Published, install-verified analyzer pin: 84bcb83953503d977d470eb1ee703c5b01469a7a.
   The consumer workflow uses this immutable default; overrides must be full SHAs.
   Move it after engine fixes; `test_every_workflow_copy_pins_the_same_analyzer` lists
   the files. The hosted runs below used an earlier revision.
