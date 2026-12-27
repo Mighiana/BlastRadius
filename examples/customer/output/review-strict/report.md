@@ -3,7 +3,7 @@
 
 **Decision: ⚠ REVIEW REQUIRED**
 
-Look at 2 places before merging: module.outside\_model: is new; the files of a local module: is new. The other edits in this change need no review.
+Look at one place before merging: module.outside\_model: is new. The other edits in this change need no review.
 
 **Security score:** 100 → 100 (only for what could be checked)
 
