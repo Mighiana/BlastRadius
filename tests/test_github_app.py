@@ -2159,6 +2159,7 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
     ("modules/app", {"live/prod/main.tf": _APP.replace(b"/app", b"/\\u0061pp")}, "live/prod/x.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP + b'data /* a */ "external" "s" {\n}\n'}, "stage/main.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file("a.md")'), "live/prod/a.md": b"../../stage/main.tf"}, "stage/main.tf", b"a", b"b", True),
+    ("modules/app", {"live/prod/main.tf": _APP + b'resource "archive_file" "p" {\n  source_dir = "../../stage"\n}\n'}, "stage/main.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP, "live/prod/x.tf": b"../any"}, "stage/main.tf", b"a", b"b", True),
     ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file("${path.module}/a.json")')}, "stage/main.tf", b"a", b"b", False),
     ("modules/app", {"live/prod/main.tf": _APP.replace(b"var.x", b'file("${path.module}/a/${var.name}.json")')}, "stage/main.tf", b"a", b"b", True),
@@ -2174,7 +2175,7 @@ _APP = b'module "app" {\n  source = "../../modules/app"\n  internal = var.x\n}\n
                      "modules/app/sub/main.tf": b'module "x" {\n  source = "../../disk"\n}\n'}, "modules/disk/main.tf", b"a", b"b", False),
     ("infra", {"live/terragrunt.hcl": b"x"}, "live/env.yaml", b"a: 1", b"a: 2", True),
     ("infra", {}, "live/env.yaml", b"a: 1", b"a: 2", False),
-], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "linked-json", "linked-folder", "caller-with-a-linked-folder", "unused-linked-folder", "link-through-a-linked-folder", "computed-name", "computed-template", "template", "linked-data", "data-source", "escaped-source", "json-caller", "escaped-caller", "comment-in-a-data-source", "linked-document", "link-to-something", "another-file", "computed-ending", "link-to-itself", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
+], ids=["caller", "beside-the-caller", "another-module", "only-the-module", "root-is-called", "caller-elsewhere", "read-as-a-text", "listed", "linked", "linked-json", "linked-folder", "caller-with-a-linked-folder", "unused-linked-folder", "link-through-a-linked-folder", "computed-name", "computed-template", "template", "linked-data", "data-source", "escaped-source", "json-caller", "escaped-caller", "comment-in-a-data-source", "linked-document", "archive", "link-to-something", "another-file", "computed-ending", "link-to-itself", "beside-the-linked", "a-link", "caller-is-linked", "comments", "result-of-another-module",
         "caller-of-the-caller", "module-of-the-module", "module-below-the-module", "terragrunt", "yaml"])
 def test_the_caller_of_a_module_can_set_its_variables(settings, root, unchanged, path, old, new, expected):
     provider = Provider()
@@ -2279,6 +2280,10 @@ def _with_modules(ranges, **files):
     (b'x = fileset("../stage", "*.json")', {"stage/x.tf.json": b"{}"}, False),
     (b'x = file("../assets/${var.name}")', {"stage/main.tf": b"new"}, False),   # `../stage/main.tf` is a name too
     (b'module "m" { source = "\\u002e./net" }', {"stage/main.tf": b"new"}, False),
+    (b'resource "archive_file" "p" {\n  source_dir = var.x\n}', {"stage/main.tf": b"new"}, False),
+    (b'x = {\n  folder = "../stage"\n}', {"stage/main.tf": b"new"}, False),
+    (b'x = split(".", replace(a, ".", "/"))', {"stage/main.tf": b"new"}, True),
+    (b'x = "${path.module}/../stage"', {"stage/main.tf": b"new"}, False),
     (b'module "m" { source = local.net }', {"stage/main.tf": b"new"}, False),
     (b'module "m" { source = "../../modules/net" }', {"stage/main.tf": b"new"}, True),
     (b'source = "./gone"', {"stage/main.tf": b"new"}, False),   # a module that was not read can use it

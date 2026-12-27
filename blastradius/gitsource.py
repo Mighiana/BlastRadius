@@ -26,7 +26,7 @@ from blastradius.parser.models import Diagnostic
 from blastradius.parser.other_files import MAY_HAVE_MOVED, MOVED_MESSAGE
 from blastradius.parser.program import same_providers
 from blastradius.parser.script_files import LINK, FileDigests
-from blastradius.parser.variable_files import TERRAFORM, all_modules_read
+from blastradius.parser.variable_files import TERRAFORM, all_modules_read, reads_files
 
 GIT_TIMEOUT_SECONDS = 30
 
@@ -576,6 +576,7 @@ _CODE_AS_DATA = re.compile(r'\.tf(?:vars)?(?:\.json)?["/\\]|\.lock\.hcl\b|provid
 _A_DOCUMENT = re.compile(r'\.md\b|"(?:docs|\.github)(?:/[^"]*)?"', re.IGNORECASE)
 # `"./policies"`, but not `source = "./module"` or `"./policy.json"`.
 _A_FOLDER = re.compile(r'(?<!source)(?<!source")(?<!\s)\s*[=:,(\[]\s*"\.{1,2}(?:/(?![^"]*\.\w+")[^"]*)?"')
+_A_DOT = re.compile(r'\s*[,(]\s*"\.{1,2}"')   # `split(".", name)`
 # Every other type can read a file or run a program that does. A block starts on a new line or after a comment.
 _REMOTE_STATE = re.compile(
     r'(?:^|\*/)[ \t]*data[ \t]*"?terraform_remote_state"?[ \t]+"?[\w-]+"?[ \t]*\{'
@@ -616,11 +617,13 @@ def other_code_unused(files: Mapping[str, str]) -> bool:
     """Whether a `.tf` file of another folder is certainly no part of this code (`files`: texts by their path in the repository).
 
     Every local module must be here. This comes on top of `reads_other_files_only`, which trusts a folder name
-    in `file("rules/${name}")`: a name with `../` in it leaves that folder.
+    in `file("rules/${name}")`: a name with `../` in it leaves that folder. Nothing may be given a whole folder:
+    `archive_file` packs the `.tf` files in it too.
     """
     return all_modules_read(files) and not any(
-        _IN_A_FOLDER.fullmatch(read[1]) for text in files.values()
-        for pattern in (_READS_INTERP, _READS_INTERP_TEMPLATE) for read in pattern.finditer(text))
+        reads_files(text) or any(not _A_DOT.match(found[0]) for found in _A_FOLDER.finditer(text)) or len(_FOLDER.findall(text)) != len(_IN_A_NAME.findall(text))
+        or any(_IN_A_FOLDER.fullmatch(read[1]) for pattern in (_READS_INTERP, _READS_INTERP_TEMPLATE) for read in pattern.finditer(text))
+        for text in files.values())
 
 
 def _has_safe_literal_suffix(arg: str) -> bool:
