@@ -12,12 +12,13 @@ from dataclasses import asdict, dataclass
 from typing import Any, Iterable, Mapping, Optional
 
 from blastradius.brand import NAME
-from blastradius.graph.inherited import TAGS_READ, places_to_look
+from blastradius.graph.inherited import TAGS_READ, edited_settings, places_to_look
 from blastradius.parser.blocks import Block
 from blastradius.parser.program import SECRET
 from blastradius.parser.traced import changed_sources, reached
 
-NEW, REMOVED, CHANGED, READ, FILE = "new", "removed", "changed", "reads", "file"
+NEW, REMOVED, CHANGED, READ, FILE, VALUES, TWICE, USED = (
+    "new", "removed", "changed", "reads", "file", "values", "twice", "used")
 MAX_PLACES = 200
 IN_HEADLINE = 3
 # Settings whose old and new value may be shown: they name a version or a number of copies, never a secret.
@@ -34,9 +35,9 @@ _NO_PROVIDER = re.compile(r"(?:random|time|null|terraform|local|tls|archive|temp
 @dataclass(frozen=True)
 class Place:
     address: str
-    change: str                      # new, removed, changed, reads (it uses a setting that changed) or file
+    change: str                      # new, removed, changed, reads (it uses a setting that changed), file, values, twice or used
     settings: tuple[str, ...] = ()
-    detail: str = ""                 # `5.1.0 -> 5.2.0`
+    detail: str = ""                 # `5.1.0 -> 5.2.0`, only for one setting
     through: tuple[str, ...] = ()    # the variables and locals that changed
     provider: str = ""               # the service when it is not AWS
     source_file: str = ""
@@ -48,11 +49,15 @@ class Place:
             return "a changed tag is read somewhere in the project"
         if self.change == FILE:
             return "changed, and the Terraform code may use this file"
+        if self.change == VALUES:
+            return "changed, and can give the variables other values" if not self.address.endswith(".tf") else (
+                "changed, and uses this folder as a module")
         settings = ", ".join(self.settings[:4]) + (f" and {len(self.settings) - 4} more" if len(self.settings) > 4 else "")
-        words = {NEW: "is new", REMOVED: "was removed", READ: "uses something that changed"}.get(self.change) or (
-            f"{settings} changed" if settings else "changed")
-        if self.detail:
-            words += f" ({self.detail})"
+        words = {NEW: "is new", REMOVED: "was removed", READ: "uses something that changed",
+                 TWICE: "is defined more than once"}.get(self.change) or (
+            f"{settings} {self.detail}" if self.detail and len(self.settings) == 1 else f"{settings} changed" if settings else "changed")
+        if self.change == USED:
+            words += ", and something that is not read may use it"
         if self.through:
             words += " through " + ", ".join(self.through[:2])
         return words
@@ -60,10 +65,10 @@ class Place:
     @property
     def rank(self) -> int:
         """What decides about access in AWS comes first."""
-        return 3 if self.provider else 0 if _ACCESS.search(self.address) else 2 if self.change == FILE or "aws_" not in self.address else 1
+        return 3 if self.provider else 0 if _ACCESS.search(self.address) else 2 if self.change in (FILE, VALUES) or "aws_" not in self.address else 1
 
     def __str__(self) -> str:
-        return f"{self.address} ({self.text})"
+        return f"{self.address}: {self.text}"
 
 
 def _name(block: Block) -> str:
@@ -95,7 +100,8 @@ def _value(value: Any) -> Optional[str]:
 def _detail(old: Optional[Block], new: Optional[Block], settings: tuple[str, ...]) -> str:
     if old is None or new is None or not isinstance(old.body, dict) or not isinstance(new.body, dict):
         return ""
-    for name in settings:
+    if len(settings) == 1:
+        name = settings[0]
         was, now = _value(old.body.get(name)), _value(new.body.get(name))
         if name in _SHOWN and was and now and was != now and not SECRET.search(was + now):
             return f"{was} -> {now}"
@@ -121,15 +127,31 @@ def find_places(before: Optional[Mapping[str, Block]], after: Optional[Mapping[s
         through = tuple(sorted({_INSIDE.sub("a value inside a module", s) for s in sources if reached(block.body, {s})})) if new is not None and old is not None and same else ()
         change = NEW if old is None else REMOVED if new is None else READ if same and not through else CHANGED
         name = names.get(address, _name(block))
+        if old is not None and new is not None and old.duplicate and new.duplicate and not found[address]:
+            change = TWICE
         places[(name, change)] = Place(
             name, change, settings if change == CHANGED else (), _detail(old, new, settings), through,
             _provider(block.type) if block.kind in ("resource", "data") else "", block.source_file)
     return sorted(places.values(), key=lambda place: (place.rank, place.address))
 
 
-def file_places(changed: Iterable[str]) -> list[Place]:
+def edited_places(before: Mapping[str, Block], after: Mapping[str, Block], names: Mapping[str, str] = {}) -> list[Place]:
+    """Every edited part, for a change that is harmless by itself but beside something that is not read."""
+    found = []
+    for address in sorted(before.keys() | after.keys()):
+        old, new = before.get(address), after.get(address)
+        block = new or old
+        if block is None or old is not None and new is not None and old.fingerprint == new.fingerprint and old.overrides == new.overrides:
+            continue
+        settings = tuple(sorted(edited_settings(old, new))) if old and new else ()
+        found.append(Place(names.get(address, _name(block)), USED if old and new else NEW if new else REMOVED, settings,
+                           _detail(old, new, settings), (), _provider(block.type) if block.kind == "resource" else "", block.source_file))
+    return sorted(found, key=lambda place: (place.rank, place.address))
+
+
+def file_places(changed: Iterable[str], change: str = FILE) -> list[Place]:
     """Files that are not read here and that the code may use."""
-    return [Place(path, FILE, source_file=path) for path in sorted(changed)[:MAX_PLACES]]
+    return [Place(path, change, source_file=path) for path in sorted(changed)[:MAX_PLACES]]
 
 
 def place_payloads(places: list[Place]) -> list[dict]:

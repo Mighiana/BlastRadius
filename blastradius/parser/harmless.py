@@ -30,7 +30,7 @@ HARMLESS_SETTINGS: Mapping[str, frozenset[str]] = {
     "aws_sns_topic": frozenset({"display_name"}),
     "aws_cloudwatch_metric_alarm": frozenset({"threshold", "period", "evaluation_periods", "datapoints_to_alarm",
                                               "alarm_description"}),
-    "aws_lambda_function": frozenset({"memory_size", "timeout"}),
+    "aws_lambda_function": frozenset({"memory_size", "timeout", "architectures"}),
     "aws_lambda_event_source_mapping": frozenset({"batch_size", "maximum_batching_window_in_seconds"}),
     "aws_instance": frozenset({"instance_type"}),
     "aws_launch_template": frozenset({"instance_type"}),
@@ -88,6 +88,7 @@ NEW_RESOURCES: Mapping[str, frozenset[str]] = {
     "aws_dynamodb_table": frozenset({"name", "billing_mode", "hash_key", "range_key", "attribute", "read_capacity",
                                      "write_capacity", "point_in_time_recovery", "server_side_encryption", "ttl", "tags"}),
     "aws_cloudwatch_log_group": frozenset({"name", "name_prefix", "retention_in_days", "kms_key_id", "tags"}),
+    "aws_shield_protection": frozenset({"name", "resource_arn", "tags"}),   # against floods of traffic
     ALARM: frozenset({
         "alarm_name", "alarm_description", "comparison_operator", "evaluation_periods", "datapoints_to_alarm", "metric_name",
         "namespace", "period", "statistic", "extended_statistic", "threshold", "unit", "dimensions", "treat_missing_data",
@@ -172,7 +173,7 @@ def not_less_often(kind: str, old: Any, new: Any) -> bool:
 
 
 def _larger_disk(old: Any, new: Any) -> bool:
-    """The disks of a search domain grow, and nothing else in the block changes."""
+    """The disks of a search domain or the first disk of a server grow, and nothing else in the block changes."""
     sides = [side[0] if isinstance(side, list) and len(side) == 1 and isinstance(side[0], dict) else None for side in (old, new)]
     if None in sides:
         return False
@@ -195,7 +196,8 @@ def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:
         return keeps_more(SETTINGS["aws_db_instance"][name], old, new)
     if (kind, name) in SCHEDULES:
         return not_less_often(kind, *(side.strip('"') if isinstance(side, str) else side for side in (old, new)))
-    if kind in ("aws_opensearch_domain", "aws_elasticsearch_domain") and name == "ebs_options":
+    if kind in ("aws_opensearch_domain", "aws_elasticsearch_domain") and name == "ebs_options" or (
+            kind == "aws_instance" and name == "root_block_device"):
         return _larger_disk(old, new)
     if kind == "aws_lb" and name == "enable_deletion_protection":
         return new is True

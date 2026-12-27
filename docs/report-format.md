@@ -27,6 +27,11 @@ In the table, `phase` means either `before` or `after`.
 | Path detail `nodes` | string array | Canonical addresses in traversal order |
 | Finding or path detail `id` | string | Versioned identity |
 | `new_public_ingress` | array | Separate network policy evidence |
+| `places_to_look` | object array | Edited parts that nothing settled, most important first. Empty for a saved plan and when no gap asks for a review |
+| Place `address`, `text` | string | The part, and what changed there in a few words |
+| Place `change` | string | `new`, `removed`, `changed`, `reads`, `file`, `values`, `twice` or `used` |
+| Place `settings`, `through` | string arrays | Changed settings, and the variables or locals they changed through |
+| Place `detail`, `provider`, `source_file` | string | Old and new version, the service when it is not AWS, and the file. Empty when unknown |
 | `coverage_diagnostics` | object array | Coverage gaps across both phases |
 | Diagnostic `phase`, `code`, `severity`, `message` | string | Side, diagnostic kind, level and explanation |
 | Diagnostic `resource`, `attribute`, `source_file` | string | Affected location, empty when unknown |

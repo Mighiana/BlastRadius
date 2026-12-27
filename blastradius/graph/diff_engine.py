@@ -18,7 +18,7 @@ from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import INTERNET_ID, node_of, sensitive_node_id
 from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
-from blastradius.graph.places import Place, file_places, find_places
+from blastradius.graph.places import VALUES, Place, edited_places, file_places, find_places
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
@@ -1593,13 +1593,16 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
     if same_values:
         _settle_unchanged_trust(diff)
     if not diff.complete and not diff.change_complete:
-        diff.places = find_places(before.graph.graph.get("blocks"), after.graph.graph.get("blocks"),
-                                  {short: real for real, short in _short_names(before, after).items()})
+        old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
+        full_names = {short: real for real, short in _short_names(before, after).items()}
+        diff.places = find_places(old_blocks, new_blocks, full_names)
         if not same_values and values_file:
-            diff.places += file_places([values_file])
+            diff.places += file_places([values_file], VALUES)
         elif not diff.places and same_files is False and old_files is not None and new_files is not None:
             was, now = old_files.digests, new_files.digests
             diff.places = file_places(path for path in {*was, *now} if was.get(path) != now.get(path) and not path.endswith(".tf"))
+        if not diff.places and old_blocks is not None and new_blocks is not None:
+            diff.places = edited_places(old_blocks, new_blocks, full_names)
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(
         diff.new_attack_paths,

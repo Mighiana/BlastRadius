@@ -530,10 +530,14 @@ def test_a_variable_file_that_somebody_names(path, named):
     ('x = file("AGENTS.md")', "AGENTS.md", "120000", False),    # it can lead to a Terraform file
     ("", "policy.json", "120000", False),
     ('folder = "docs"', "AGENTS.md", "120000", False),
-    ("", "notes.md", "160000", False),                          # a submodule
 ])
 def test_links_and_submodules(documents, text, path, mode, proven):
     assert gitsource.reads_other_files_only([text], [(path, mode)], documents) is proven
+
+
+def test_a_submodule_holds_no_terraform_file_of_this_repository():
+    assert gitsource.reads_other_files_only([""], [("tools", "160000")], documents=False)
+    assert not gitsource.reads_other_files_only([""], [("tools", "160000")])
 
 
 def test_terraform_code_beside_the_documents():
@@ -630,14 +634,14 @@ data "terraform_remote_state" "vpc" {{
     assert gitsource.reads_other_files_only([text], [("main.tf", "100644")], documents=False) is False
 
 
-def test_remote_state_s3_beside_external_data_stays_uncertain():
+def test_remote_state_s3_beside_a_file_of_another_provider_stays_uncertain():
     text = '''
 data "terraform_remote_state" "vpc" {
   backend = "s3"
   config  = { bucket = "tf-state" }
 }
-data "external" "script" {
-  program = ["python3", "read.py"]
+data "sops_file" "script" {
+  source_file = var.name
 }
 '''
     assert gitsource.reads_other_files_only([text], [("main.tf", "100644")], documents=False) is False

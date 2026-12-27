@@ -117,13 +117,15 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
+def _newly_reachable(diff: "GraphDiff") -> List[str]:
+    if diff.newly_exposed:
+        return [f"{_some(sorted(diff.newly_exposed))} can now be reached from the internet"]
+    return [f"{_plural(len(diff.new_attack_paths), 'new attack path')} found"] if diff.new_attack_paths else []
+
+
 def _what_got_worse(diff: "GraphDiff") -> str:
     """The facts behind a review that no single finding names."""
-    facts = []
-    if diff.newly_exposed:
-        facts.append(f"{_some(sorted(diff.newly_exposed))} can now be reached from the internet")
-    elif diff.new_attack_paths:
-        facts.append(f"{_plural(len(diff.new_attack_paths), 'new attack path')} found")
+    facts = _newly_reachable(diff)
     before = {str(row["finding"]): row["count"] for row in diff.before.score_breakdown}
     worse = [str(row["finding"]) for row in diff.after.score_breakdown
              if int(str(row["count"])) > int(str(before.get(str(row["finding"]), 0)))]
@@ -391,6 +393,8 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
                     "Check that the right files were supplied.")
     elif not covered:
         decision = Decision.REVIEW
+        reachable = "; ".join(_newly_reachable(diff))
+        named = named or reachable
         headline = (
             f"{named}. " + (places_summary(diff.places) if diff.places else
                              "Other parts could not be fully analyzed; manual review is required.") if named

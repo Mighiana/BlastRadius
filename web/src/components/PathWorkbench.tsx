@@ -69,6 +69,25 @@ function CoverageFlow({ chips }: { chips: Array<[number, string]> }) {
   </ol>;
 }
 
+const SHOWN_PLACES = 6;
+type Place = NonNullable<Report['places_to_look']>[number];
+
+/** The headline names the first places in a sentence. Here they are a list, so only the start of it stays. */
+export function shortHeadline(headline: string, places: Place[]) {
+  const start = places[0] ? headline.indexOf(`: ${places[0].address}: ${places[0].text}`) : -1;
+  return start < 0 ? headline : `${headline.slice(0, start)}.`;
+}
+
+function Places({ items, headline }: { items: Place[]; headline: string }) {
+  const item = (place: Place) => <li key={`${place.address}-${place.text}`}><code>{place.address}</code><span>{place.text}</span></li>;
+  const rest = items.slice(SHOWN_PLACES);
+  return <div className="wb-places" role="group" aria-label="Places to look at">
+    <ul>{items.slice(0, SHOWN_PLACES).map(item)}</ul>
+    {rest.length > 0 && <details><summary>{rest.length} more</summary><ul>{rest.map(item)}</ul></details>}
+    <p>{headline.endsWith('need no review.') ? 'The other edits in this change need no review. ' : ''}Parts of the project that {brand.name} cannot read are listed under Coverage.</p>
+  </div>;
+}
+
 function Exposures({ items }: { items: Exposure[] }) {
   const rest = items.length - MAX_EXPOSURES;
   return <div className="wb-exposures">
@@ -126,7 +145,8 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, b
   const chips = coverageGapChips(blockingDiagnosticGroups(report.diagnostics));
   const reachesData = report.after.attack_paths.some(path => path.reaches_sensitive);
   const existing = report.after.attack_paths.length;
-  const title = baseline && !reachesData ? 'No modeled path from the internet to sensitive data before this change.' : report.headline;
+  const places = baseline ? [] : report.places_to_look ?? [];
+  const title = baseline && !reachesData ? 'No modeled path from the internet to sensitive data before this change.' : shortHeadline(report.headline, places);
   const unreachable = incomplete ? 'No modeled internet path' : 'Not reachable from the internet';
   const hasNewPath = report.new_attack_paths.length > 0;
 
@@ -148,7 +168,8 @@ export function PathWorkbench({ report, toolbar, action, footer, dock = false, b
       </div>
       {!brief && <Score score={report.score} kind={kind} empty={report.nothing_to_analyze === true} />}
     </div>
-    {incomplete && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>{kind === 'safe' && report.change_analysis_complete === true ? 'Nothing in your change needs a review. Parts that were already there were not checked. They are listed under coverage diagnostics.' : 'Analysis incomplete: there may be more paths than shown here. First look at the parts listed under coverage diagnostics.'}</span></p>}
+    {places.length > 0 && <Places items={places} headline={report.headline} />}
+    {incomplete && !places.length && <p role="alert" className="wb-alert"><TriangleAlert size={18} aria-hidden="true" /><span>{kind === 'safe' && report.change_analysis_complete === true ? 'Nothing in your change needs a review. Parts that were already there were not checked. They are listed under coverage diagnostics.' : 'Analysis incomplete: there may be more paths than shown here. First look at the parts listed under coverage diagnostics.'}</span></p>}
     <div className="wb-change" role="group" aria-label="Responsible change">
       {code && cause >= 0 ? <button type="button" className={`wb-code${selection?.kind === 'link' && selection.index === cause ? ' selected' : ''}`} aria-expanded={selection?.kind === 'link' && selection.index === cause}
         onClick={event => select({ kind: 'link', index: cause }, event.currentTarget)}>{code}

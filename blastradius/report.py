@@ -134,6 +134,7 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
     notes: list[str] = []
     unchanged: dict[str, None] = {}
     earlier: dict[str, None] = {}
+    edited = {place.address for place in diff.places}
     types: dict[tuple[str, str, bool], list[str]] = {}
     invalid_ingress_resources = {
         (item.resource, item in sides[0], item in sides[1])
@@ -151,7 +152,7 @@ def _coverage(diff: "GraphDiff") -> tuple[str, list[str], list[str]]:
         if item.inherited:
             unchanged[_safe_markdown(kind if by_type else item.resource or item.message)] = None
             continue
-        if diff.places and in_before and in_after and item.blocks_analysis:
+        if diff.places and in_before and in_after and item.blocks_analysis and item.resource not in edited:
             # What the change edits is named as a place to look at. This was not read before the change either.
             earlier[_safe_markdown(kind if by_type else item.resource or item.message)] = None
             continue

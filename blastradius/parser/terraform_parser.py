@@ -215,7 +215,7 @@ def _load_hcl(text: str, name: str) -> dict:
     for part in tree.find_data("string_part"):
         token = part.children[0]
         if isinstance(token, Token) and token.type == "STRING_CHARS" and "\n" in token:
-            raise TerraformSyntaxError(name, token.line)
+            raise TerraformSyntaxError(name, token.line or 1)
     # The serializer expects just the opening token, expression and closing brace.
     for node in tree.find_data("interpolation"):
         node.children = [child for child in node.children if not (isinstance(child, Token) and child.type == "NL_OR_COMMENT")]

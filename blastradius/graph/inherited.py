@@ -75,7 +75,7 @@ _VARIABLE_KEY = re.compile(r"\(\s*(?:var|local)\s*\.[^()]*\)\s*[=:]")
 _VIEWER_BLOCKS = ("default_cache_behavior", "ordered_cache_behavior", "viewer_certificate", "restrictions")
 # Types that are not read, but whose new resources are judged in full by `harmless_new`.
 JUDGED_WHEN_NEW = frozenset({"aws_s3_bucket_versioning", "aws_s3_account_public_access_block", "aws_cloudfront_origin_access_control",
-                             "aws_dynamodb_table"})
+                             "aws_dynamodb_table", "aws_shield_protection"})
 # What may follow a resource name in an expression: an index or a splat, then one setting.
 _SETTING = re.compile(r"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*([A-Za-z_]\w*)")
 
@@ -548,6 +548,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         for address in twice:
             if before.get(address) != after.get(address):
                 stop(address)
+        before, after = ({address: block for address, block in side.items() if address not in twice} for side in (before, after))
     # A block without an address of its own is known by its content, so an edited output is one gone and one new.
     gone = {output_name(before[address]): address for address in before.keys() - after.keys()}
     described = {address: gone[name] for address in after.keys() - before.keys()
@@ -601,7 +602,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         if new.kind == old.kind == "data" and new.type == DOCUMENT and not reached(new.body, sources):
             users = renamed_statements(address, before, after)
             if users is None:
-                if stop(address, *_edited_settings(old, new)):
+                if stop(address, *edited_settings(old, new)):
                     return None
                 continue
             for user, name in users:   # who reads these policies is looked for below
@@ -609,7 +610,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 changed.setdefault(user, set()).add(name)
             continue
         if new.kind != old.kind or new.kind not in ("resource", "module") or not isinstance(old.body, dict) or not isinstance(new.body, dict):
-            if stop(address, *_edited_settings(old, new)):
+            if stop(address, *edited_settings(old, new)):
                 return None
             continue
         for name in old.body.keys() | new.body.keys():
@@ -682,7 +683,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
     return None if places else tags_changed
 
 
-def _edited_settings(old: Block, new: Block) -> list[str]:
+def edited_settings(old: Block, new: Block) -> list[str]:
     if not isinstance(old.body, dict) or not isinstance(new.body, dict):
         return []
     return [name for name in old.body.keys() | new.body.keys() if old.body.get(name) != new.body.get(name)]
@@ -695,6 +696,9 @@ def places_to_look(before: Optional[Mapping[str, Block]], after: Optional[Mappin
     """
     places: Places = {}
     _tags_of_a_neutral_change(before, after, places=places)
+    if not places and before is not None and after is not None:
+        # Written twice, so that the files decide which one counts.
+        places.update({address: set() for side in (before, after) for address, block in side.items() if block.duplicate})
     return places
 
 
@@ -796,8 +800,9 @@ def _judged(diagnostic: Diagnostic, before: Mapping[str, Block], after: Mapping[
     """A type that is not read, of which only new resources exist. A neutral change has judged each of them."""
     kind = diagnostic.message.rsplit(": ", 1)[-1]
     owners = _owners(diagnostic, after, {})
-    return (diagnostic.code == _BY_TYPE and not diagnostic.resource and kind in JUDGED_WHEN_NEW and bool(owners)
-            and not _owners(diagnostic, before, {}) and all(not after[a].duplicate for a in owners))
+    return (diagnostic.code == _BY_TYPE and not diagnostic.resource and bool(owners)
+            and not _owners(diagnostic, before, {})
+            and all(not after[a].duplicate and (kind in JUDGED_WHEN_NEW or gives_no_access(after[a])) for a in owners))
 
 
 def _same(diagnostic: Diagnostic) -> tuple[str, str, str, str]:
@@ -899,7 +904,9 @@ def mark_inherited(
 
     # Precompute bidirectional edit connectivity for disconnected-gap inheritance.
     can_disconnect = False
-    edited: set[str] = set()
+    edited = {a for a in before.keys() | after.keys()
+              if a not in before or a not in after or before[a].fingerprint != after[a].fingerprint
+              or before[a].overrides != after[a].overrides} if before is not None and after is not None else set()
     edit_deps: set[str] = set()
     edit_users: set[str] = set()
     rev_before: dict[str, set[str]] = {}
@@ -907,12 +914,6 @@ def mark_inherited(
     all_new_isolated_resources = False
     if (not plan and not nothing and not tags and same_files is True and same_commands
             and before is not None and after is not None):
-        edited = {
-            a for a in before.keys() | after.keys()
-            if a not in before or a not in after
-            or before[a].fingerprint != after[a].fingerprint
-            or before[a].overrides != after[a].overrides
-        }
         if edited and all(
             (b := side.get(a)) is None or (
                 b.kind in ("resource", "variable", "local")
@@ -989,8 +990,14 @@ def mark_inherited(
             return diagnostic.code in INHERITABLE | _READ_IN_PLAN
         if diagnostic.code not in INHERITABLE | _ONE_RESOURCE or before is None or after is None:
             return False
-        owners = _owners(diagnostic, after, short)
-        if not owners or sorted(owners) != sorted(_owners(diagnostic, before, short)):
+        owners, earlier = _owners(diagnostic, after, short), _owners(diagnostic, before, short)
+        if diagnostic.code == _BY_TYPE and not diagnostic.resource and owners and earlier:
+            # One more or one less of a type that gives no access. It says nothing about the others.
+            owners = [a for a in owners if a in before or not gives_no_access(after[a])]
+            earlier = [a for a in earlier if a in after or not gives_no_access(before[a])]
+            if not owners and not earlier:
+                return True
+        if not owners or sorted(owners) != sorted(earlier):
             return False
         same_answers = same_files is True and same_commands and not tags
         old, new = (_closure(side, owners, same_files, same_answers) for side in (before, after))
@@ -1001,6 +1008,9 @@ def mark_inherited(
             return False   # it can read tags, or files that are not known
         if not same_commands and new and not ranged.isdisjoint(new):
             return False   # `terraform init -upgrade` loads a newer version
+        if same_answers and before and after and old and new and not edited.isdisjoint(old | new) and any(
+                without_program(side[name]).live for side, names in ((before, old), (after, new)) for name in names if name in side):
+            old = None   # it is asked with something that this change edits
         if old is None or new is None:
             return _disconnected(owners)
         used.update((ranged | loose) & new)
@@ -1016,6 +1026,8 @@ def mark_inherited(
     if not plan and not nothing and before is not None and after is not None:
         # Every resource of the type is new, and was found to be empty and to give nobody access.
         assumed |= {_same(d) for d in after_diagnostics if d.blocks_analysis and _same(d) not in shared and _judged(d, before, after)}
+        # Or every resource of the type is gone, and none of them gave anybody access.
+        assumed |= {_same(d) for d in before_diagnostics if d.blocks_analysis and _same(d) not in shared and _judged(d, after, before)}
     if inherited and programs:
         names = sorted(programs)
         after_diagnostics = [*after_diagnostics, Diagnostic(

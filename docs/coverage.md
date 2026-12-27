@@ -7,6 +7,7 @@
 - **Data that is deleted or less protected:** [data loss checks](#data-loss-checks), [data protection on resources that stay](#data-protection-on-resources-that-stay), [protection settings that get weaker](#protection-settings-that-get-weaker), [removed sensitive tags](#removed-sensitive-tags), [commands and removed protections](#commands-and-removed-protections), [empty input and removed resources](#empty-input-and-removed-resources)
 - **How your files are read:** [files beside the `.tf` files](#files-beside-the-tf-files), [IAM policy source forms](#iam-policy-source-forms), [local modules in source files](#local-modules-in-source-files), [locals](#locals), [variable defaults](#variable-defaults), [tags that mark a bucket as sensitive](#tags-that-mark-a-bucket-as-sensitive), [tags of the provider](#tags-of-the-provider), [numbers as text, defaults and modules without a version](#numbers-as-text-defaults-and-modules-without-a-version)
 - **Saved plans:** [modules, `count` and `for_each` in plans](#modules-count-and-for_each-in-plans), [defaults in plans of applied infrastructure](#defaults-in-plans-of-applied-infrastructure), [new resources in plans](#new-resources-in-plans), [digests in a reduced plan](#digests-in-a-reduced-plan)
+- **What a review asks you to look at:** [the places to look at](#the-places-to-look-at)
 - **Why something needs no review:** [changes that cannot affect what is reachable](#changes-that-cannot-affect-what-is-reachable), [unchanged parts outside coverage (inherited)](#unchanged-parts-outside-coverage-inherited), [inert (non-blocking) types](#inert-non-blocking-types), [new versions of a program or of the AWS provider](#new-versions-of-a-program-or-of-the-aws-provider), [who reads a changed tag key](#who-reads-a-changed-tag-key)
 - **For developers:** [input adapters](#input-adapters), [fixed analysis budgets](#fixed-analysis-budgets), [additive Python contracts](#additive-python-contracts), [JSON and SARIF contracts](#json-and-sarif-contracts), [public network ranges](#public-network-ranges), [verification and integration boundary](#verification-and-integration-boundary)
 
@@ -788,7 +789,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_sqs_queue` | `delay_seconds`, `visibility_timeout_seconds`, `message_retention_seconds`, `receive_wait_time_seconds`, `max_message_size` |
 | `aws_cloudwatch_log_group` | `retention_in_days` |
 | `aws_cloudwatch_metric_alarm` | `threshold`, `period`, `evaluation_periods`, `datapoints_to_alarm`, `alarm_description` |
-| `aws_lambda_function` | `memory_size`, `timeout`, `description` |
+| `aws_lambda_function` | `memory_size`, `timeout`, `architectures`, `description` |
 | `aws_lambda_event_source_mapping` | `batch_size`, `maximum_batching_window_in_seconds` |
 | `aws_instance`, `aws_launch_template`, `aws_launch_configuration` | `instance_type` |
 | `aws_ebs_volume` | `size`, `iops`, `throughput` |
@@ -820,6 +821,7 @@ list, that is impossible, and gaps that were there before no longer ask for revi
 | `aws_backup_plan` | the `rule_name` of a rule *** |
 | `aws_cloudwatch_event_rule`, `aws_scheduler_schedule` | `schedule_expression` with a shorter `rate(...)` |
 | `aws_cloudwatch_event_rule` | another hour or minute in a `cron(...)` for the same days (these rules run in UTC, so no day skips an hour) |
+| `aws_instance` | a larger `root_block_device.volume_size`, with nothing else in the block changing |
 | `aws_opensearch_domain`, `aws_elasticsearch_domain` | a larger `ebs_options.volume_size`, with nothing else in the block changing |
 | `aws_lb_listener`, `aws_lb_listener_rule` | the `message_body` of a fixed response *** |
 | policies in `jsonencode({...})` and `aws_iam_policy_document` | the name of a statement (`Sid`, `sid`) *** |
@@ -845,10 +847,17 @@ A **new** resource is also fine when it is empty and gives nobody access:
 | `aws_s3_bucket_public_access_block` | any of the four settings that is not `true` |
 | `aws_s3_bucket_versioning` | a status that is not `Enabled`, MFA delete, `count`, `for_each` or `expected_bucket_owner`. In Terraform files it is quiet only while every resource of the type is new |
 | `aws_s3_account_public_access_block` | any of the four settings that is not `true`, or an `account_id` |
+| `aws_shield_protection` | any setting other than its name, the resource and tags |
 | `aws_cloudfront_origin_access_control` | any setting other than its name, description, origin type and signing settings. Attaching it to an origin needs review |
 | `aws_s3_bucket_server_side_encryption_configuration` | a bucket that is not new in the same change. In a plan its name must be known: write `aws_s3_bucket.x.bucket`, not `.id`. In a plan it may also be for a bucket that stays, when AWS reported that bucket encrypted with S3 keys (`AES256`) and the new rule is the same `AES256` and nothing else |
 | `aws_cloudwatch_metric_alarm` | an action that is not an SNS topic, or in a plan is not known yet |
 | `random_id`, `random_string`, `random_pet`, `random_integer` | `keepers` |
+
+Some types give nobody access, whatever is changed, added or removed in them: DNS records (`aws_route53_record`,
+`netlify_dns_record`, `google_dns_record_set`) with a written type other than `NS`, `DS` or `MX`, log queries, dashboards,
+budgets, placement and resource groups, health checks, certificate validations and Athena queries, and monitors,
+dashboards, checks and pauses in Datadog, New Relic, Grafana and similar services. A record can be wrong, but who may
+connect is decided elsewhere. With a `provisioner` they need review like any other part.
 
 In a plan, a setting written in a `dynamic` block is found through its values. One case cannot be
 seen: a `dynamic` block of a new bucket whose *number* is known only after apply. Terraform files show it.
@@ -880,6 +889,26 @@ every instance with its values, so the same rule as for a plain resource applies
 A start script counts as a reader of tags when it mentions them, also in base64, and when it
 cannot be read: it comes from a file, is compressed, or the plan holds only its hash. Program
 code and scripts outside the input that read tags are not seen.
+
+### The places to look at
+
+Every project has parts that cannot be read. A review does not list all of them. It names the
+edited parts that nothing here settled, most important first:
+
+> Look at 2 places before merging: aws_wafv2_web_acl.front: rule changed; module.eks: version
+> 19.11.0 -> 19.12.0. The other edits in this change need no review.
+
+* The list comes from the same rules that decide whether a change is harmless, so the list and the answer
+  cannot disagree. A place is not a danger. It says where a person still has to look.
+* An edit of a variable or local is shown where it is used (`changed through local.rules`).
+* When only services outside AWS changed, such as Fastly or Netlify, the answer says that nothing it checks
+  in AWS changes and that it does not check that service. It stays a REVIEW.
+* A changed file that the code may use, or that can give the variables other values, is a place too.
+* When every edit is harmless but something that is not read may use it, the edits themselves are named.
+* Old and new values are shown only for versions, sources and numbers of copies.
+* Reports list what could not be read before the change on one line. The JSON report keeps every gap in
+  `coverage_diagnostics` and the places in `places_to_look`. Saved plans have no places yet: there the resources
+  of the plan are named by the gaps.
 
 ### Unchanged parts outside coverage (inherited)
 
@@ -917,7 +946,7 @@ both sides apart from the listed settings. It is **not** inherited when that cha
 * reads `file()`, `templatefile()` or `terraform.workspace`;
 * uses `path.module`, `path.root` or `path.cwd`;
 * contains a data source of the `local`, `external`, `archive`, `template`, `http`, `null` or
-  `terraform` providers, which read files, run programs or fetch URLs;
+  `terraform` providers, which read files, run programs or fetch URLs (see below for when that is fine);
 * contains a `provisioner` or `connection` block, a file attribute (for example `source`,
   `filename`, `source_dir`, `output_path`) that holds anything other than a reference to a
   managed resource, an ARN or an IAM-style path, or a literal that ends in a file extension
@@ -1001,10 +1030,12 @@ as before, so `file()`, `path.module` and data sources that read files do not st
 inherited. This needs certainty that no changed file is used as data. What leaves it uncertain, so that the
 gap needs review:
 
-* always: a file whose name is not written in full (`file(var.name)`, `fileset`), the name of a `.tf`
-  or `.tfvars` file, a data source of another provider than AWS (`random`, `tls`, `time`, `null` and
-  `archive_file` are accepted), and a link or submodule in the repository (a link such as `AGENTS.md`
-  is fine when no `.md` name is in the code);
+* always: a file whose name is not written in full (`file(var.name)`, `fileset(folder, "*")`), unless its
+  ending is there (`"rules/${name}.json"`, `fileset(folder, "*.json")`) or a folder name that no folder with
+  Terraform files has; the name of a `.tf` or `.tfvars` file; a data source of another provider that can read
+  a file (`random`, `tls`, `time`, `null`, `archive_file`, `http`, `external` and the data sources of
+  services such as GitHub, Cloudflare, Google or Datadog are accepted); and a link in the repository
+  (a link such as `AGENTS.md` is fine when no `.md` name is in the code). A submodule that did not change is fine;
 * when a variable file changed that somebody has to name (`envs/prod.tfvars`), also: a module that is
   not in the repository, because it can get the folder of that file;
 * when a document changed, also: the name of an `.md` file, `templatefile`, a folder
@@ -1013,8 +1044,10 @@ gap needs review:
 
 A registry module that looks for documents in your repository by itself, or a program of a function
 that uses its own `README.md`, is not noticed. When only Terraform files changed, we also take for
-granted that no template, program or module reads those `.tf` files as its data. A module without an exact version or a range within one major version, a `provisioner` and a data
-source that runs a program or fetches a URL are never inherited this way. When the Terraform code did
+granted that no template, program or module reads those `.tf` files as its data. With this certainty, a module
+without an exact version (a branch, for example), a `provisioner` and a data source that runs a program or fetches
+a URL are inherited too, but only when they get nothing from an edited part and no tag changed: they can give
+another answer tomorrow, with or without this change. A note names such modules. When the Terraform code did
 not change either, gaps are inherited unless an override file or a duplicate block takes part,
 or a file changed inside an unread local module
 (such as one with `count = var.size`).

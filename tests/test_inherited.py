@@ -200,12 +200,11 @@ def test_nothing_changed_in_the_whole_repository(tmp_path, name):
 
 @pytest.mark.parametrize("name", sorted({*NAMES_A_FILE, "unpinned", "http", "external", "provisioner"}))
 def test_a_file_that_did_not_change(tmp_path, name):
-    """Beside a harmless change a file of the repository is the same as before. A web page or a module can differ."""
+    """Beside a harmless change a file of the repository is the same as before. A web page, a program or a module can
+    give another answer tomorrow, but not because of a change that it gets nothing from."""
     extra = MODULE % ("terraform-aws-modules/vpc/aws", "") if name == "unpinned" else READS_OUTSIDE[name]
     size = SAFE.replace("t3.micro", "t3.small")
-    # A module without a version loads the same with or without a change that cannot reach it.
-    expected = Decision.SAFE if name in {*NAMES_A_FILE, "unpinned"} else Decision.REVIEW
-    assert _decision(tmp_path, SAFE + extra, size + extra, same_files=True) is expected
+    assert _decision(tmp_path, SAFE + extra, size + extra, same_files=True) is Decision.SAFE
     assert _decision(tmp_path, SAFE + extra, size + extra) is Decision.REVIEW
 
 
@@ -469,3 +468,17 @@ def test_the_switch_only_relaxes_neutral_changes(tmp_path, gap, first, second):
     if off is Decision.BLOCK:
         assert on is Decision.BLOCK
     assert json.dumps(json_payload(diff, decide(diff))["analysis_complete"]) == json.dumps(diff.complete)
+
+
+@pytest.mark.parametrize("name", ["http", "external", "provisioner", "module"])
+def test_an_answer_that_is_asked_with_the_edited_part_can_differ(tmp_path, name):
+    key = 'resource "aws_kms_key" "k" {\n  description = "%s"\n}\n'
+    asks = {
+        "http": 'data "http" "f" {\n  url = "https://example.com/${aws_kms_key.k.id}"\n}\n' + QUEUE % "data.http.f.response_body",
+        "external": 'data "external" "f" {\n  program = ["p", aws_kms_key.k.id]\n}\n' + QUEUE % "data.external.f.result.policy",
+        "provisioner": '\nresource "aws_lb" "front" {\n  name = aws_kms_key.k.id\n  provisioner "local-exec" {\n    command = "run"\n  }\n}\n',
+        "module": 'module "m" {\n  source = "git::https://example.com/m.git?ref=main"\n  key = aws_kms_key.k.id\n}\n',
+    }[name]
+    assert _decision(tmp_path, SAFE + key % "a" + asks, SAFE + key % "b" + asks, same_files=True) is Decision.REVIEW
+    alone = asks.replace("aws_kms_key.k.id", '"x"').replace("${\"x\"}", "x")
+    assert _decision(tmp_path, SAFE + key % "a" + alone, SAFE + key % "b" + alone, same_files=True) is Decision.SAFE

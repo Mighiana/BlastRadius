@@ -45,6 +45,14 @@ button.wb-title:hover,button.wb-title[aria-expanded=true]{color:var(--brand)}
 .wb-alert{display:flex;gap:9px;margin:0 var(--pad) 18px!important;padding:11px 14px;border:1px solid var(--warn-line);border-radius:10px;background:var(--warn-soft);color:var(--warn);font-size:.875rem;line-height:1.5}
 .wb-alert svg{margin-top:2px}
 
+/* where to look */
+.wb-places{margin:0 var(--pad) 18px;padding:4px 16px 14px;border:1px solid var(--warn-line);border-radius:12px;background:var(--warn-soft);overflow-wrap:anywhere}
+.wb-places ul{margin:0;padding:0;list-style:none}
+.wb-places li{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:4px 18px;padding:10px 0;border-bottom:1px solid var(--warn-line);font-size:.9375rem}
+.wb-places li code{font-weight:600}
+.wb-places summary{min-height:44px;padding:10px 0;cursor:pointer;font-size:.9375rem;font-weight:600}
+.wb-places>p{padding-top:12px;color:var(--muted);font-size:.875rem;line-height:1.5}
+
 /* the change */
 .wb-change{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:0 var(--pad) 22px;padding:10px 16px 10px 8px;min-height:77px;background:var(--wash);border:1px solid var(--line);border-radius:12px}
 .wb-code{flex:1 1 300px;display:flex;align-items:center;gap:20px;padding:4px 12px;border:0;border-radius:8px;background:none;color:var(--text);text-align:left}
@@ -192,7 +200,7 @@ body.wb-modal{overflow:hidden}
   .wb-answer h2{font-size:1.4375rem}
   .wb-ring{width:74px;height:74px}
   .wb-toolbar,.wb-answer,.wb-map-heading,.wb-exposures,.wb-exposures-note,.wb-footer{padding-inline:24px}
-  .wb-change,.wb-alert{margin-inline:24px!important}
+  .wb-change,.wb-alert,.wb-places{margin-inline:24px!important}
 }
 @container wb (max-width:940px){
   .wb-map{--node:60px;--track:66px}
@@ -220,7 +228,7 @@ body.wb-modal{overflow:hidden}
   .wb-diff{grid-column:1/-1;order:3;padding:0;border:0}.wb-diff code{font-size:.875rem}.wb-diff i{margin-right:7px}
   div.wb-code>p{grid-column:1/-1}
   .wb-action .button{width:100%}
-  .wb-alert{margin:0 12px 14px!important}
+  .wb-alert,.wb-places{margin:0 12px 14px!important}.wb-places{padding-inline:12px}.wb-places li{grid-template-columns:minmax(0,1fr)}
   .wb-map{--node:54px}
   .wb-map-heading{padding:14px 16px 0}.wb-map-heading>span{font-size:.75rem}.wb-map-heading>span svg{display:none}.wb-map-heading label{flex:1 1 100%}
   .wb-exposures{padding:14px 12px 0}.wb-exposures li{grid-template-columns:minmax(0,1fr)}.wb-exposure-fix{border-left:0;border-top:1px solid var(--ok-line)}.wb .wb-exposures-note{padding-inline:16px}

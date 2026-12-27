@@ -201,7 +201,7 @@ def test_coverage_lines_cap_diagnostics():
     result = SimpleNamespace(
         diagnostics=[Diagnostic("TEST", f"diagnostic-{index}") for index in range(26)]
     )
-    diff = SimpleNamespace(complete=True, before=result, after=SimpleNamespace(diagnostics=[]))
+    diff = SimpleNamespace(complete=True, before=result, after=SimpleNamespace(diagnostics=[]), places=[])
     lines = coverage_lines(diff)
     assert sum("diagnostic-" in line for line in lines) == 25
     assert sum(line.endswith("[TEST]") for line in lines) == 25

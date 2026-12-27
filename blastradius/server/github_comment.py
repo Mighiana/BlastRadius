@@ -132,7 +132,8 @@ def evidence(result: dict[str, Any], title: str, root: str = ".") -> str:
             if item.get("blocks_analysis") is True and item.get("inherited") is not True]
     if places:   # what was not read before the change either says nothing about it
         earlier = {_same_gap(item) for item in gaps if item.get("phase") == "before"}
-        gaps = [item for item in gaps if _same_gap(item) not in earlier]
+        edited = {item.get("address") for item in places}
+        gaps = [item for item in gaps if _same_gap(item) not in earlier or item.get("resource") in edited]
     reasons = list(dict.fromkeys(
         f"- {_code(item['resource']) + ': ' if item.get('resource') else ''}{_sentence(item.get('message'))}"
         for item in gaps
