@@ -210,6 +210,12 @@ def test_a_value_that_is_not_known_is_not_called_open(tmp_path: Path) -> None:
     assert ("INVALID_INGRESS", "aws_security_group.desk") in {(d["code"], d["resource"]) for d in report["coverage_diagnostics"]}
 
 
+def test_an_old_gap_does_not_hide_a_change_that_breaks_a_rule(tmp_path: Path) -> None:
+    report = check(tmp_path, OLD_GAP + SERVICE, OLD_GAP + SERVER + TRUST % '"*"')[1]
+    assert report["decision"] == Decision.BLOCK.value and report["change_analysis_complete"] is False
+    assert any("aws_lb" in d["message"] for d in report["coverage_diagnostics"])
+
+
 def test_the_two_folders_give_what_the_function_gives(tmp_path: Path) -> None:
     for name, text in (("b", GROUP), ("a", OPEN)):
         (tmp_path / name).mkdir()
