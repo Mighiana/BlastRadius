@@ -1625,7 +1625,7 @@ def test_more_checks_for_one_workspace_only(client, app, monkeypatch):
     assert PLANS["free"].analyses_per_month == 75
 
 
-@pytest.mark.parametrize("value", ["100", "abc=100", "{id}=0", "{id}=-1", "{id}=1000000", "{id}=100;{id}=5", "{id}=100,{id}=5"])
+@pytest.mark.parametrize("value", ["100", "abc=100", "{id}=0", "{id}=-1", "{id}=1000000", "{id}=100;{id}=5", "{id}=100,{id}=5", "{id}=100,", ",,"])
 def test_wrong_more_checks_stops_the_start(monkeypatch, value):
     monkeypatch.setenv("BR_MORE_CHECKS", value.replace("{id}", "11111111-1111-4111-8111-111111111111"))
     with pytest.raises(ValueError, match="BR_MORE_CHECKS"):

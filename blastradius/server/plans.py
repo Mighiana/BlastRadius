@@ -62,10 +62,10 @@ PLANS = {
 def more_checks(text: str) -> dict[str, int]:
     """`BR_MORE_CHECKS`: checks for each month of single workspaces, as `<workspace id>=100,…`."""
     found: dict[str, int] = {}
-    for part in filter(None, (item.strip() for item in text.split(","))):
-        match = re.fullmatch(r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})=([1-9][0-9]{0,5})", part)
+    for part in (text.split(",") if text.strip() else ()):
+        match = re.fullmatch(r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})=([1-9][0-9]{0,5})", part.strip())
         if not match or match[1] in found:
-            raise ValueError("BR_MORE_CHECKS must be a list of <workspace id>=<checks a month>")
+            raise ValueError("BR_MORE_CHECKS must be a list of <workspace id>=<1 to 999999>, separated by commas")
         found[match[1]] = int(match[2])
     return found
 

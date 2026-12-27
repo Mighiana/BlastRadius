@@ -31,8 +31,9 @@ even an owner cannot change the plan over HTTP. Only an operator with database
 access can run [beta administration](operations.md#beta-administration).
 
 The operator can also give single workspaces more checks a month, without access to the
-database: `BR_MORE_CHECKS=<workspace id>=100`, several separated by commas. It counts from the
-next start of the service. It changes nothing else, and a number below the plan's has no
+database: `BR_MORE_CHECKS=<workspace id>=100`, several separated by commas. The id is written in
+lower case, the number is 1 to 999999. It counts from the next
+start of the service. It changes nothing else, and a number below the plan's has no
 effect. The service does not start with a value that it cannot read.
 
 ## Metering
@@ -54,7 +55,7 @@ when the month ends:
   "period": "2026-12",
   "analyses": 20,
   "limits": {"projects": 1, "analyses_per_month": 75, "retention_days": 7, "members": 1},
-  "remaining": {"analyses_per_month": 5, "projects": 0, "members": 0},
+  "remaining": {"analyses_per_month": 55, "projects": 0, "members": 0},
   "resets_at": 1798761600.0
 }
 ```
