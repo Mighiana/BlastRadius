@@ -167,6 +167,29 @@ describe('workspace roles and polling', () => {
       expect(posts[10 - n]).toBe(posts[n - 1]);
     }
   }, 15000);
+  it('leaves the cursor in the form of a person who writes the next check', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+      if (url === '/api/analyses/job') await new Promise<void>(resolve => { release = resolve; });
+      const body = url === '/api/me' ? { ...viewer, organizations: [{ ...viewer.organizations[0]!, role: 'owner' }] }
+        : url.startsWith('/api/demo/') ? { scenario_id: 'public_ssh', title: 'Example', before_files: { 'main.tf': 'resource "a" "b" {}' }, after_files: { 'main.tf': 'resource "a" "c" {}' } }
+          : url.startsWith('/api/projects?') ? { projects: [project] } : url === '/api/projects/project' ? project
+            : url.startsWith('/api/analyses') ? queued : { analyses: [queued], total: 1, limit: 50, offset: 0 };
+      return new Response(JSON.stringify(body), { status: options?.method === 'POST' ? 201 : 200 });
+    }));
+    mount();
+    await user.click(await screen.findByRole('button', { name: 'Load an example' }));
+    const after = screen.getByLabelText('After (your change) HCL');
+    await waitFor(() => expect(after).toBeVisible());
+    await user.click(screen.getByRole('button', { name: 'Analyze change' }));
+    await waitFor(() => expect(after).toBeEnabled());
+    await user.type(after, 'x');
+    release();
+    expect(await screen.findByText(/Queued — waiting/)).toBeVisible();
+    await user.keyboard('y');
+    expect(after).toHaveDisplayValue('resource "a" "c" {}xy');
+  });
   it('does not pull a person back who left while the check was sent again', async () => {
     const user = userEvent.setup();
     let release: () => void = () => undefined;
