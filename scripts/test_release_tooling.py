@@ -193,7 +193,7 @@ def test_onboarding_workflow_preserves_candidate_data_only_boundary() -> None:
     assert 'fetch --no-tags origin "refs/pull/$PR_NUMBER/head"' in text
     assert "-I -m blastradius.cli" in text
     assert "-I -m blastradius.github_pr" in text
-    assert "24fe3892735217aca8c58e3c774d1ab35ac004f2" in text
+    assert "84bcb83953503d977d470eb1ee703c5b01469a7a" in text
     assert "working-directory: ${{ runner.temp }}" in text
     assert "git checkout" not in text
     assert "if: always()" in text

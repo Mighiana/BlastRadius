@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 env:
-  BLASTRADIUS_REVISION: 24fe3892735217aca8c58e3c774d1ab35ac004f2
+  BLASTRADIUS_REVISION: 84bcb83953503d977d470eb1ee703c5b01469a7a
 
 jobs:
   replay:
