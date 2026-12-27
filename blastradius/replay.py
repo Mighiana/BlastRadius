@@ -13,13 +13,12 @@ from concurrent.futures import ProcessPoolExecutor
 from functools import lru_cache, partial
 from pathlib import Path
 
-from lark.exceptions import UnexpectedInput
-
 from blastradius import gitsource as git
+from blastradius.brand import NAME
 from blastradius.cli import git_report
-from blastradius.parser.limits import MAX_INPUT_BYTES, InputLimitError, check_text_depth
+from blastradius.parser.limits import MAX_INPUT_BYTES, check_text_depth
 from blastradius.parser.local_modules import local_folder
-from blastradius.parser.terraform_parser import _load_hcl, TerraformSyntaxError
+from blastradius.parser.terraform_parser import _load_hcl
 from blastradius.policy import PolicyError, load_policy_file
 from blastradius.report import _safe_markdown
 from blastradius.security.decision import Decision
@@ -116,8 +115,8 @@ def _sources(repo, oid):
     try:
         check_text_depth(text)
         doc = _load_hcl(text.removeprefix("\ufeff"), oid)
-    except (UnexpectedInput, TerraformSyntaxError, InputLimitError):
-        # Let the gate report syntax errors in the selected configuration.
+    except Exception:
+        # Whatever is wrong with this file, the check of its own folder reports it.
         return ()
     return tuple(
         body.get("source")
@@ -149,25 +148,27 @@ def _roots_at(repo, sha, files):
             if target and target != folder:
                 callers[target].add(folder)
 
-    pending = set()
+    starts = set()
     for path in files:
         folder = _folder(path)
         # Variable files may live below the root, e.g. infra/env/prod.tfvars.
         if path.endswith(".tfvars"):
             while folder != "." and folder not in folders and folder not in callers:
                 folder = _folder(folder)
-        pending.add(folder)
-    seen = set()
+        starts.add(folder)
     roots = set()
-    while pending:
-        folder = pending.pop()
-        seen.add(folder)
-        if folder in callers:
-            pending.update(callers[folder] - seen)
-        elif folder in folders:
-            roots.add(folder)
-    # Modules that call each other in a circle have no root. Then the changed folders are checked.
-    return roots or {_folder(path) for path in files} & folders
+    for start in starts:
+        pending, seen, found = {start}, set(), set()
+        while pending:
+            folder = pending.pop()
+            seen.add(folder)
+            if folder in callers:
+                pending.update(callers[folder] - seen)
+            elif folder in folders:
+                found.add(folder)
+        # Modules that call each other in a circle have no root. Then the changed folder itself is checked.
+        roots |= found or {start} & folders
+    return roots
 
 
 def _items(report):
@@ -280,7 +281,7 @@ def _first(texts, limit=3):
 def _since(title, status):
     """What became of a risk. One that is an event, such as a removal, is not "still there"."""
     if re.search(r"\b(?:was|were) removed|is replaced|different startup script", title):
-        return " (not reported today)" if status == GONE else ""
+        return " (not found at the selected ref)" if status == GONE else ""
     return f" ({status})"
 
 
@@ -328,7 +329,7 @@ def _rows(change):
 def _render(data, md):
     counts = data["summary"]
     lines = [
-        ("# " if md else "") + "BlastRadius replay",
+        ("# " if md else "") + f"{NAME} replay",
         "",
         f"The last {counts['changes']} Terraform change{'s' * (counts['changes'] != 1)} up to {data['ref'][:10]}:",
         "",

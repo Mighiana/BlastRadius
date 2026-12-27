@@ -248,8 +248,9 @@ def test_modules_that_change_places(repo):
     assert data["summary"]["blocked"] == 1 and {r["root"] for r in data["changes"][0]["roots"]} == {"a", "b"}
 
 
-def test_a_file_beside_that_cannot_be_read_stops_nothing(repo):
-    write(repo, "z", "# module\nlocals {\n  x = " + "[" * 65 + "]" * 65 + "\n}\n")
+@pytest.mark.parametrize("value", ["[" * 65 + "]" * 65, " + ".join(["1"] * 1500), '"'], ids=["deep", "long", "broken"])
+def test_a_file_beside_that_cannot_be_read_stops_nothing(repo, value):
+    write(repo, "z", "# module\nlocals {\n  x = " + value + "\n}\n")
     write(repo, "a", SAFE)
     commit(repo, "start")
     write(repo, "a", OPEN)
@@ -279,3 +280,16 @@ def test_what_is_cut_can_be_seen_and_no_text_is_a_link(repo):
         text = replay(repo, fmt=fmt)
         assert "… (still there)" in text   # the long path, with what became of it
     assert "~~" not in text and "://" not in text and "www." not in text
+
+
+def test_modules_that_call_each_other_beside_a_root(repo):
+    call = 'module "m" {\n  source = "../%s"\n}\n'
+    write(repo, "a", SAFE + call % "b")
+    write(repo, "b", call % "a")
+    write(repo, "c", "# 1\n")
+    commit(repo, "start")
+    write(repo, "a", OPEN + call % "b")
+    write(repo, "c", "# 2\n")
+    commit(repo, "open")
+    data = replay(repo)
+    assert {r["root"] for r in data["changes"][0]["roots"]} == {"a", "c"} and data["summary"]["blocked"] == 1

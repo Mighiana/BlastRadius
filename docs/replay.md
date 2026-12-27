@@ -21,11 +21,11 @@ Each root uses the Git check and the policy from the parent commit. An explicit 
 
 ## Reading the report
 
-A block means the rules would have stopped the change. The team may have intended it. See `--ref main` above: on another branch, changes that are not merged count too.
+A block means the rules would have stopped the change. The team may have intended it. On a branch other than your main one, changes that are not merged count too: use `--ref main`.
 
 The report shows blocks first, then new risks, then the other changes with the places to look at. It names the first ones; the JSON report has them all.
 
-For a block or a new risk, replay compares the same parent and root with the selected ref. It matches stable finding and critical path IDs. **Still there** means a match exists. **No longer there** means a complete comparison found no match. A folder that was removed counts as empty. For something that was removed or replaced, the text report says **not reported today** when that is no longer found, and nothing otherwise. **Not known** covers unreadable inputs, absence under incomplete coverage and blocks without a trackable ID. A block with several findings is still there if any of its blocked roots has a match. This comparison cannot tell whether someone fixed and later reintroduced the same finding.
+For a block or a new risk, replay compares the same parent and root with the selected ref. It matches stable finding and critical path IDs. **Still there** means a match exists. **No longer there** means a complete comparison found no match. A folder that was removed counts as empty. For something that was removed or replaced, the text report says **not found at the selected ref** when it is not found there, and nothing otherwise. **Not known** covers unreadable inputs, absence under incomplete coverage and blocks without a trackable ID. A block with several findings is still there if any of its blocked roots has a match. This comparison cannot tell whether someone fixed and later reintroduced the same finding.
 
 JSON contains `schema_version` 1, the resolved `ref`, a `shallow` flag, a `summary` and ordered `changes`. Each change includes its commit and base SHAs, date, subject, changed files, decision, roots and omitted root count. Look for `error` on a change or root and `status` on tracked findings. Progress goes to stderr.
 
