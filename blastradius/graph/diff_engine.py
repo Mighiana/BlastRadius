@@ -18,6 +18,7 @@ from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import INTERNET_ID, node_of, sensitive_node_id
 from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
+from blastradius.graph.places import Place, file_places, find_places
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
@@ -100,6 +101,9 @@ class GraphDiff:
 
     # Named single-resource exposures that this change introduced.
     new_findings: List[ExposureFinding] = field(default_factory=list)
+
+    # The edited parts that nothing here settled. Not a danger, but what a person still has to look at.
+    places: List[Place] = field(default_factory=list)
 
     verdict: Verdict = Verdict.UNCHANGED
     summary: str = ""
@@ -1588,6 +1592,14 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
 
     if same_values:
         _settle_unchanged_trust(diff)
+    if not diff.complete and not diff.change_complete:
+        diff.places = find_places(before.graph.graph.get("blocks"), after.graph.graph.get("blocks"),
+                                  {short: real for real, short in _short_names(before, after).items()})
+        if not same_values and values_file:
+            diff.places += file_places([values_file])
+        elif not diff.places and same_files is False and old_files is not None and new_files is not None:
+            was, now = old_files.digests, new_files.digests
+            diff.places = file_places(path for path in {*was, *now} if was.get(path) != now.get(path) and not path.endswith(".tf"))
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(
         diff.new_attack_paths,

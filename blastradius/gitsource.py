@@ -15,7 +15,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Collection, Iterable, List, Literal, Optional, Sequence, overload
+from typing import Collection, Container, Iterable, List, Literal, Optional, Sequence, overload
 
 from blastradius.brand import NAME
 from blastradius.parser.file_names import configuration_path, ignored
@@ -574,6 +574,27 @@ _OTHER_DATA = re.compile(rf"(?:^|\*/)[ \t]*data{_OTHER_TYPE}", re.MULTILINE)
 _CAN_READ = re.compile(rf"(?:^|\*/)[ \t]*(?:provisioner\b|resource{_OTHER_TYPE})", re.MULTILINE)
 
 
+# Words of a comment can look like a file that is read. Text with `${` can belong to a template instead.
+_COMMENT = re.compile(r"""^[ \t]*(?:#|//)(?:(?![$%]\{)[^\n])*$|(?<=[ \t])(?:#|//)[^\n"$%]*$""", re.MULTILINE)
+# Data sources that ask a service or run a program: they get no file of the repository.
+_ASKS_A_SERVICE = re.compile(
+    r'(?:^|\*/)[ \t]*data[ \t]*"?(?:http|external|(?:azuread|azurerm|cloudflare|cloudinit|datadog|dns|fastly|github|gitlab|google|'
+    r'kubernetes|newrelic|okta|onepassword|opsgenie|pagerduty|tfe|vault)_\w+)"?(?=[ \t]+"?[\w-]+"?[ \t]*\{)', re.MULTILINE)
+# `fileset(folder, "*.json")` lists no Terraform file, and `"rules/${name}.json"` is none.
+_LISTS_OTHERS = re.compile(r'\bfileset\s*\(\s*[^(),\n]*,\s*"[^"${}\\\n]*\.(?!tf)\w+"\s*\)', re.IGNORECASE)
+_OTHER_ENDING = re.compile(r'"[^"\\\n]*\}[^"\\${}%*?\n]*\.(?!tf)\w+"', re.IGNORECASE)
+_IN_A_FOLDER = re.compile(r'"(?:[^"\\\n]*/)?([\w-][\w.-]*)/\$\{[^"{}\n]*\}"')
+
+
+def _names_no_terraform(argument: str, folders: Container[str]) -> bool:
+    """Whether a quoted path with a changing part is certainly no Terraform file: by its ending, or by a
+    folder whose name no folder with Terraform files has."""
+    if _OTHER_ENDING.fullmatch(argument):
+        return ".tf" not in argument.casefold()
+    found = _IN_A_FOLDER.fullmatch(argument)
+    return bool(found) and found[1] not in folders
+
+
 def _has_safe_literal_suffix(arg: str) -> bool:
     """Whether a quoted path ends with `/<literal>` that can never be a Terraform or variable file."""
     if len(arg) < 3 or arg[0] != '"' or arg[-1] != '"':
@@ -605,24 +626,29 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
     Terraform code in `docs/` can use its texts.
     """
     entries = list(entries)
-    links = [(path, mode) for path, mode in entries if not mode.startswith("100")]
+    # A submodule holds files of another repository. When it changed, `only_read_files_differ` says so.
+    links = [(path, mode) for path, mode in entries if not mode.startswith("100") and (documents or mode != "160000")]
+    folders = {part for path, _ in entries if ".tf" in posixpath.basename(path).casefold()
+               for part in posixpath.dirname(path).split("/")}
     if any(mode != "120000" or not path.lower().endswith((".md", ".tf")) for path, mode in links) or documents and any(
             path.startswith("docs/") and path.lower().endswith((".tf", ".tf.json")) for path, _ in entries):
         return False
     md_links = any(path.lower().endswith(".md") for path, _ in links)
 
     def certain(text: str) -> bool:
+        if not documents:
+            text = _ASKS_A_SERVICE.sub("", _LISTS_OTHERS.sub("", _COMMENT.sub("", text)))
         reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
         if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(_REMOTE_STATE.sub("", text)) or md_links and _A_DOCUMENT.search(text):
             return False
         if not documents:
             safe_reads = sum(
                 1 for match in _READS_INTERP.finditer(text)
-                if _READS_ONE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1])
+                if _READS_ONE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1]) or _names_no_terraform(match[1], folders)
             )
             safe_templates = sum(
                 1 for match in _READS_INTERP_TEMPLATE.finditer(text)
-                if _READS_TEMPLATE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1])
+                if _READS_TEMPLATE.fullmatch(match[0]) or _has_safe_literal_suffix(match[1]) or _names_no_terraform(match[1], folders)
             )
             return reads == safe_reads + safe_templates
         return reads == named and len(_FOLDER.findall(text)) == len(_IN_A_NAME.findall(text)) and not any(

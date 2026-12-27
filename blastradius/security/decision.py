@@ -22,6 +22,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, List, Optional
 
 from blastradius.parser.models import Risk, NodeType, TerraformResource
+from blastradius.graph.places import summary as places_summary
 from blastradius.policy import Policy
 from blastradius.security.exposures import (
     WEAKER_PROTECTION,
@@ -231,6 +232,14 @@ def _inherited_parts(diff: GraphDiff) -> str:
     return ", ".join(parts[:10]) + (f" and {len(parts) - 10} more." if len(parts) > 10 else ".")
 
 
+def _rest_of_the_change(diff: GraphDiff) -> str:
+    """The other edits follow the list of harmless edits. A gap that belongs to no resource can concern any of them."""
+    before = set(diff.before.diagnostics)
+    unplaced = any(d.blocks_analysis and not d.inherited and not d.resource and d not in before
+                   and d.code not in ("UNSUPPORTED_RESOURCE", "UNEXPANDED_MODULE") for d in diff.after.diagnostics)
+    return " More is listed below." if unplaced else " The other edits in this change need no review."
+
+
 def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDecision:
     """Turn a graph diff into a merge decision plus its justification."""
     new_critical = len(diff.new_critical_paths)
@@ -383,9 +392,11 @@ def decide(diff: "GraphDiff", policy: Optional[Policy] = None) -> DeploymentDeci
     elif not covered:
         decision = Decision.REVIEW
         headline = (
-            f"{named}. Other parts could not be fully analyzed; manual review is required." if named
+            f"{named}. " + (places_summary(diff.places) if diff.places else
+                             "Other parts could not be fully analyzed; manual review is required.") if named
             else "Your policy asks for a review, because parts that were already there were not checked" + _inherited_names(diff)
             if diff.inherited_only
+            else places_summary(diff.places) + _rest_of_the_change(diff) if diff.places
             else "Parts of this change could not be checked automatically. Review the items below."
         )
     elif findings:

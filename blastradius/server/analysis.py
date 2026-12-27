@@ -7,6 +7,7 @@ from pathlib import Path
 
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.graph.attack_paths import AnalysisResult
+from blastradius.graph.places import place_payloads
 from blastradius.parser import parse_directory
 from blastradius.parser.local_modules import stored_path
 from blastradius.parser.models import AttackPath, GraphEdge
@@ -224,6 +225,7 @@ def analyze_input(
         "new_critical_paths": [path_payload(p, after) for p in diff.new_critical_paths],
         "removed_critical_paths": [path_payload(p, before) for p in diff.removed_critical_paths],
         "nothing_to_analyze": diff.nothing_to_analyze,
+        "places_to_look": place_payloads(diff.places),
         "new_findings": [
             {"kind": f.kind, "severity": f.severity.value, "resource": f.resource, "title": f.title}
             for f in diff.new_findings

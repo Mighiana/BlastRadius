@@ -32,6 +32,7 @@ from blastradius.parser.harmless import (
 from blastradius.parser.labels import DOCUMENT, only_labels, renamed_statements
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
+from blastradius.parser.no_access import gives_no_access
 from blastradius.parser.plan_addresses import without_keys
 from blastradius.parser.program import described_output, harmless_output, new_program, newer_provider, output_name
 from blastradius.parser.protection import equal_setting, renamed_rules
@@ -77,6 +78,11 @@ JUDGED_WHEN_NEW = frozenset({"aws_s3_bucket_versioning", "aws_s3_account_public_
                              "aws_dynamodb_table"})
 # What may follow a resource name in an expression: an index or a splat, then one setting.
 _SETTING = re.compile(r"(?:\s*\[[^\[\]]*\]|\s*\.\s*(?:\*|\d+))*\s*\.\s*([A-Za-z_]\w*)")
+
+
+# The edited parts that need a person, with the settings that changed. No setting: the part is new or gone.
+Places = dict[str, set[str]]
+TAGS_READ = "tags"   # a changed tag that something in the project reads
 
 
 def _literal(value: Any) -> bool:
@@ -295,6 +301,8 @@ def _harmless_block(block: Block, blocks: Mapping[str, Block], added: Container[
     if block.kind != "resource" or not isinstance(block.body, dict) or any(
             retagged(None, block.body[name], blocks, blocks, ()) is None for name in TAG_ATTRIBUTES if name in block.body):
         return False
+    if gives_no_access(block):
+        return True
     values = {name: [item.strip('"') if isinstance(item, str) else item for item in value] if isinstance(value, list) else value
               for name, value in block.body.items()}
     bucket = re.fullmatch(r"\$\{(aws_s3_bucket\.[\w-]+)\.(?:id|bucket)\}", str(values.get("bucket")))
@@ -516,28 +524,45 @@ def neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mappin
 
 def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]],
                               programs: Optional[set[str]] = None,
-                              assumed_vars: Optional[set[str]] = None) -> Optional[bool]:
+                              assumed_vars: Optional[set[str]] = None,
+                              places: Optional[Places] = None) -> Optional[bool]:
     """Whether a neutral change touches tags. None when the change is not neutral.
 
-    `programs` receives the resources that run a new version of their program.
+    `programs` receives the resources that run a new version of their program. `places` receives every
+    edited part that is not neutral; without it the first one ends the work.
     """
     if before is None or after is None:
         return None
-    if any(block.duplicate for side in (before, after) for block in side.values()):
-        return None   # an address defined twice, or an override file: which definition applies is not modeled
+
+    def stop(address: str, *names: str) -> bool:
+        """Notes a part that is not neutral, and whether to end here."""
+        if places is None:
+            return True
+        places.setdefault(address, set()).update(names)
+        return False
+
+    twice = [address for side in (before, after) for address, block in side.items() if block.duplicate]
+    if twice:   # an address defined twice, or an override file: which definition applies is not modeled
+        if places is None:
+            return None
+        for address in twice:
+            if before.get(address) != after.get(address):
+                stop(address)
     # A block without an address of its own is known by its content, so an edited output is one gone and one new.
     gone = {output_name(before[address]): address for address in before.keys() - after.keys()}
     described = {address: gone[name] for address in after.keys() - before.keys()
                  if (name := output_name(after[address])) and name in gone
                  and described_output(before[gone[name]], after[address])}
-    if any(before[address].kind not in SOURCES for address in before.keys() - after.keys() - set(described.values())):
-        return None
+    for address in before.keys() - after.keys() - set(described.values()):
+        if before[address].kind not in SOURCES and not gives_no_access(before[address]) and stop(address):
+            return None
     settings: set[str] = set()
     changed: dict[str, set[str]] = {}
     sources = changed_sources(before, after)
     created = after.keys() - before.keys()
-    if not all(address in described or _harmless_block(after[address], after, created) for address in created):
-        return None
+    for address in created:
+        if address not in described and not _harmless_block(after[address], after, created) and stop(address):
+            return None
     added = [after[address] for address in created if after[address].kind == "resource"]
     edited = bool(before.keys() - after.keys() or created - {block.address for block in added})
     tags_changed = any(set(block.body) & set(TAG_ATTRIBUTES) for block in added)
@@ -554,7 +579,7 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         same = old.fingerprint == new.fingerprint and old.overrides == new.overrides
         if old.kind in SOURCES:
             # Where it is used is looked at below. Here only what it is made of.
-            if not same and old.kind == "local" and not (from_inputs(old.body, before) and from_inputs(new.body, after)):
+            if not same and old.kind == "local" and not (from_inputs(old.body, before) and from_inputs(new.body, after)) and stop(address):
                 return None
             edited = edited or not same
             continue
@@ -564,7 +589,9 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
             (was, rest_before), (now, rest_after) = _default_tags(old), _default_tags(new)
             moved = retagged(was, now, before, after, sources, keys)
             if rest_before != rest_after or reached(rest_after, sources) or moved is None:
-                return None
+                if stop(address):
+                    return None
+                moved = True
             tags_changed |= moved
             everywhere |= moved
             continue
@@ -574,15 +601,17 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
         if new.kind == old.kind == "data" and new.type == DOCUMENT and not reached(new.body, sources):
             users = renamed_statements(address, before, after)
             if users is None:
-                return None
+                if stop(address, *_edited_settings(old, new)):
+                    return None
+                continue
             for user, name in users:   # who reads these policies is looked for below
                 settings.add(name)
                 changed.setdefault(user, set()).add(name)
             continue
-        if new.kind != old.kind or new.kind not in ("resource", "module"):
-            return None
-        if not isinstance(old.body, dict) or not isinstance(new.body, dict):
-            return None
+        if new.kind != old.kind or new.kind not in ("resource", "module") or not isinstance(old.body, dict) or not isinstance(new.body, dict):
+            if stop(address, *_edited_settings(old, new)):
+                return None
+            continue
         for name in old.body.keys() | new.body.keys():
             was, now = old.body.get(name), new.body.get(name)
             if (same_value(was, now) or equal_setting(new.type, name, was, now)) and not reached(now, sources):
@@ -592,13 +621,17 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 # What the input does is known only for this exact version of this module.
                 sets = harmless_input(_text(new.body.get("source")), _text(new.body.get("version")), name)
                 if sets is None or not _harmless_value(*sets, was, now, sources, before, after, assumed_vars):
-                    return None
+                    if stop(address, name):
+                        return None
+                    continue
                 settings.add(name)
                 continue
             if name in TAG_ATTRIBUTES:
                 moved = retagged(was, now, before, after, sources, keys)
                 if moved is None:
-                    return None
+                    if stop(address, name):
+                        return None
+                    moved = True
                 tags_changed |= moved
                 if moved:
                     retagged_at.add(address)
@@ -608,17 +641,20 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 settings.add(name)
                 if programs is not None:
                     programs.add(address)
-            else:
+            elif gives_no_access(new) and gives_no_access(old):
+                settings.add(name)
+            elif stop(address, name):
                 return None
     # A tag that anything else reads (a policy condition, a data source filter, a selector, an
     # expression) is not neutral. Any mention of tags that does not name one other key counts as such a reader.
     if tags_changed and any(_tag_readers(side, keys, retagged_at, everywhere) or _hidden_tag_reader(side)
-                            for side in (before, after)):
+                            for side in (before, after)) and stop(TAGS_READ):
         return None
     # Who sees which tag key was looked at above. A whole resource still counts as read.
     untagged = {address: names - set(TAG_ATTRIBUTES) for address, names in changed.items()}
-    if any(_reads(side, untagged) for side in (before, after)):
-        return None
+    for address, names in untagged.items():
+        if any(_reads(side, {address: names}) for side in (before, after)) and stop(address, *names):
+            return None
     if settings:
         joined = "|".join(sorted(settings))
         read = re.compile(rf"\.\s*(?:{joined})\b")
@@ -640,9 +676,26 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
                 body = block.body
                 if block.kind == "variable" and isinstance(body, dict):
                     body = body.get("default")
-                if block.duplicate or read.search(_strip_unrelated(without_names([json.dumps(body, sort_keys=True, default=str)]))):
+                if (block.duplicate or read.search(_strip_unrelated(without_names([json.dumps(body, sort_keys=True, default=str)])))) \
+                        and stop(block.address):
                     return None
-    return tags_changed
+    return None if places else tags_changed
+
+
+def _edited_settings(old: Block, new: Block) -> list[str]:
+    if not isinstance(old.body, dict) or not isinstance(new.body, dict):
+        return []
+    return [name for name in old.body.keys() | new.body.keys() if old.body.get(name) != new.body.get(name)]
+
+
+def places_to_look(before: Optional[Mapping[str, Block]], after: Optional[Mapping[str, Block]]) -> Places:
+    """`{address: settings}` of every edited part that the list of harmless edits does not settle.
+
+    The same rules decide what is inherited, so this is empty exactly for a neutral change.
+    """
+    places: Places = {}
+    _tags_of_a_neutral_change(before, after, places=places)
+    return places
 
 
 def _identical(before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
@@ -652,10 +705,12 @@ def _identical(before: Mapping[str, Block], after: Mapping[str, Block]) -> bool:
         for address, old in before.items())
 
 
-def _closure(blocks: Mapping[str, Block], start: Iterable[str], same_files: Optional[bool]) -> Optional[set[str]]:
+def _closure(blocks: Mapping[str, Block], start: Iterable[str], same_files: Optional[bool], same_answers: bool) -> Optional[set[str]]:
     """The blocks and everything they depend on; None when that cannot be bounded or leaves the input.
 
     `same_files` says that no file changed that a block can read, so what it reads from a file is the same.
+    `same_answers` says that nothing changed that a program, a service or a remote module is asked with: its
+    answer can be another one tomorrow, but not because of this change.
     """
     seen: set[str] = set()
     pending = list(start)
@@ -667,7 +722,7 @@ def _closure(blocks: Mapping[str, Block], start: Iterable[str], same_files: Opti
         if block is None:
             continue   # a name with no block: nothing here to compare
         block = without_program(block)
-        if block.everything or (block.live if same_files else block.outside) or block.duplicate:
+        if block.everything or not same_files and block.outside or not same_answers and block.live or block.duplicate:
             return None
         seen.add(address)
         pending.extend(block.references)
@@ -836,6 +891,9 @@ def mark_inherited(
               if (ranged_module(body) or floating_module(body)) and not pinned_module(body)}
     # Without a version, also a new major version: only a change that cannot reach the module leaves it as it was.
     floating = {name for name, body in modules.items() if floating_module(body)}
+    # A branch or a tag of a Git repository.
+    loose = {name for name, body in modules.items() if name not in ranged and not pinned_module(body)
+             and not str(body.get("source")).strip('"').startswith(".")}
     used = set(ranged) if nothing else set()
     conditions = {d.resource for d in after_diagnostics if d.code == "UNSUPPORTED_IAM_SEMANTICS"}
 
@@ -934,7 +992,8 @@ def mark_inherited(
         owners = _owners(diagnostic, after, short)
         if not owners or sorted(owners) != sorted(_owners(diagnostic, before, short)):
             return False
-        old, new = _closure(before, owners, same_files), _closure(after, owners, same_files)
+        same_answers = same_files is True and same_commands and not tags
+        old, new = (_closure(side, owners, same_files, same_answers) for side in (before, after))
         if identical and same_files is False and any(
                 name in modules and (name in ranged or pinned_module(modules[name])) for name in new or ()):
             return False   # what changed is a file, and this module can be the reason to have it
@@ -944,7 +1003,7 @@ def mark_inherited(
             return False   # `terraform init -upgrade` loads a newer version
         if old is None or new is None:
             return _disconnected(owners)
-        used.update(ranged & (new or set()))
+        used.update((ranged | loose) & new)
         behind.update(name for name in new or () if name.startswith("var."))
         # `neutral_change` compared what is in them. A harmless setting can have moved to another variable.
         return all(name.startswith(("var.", "local.")) for name in old ^ new)

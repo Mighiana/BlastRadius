@@ -73,6 +73,7 @@ class Result(BaseModel):
     removed_attack_paths: list[dict]
     new_critical_paths: list[dict]
     removed_critical_paths: list[dict]
+    places_to_look: list[dict] = Field(default_factory=list)
     newly_exposed: list[str]
     newly_reachable_sensitive: list[str]
     new_nodes: list[str]
