@@ -326,8 +326,8 @@ def test_a_change_inside_a_module_is_seen(tmp_path, before, after, module, decis
 
 
 @pytest.mark.parametrize("change", [
-    ('terraform { required_version = ">= 1.5" }', 'terraform { required_version = ">= 1.6" }'),
-    ('output "o" { value = 1 }', 'output "o" { value = 2 }'),
+    ('terraform { required_version = ">= 1.5" }', 'terraform { experiments = [x] }'),
+    ('resource "aws_iam_user" "u" { name = "a" }', 'resource "aws_iam_user" "u" { name = "b" }'),
     ('provider "aws" { region = "eu-west-1" }', 'provider "aws" { region = "us-east-1" }'),
 ])
 def test_other_settings_of_a_module_are_not_lost(tmp_path, change):

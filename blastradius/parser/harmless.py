@@ -36,8 +36,8 @@ HARMLESS_SETTINGS: Mapping[str, frozenset[str]] = {
     "aws_launch_template": frozenset({"instance_type"}),
     "aws_launch_configuration": frozenset({"instance_type"}),
     "aws_route53_record": frozenset({"ttl"}),
-    "aws_ebs_volume": frozenset({"size", "iops", "throughput"}),
-    "aws_db_instance": frozenset({"instance_class", "allocated_storage", "max_allocated_storage", "iops",
+    "aws_ebs_volume": frozenset({"size", "type", "iops", "throughput"}),
+    "aws_db_instance": frozenset({"instance_class", "allocated_storage", "max_allocated_storage", "iops", "storage_type", "storage_throughput",
                                   "backup_window", "maintenance_window"}),
     "aws_rds_cluster": frozenset({"preferred_backup_window", "preferred_maintenance_window"}),
     "aws_rds_cluster_instance": frozenset({"instance_class", "preferred_maintenance_window"}),
@@ -89,9 +89,13 @@ NEW_RESOURCES: Mapping[str, frozenset[str]] = {
                                      "write_capacity", "point_in_time_recovery", "server_side_encryption", "ttl", "tags"}),
     "aws_cloudwatch_log_group": frozenset({"name", "name_prefix", "retention_in_days", "kms_key_id", "tags"}),
     "aws_shield_protection": frozenset({"name", "resource_arn", "tags"}),   # against floods of traffic
+    # An empty zone answers nothing until a record sends a name to it. Not one inside a network.
+    "aws_route53_zone": frozenset({"name", "comment", "force_destroy", "delegation_set_id", "tags"}),
+    "aws_iam_group": frozenset({"name", "path"}),   # nobody is in it, and it allows nothing
     ALARM: frozenset({
         "alarm_name", "alarm_description", "comparison_operator", "evaluation_periods", "datapoints_to_alarm", "metric_name",
         "namespace", "period", "statistic", "extended_statistic", "threshold", "unit", "dimensions", "treat_missing_data",
+        "metric_query", "threshold_metric_id",
         "alarm_actions", "ok_actions", "insufficient_data_actions", "actions_enabled", "tags"}),
     **dict.fromkeys(("random_id", "random_string", "random_pet", "random_integer"), frozenset({
         "byte_length", "prefix", "length", "special", "upper", "lower", "numeric", "number", "separator", "min", "max",
@@ -172,14 +176,19 @@ def not_less_often(kind: str, old: Any, new: Any) -> bool:
     return bool(was and now) and kind == "aws_cloudwatch_event_rule" and was[3] == now[3] and all(int(t[1]) < 60 and int(t[2]) < 24 for t in (was, now))   # type: ignore[index]
 
 
+_DISK = ("volume_size", "volume_type", "iops", "throughput")
+
+
 def _larger_disk(old: Any, new: Any) -> bool:
-    """The disks of a search domain or the first disk of a server grow, and nothing else in the block changes."""
+    """The disks of a search domain or the first disk of a server grow or get another type, and nothing else in the block changes."""
     sides = [side[0] if isinstance(side, list) and len(side) == 1 and isinstance(side[0], dict) else None for side in (old, new)]
     if None in sides:
         return False
     sizes = [number(side.get("volume_size")) for side in sides]   # type: ignore[union-attr]
-    rest = [{key: value for key, value in side.items() if key != "volume_size"} for side in sides]   # type: ignore[union-attr]
-    return rest[0] == rest[1] and all(type(size) is int for size in sizes) and 0 < sizes[0] < sizes[1]
+    rest = [{key: value for key, value in side.items() if key not in _DISK}   # type: ignore[union-attr]
+            for side in sides]
+    return sides[0] != sides[1] and rest[0] == rest[1] and (sides[0].get("volume_size") == sides[1].get("volume_size")   # type: ignore[union-attr]
+                                    or all(type(size) is int for size in sizes) and 0 < sizes[0] < sizes[1])
 
 
 def harmless_setting(kind: str, name: str, old: Any, new: Any) -> bool:

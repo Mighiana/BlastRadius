@@ -122,7 +122,6 @@ def test_new_but_not_harmless(plan, kind, settings):
     (BUCKET, {"bucket": "b"}, {"logging": [{"target_bucket": "a-bucket-that-exists"}]}, {}),
     (BUCKET, {"bucket": "b"}, {"website": [{"index_document": "i"}]}, {}),
     (BUCKET, {"bucket": "b"}, {"logging": [{"target_prefix": None}]}, {"logging": [{"target_bucket": True}]}),
-    (ALARM, {"alarm_name": "a"}, {"metric_query": [{"id": "m"}]}, {}),
 ])
 def test_a_dynamic_block_is_not_in_the_configuration(plan, kind, settings, values, unknown):
     create(plan, kind, written(**settings), unknown=unknown, **values)

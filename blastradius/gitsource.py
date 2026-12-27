@@ -23,6 +23,7 @@ from blastradius.parser.limits import MAX_FILES, MAX_INPUT_BYTES, InputLimitErro
 from blastradius.parser.links import MAX_LINK_BYTES, UNFOLLOWED_LINK, resolve_link, tree_folders
 from blastradius.parser.local_modules import called_folders, stored_path
 from blastradius.parser.models import Diagnostic
+from blastradius.parser.program import same_providers
 from blastradius.parser.script_files import LINK, FileDigests
 
 GIT_TIMEOUT_SECONDS = 30
@@ -394,7 +395,7 @@ def other_files(repo: Path, ref: str, directory: str, modules: Collection[str] =
         if path == lock and about.startswith("100"):
             from blastradius.parser.program import locked_versions
 
-            # A newer AWS provider within one major version is no change to what is analyzed.
+            # A newer provider is no change to what is analyzed. For AWS only within one major version.
             entries[number] = f"{locked_versions(_run(repo, ['cat-file', 'blob', about.split()[2]])) or about}\t{path}"
     return hashlib.sha256("\0".join(sorted(entries)).encode()).hexdigest()
 
@@ -496,10 +497,11 @@ def values_file(repo: Path, base_sha: str, head_sha: str, directory: str) -> str
 
 
 def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: str, base_modules: Collection[str],
-                           head_modules: Collection[str], documents: bool, remote: bool = False) -> bool:
+                           head_modules: Collection[str], documents: bool, remote: bool = False, lock: bool = False) -> bool:
     """Whether the analysis read every changed file of the repository itself. `documents` leaves documents out.
 
-    With `remote` a variable file that Terraform does not load by itself is not enough: see `calls_remote_module`.
+    `lock` says that the provider lock file of `directory` changed only as `same_providers` allows; that of another
+    folder is not used here. With `remote` a variable file that Terraform does not load by itself is not enough: see `calls_remote_module`.
 
     A module folder can be read on one side only, for example because a link was added to it.
     """
@@ -514,8 +516,13 @@ def only_read_files_differ(repo: Path, base_sha: str, head_sha: str, directory: 
     return all(mode == "000000" or mode.startswith("100") and _analyzed(path, mode, root, modules)
                and not (remote and passed_by_name(path, root))
                or documents and is_document(path, mode)
+               or mode.startswith("100") and harmless_lock(path, root, lock)
                for details, path in zip(fields[::2], fields[1::2])
                for mode, modules in zip(details.lstrip(":").split(" ")[:2], sides))
+
+
+def harmless_lock(path: str, directory: str, same: bool) -> bool:
+    return posixpath.basename(path) == ".terraform.lock.hcl" and (same or posixpath.dirname(path) != directory.removeprefix("."))
 
 
 _DOCUMENTS = frozenset({"readme.md", "changelog.md", "contributing.md", "security.md", "license.md", "code_of_conduct.md",
@@ -552,7 +559,7 @@ _READS = re.compile(r"\b(?:templatefile|file(?:base64\w*|exists|set|md5|sha\w+)?
 _NAME = r'(?:\$\{\s*path\.(?:module|root|cwd)\s*\}/)?[^"$%\\]*\.\w+"'
 _READS_ONE = re.compile(rf'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*"{_NAME}\s*\)')
 _READS_TEMPLATE = re.compile(rf'\btemplatefile\s*\(\s*"{_NAME}\s*,')
-_READS_INTERP = re.compile(r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*("[^"\r\n]*")\s*\)')
+_READS_INTERP = re.compile(r'\bfile(?:base64\w*|exists|md5|sha\w+)?\s*\(\s*("[^"\r\n]*")\s*,?\s*\)')
 _READS_INTERP_TEMPLATE = re.compile(r'\btemplatefile\s*\(\s*("[^"\r\n]*")\s*,')
 _FOLDER = re.compile(r"\bpath\s*\.\s*(?:module|root|cwd)\b")
 _IN_A_NAME = re.compile(r'"\$\{\s*path\.(?:module|root|cwd)\s*\}/[^"$%\\]*\.\w+"')
@@ -580,6 +587,8 @@ _COMMENT = re.compile(r"""^[ \t]*(?:#|//)(?:(?![$%]\{)[^\n])*$|(?<=[ \t])(?:#|//
 _ASKS_A_SERVICE = re.compile(
     r'(?:^|\*/)[ \t]*data[ \t]*"?(?:http|external|(?:azuread|azurerm|cloudflare|cloudinit|datadog|dns|fastly|github|gitlab|google|'
     r'kubernetes|newrelic|okta|onepassword|opsgenie|pagerduty|tfe|vault)_\w+)"?(?=[ \t]+"?[\w-]+"?[ \t]*\{)', re.MULTILINE)
+# `template` gets a text; `filename` is an old setting that reads a file itself.
+_TEMPLATE = re.compile(r'^[ \t]*data[ \t]*"?template_file"?(?=[ \t]+"?[\w-]+"?[ \t]*\{(?:(?!\bfilename\b|^\})[\s\S])*^\})', re.MULTILINE)
 # `fileset(folder, "*.json")` lists no Terraform file, and `"rules/${name}.json"` is none.
 _LISTS_OTHERS = re.compile(r'\bfileset\s*\(\s*[^(),\n]*,\s*"[^"${}\\\n]*\.(?!tf)\w+"\s*\)', re.IGNORECASE)
 _OTHER_ENDING = re.compile(r'"[^"\\\n]*\}[^"\\${}%*?\n]*\.(?!tf)\w+"', re.IGNORECASE)
@@ -638,6 +647,7 @@ def reads_other_files_only(texts: Iterable[str], entries: Iterable[tuple[str, st
     def certain(text: str) -> bool:
         if not documents:
             text = _ASKS_A_SERVICE.sub("", _LISTS_OTHERS.sub("", _COMMENT.sub("", text)))
+            text = _TEMPLATE.sub("", text)
         reads, named = len(_READS.findall(text)), len(_READS_ONE.findall(text))
         if _CODE_AS_DATA.search(text) or _OTHER_DATA.search(_REMOTE_STATE.sub("", text)) or md_links and _A_DOCUMENT.search(text):
             return False
@@ -773,15 +783,10 @@ def prepare_comparison(
         raise NoTerraformFiles(
             f"No .tf files in '{directory}' at either {base_ref} or {head_ref}"
         )
-    if not base_files:
-        raise NoTerraformFiles(
-            f"No .tf files in '{directory}' at base ref {base_ref} - "
-            f"{NAME} needs a baseline to compare against"
-        )
-    if not head_files:
-        raise NoTerraformFiles(
-            f"All .tf files in '{directory}' were removed in {head_ref} - nothing to analyze"
-        )
+    # A new folder, or one that is removed: the other side is an empty configuration.
+    for side, files, others in ((before_dir, base_files, head_files), (after_dir, head_files, base_files)):
+        if not files:
+            (side / others[0]).write_bytes(b"")
 
     base_modules, head_modules = (module_folders(repository, sha, directory) for sha in (base_sha, head_sha))
     modules = base_modules | head_modules
@@ -792,6 +797,7 @@ def prepare_comparison(
     documents = reads_other_files_only(texts, entries)
     changed_by = values_file(repository, base_sha, head_sha, directory)
     base_digests, head_digests = (file_digests(repository, sha, directory) for sha in (base_sha, head_sha))
+    base_lock, head_lock = _lock_text(repository, base_sha, directory, base_digests), _lock_text(repository, head_sha, directory, head_digests)
     return GitComparison(
         repo=repository,
         base_ref=base_ref,
@@ -807,12 +813,12 @@ def prepare_comparison(
                              != other_files(repository, head_sha, directory, modules, documents)),
         values_can_differ=bool(changed_by),
         values_file=changed_by,
-        base_lock=_lock_text(repository, base_sha, directory, base_digests),
-        head_lock=_lock_text(repository, head_sha, directory, head_digests),
+        base_lock=base_lock,
+        head_lock=head_lock,
         same_files=not (base_diagnostics or head_diagnostics) and reads_other_files_only(
             texts, entries, documents=False) and only_read_files_differ(
             repository, base_sha, head_sha, directory, base_modules, head_modules, documents,
-            calls_remote_module(texts)),
+            calls_remote_module(texts), same_providers(base_lock, head_lock)),
         base_digests=base_digests,
         head_digests=head_digests,
         base_diagnostics=base_diagnostics,

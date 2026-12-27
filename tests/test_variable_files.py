@@ -8,7 +8,7 @@ import pytest
 from blastradius import gitsource
 from blastradius.graph import analyze, build_graph, compare
 from blastradius.parser import parse_directory
-from blastradius.parser.limits import InputLimitError
+from blastradius.parser.limits import MAX_FILES, InputLimitError
 from blastradius.security.decision import Decision, decide
 
 CONFIG = '''
@@ -78,7 +78,7 @@ def test_values_are_not_kept(tmp_path):
 
 
 def test_too_many_variable_files(tmp_path):
-    _write(tmp_path, {f"{n}.tfvars": "" for n in range(129)})
+    _write(tmp_path, {f"{n}.tfvars": "" for n in range(MAX_FILES + 1)})
     with pytest.raises(InputLimitError):
         parse_directory(tmp_path)
 

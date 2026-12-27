@@ -177,7 +177,7 @@ def parse_directory(path: PathLike) -> ParsedConfig:
     from blastradius.parser.program import aws_provider_major
     config.aws_provider_major = aws_provider_major(config.blocks, folder_lock(directory))
     if config.blocks is not None and any(d.code == NOT_READ for d in config.diagnostics):
-        config.blocks[MODULE_FILES] = _module_files_block(directory)
+        config.blocks.update(_module_file_blocks(directory, config.unread_folders))
     if json_files := [path.name for path in configuration_files(directory, ".tf.json")]:
         config.diagnostics.append(Diagnostic("UNSUPPORTED_HCL_JSON",
             f"Terraform reads {shown(json_files)}, but .tf.json files are not modeled; supply a full Terraform plan JSON.",
@@ -185,16 +185,18 @@ def parse_directory(path: PathLike) -> ParsedConfig:
     return config
 
 
-def _module_files_block(directory: Path) -> Block:
-    """Stands for the content of the local modules when one of them was not put in place, so that a change in it shows."""
-    digest = hashlib.sha256()
-    unreadable = False
+def _module_file_blocks(directory: Path, folders: set[str]) -> dict[str, Block]:
+    """Stand for the files of the local modules that were not put in place, so that a change in one of them shows."""
     try:
-        for name, path in module_files(directory).items():
-            digest.update(json.dumps([name, read_bounded(path)]).encode())
+        texts = {name: read_bounded(path) for name, path in module_files(directory, folders).items()}
+        unreadable = False
     except (OSError, ValueError):
-        unreadable = True
-    return Block(MODULE_FILES, "other", "module_files", "", digest.hexdigest(), frozenset(), False, False, duplicate=unreadable, body="")
+        texts, unreadable = {"": ""}, True
+    return {
+        f"{MODULE_FILES} {name}": Block(
+            f"{MODULE_FILES} {name}", "other", "module_files", name, hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(),
+            frozenset(), False, False, duplicate=unreadable, body="")
+        for name, text in texts.items()}
 
 
 @cache
@@ -286,7 +288,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
 
     reader = _Reader(variable_files)
     documents = [(path.name, reader.read(path, path.name)) for path in files]
-    documents, aliases, diagnostics = expand(documents, reader.folder)
+    documents, aliases, diagnostics, unread = expand(documents, reader.folder)
     roots = [document for _, document in documents]
     defaults = variable_defaults(roots)
     setting: dict[str, list[str]] = {}
@@ -399,7 +401,7 @@ def _parse_files(files: Iterable[Path], source_dir: str, variable_files: Path | 
                           unsupported=sorted(unsupported), diagnostics=diagnostics,
                           exposure_resources=exposure_resources, assumed_defaults=assumed,
                           inventory=inventory, moved=moved, definitions=definitions,
-                          blocks=blocks, aliases=aliases, variable_files=variable_names,
+                          blocks=blocks, aliases=aliases, variable_files=variable_names, unread_folders=unread,
                           commands={real(address): found for address, found in command_blocks(blocks).items()})
     from blastradius.security.resource_policy import fill_in_documents   # it imports this package
 

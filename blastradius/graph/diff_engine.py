@@ -18,10 +18,11 @@ from blastradius.security.resource_policy import TRUST_POLICY_UNRESOLVED
 from blastradius.graph.attack_paths import AnalysisResult
 from blastradius.graph.graph_builder import INTERNET_ID, node_of, sensitive_node_id
 from blastradius.graph.inherited import JUDGED_WHEN_NEW, mark_inherited
-from blastradius.graph.places import VALUES, Place, edited_places, file_places, find_places
+from blastradius.graph.places import UNREAD, VALUES, Place, edited_places, file_places, find_places
 from blastradius.parser import instances
 from blastradius.parser.blocks import Block, command_blocks, value_digest, values_behind
 from blastradius.parser.coverage import DATABASE_TYPES, VARIABLE_DEFAULT
+from blastradius.parser.file_names import configuration_path
 from blastradius.parser.local_modules import local_folder
 from blastradius.parser.models import AttackPath, Diagnostic, GraphEdge, NodeType, Relationship, Risk
 from blastradius.parser.program import aws_provider_major
@@ -1425,6 +1426,15 @@ def _module_folders(side: AnalysisResult) -> set[str]:
     return folders | {folder for folder in calls if folder}
 
 
+def _changed_in_unread_modules(before: AnalysisResult, after: AnalysisResult, was: Mapping[str, str], now: Mapping[str, str]) -> set[str]:
+    """Changed files of a local module whose folder is not part of the input, for example beside a `.tf.json` file."""
+    read = {posixpath.dirname(block.source_file) or "." for side in (before, after)
+            for block in (side.graph.graph.get("blocks") or {}).values() if block.source_file}
+    folders = (_module_folders(before) | _module_folders(after)) - read
+    return {path for path in was.keys() | now.keys()
+            if was.get(path) != now.get(path) and configuration_path(path, (".tf", ".tf.json")) and posixpath.dirname(path) in folders}
+
+
 def _block_names(side: AnalysisResult) -> set[str]:
     aliases = side.graph.graph.get("aliases") or {}
     return {aliases.get(address, address) for address in side.graph.graph.get("blocks") or {}}
@@ -1596,6 +1606,8 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
         old_blocks, new_blocks = before.graph.graph.get("blocks"), after.graph.graph.get("blocks")
         full_names = {short: real for real, short in _short_names(before, after).items()}
         diff.places = find_places(old_blocks, new_blocks, full_names)
+        if old_files is not None and new_files is not None:
+            diff.places += file_places(_changed_in_unread_modules(before, after, old_files.digests, new_files.digests), UNREAD)
         if not same_values and values_file:
             diff.places += file_places([values_file], VALUES)
         elif not diff.places and same_files is False and old_files is not None and new_files is not None:

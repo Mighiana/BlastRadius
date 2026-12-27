@@ -131,7 +131,7 @@ def test_a_provider_version_with_something_else():
     assert not newer_provider(old, _terraform('"~> 5.60"', '"acme/aws"'))
     assert not newer_provider(old, {**new, "backend": [{"s3": {}}]})
     assert not newer_provider(old, _terraform('"~> 5.60"', random={"source": '"hashicorp/random"'}))
-    assert not newer_provider(old, None) and not newer_provider(old, {**new, "required_version": '">= 1.7"'})
+    assert not newer_provider(old, None) and newer_provider(old, {**new, "required_version": '">= 1.7"'})
 
 
 @pytest.mark.parametrize(("value", "safe"), [
@@ -155,7 +155,7 @@ LOCK = ('# This file is maintained automatically by "terraform init".\n\nprovide
 def test_the_lock_file(tmp_path):
     first = locked_versions(LOCK % ("5.1.0", "a", "3.1.0"))
     assert first and first == locked_versions(LOCK % ("5.60.0", "b", "3.1.0"))
-    assert first != locked_versions(LOCK % ("6.0.0", "b", "3.1.0")) and first != locked_versions(LOCK % ("5.60.0", "b", "3.2.0"))
+    assert first != locked_versions(LOCK % ("6.0.0", "b", "3.1.0")) and first == locked_versions(LOCK % ("5.60.0", "b", "3.2.0"))
     assert locked_versions("") is None and locked_versions('provider "x" {}\n' + LOCK % ("5.1.0", "a", "3.1.0")) is None
 
 
