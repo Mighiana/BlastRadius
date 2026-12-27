@@ -6,6 +6,7 @@ separates verified implementation, external configuration and launch blockers.
 
 | Topic requested by the product brief | Guide |
 | --- | --- |
+| What is checked, in simple words | [What is checked](what-is-checked.md) |
 | Check merged Terraform changes locally | [Replay](replay.md) |
 | Getting started | [Local application and CLI](getting-started.md) |
 | Architecture and schema | [Architecture](architecture.md) |
