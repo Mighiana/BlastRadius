@@ -608,6 +608,25 @@ def test_moved_database_instance(tmp_path, suffix):
     assert check(tmp_path, before, after)[1].decision is Decision.SAFE
 
 
+@pytest.mark.parametrize("before, after, move, expected", [
+    ("old:count = 2", "new:count = 2", "module.old module.new", Decision.SAFE),
+    ("old:count = 2", "new:count = 1", "module.old module.new", Decision.REVIEW),
+    ('old:for_each = toset(["a", "b"])', 'new:for_each = toset(["a", "b"])', "module.old module.new", Decision.SAFE),
+    ("old:", "new:", "module.old module.new", Decision.SAFE),
+    ("old:", "old:count = 1", "module.old module.old[0]", Decision.SAFE),
+    ("old:count = 2", "new:count = 2", "module.old module.new[0]", Decision.REVIEW),
+    ("old:count = 2", "new:count = 2", "module.old[0] module.new[0]", Decision.REVIEW),
+])
+def test_a_module_with_another_name(tmp_path, before, after, move, expected):
+    def project(call, extra=""):
+        name, _, setting = call.partition(":")
+        files = databases(setting, extra)
+        return {**files, "main.tf": files["main.tf"].replace('"db"', f'"{name}"')}
+    source, target = move.split()
+    moved = project(after, f"moved {{\n from = {source}\n to = {target}\n}}")
+    assert check(tmp_path, project(before), moved)[1].decision is expected
+
+
 def test_more_instances_than_are_read(tmp_path):
     files = databases("count = 51")
     result = read(tmp_path, files)

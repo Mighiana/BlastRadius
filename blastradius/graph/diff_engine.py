@@ -276,8 +276,10 @@ def _renames(before: AnalysisResult, after: AnalysisResult) -> Dict[str, str]:
     # Moving a module instance moves its resources with their relative names intact.
     for source, target in list(moved.items()):
         if source.startswith("module.") and source not in old and target.startswith("module.") and target not in new:
+            # Of a call without an index all instances move, but one only when it goes to an index.
+            whole = not (source.endswith("]") or target.endswith("]"))
             for address in old:
-                if address.startswith(source + "."):
+                if address.startswith((source + ".", source + "[") if whole else source + "."):
                     moved.setdefault(address, target + address[len(source):])
     targets = Counter(moved.values())
     return {

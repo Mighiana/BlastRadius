@@ -33,7 +33,7 @@ from blastradius.parser.labels import DOCUMENT, only_labels, renamed_statements
 from blastradius.parser.models import Diagnostic
 from blastradius.parser.module_inputs import harmless_input
 from blastradius.parser.plan_addresses import without_keys
-from blastradius.parser.program import described_output, harmless_output, new_program, newer_provider
+from blastradius.parser.program import described_output, harmless_output, new_program, newer_provider, output_name
 from blastradius.parser.protection import equal_setting, renamed_rules
 from blastradius.parser.traced import SOURCES, changed_sources, from_inputs, reached, retagged, same_value, without_names
 from blastradius.parser.variable_files import _digest as _var_digest
@@ -494,8 +494,10 @@ def _tags_of_a_neutral_change(before: Optional[Mapping[str, Block]], after: Opti
     if any(block.duplicate for side in (before, after) for block in side.values()):
         return None   # an address defined twice, or an override file: which definition applies is not modeled
     # A block without an address of its own is known by its content, so an edited output is one gone and one new.
-    described = {new: old for new in after.keys() - before.keys() for old in before.keys() - after.keys()
-                 if described_output(before[old], after[new])} if len(before.keys() - after.keys()) <= 20 else {}
+    gone = {output_name(before[address]): address for address in before.keys() - after.keys()}
+    described = {address: gone[name] for address in after.keys() - before.keys()
+                 if (name := output_name(after[address])) and name in gone
+                 and described_output(before[gone[name]], after[address])}
     if any(before[address].kind not in SOURCES for address in before.keys() - after.keys() - set(described.values())):
         return None
     settings: set[str] = set()
