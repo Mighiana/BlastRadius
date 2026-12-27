@@ -187,7 +187,9 @@ for (const width of widths) {
       await page.getByLabel('After (your change) Terraform files').setInputFiles(new URL('../../examples/safe/main.tf', import.meta.url).pathname);
       await page.getByLabel('After label').fill('remediated-candidate');
       await expect(page.getByText(/Both sides are identical/)).toBeVisible();
-      await page.getByRole('button', { name: 'Analyze anyway' }).click();
+      const anyway = page.getByRole('button', { name: 'Analyze anyway' });
+      expect(await anyway.evaluate(button => { const range = document.createRange(); range.selectNodeContents(button); return new Set(Array.from(range.getClientRects(), line => Math.round(line.top))).size; })).toBe(1);
+      await anyway.click();
       await expect(page.getByLabel('Analysis decision').getByText('SAFE TO MERGE', { exact: true })).toBeVisible();
       await contained(page);
       await exports(page, filePrefix, false);
