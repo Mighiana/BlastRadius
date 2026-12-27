@@ -3,7 +3,7 @@
 
 **Decision: ⚠ REVIEW REQUIRED**
 
-Look at one place before merging: module.outside\_model: is new. The other edits in this change need no review.
+Look at one place before merging (Terraform setup): module.outside\_model: is new. The other edits in this change need no review.
 
 **Security score:** 100 → 100 (only for what could be checked)
 
