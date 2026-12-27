@@ -416,11 +416,14 @@ def test_a_change_elsewhere_matters_only_when_it_can_reach_the_caller(tmp_path):
     """`live` calls the folder and a module that gives it a name; `stage` and the module below the folder do neither."""
     fixed = {"live/main.tf": _CALL % ("../infra", "module.names.internal") + 'module "names" {\n  source = "../names"\n}\n'}
     results = {}
-    for path in ("names/outputs.tf", "stage/main.tf"):
+    for path in ("names/outputs.tf", "stage/main.tf", "read/main.tf"):
         before, after = _outside(path, 'output "internal" {\n  value = true\n}\n', 'output "internal" {\n  value = false\n}\n')
         (tmp_path / path.split("/")[0]).mkdir()
+        if path == "read/main.tf":   # the caller reads a Terraform file as a text
+            fixed["live/locals.tf"] = 'locals {\n  text = file("${path.module}/../read/main.tf")\n}\n'
         results[path] = _repo_result(tmp_path / path.split("/")[0], {**fixed, **before}, {**fixed, **after})
     assert results["stage/main.tf"]["decision"] == "SAFE TO MERGE"
+    assert results["read/main.tf"]["decision"] == "REVIEW REQUIRED"
     asks = results["names/outputs.tf"]
     assert asks["decision"] == "REVIEW REQUIRED"
     assert [place["address"] for place in asks["places_to_look"]] == ["names/outputs.tf"]   # the file that changed

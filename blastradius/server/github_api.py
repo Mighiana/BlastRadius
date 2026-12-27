@@ -80,6 +80,10 @@ MAX_GROUPS = 24
 KEPT_REQUESTS = 20   # for what follows in the same check
 
 
+def _is_blob(content: bytes, sha: str) -> bool:
+    return hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest() == sha
+
+
 class GitHubError(Exception):
     def __init__(
         self,
@@ -584,7 +588,7 @@ class GitHubAPI:
             for group in groups:
                 found |= self._group(token, repository, group)
         rest = [sha for sha in sizes if sha not in found]
-        if len(rest) > MAX_CHECKED_FILES:
+        if len(rest) > min(MAX_CHECKED_FILES, self.remaining - KEPT_REQUESTS) or rest and time.monotonic() >= self.deadline:
             return None
         for sha in rest:
             blob = self.model(Blob, "GET", f"/repos/{repository.full_name}/git/blobs/{sha}", token)
@@ -592,7 +596,7 @@ class GitHubAPI:
                 found[sha] = base64.b64decode("".join(blob.content.split()), validate=True)
             except (UnicodeError, binascii.Error):
                 raise GitHubError("github_blob_invalid") from None
-            if blob.sha != sha:
+            if blob.sha != sha or not _is_blob(found[sha], sha):
                 raise GitHubError("github_blob_mismatch")
         return found
 
@@ -620,7 +624,7 @@ class GitHubAPI:
             text = blob.get("text") if isinstance(blob, dict) else None
             if isinstance(text, str):
                 content = text.encode("utf-8", "replace")
-                if hashlib.sha1(b"blob %d\0" % len(content) + content, usedforsecurity=False).hexdigest() == sha:
+                if _is_blob(content, sha):
                     found[sha] = content
         return found
 
