@@ -532,11 +532,28 @@ def without(files: FileDigests, unused: Container[str], directory: str = ".") ->
                                    if posixpath.normpath(posixpath.join(directory, path)) not in unused})
 
 
-def _named_in(path: str, texts: Iterable[tuple[str, str, str]]) -> bool:
-    """Whether `path`, from the analyzed folder or from a command's own folder, is a part of a command text."""
-    for text, base, folder in texts:
+_RUN = re.compile(r"[\w.-]+")
+_GOES_ON = re.compile(r"[\w-]|\.\w")
+
+
+def _runs(text: str) -> dict[str, list[int]]:
+    """Where each word of a text begins, also without what follows a point (`x.sh.`): a name in the text begins with one."""
+    found: dict[str, list[int]] = {}
+    for run in _RUN.finditer(text):
+        for end in [len(run[0]), *(at for at, letter in enumerate(run[0]) if letter == ".")]:
+            found.setdefault(run[0][:end], []).append(run.start())
+    return found
+
+
+def _named_in(path: str, texts: Iterable[tuple[str, str, str, dict[str, list[int]]]]) -> bool:
+    """Whether `path`, from the analyzed folder or from a command's own folder, is a part of a command text (with its `_runs`)."""
+    for text, base, folder, runs in texts:
         for form in {path, posixpath.relpath(path, base), posixpath.relpath(path, folder)} if folder else {posixpath.relpath(path, base)}:
-            if form in text and re.search(r"(?<![\w.-])" + re.escape(form) + r"(?![\w-]|\.\w)", text):
+            begins = _RUN.match(form)
+            if begins is None:   # `@scope/x`
+                if form in text and re.search(r"(?<![\w.-])" + re.escape(form) + r"(?![\w-]|\.\w)", text):
+                    return True
+            elif any(text.startswith(form, at) and not _GOES_ON.match(text, at + len(form)) for at in runs.get(begins[0], ())):
                 return True
     return False
 
@@ -610,6 +627,7 @@ def changed_names(reads: Reads, folders: Iterable[str], old: Optional[FileDigest
         if not complete:
             changed.append("files that a command names")
         found = set(changed)
-        changed += [path for path in differing if path not in found and _named_in(path, reads.texts)]
+        texts = [(text, base, folder, _runs(text)) for text, base, folder in reads.texts]
+        changed += [path for path in differing if path not in found and _named_in(path, texts)]
     certain = dict.fromkeys(changed)
     return list(certain), [path for path in dict.fromkeys(possible) if path not in certain], unseen
