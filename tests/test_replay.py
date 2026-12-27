@@ -248,7 +248,8 @@ def test_modules_that_change_places(repo):
     assert data["summary"]["blocked"] == 1 and {r["root"] for r in data["changes"][0]["roots"]} == {"a", "b"}
 
 
-@pytest.mark.parametrize("value", ["[" * 65 + "]" * 65, " + ".join(["1"] * 1500), '"'], ids=["deep", "long", "broken"])
+@pytest.mark.parametrize("value", ["[" * 65 + "]" * 65, " + ".join(["1"] * 1500), '"', '1\n}\nmodule = "oops"\nlocals {'],
+                         ids=["deep", "long", "broken", "no-block"])
 def test_a_file_beside_that_cannot_be_read_stops_nothing(repo, value):
     write(repo, "z", "# module\nlocals {\n  x = " + value + "\n}\n")
     write(repo, "a", SAFE)

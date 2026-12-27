@@ -115,15 +115,15 @@ def _sources(repo, oid):
     try:
         check_text_depth(text)
         doc = _load_hcl(text.removeprefix("\ufeff"), oid)
+        return tuple(
+            source
+            for block in doc.get("module", [])
+            for body in block.values()
+            if isinstance(body, dict) and isinstance(source := body.get("source"), str)
+        )
     except Exception:
         # Whatever is wrong with this file, the check of its own folder reports it.
         return ()
-    return tuple(
-        body.get("source")
-        for block in doc.get("module", [])
-        for body in block.values()
-        if isinstance(body, dict)
-    )
 
 
 def _roots(repo, change):
