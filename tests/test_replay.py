@@ -78,7 +78,7 @@ def test_history_status_dirty_and_markdown(repo):
     assert [r["new_critical_path_details"][0]["status"] for r in change["roots"]] == [
         "still there",
         "no longer there",
-        "not known",
+        "no longer there",   # the folder was removed
     ]
     md = replay(repo, fmt="markdown")
     assert r"\[link\](url) \| \*bad\*" in md

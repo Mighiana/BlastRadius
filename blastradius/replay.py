@@ -124,7 +124,13 @@ def _sources(repo, oid):
 def _roots(repo, change):
     folders = set()
     callers = defaultdict(set)
-    for entry in git._run(repo, ["ls-tree", "-rzl", change["sha"]]).split("\0"):
+    # Both sides, because the change can add or remove a whole folder.
+    entries = {
+        entry
+        for sha in (change["base"], change["sha"])
+        for entry in git._run(repo, ["ls-tree", "-rzl", sha]).split("\0")
+    }
+    for entry in sorted(entries):
         meta, _, path = entry.partition("\t")
         if not path.endswith(".tf"):
             continue
@@ -216,7 +222,7 @@ def _change(change, *, repo, tip, policy, only):
             return None
         roots = [only]
     if not roots:
-        change["error"] = "No Terraform root found at this commit."
+        change["error"] = "No Terraform root found for this change."
         return change
     change["omitted_roots"] = len(roots[5:])
     for root in roots[:5]:
@@ -297,7 +303,7 @@ def _render(data, md):
                     continue
                 if decision == REVIEW and not _named(r):
                     continue
-                notes = [r["headline"], *(p["text"] for p in r["places_to_look"])]
+                notes = [r["headline"]]   # it names the first places
                 for item in _items(r):
                     label = item["title"] if "title" in item else " → ".join(item["nodes"])
                     notes.append(label + (" (" + item["status"] + ")" if "status" in item else ""))

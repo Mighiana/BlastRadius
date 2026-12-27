@@ -4,7 +4,6 @@
 
 Attack-path diff for Terraform pull requests.
 
-[Replay merged Terraform changes locally](docs/replay.md) with `blastradius replay --repo .`.
 BlastRadius compares Terraform snapshots, models supported AWS relationships,
 and explains new paths to sensitive resources with evidence. The commercial-beta
 application adds private workspaces, projects, persistent analyses, history,
@@ -18,6 +17,16 @@ policies and GitHub PR checks around the existing Python engine.
 The [live demo](https://blastradius-hulf.onrender.com/demo) is the public
 interactive demo of the analyzer; no sign-in is needed, and the first load can
 take about a minute. The multi-user platform is currently in private beta.
+
+## Try it on the changes you already merged
+
+```bash
+python -m blastradius.cli replay --repo /path/to/your/repository
+```
+
+It checks the last 50 Terraform changes of the repository and says which of them would have been
+stopped or sent to a review, and which findings are [still there today](docs/replay.md). It runs on
+your computer, sends nothing and changes nothing.
 
 ## Quickstart
 
