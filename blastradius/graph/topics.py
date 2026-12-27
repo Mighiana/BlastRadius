@@ -18,27 +18,28 @@ PERMISSIONS, NETWORK, DATA, RUNS, MODULE, AWS, SETUP, FILES, OUTSIDE = (
 # What decides who can do or reach something comes first, and what this tool does not check at all last.
 ORDER = (PERMISSIONS, NETWORK, DATA, RUNS, MODULE, AWS, SETUP, FILES, OUTSIDE)
 
-_TYPES = tuple((topic, re.compile(rf"aws(?:cc)?_(?:{types})")) for topic, types in (
-    (PERMISSIONS, r"iam_\w+|kms_\w+|(?!(?:app)?autoscaling|cloudfront|dlm|ecr\w*_lifecycle|efs_backup|a?lb_|elb|load_balancer|network|route53|waf)"
+_TYPES = tuple((topic, re.compile(rf"aws(?:cc)?_(?:ec2_)?(?:{types})")) for topic, types in (
+    (PERMISSIONS, r"iam_\w+|kms_\w+|(?!(?:app)?autoscaling|default|cloudfront|dlm|ecr\w*_lifecycle|efs_backup|a?lb_|elb|load_balancer|network|route53|waf)"
                   r"\w+_(?:policy|policy_\w+|acl)|lambda(?:_layer_version)?_permission|ram_\w+|ssoadmin_\w+|"
                   r"identitystore_\w+|organizations_\w+|cognito_\w+|eks_access_\w+|s3_access_point|s3_bucket_ownership_controls|"
                   r"s3(?:_bucket|_account)_public_access_block|\w+_authorizer|lakeformation_\w+"),
     (NETWORK, r"security_group\w*|vpc\w*|default_\w+|subnet\w*|route\w*|network_\w+|internet_gateway\w*|nat_gateway|egress_\w+|"
               r"eip\w*|a?lb(?:_\w+)?|elb\w*|api_gateway\w*|apigatewayv2_\w+|cloudfront_\w+|wafv?2?_\w+|wafregional_\w+|shield_\w+|"
-              r"acm_\w+|ec2_transit_\w+|dx_\w+|vpn_\w+|customer_gateway|globalaccelerator_\w+|service_discovery_\w+|"
-              r"networkfirewall_\w+|ec2_managed_prefix_list\w*|prefix_list|flow_log|lambda_function_url"),
+              r"acm_\w+|transit_\w+|elasticloadbalancing\w*|certificatemanager_\w+|dx_\w+|vpn_\w+|customer_gateway|globalaccelerator_\w+|service_discovery_\w+|"
+              r"networkfirewall_\w+|managed_prefix_list\w*|prefix_list|client_vpn_\w+|\w+_gateway\w*|flow_log|lambda_function_url"),
     (DATA, r"s3_\w+|s3|db_\w+|rds_\w+|dynamodb_\w+|efs_\w+|fsx_\w+|ebs_\w+|volume_\w+|elasticache_\w+|memorydb_\w+|redshift\w*|"
            r"opensearch\w*|elasticsearch_\w+|docdb\w*|neptune_\w+|secretsmanager_\w+|ssm_parameter|backup_\w+|glacier_\w+|"
            r"ecr_\w+|ecrpublic_\w+|glue_\w+|athena_\w+|kinesis_\w+|msk_\w+|mq_\w+|sqs_\w+|sns_\w+|dms_\w+|datasync_\w+|"
            r"timestream\w*|keyspaces_\w+|qldb_\w+|cloudwatch_log_\w+|cloudtrail\w*"),
-    (RUNS, r"instance|spot_\w+|launch_\w+|autoscaling_\w+|appautoscaling_\w+|ami\w*|key_pair|lambda_\w+|ecs_\w+|eks_\w+|batch_\w+|"
+    (RUNS, r"instances?|spot_\w+|launch_\w+|autoscaling_\w+|appautoscaling_\w+|ami\w*|key_pair|lambda_\w+|ecs_\w+|eks_\w+|batch_\w+|"
            r"sfn_\w+|codebuild_\w+|codepipeline\w*|codedeploy_\w+|cloudwatch_event_\w+|scheduler_\w+|apprunner_\w+|"
            r"elastic_beanstalk_\w+|lightsail_\w+|sagemaker_\w+|emr\w*|ssm_\w+|imagebuilder_\w+|pipes_\w+"),
 ))
 # A setting of any AWS resource can be about more than its type says.
 _SETTINGS = tuple((topic, re.compile(rf"(?:{names})")) for topic, names in (
-    (PERMISSIONS, r"(?:\w+_)?(?:role|role_arn|roles|policy|policies|policy_arns|principals?|acl|grants?|permissions_boundary|"
-                  r"iam_instance_profile|allowed_account_ids|statement)"),
+    (PERMISSIONS, r"(?:\w+_)?(?:role|role_arn|roles|principals?|grants?)|policy|policies|policy_arns?|(?:assume_role|inline|resource|"
+                  r"access|managed|repository)_polic(?:y|ies)|managed_policy_arns|acl|permissions_boundary|"
+                  r"iam_instance_profile|allowed_account_ids|statement"),
     (NETWORK, r"(?:\w+_)?(?:security_groups?|security_group_ids|subnets?|subnet_ids?|subnet_mapping|ingress|egress|cidr_blocks?|"
               r"publicly_accessible|associate_public_ip_address|internal|vpc_config|vpc_options|network_configuration|vpc_id)"),
 ))
@@ -46,7 +47,9 @@ _SETTINGS = tuple((topic, re.compile(rf"(?:{names})")) for topic, names in (
 
 def _aws(kind: str, settings: Iterable[str]) -> str:
     found = {next((topic for topic, types in _TYPES if types.fullmatch(kind)), AWS)}
-    found.update(topic for topic, names in _SETTINGS for name in settings if names.fullmatch(name))
+    # Of a resource that is a policy itself, the type says what the policy is about.
+    found.update(topic for topic, names in _SETTINGS for name in settings
+                 if names.fullmatch(name) and not (name == "policy" and kind.endswith("_policy")))
     return min(found, key=ORDER.index)
 
 

@@ -309,3 +309,9 @@ def test_what_the_other_changes_are_about(repo):
         text = replay(repo, fmt=fmt)
         assert "What they are about: 1 network, 1 not AWS." in text
         assert text.index("firewall") < text.index("website") and "network: look at 1 place: " in text
+
+
+def test_a_place_without_a_topic():
+    from blastradius.replay import _topic
+    root = {"decision": "REVIEW REQUIRED", "places_to_look": [{"address": "aws_lb.x", "text": "is new"}]}
+    assert _topic({"roots": [root]}) == _topic({"roots": [{**root, "places_to_look": []}]}) == "files"

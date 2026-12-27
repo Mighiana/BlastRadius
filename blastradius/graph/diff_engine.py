@@ -1635,6 +1635,7 @@ def compare(before: AnalysisResult, after: AnalysisResult, inherit: bool = True,
             diff.places = file_places(path for path in {*was, *now} if was.get(path) != now.get(path) and not path.endswith(".tf"))
         if not diff.places and old_blocks is not None and new_blocks is not None:
             diff.places = edited_places(old_blocks, new_blocks, full_names)
+        diff.places.sort(key=lambda place: (place.rank, place.address))
     diff.verdict = _determine_verdict(diff)
     diff.summary = explain.summarize_regression(
         diff.new_attack_paths,

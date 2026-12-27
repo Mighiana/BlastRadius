@@ -298,7 +298,7 @@ def _found(root):
         )
     places = root["places_to_look"]
     if places and root["decision"] == REVIEW:
-        topics = sorted({place["topic"] for place in places}, key=ORDER.index)
+        topics = sorted({place.get("topic", FILES) for place in places}, key=ORDER.index)
         return f"{', '.join(topics)}: look at {len(places)} place{'s' * (len(places) != 1)}: " + _first(
             ((f"{place['address']}: {place['text']}", "") for place in places), 2
         )
@@ -307,7 +307,7 @@ def _found(root):
 
 def _topic(change):
     """The most important thing that the places of a change are about. FILES when nothing is named."""
-    topics = {p["topic"] for r in change["roots"] if r["decision"] == REVIEW for p in r["places_to_look"]}
+    topics = {p.get("topic", FILES) for r in change["roots"] if r["decision"] == REVIEW for p in r["places_to_look"]}
     return min(topics or {FILES}, key=ORDER.index)
 
 

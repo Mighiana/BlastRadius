@@ -189,7 +189,7 @@ def edited_places(before: Mapping[str, Block], after: Mapping[str, Block], names
         if block is None or old is not None and new is not None and old.fingerprint == new.fingerprint and old.overrides == new.overrides:
             continue
         settings = tuple(sorted(edited_settings(old, new))) if old and new else ()
-        provider = _provider(block.type) if block.kind == "resource" else ""
+        provider = _provider(block.type) if block.kind in ("resource", "data") else ""
         found.append(Place(names.get(address, _name(block)), USED if old and new else NEW if new else REMOVED, settings,
                            _detail(old, new, settings), (), provider, block.source_file, topic=topic_of(block, settings, provider)))
     return sorted(_once(_without_echoes(found, after)), key=lambda place: (place.rank, place.address))

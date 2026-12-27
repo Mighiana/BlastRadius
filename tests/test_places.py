@@ -203,3 +203,16 @@ def test_a_larger_first_disk(tmp_path):
     assert decide(diff_of(tmp_path, disk, disk.replace("= 20", "= 40"))).decision is Decision.SAFE
     assert decide(diff_of(tmp_path, disk, disk.replace("= 20", "= 10"))).decision is Decision.REVIEW
     assert decide(diff_of(tmp_path, disk, disk.replace("= 20", "= 40").replace("encrypted = true", "encrypted = false"))).decision is Decision.REVIEW
+
+
+def test_topics_of_the_whole_list(tmp_path):
+    """Files are sorted in with the rest, and a data source of another service is not AWS either."""
+    from blastradius.graph.places import edited_places, find_places
+    before = OLD + 'data "github_repository" "r" { full_name = "a/b" }\nresource "fastly_service_vcl" "cdn" { name = "a" }\n'
+    after = before.replace("a/b", "a/c").replace('name = "a"', 'name = "b"')
+    diff = diff_of(tmp_path, before, after, same_values=False, values_file="terraform.tfvars")
+    assert [place.topic for place in diff.places] == ["files", "not AWS", "not AWS"]
+    blocks = [side.graph.graph["blocks"] for side in (diff.before, diff.after)]
+    for found in (find_places(*blocks), edited_places(*blocks)):
+        assert {(place.address, place.provider, place.topic) for place in found} >= {
+            ("data.github_repository.r", "github", "not AWS")}

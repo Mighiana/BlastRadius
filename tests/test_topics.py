@@ -26,6 +26,14 @@ def block(kind, type_, body=None):
     ("aws_secretsmanager_secret", (), DATA), ("aws_secretsmanager_secret_policy", (), PERMISSIONS),
     ("aws_instance", (), RUNS), ("aws_lambda_function", (), RUNS), ("aws_ecs_task_definition", (), RUNS), ("aws_batch_job_queue", (), RUNS),
     ("aws_budgets_budget", (), AWS),
+    ("aws_default_network_acl", ("ingress",), NETWORK), ("awscc_ec2_security_group", (), NETWORK), ("awscc_ec2_vpc", (), NETWORK),
+    ("awscc_ec2_subnet", (), NETWORK), ("awscc_ec2_instance", (), RUNS), ("awscc_iam_role", (), PERMISSIONS), ("awscc_s3_bucket", (), DATA),
+    ("aws_instances", (), RUNS), ("aws_ec2_transit_gateway", (), NETWORK), ("aws_ec2_managed_prefix_list", (), NETWORK),
+    # Settings that are named like a policy.
+    ("aws_lb_listener", ("ssl_policy",), NETWORK), ("aws_efs_backup_policy", ("backup_policy",), DATA),
+    ("aws_autoscaling_group", ("termination_policies",), RUNS), ("aws_sqs_queue", ("redrive_policy",), DATA),
+    ("aws_ecr_lifecycle_policy", ("policy",), DATA), ("aws_sqs_queue", ("policy",), PERMISSIONS),
+    ("aws_opensearch_domain", ("access_policies",), PERMISSIONS), ("aws_iam_role", ("assume_role_policy",), PERMISSIONS),
     # The setting says more than the type.
     ("aws_lambda_function", ("memory_size", "role"), PERMISSIONS), ("aws_lambda_function", ("vpc_config",), NETWORK),
     ("aws_instance", ("iam_instance_profile",), PERMISSIONS), ("aws_instance", ("vpc_security_group_ids",), NETWORK),
