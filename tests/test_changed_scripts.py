@@ -303,6 +303,10 @@ def test_a_very_long_command_is_read_quickly():
         start = process_time()
         assert changed_names(_Reader({}).command("zip x.zip " + " ".join(names), ".", "."), ["."], *sides) == (sorted(names), [], []), name
         assert process_time() - start < 2
+    longest = "a" * 255
+    for text in (longest, longest + ".", f"./{longest}. x"):
+        old, new = (FileDigests({longest: digest}, outside=True) for digest in "12")
+        assert changed_names(_Reader({}).command("cat " + text, ".", "."), ["."], old, new)[0] == [longest]
     for command in ("zip x.zip " + " ".join(f"a{n}" for n in range(12_000)), "cd app && " * 5_000, "." * 200_000, "a." * 100_000, "${" * 20_000, "\"" * 50_000):
         start = process_time()
         changed_names(_Reader({}).command(command, ".", "."), ["."], old, new)

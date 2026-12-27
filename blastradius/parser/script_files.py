@@ -541,9 +541,16 @@ def _runs(text: str) -> dict[str, list[int]]:
     """Where each word of a text begins, also without what follows a point (`x.sh.`). No name of a file is longer than `LONGEST_NAME`."""
     found: dict[str, list[int]] = {}
     for run in _RUN.finditer(text):
-        for end in {len(run[0]), *(at for at, letter in enumerate(run[0][:LONGEST_NAME]) if letter == ".")}:
+        for end in {len(run[0]), *(at for at, letter in enumerate(run[0][:LONGEST_NAME + 1]) if letter == ".")}:
             found.setdefault(run[0][:end], []).append(run.start())
     return found
+
+
+def _places(name: str, text: str) -> list[int]:
+    found = [text.find(name)]
+    while found[-1] >= 0:
+        found.append(text.find(name, found[-1] + 1))
+    return found[:-1]
 
 
 def _named_in(path: str, texts: Iterable[tuple[str, str, str, dict[str, list[int]]]]) -> bool:
@@ -551,8 +558,7 @@ def _named_in(path: str, texts: Iterable[tuple[str, str, str, dict[str, list[int
     for text, base, folder, runs in texts:
         for form in {path, posixpath.relpath(path, base), posixpath.relpath(path, folder)} if folder else {posixpath.relpath(path, base)}:
             # The word of the name that is the least often in the text: `x7` of `app/x7`. A name such as `@` has none.
-            words = [(runs.get(word[0], []), word.start()) for word in _RUN.finditer(form)] or [
-                ([found.start() for found in re.finditer(f"(?={re.escape(form)})", text)], 0)]
+            words = [(runs.get(word[0], []), word.start()) for word in _RUN.finditer(form)] or [(_places(form, text), 0)]
             places, offset = min(words, key=lambda found: len(found[0]))
             for place in places:
                 at, end = place - offset, place - offset + len(form)
